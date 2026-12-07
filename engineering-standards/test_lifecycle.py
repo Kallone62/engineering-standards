@@ -61,6 +61,52 @@ class LifecycleTests(unittest.TestCase):
         value = life.load(self.p)
         return self.p.stem.removeprefix("turn-") + "." + value["nonce"]
 
+    def test_evaluation_retains_turns_and_first_close(self):
+        token = self.start()
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        life.reflect(self.root, token, none="routine check", vault=self.vault,
+                     cwd=self.repo, decision_review="reviewed project decisions")
+        self.assertEqual(self.event("Stop"), {})
+        self.start()
+        report = life.evaluation_report(self.root, self.repo)
+        self.assertEqual(len(report["groups"]), 1)
+        group = report["groups"][0]
+        self.assertEqual(group["samples"], 2)
+        self.assertEqual(group["verified"], 1)
+        self.assertEqual(group["pending"], 1)
+        self.assertEqual(group["first_close_verified"], 0)
+        self.assertEqual(group["recovered_after_unverified"], 1)
+        self.assertEqual(group["verified_duration_samples"], 1)
+        self.assertGreaterEqual(group["mean_verified_wall_seconds"], 0)
+        self.assertEqual(group["configuration_changed"], 0)
+        self.assertEqual(group["recall_verified"], 2)
+        self.assertEqual(group["local_verified"], 1)
+        self.assertEqual(group["first_failure_categories"], {"reflection": 1, "decision": 1})
+        self.assertEqual(group["final_failure_categories"], {})
+        folder = life.evaluation_folder(self.root, self.repo)
+        self.assertEqual(len(list(folder.glob("*.json"))), 2)
+        for p in folder.glob("*.json"):
+            text = p.read_text(encoding="utf-8")
+            self.assertNotIn("reviewed project decisions", text)
+            self.assertNotIn("prior result", text)
+            self.assertNotIn("routine check", text)
+            self.assertNotIn(str(self.repo), text)
+
+    def test_evaluation_interrupted_and_unknown_observations(self):
+        self.start()
+        self.event("Stop", cancelled=True)
+        group = life.evaluation_report(self.root, self.repo)["groups"][0]
+        self.assertEqual(group["interrupted"], 1)
+        self.assertEqual(group["verified"], 0)
+        self.assertEqual(group["observed_samples"], 0)
+        self.assertEqual(group["observed_calls"], 0)
+        self.assertIsNone(group["mean_verified_wall_seconds"])
+        folder = life.evaluation_folder(self.root, self.repo)
+        (folder / "invalid.json").write_text('{"schema":1}', encoding="utf-8")
+        report = life.evaluation_report(self.root, self.repo)
+        self.assertEqual(report["unreadable_samples"], 1)
+        self.assertEqual(report["groups"][0]["samples"], 1)
+
     def test_unregistered_project_does_not_read_memory(self):
         with patch.object(life, "memory") as m:
             self.assertIsNone(self.event("UserPromptSubmit"))
