@@ -98,6 +98,87 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(review.call_args.args[2]["campaign_receipts"][0]["campaign_id"], cid)
         self.assertEqual(life.campaign_receipts(self.root, self.repo), [])
 
+    def publication_fixture(self):
+        from improvement import canonical
+        plan = {"baseline":"b"*40}
+        cid = life.sha(canonical(plan))
+        area = life.campaign_area(self.root, self.repo)
+        life.save(area / (cid + ".json"), {"schema":1,"plan":plan})
+        folder = area / "runs" / cid
+        folder.mkdir(parents=True)
+        path = folder / "result.json"
+        candidate = "c"*40
+        life.save(path, {"campaign_id":cid,"plan_sha256":cid,
+                         "status":"ready_for_independent_review","baseline":"b"*40,
+                         "candidate":candidate,"evaluation":{"verdict":"candidate_for_independent_review"}})
+        adopted = area / ("adopted-" + cid + ".json")
+        life.save(adopted, {"campaign_id":cid,"baseline":"b"*40,"candidate":candidate,
+                           "status":"adopted_locally","result_sha256":life.sha(path.read_bytes())})
+        publication = {"schema":1,"campaign_id":cid,"baseline":"b"*40,"candidate":candidate,
+                       "result_sha256":life.sha(path.read_bytes()),
+                       "adoption_sha256":life.sha(adopted.read_bytes()),
+                       "status":"published","published":True,"installed":False,
+                       "ci":{"head_sha":candidate,"branch":"engineering-validation-"+candidate[:16],
+                             "run_id":123,"jobs":["tests (ubuntu-latest)","tests (windows-latest)"]}}
+        return cid, area / ("published-" + cid + ".json"), publication
+
+    def test_publication_and_installation_reopen_learning_receipt(self):
+        token = self.start()
+        cid, path, publication = self.publication_fixture()
+        local = life.campaign_receipts(self.root, self.repo)[0]
+        self.assertEqual(local["status"], "adopted_locally")
+        life.acknowledge_campaigns(self.root, self.repo, [local])
+        self.assertEqual(life.campaign_receipts(self.root, self.repo), [])
+        life.save(path, publication)
+        published = life.campaign_receipts(self.root, self.repo)[0]
+        self.assertEqual(published["status"], "published")
+        self.assertTrue(published["published"])
+        self.assertFalse(published["installed"])
+        self.assertEqual(published["ci_run_id"], 123)
+        life.acknowledge_campaigns(self.root, self.repo, [published])
+        self.assertEqual(life.campaign_receipts(self.root, self.repo), [])
+        life.save(path, {**publication,"status":"published_install_failed"})
+        failed = life.campaign_receipts(self.root, self.repo)[0]
+        self.assertEqual(failed["status"], "published_install_failed")
+        self.assertFalse(failed["installed"])
+        life.acknowledge_campaigns(self.root, self.repo, [failed])
+        life.save(path, {**publication,"status":"published_and_installed","installed":True,
+                         "installed_manifest_sha256":"d"*64})
+        installed = life.campaign_receipts(self.root, self.repo)[0]
+        self.assertEqual(installed["status"], "published_and_installed")
+        self.assertTrue(installed["installed"])
+        self.assertEqual(installed["installed_manifest_sha256"], "d"*64)
+        # A previously reviewed publication cannot acknowledge the later installation.
+        life.acknowledge_campaigns(self.root, self.repo, [published])
+        self.assertEqual(life.campaign_receipts(self.root, self.repo), [installed])
+        life.reflect(self.root, token, none="fixture no new reusable lesson", vault=self.vault,
+                     cwd=self.repo, decision_review="reviewed", experience="Campaign "+cid+" installed")
+        with patch.object(life.assurance, "review", return_value={"evidence":{"learning":"fixture"}}) as review:
+            self.assertEqual(self.event("Stop"), {})
+            self.assertEqual(review.call_args.args[2]["campaign_receipts"], [installed])
+        self.assertEqual(life.campaign_receipts(self.root, self.repo), [])
+
+    def test_invalid_publication_cannot_claim_installation(self):
+        self.start()
+        _, path, publication = self.publication_fixture()
+        for invalid in (
+            {**publication,"candidate":"f"*40},
+            {**publication,"result_sha256":"f"*64},
+            {**publication,"ci":{**publication["ci"],"head_sha":"f"*40}},
+            {**publication,"ci":{**publication["ci"],"jobs":["tests (ubuntu-latest)"]}},
+            {**publication,"status":"published_and_installed","installed":True},
+        ):
+            with self.subTest(invalid=invalid):
+                life.save(path, invalid)
+                receipt = life.campaign_receipts(self.root, self.repo)[0]
+                self.assertEqual(receipt["status"], "adopted_locally")
+                self.assertNotIn("installed", receipt)
+        # Older releases lack the two new evidence hashes, but still bind to the
+        # campaign, adoption, candidate and CI identities.
+        legacy = {k:v for k,v in publication.items() if k not in ("result_sha256","adoption_sha256")}
+        life.save(path, legacy)
+        self.assertEqual(life.campaign_receipts(self.root, self.repo)[0]["status"],"published")
+
     def test_evaluation_retains_turns_and_first_close(self):
         token = self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")

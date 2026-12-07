@@ -408,7 +408,9 @@ def _release(root,repo,cid):
     if remote_head(repo,p,main)!=candidate:
         raise ValueError("Published revision not confirmed")
     state={"schema":1,"campaign_id":cid,"status":"published","baseline":baseline,
-           "candidate":candidate,"ci":evidence,"published":True,"installed":False}
+           "candidate":candidate,"ci":evidence,"published":True,"installed":False,
+           "result_sha256":life.sha(result_path.read_bytes()),
+           "adoption_sha256":life.sha((area/("adopted-"+cid+".json")).read_bytes())}
     life.save(path,state)
     # Clean only our exact validation branch; no deletion of user branches.
     ref="refs/heads/"+evidence["branch"]
