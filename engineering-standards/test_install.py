@@ -63,7 +63,7 @@ class InstallerTests(unittest.TestCase):
         (self.source / NAMES[1]).write_text("# changed too\n",encoding="utf-8")
         original=install.atomic_write
         def write(path,text):
-            if path.name==NAMES[1] and text=="# changed too\n":
+            if path.name==NAMES[1] and text.replace("\r\n", "\n")=="# changed too\n":
                 raise OSError("fixture failed write")
             return original(path,text)
         with patch.object(install,"atomic_write",side_effect=write):

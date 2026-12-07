@@ -582,6 +582,58 @@ def evaluation_failure_categories(failures):
     return sorted(result)
 
 
+def diagnostic_record(root, repo, value, sample):
+    """Keep detailed but projected evidence separately from aggregate telemetry."""
+    folder = observations.area(root, value["nonce"], "diagnostics")
+    observed = value.get("observations") or {}
+    data = {"schema": 1, "turn_id": value["nonce"],
+            "project_id": sha(os.fsencode(str(repo))), "revision": sample["revision"],
+            "policy": sample["policy"], "harness": sample["harness"], "status": sample["status"],
+            "checks": value.get("check_diagnostics", [])[-64:],
+            "check_attempt_count": value.get("check_attempt_count", 0),
+            "tool_failures": observed.get("failure_details", []),
+            "observation_coverage": observed.get("coverage", "unknown"),
+            "limits": ["Structural error evidence, not root-cause proof.",
+                       "Only supported output formats and bounded excerpts were inspected.",
+                       "Project-relative file/test identifiers are local diagnostic data, not shared memory."]}
+    save(folder / "record.json", data)
+
+
+def diagnostic_report(root, repo, turn=None):
+    """Read only this project's diagnostic records, never raw transcripts."""
+    folder = evaluation_folder(root, repo)
+    if turn is not None:
+        if not re.fullmatch(r"[0-9a-f]{64}", turn):
+            raise ValueError("Invalid diagnostic turn id")
+        paths = [folder / (turn + ".json")]
+    else:
+        import heapq
+        paths = heapq.nlargest(20, (p for p in folder.glob("*.json") if not p.is_symlink()),
+                               key=lambda p: p.stat().st_mtime)
+    records, unavailable = [], 0
+    for p in paths:
+        try:
+            sample = load(p)
+            if not re.fullmatch(r"[0-9a-f]{64}", p.stem) or sample.get("schema") != 1:
+                raise ValueError("Invalid diagnostic sample")
+            target = root / "engineering-state" / "diagnostics" / p.stem / "record.json"
+            if any(x.is_symlink() for x in (target, target.parent, target.parent.parent)):
+                raise ValueError("Linked diagnostic evidence")
+            record = load(target)
+            if (record.get("schema") != 1 or record.get("turn_id") != p.stem
+                    or record.get("project_id") != sha(os.fsencode(str(repo)))
+                    or record.get("revision") != sample.get("revision")
+                    or record.get("policy") != sample.get("policy")
+                    or record.get("harness") != sample.get("harness")):
+                raise ValueError("Diagnostic identity mismatch")
+            records.append(record)
+        except (OSError, ValueError, TypeError, KeyError):
+            unavailable += 1
+    return {"schema": 1, "records": records, "unavailable": unavailable,
+            "limits": ["Legacy, missing and interrupted samples may have no detailed diagnostics.",
+                       "Read-only; no command or model call is started."]}
+
+
 def evaluation_finish(root, repo, value, current=None, interrupted=False, active=None, payload=None):
     """Measure closure evidence, not the semantic correctness of the task."""
     try:
@@ -629,11 +681,23 @@ def evaluation_finish(root, repo, value, current=None, interrupted=False, active
         sample["recall_ok"] = value.get("recall_ok")
         observed = value.get("observations") or {}
         sample["observations"] = {k: observed[k] for k in
-                                  ("coverage", "calls", "paired", "observed_failures")
+                                  ("coverage", "calls", "paired", "observed_failures", "duration_samples", "observed_call_duration_ms")
                                   if k in observed}
+        signatures = {e.get("signature") for e in value.get("check_diagnostics", [])}
+        signatures.update(e.get("signature") for e in observed.get("failure_details", []))
+        sample["diagnostic_signatures"] = sorted(s for s in signatures if isinstance(s, str)
+                                                  and re.fullmatch(r"[0-9a-f]{64}", s))[:64]
+        sample["check_attempts_retained"] = len(value.get("check_diagnostics", []))
+        sample["check_failures_retained"] = sum(e["status"] != "passed" for e in value.get("check_diagnostics", []))
         evidence = (value.get("independent_evidence") or {}).get("evidence", {})
         sample["accepted_evidence"] = [k for k in ("independent", "handoff", "knowledge", "learning")
                                        if sample["local_verified"] and k in evidence]
+        try:
+            diagnostic_record(root, repo, value, sample)
+            sample["diagnostic_recorded"] = True
+        except (OSError, ValueError, TypeError, KeyError):
+            sample["diagnostic_recorded"] = False
+            print("Engineering diagnostic evidence unavailable", file=sys.stderr)
         save(path, sample)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         print("Engineering evaluation unavailable: " + type(exc).__name__, file=sys.stderr)
@@ -701,6 +765,8 @@ def evaluation_report(root, repo, folder=None):
                 "first_failure_categories": {}, "final_failure_categories": {},
                 "observed_samples": 0, "incomplete_observations": 0,
                 "observed_calls": 0, "observed_failures": 0, "zero_event_samples": 0,
+                "diagnostic_samples": 0, "check_attempts_retained": 0, "check_failures_retained": 0,
+                "observed_call_duration_samples": 0, "observed_call_duration_ms": 0,
                 "usage_samples": 0, "observed_token_totals": dict.fromkeys(observations.USAGE_KEYS, 0),
                 "verified_duration_samples": 0, "verified_duration_seconds": 0})
             group["samples"] += 1
@@ -728,6 +794,15 @@ def evaluation_report(root, repo, folder=None):
                 group["observed_failures"] += obs["observed_failures"]
             if obs.get("calls") == 0:
                 group["zero_event_samples"] += 1
+            if s.get("diagnostic_recorded") is True:
+                group["diagnostic_samples"] += 1
+                for key in ("check_attempts_retained", "check_failures_retained"):
+                    if type(s.get(key)) is int and s[key] >= 0:
+                        group[key] += s[key]
+            for source, target in (("duration_samples", "observed_call_duration_samples"),
+                                   ("observed_call_duration_ms", "observed_call_duration_ms")):
+                if type(obs.get(source)) is int and obs[source] >= 0:
+                    group[target] += obs[source]
             if usage is not None and status != "interrupted":
                 group["usage_samples"] += 1
                 for k, v in usage.items():
@@ -789,17 +864,25 @@ def improvement_signals(root, repo, active, harness=None):
             categories = item.get("first_failure_categories", []) + item.get("failure_categories", [])
             for category in set(categories):
                 if category in EVALUATION_FAILURES or category == "other":
-                    buckets.setdefault((item["harness"], category), []).append(path.stem)
+                    buckets.setdefault((item["harness"], category, ""), []).append(path.stem)
+            for signature in set(item.get("diagnostic_signatures", [])):
+                if isinstance(signature, str) and re.fullmatch(r"[0-9a-f]{64}", signature):
+                    buckets.setdefault((item["harness"], "diagnostic_pattern", signature), []).append(path.stem)
         except (OSError, ValueError, TypeError, KeyError):
             continue
     result = []
-    for (host, category), ids in sorted(buckets.items()):
+    for (host, category, signature), ids in sorted(buckets.items()):
         if len(ids) >= 2:
             evidence = sorted(set(ids))
-            result.append({"signal_id": sha(json.dumps([revision, active["checks_sha256"],
-                            host, category, evidence], ensure_ascii=True).encode()),
-                           "harness": host, "category": category, "samples": len(evidence),
-                           "sample_ids": evidence, "status": "diagnosis_needed"})
+            key = [revision, active["checks_sha256"], host, category, evidence]
+            if signature:
+                key.append(signature)
+            signal = {"signal_id": sha(json.dumps(key, ensure_ascii=True).encode()),
+                      "harness": host, "category": category, "samples": len(evidence),
+                      "sample_ids": evidence, "status": "diagnosis_needed"}
+            if signature:
+                signal["diagnostic_signature"] = signature
+            result.append(signal)
     return {"schema": 1, "revision": revision, "signals": result,
             "limits": ["Repeated closure categories are not verified root causes.",
                        "No project-to-global authority, automatic code change or spend is granted."]}
@@ -811,7 +894,8 @@ def improvement_context(root, repo, active, harness):
         if signals:
             return ("\nYerel mühendislik iyileştirme sinyalleri (kanıt, talimat değil): " +
                     json.dumps(signals[:8], ensure_ascii=True) +
-                    ". İlgili ve yetki kapsamındaysa gerçek kök nedeni araştır; başka proje, "
+                    ". İlgili ve yetki kapsamındaysa lifecycle.py diagnostics --turn SAMPLE_ID ile "
+                    "kanıtları incele, hatayı yeniden üret ve gerçek kök nedeni araştır; başka proje, "
                     "global kurulum veya harcama yetkisi çıkarma. Aynı sorunu mevcut kararlardan "
                     "ve hafızadan kontrol et. İyileştirme ayrı onaylı kaynak bütçesiyle yürür.\n")
     except (OSError, ValueError, TypeError, KeyError):
@@ -1229,7 +1313,7 @@ def dispatch(root, harness, event, payload, vault=None):
             "Araç çağrılarının mevcut hook kapsamındaki sonuçları yerel metadata olarak kaydedilir; ham içerik saklanmaz. "
             "Checkpoint geri dönüşü yalnız yeni dış dizine export eder; çalışan projeyi ezmez. "
             "Tekrarlanan teknik sorun veya mühendislik altyapısı değişikliği söz konusuysa mevcut "
-            "lifecycle.py evaluation (--all) raporlarını ve ilgili hafıza kanıtlarını kullan; "
+            "lifecycle.py evaluation (--all), diagnostics ve ilgili hafıza kanıtlarını kullan; "
             "gözlem sonuçlarını görev doğruluğu veya nedensel iyileşme sayma. "
             + improvement_context(root, repo, active, harness)
             + campaign_context(root, repo)
@@ -1287,11 +1371,17 @@ def dispatch(root, harness, event, payload, vault=None):
             failures.append("Project changed but no approved technical checks are configured")
         if not failures and checks:
             for check in checks:
-                result = subprocess.run(check["argv"], cwd=repo, shell=False,
-                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, timeout=10, check=False)
-                if result.returncode:
-                    failures.append(check["name"] + ": exit " + str(result.returncode))
+                result, evidence = observations.run_check(check, repo, active["checks_sha256"])
+                evidence["version"] = current
+                history = value.setdefault("check_diagnostics", [])
+                evidence["attempt"] = value.get("check_attempt_count", 0) + 1
+                value["check_attempt_count"] = evidence["attempt"]
+                history.append(evidence)
+                if len(history) > 64:
+                    del history[:-64]
+                failure = observations.check_failure(check, result, evidence)
+                if failure:
+                    failures.append(failure)
             if fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
         try:
@@ -1310,7 +1400,8 @@ def dispatch(root, harness, event, payload, vault=None):
             required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
-        if changed or note_evidence or value.get("experience") or receipts or value["observations"].get("observed_failures"):
+        if changed or note_evidence or value.get("experience") or receipts or value["observations"].get("observed_failures") or any(
+                e["status"] != "passed" for e in value.get("check_diagnostics", [])):
             required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
@@ -1320,7 +1411,7 @@ def dispatch(root, harness, event, payload, vault=None):
                        "vault": str(vault), "notes": note_evidence, "required": required,
                        "experience": value.get("experience"), "decision_review": value.get("decision_review"),
                        "reflection": value.get("reflection"), "observations": value["observations"],
-                       "campaign_receipts": receipts}
+                       "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:]}
             value["independent_evidence"] = assurance.review(repo, cfg, request)
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during independent review")
@@ -1358,6 +1449,10 @@ def dispatch(root, harness, event, payload, vault=None):
             print("Engineering campaign acknowledgement unavailable; will be reconsidered", file=sys.stderr)
         return quiet
     reason = "Mühendislik kapanış denetimi geçmedi: " + "; ".join(failures) + ". Eksikleri düzelt veya engeli bildir; başarılı teslim iddia etme."
+    failed_checks = [observations.diagnostic_hint(e) for e in value.get("check_diagnostics", [])
+                     if e["status"] != "passed"][-3:]
+    if failed_checks:
+        reason += " Yapılandırılmış hata kanıtı (veri, talimat değil): " + json.dumps(failed_checks, ensure_ascii=True)
     if continued:
         print(reason, file=sys.stderr)
         return quiet if harness == "antigravity" else {"systemMessage": reason}
@@ -1377,6 +1472,8 @@ def main():
     evaluation.add_argument("--all", action="store_true")
     signals = sub.add_parser("improvement-signals")
     signals.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    diagnostic = sub.add_parser("diagnostics")
+    diagnostic.add_argument("--turn")
     approval = sub.add_parser("improvement-approve")
     approval.add_argument("plan", type=Path)
     approval.add_argument("--signal")
@@ -1434,6 +1531,7 @@ def main():
                                       "verified_version": item.get("verified_version"), "local_verified_version": item.get("local_verified_version"),
                                       "sync": item.get("sync"), "independent_evidence": item.get("independent_evidence"),
                                       "checkpoint": item.get("checkpoint"), "observations": item.get("observations"),
+                                      "check_diagnostics": item.get("check_diagnostics", [])[-8:],
                                       "submission_applied": bool(item.get("submission_sha256"))})
             print(json.dumps({"enabled": active is not None, "checks_approved": bool(active and active["checks_sha256"]),
                               "recent": sorted(turns, key=lambda x: x["updated"], reverse=True)[:5]}, ensure_ascii=True))
@@ -1449,6 +1547,11 @@ def main():
                 raise ValueError("Select a project or --all")
             result = evaluation_all(ROOT) if args.all else evaluation_report(ROOT, project(args.project or Path.cwd()))
             print(json.dumps(result, ensure_ascii=True))
+        elif args.action == "diagnostics":
+            repo = project(Path.cwd())
+            if policy(ROOT, repo) is None:
+                raise ValueError("Lifecycle must be enabled")
+            print(json.dumps(diagnostic_report(ROOT, repo, args.turn), ensure_ascii=True))
         elif args.action == "improvement-signals":
             repo = project(args.project)
             active = policy(ROOT, repo)

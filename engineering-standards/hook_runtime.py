@@ -103,13 +103,16 @@ def configured_checks(root, approved_sha256=None):
 def gate(root, approved_sha256=None):
     documents(root)
     failures = []
+    from observations import run_check, diagnostic_hint
     for check in configured_checks(root, approved_sha256):
         try:
-            result = subprocess.run(check["argv"], cwd=root, shell=False,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, timeout=10, check=False)
-            if result.returncode:
-                failures.append(f"{check['name']}: exit {result.returncode}")
+            result, evidence = run_check(check, root, approved_sha256)
+            if result is None:
+                failures.append(f"{check['name']}: " + ("TimeoutExpired" if evidence["status"] == "timeout" else "OSError"))
+            else:
+                if result.returncode:
+                    failures.append(f"{check['name']}: exit {result.returncode}")
+                    failures.append("Diagnostic evidence: " + json.dumps(diagnostic_hint(evidence), ensure_ascii=True))
         except (OSError, subprocess.TimeoutExpired) as exc:
             failures.append(f"{check['name']}: {type(exc).__name__}")
     return failures

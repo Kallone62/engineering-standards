@@ -61,6 +61,38 @@ class LifecycleTests(unittest.TestCase):
         value = life.load(self.p)
         return self.p.stem.removeprefix("turn-") + "." + value["nonce"]
 
+    def test_failed_check_diagnostics_survive_and_trigger_specific_recurrence(self):
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks":[{"name":"fixture","argv":[sys.executable,"-c",
+                       "raise AssertionError('PRIVATE_SENTINEL')"]}]}), encoding="utf-8")
+        self.git("add",".")
+        self.git("commit","-m","check fixture")
+        life.enable(self.root,self.repo,approve=True)
+        turns=[]
+        for i in range(2):
+            token=self.start()
+            life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                         decision_review="reviewed")
+            result=self.event("Stop")
+            self.assertEqual(result["decision"],"block")
+            self.assertIn("AssertionError",result["reason"])
+            self.assertNotIn("PRIVATE_SENTINEL",result["reason"])
+            turns.append(life.load(self.p)["nonce"])
+        report=life.diagnostic_report(self.root,self.repo,turns[0])
+        self.assertEqual(report["unavailable"],0)
+        self.assertEqual(report["records"][0]["checks"][0]["status"],"failed")
+        self.assertNotIn("PRIVATE_SENTINEL",json.dumps(report))
+        active=life.policy(self.root,self.repo)
+        signals=life.improvement_signals(self.root,self.repo,active)["signals"]
+        specific=[s for s in signals if s["category"]=="diagnostic_pattern"]
+        self.assertEqual(len(specific),1)
+        self.assertEqual(set(specific[0]["sample_ids"]),set(turns))
+        # A turn id from this project is not visible through another project.
+        other=self.repo.parent/"other"
+        other.mkdir()
+        self.assertEqual(life.diagnostic_report(self.root,other,turns[0])["records"],[])
+
     def test_improvement_signals_require_distinct_turns_current_configuration(self):
         self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")

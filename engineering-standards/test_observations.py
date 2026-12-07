@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -35,6 +36,49 @@ class ObservationTests(unittest.TestCase):
             text = path.read_text()
             self.assertNotIn("RAW_SECRET", text)
             self.assertNotIn('"status": "success"', text)
+
+    def test_real_check_captures_structural_error_without_raw_output(self):
+        script = self.base / "test_sample.py"
+        script.write_text("raise AssertionError('PRIVATE_SENTINEL')\n", encoding="utf-8")
+        check = {"name": "test", "argv": [sys.executable, str(script)]}
+        result, evidence = obs.run_check(check, self.base, "p")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(evidence["status"], "failed")
+        self.assertIn("AssertionError", evidence["diagnostic"]["error_types"])
+        self.assertIn({"file":"test_sample.py","line":1}, evidence["diagnostic"]["frames"])
+        self.assertNotIn("PRIVATE_SENTINEL", json.dumps(evidence))
+        self.assertNotIn(str(self.base), json.dumps(evidence))
+        self.assertIsNotNone(evidence["signature"])
+        _, again = obs.run_check(check, self.base, "p")
+        self.assertEqual(evidence["signature"], again["signature"])
+        script.write_text("raise ValueError('PRIVATE_SENTINEL')\n", encoding="utf-8")
+        _, different = obs.run_check(check, self.base, "p")
+        self.assertNotEqual(evidence["signature"], different["signature"])
+
+    def test_bounded_output_and_timeout(self):
+        check = {"name":"large","argv":[sys.executable,"-c",
+                 "print('x'*100000); raise AssertionError('PRIVATE_SENTINEL')"]}
+        result, evidence = obs.run_check(check, self.base, "p")
+        self.assertTrue(evidence["output_truncated"])
+        self.assertIn("AssertionError", evidence["diagnostic"]["error_types"])
+        self.assertNotIn("PRIVATE_SENTINEL", json.dumps(evidence))
+        result, evidence = obs.run_check({"name":"timeout","argv":[sys.executable,"-c",
+                         "import time; time.sleep(5)"]},self.base,"p",timeout=0.1)
+        self.assertIsNone(result)
+        self.assertEqual(evidence["status"],"timeout")
+        self.assertIsNotNone(evidence["signature"])
+
+    def test_failed_tool_carries_only_structural_diagnostics(self):
+        payload={"tool_use_id":"call","tool_name":"Bash","tool_input":{"command":"SECRET_COMMAND"}}
+        obs.observe(self.root,self.state,"claude","PreToolUse",payload)
+        obs.observe(self.root,self.state,"claude","PostToolUseFailure",
+                    dict(payload,error="PermissionError: PRIVATE_SENTINEL"))
+        result=obs.summary(self.root,self.state)
+        self.assertEqual(result["duration_samples"],1)
+        self.assertEqual(result["failure_details"][0]["diagnostic"]["error_types"],["PermissionError"])
+        self.assertIsNotNone(result["failure_details"][0]["signature"])
+        self.assertNotIn("PRIVATE_SENTINEL",json.dumps(result))
+        self.assertNotIn("SECRET_COMMAND",json.dumps(result))
 
     def test_duplicate_observation_cannot_overwrite_original(self):
         payload = {"tool_use_id": "same-call", "tool_name": "Read", "tool_input": {"path": "first"}}

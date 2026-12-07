@@ -55,6 +55,147 @@ def group(name):
     return TOOL_GROUPS.get(name, "other")
 
 
+
+# Allowlisted structural diagnostics, not arbitrary log-text redaction.
+DIAGNOSTIC_BYTES = 64 * 1024
+ERROR_TYPES = frozenset(("AssertionError", "ValueError", "TypeError", "KeyError",
+    "IndexError", "AttributeError", "NameError", "ImportError", "ModuleNotFoundError",
+    "FileNotFoundError", "PermissionError", "TimeoutError", "ConnectionError",
+    "RuntimeError", "SyntaxError", "IndentationError", "OSError", "ZeroDivisionError",
+    "MemoryError", "RecursionError", "CalledProcessError", "JSONDecodeError",
+    "IntegrityError", "OperationalError", "HTTPError"))
+ERROR_PATTERNS = (
+    ("permission_denied", r"\bpermission denied\b|\baccess is denied\b"),
+    ("command_not_found", r"\bcommand not found\b|is not recognized as an internal or external command"),
+    ("timeout", r"\btimed out\b|\btimeout expired\b"),
+    ("connection_refused", r"\bconnection refused\b"),
+    ("out_of_memory", r"\bout of memory\b"),
+    ("syntax_error", r"\bsyntax error\b"),
+)
+
+
+def local_frame(repo, filename, line):
+    if repo is None or not 1 <= line <= 10**7 or len(filename) > 512:
+        return None
+    try:
+        root = Path(repo).resolve(strict=True)
+        p = Path(filename)
+        p = p if p.is_absolute() else root / p
+        resolved = p.resolve(strict=True)
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            return None
+        relative = resolved.relative_to(root).as_posix()
+        if (not re.fullmatch(r"[A-Za-z0-9_. /-]{1,240}", relative)
+                or any(part.startswith(".") for part in Path(relative).parts)
+                or any(x.is_symlink() for x in (p, *p.parents) if x != root and root in x.parents)):
+            return None
+        return {"file": relative, "line": line}
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def diagnostic_projection(raw, repo=None):
+    """Bounded structural evidence; never persist exception messages/source lines."""
+    if isinstance(raw, str):
+        raw = raw.encode("utf-8", errors="replace")
+    if not isinstance(raw, bytes):
+        raw = b""
+    if len(raw) > DIAGNOSTIC_BYTES:
+        raw = raw[:DIAGNOSTIC_BYTES // 2] + b"\n" + raw[-DIAGNOSTIC_BYTES // 2:]
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw.decode("utf-8", errors="replace"))
+    errors, tests, frames = set(), set(), []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(?:E\s+)?([A-Za-z][A-Za-z0-9_]{0,63})(?::|$)", line)
+        if m and m[1] in ERROR_TYPES:
+            errors.add(m[1])
+        m = re.match(r"^(?:FAIL|ERROR): (test_[A-Za-z0-9_]{1,100})(?:\s|$)", line)
+        if m:
+            tests.add(m[1])
+        m = re.match(r"^(?:FAILED|ERROR)\s+([A-Za-z0-9_./-]+\.py)::(?:[A-Za-z0-9_]+::)*(test_[A-Za-z0-9_]{1,100})(?:\s|$|\[)", line)
+        if m:
+            tests.add(m[2])
+        m = re.match(r'^\s*File "([^"\r\n]+)", line (\d+)', line)
+        if m and len(frames) < 12 and len(m[2]) <= 7:
+            frame = local_frame(repo, m[1], int(m[2]))
+            if frame is not None and frame not in frames:
+                frames.append(frame)
+    return {"error_types": sorted(errors), "patterns": [key for key, pattern in ERROR_PATTERNS
+             if re.search(pattern, text, re.IGNORECASE)], "tests": sorted(tests)[:12],
+            "frames": frames}
+
+
+def failure_signature(identity, diagnostic):
+    fields = {k: diagnostic.get(k, []) for k in ("error_types", "patterns", "tests", "frames")}
+    if not any(fields.values()):
+        return None
+    return digest(canonical([identity, fields]))
+
+
+def tool_failure_projection(response, payload, repo=None):
+    parts = []
+    for value in (response, payload.get("error")):
+        if isinstance(value, str):
+            parts.append(value[:DIAGNOSTIC_BYTES])
+        elif isinstance(value, dict):
+            for key in ("stderr", "stdout", "output", "error", "message"):
+                if isinstance(value.get(key), str):
+                    parts.append(value[key][:DIAGNOSTIC_BYTES])
+    return diagnostic_projection("\n".join(parts), repo)
+
+
+def run_check(check, repo, approved, timeout=10):
+    """Execute the approved check once; inspect a bounded head/tail window.
+
+    Temporary file avoids pipe deadlocks and unbounded RAM. Temporary disk
+    usage depends on the child until timeout. Raw output is never a state artifact.
+    """
+    started = time.monotonic()
+    identity = digest(canonical([approved, check["name"], check["argv"]]))
+    status, result, size, raw = "returned", None, 0, b""
+    with tempfile.TemporaryFile(mode="w+b") as output:
+        try:
+            result = subprocess.run(check["argv"], cwd=repo, shell=False, stdin=subprocess.DEVNULL,
+                                    stdout=output, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+            status = "passed" if result.returncode == 0 else "failed"
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+        except OSError:
+            status = "launch_error"
+        size = output.seek(0, os.SEEK_END)
+        output.seek(0)
+        if size > DIAGNOSTIC_BYTES:
+            raw = output.read(DIAGNOSTIC_BYTES // 2) + b"\n"
+            output.seek(max(0, size - DIAGNOSTIC_BYTES // 2))
+            raw += output.read(DIAGNOSTIC_BYTES // 2)
+        else:
+            raw = output.read(DIAGNOSTIC_BYTES)
+    diagnostic = diagnostic_projection(raw, repo) if status != "passed" else diagnostic_projection(b"")
+    evidence = {"schema": 1, "check_id": identity, "status": status,
+                "returncode": result.returncode if result is not None else None,
+                "duration_ms": round((time.monotonic() - started) * 1000),
+                "output_bytes": size, "output_truncated": size > DIAGNOSTIC_BYTES,
+                "diagnostic": diagnostic}
+    if status != "passed":
+        evidence["signature"] = (failure_signature(identity, diagnostic) or
+                                 (digest(canonical([identity, status])) if status in ("timeout", "launch_error") else None))
+    return result, evidence
+
+
+def check_failure(check, result, evidence):
+    if evidence["status"] == "timeout":
+        return check["name"] + ": TimeoutExpired"
+    if evidence["status"] == "launch_error":
+        return check["name"] + ": OSError"
+    if result is None or result.returncode:
+        return check["name"] + ": exit " + str(evidence["returncode"])
+    return None
+
+
+def diagnostic_hint(evidence):
+    return {key: evidence[key] for key in ("check_id", "status", "returncode",
+                                           "diagnostic", "output_truncated")}
+
+
 def observe(root, state, harness, event, payload):
     """Write exactly one small event file; atomic replace avoids JSONL interleaving."""
     from lifecycle import save
@@ -92,6 +233,12 @@ def observe(root, state, harness, event, payload):
               "status": status, "exit_code": exit_code, "time_ns": time.time_ns(),
               "input_sha256": digest(nonce.encode() + canonical(args)),
               "output_sha256": None if event == "PreToolUse" else digest(nonce.encode() + canonical(response))}
+    if status == "failed":
+        diagnostic = tool_failure_projection(response, payload, state.get("project"))
+        record["diagnostic"] = diagnostic
+        # Distinguish different native tools without keeping their raw names.
+        tool_identity = digest(canonical([harness, group(name), name if isinstance(name, str) else None]))
+        record["failure_signature"] = failure_signature(tool_identity, diagnostic)
     dest = folder / (call_id + "-" + event + ".json")
     if dest.exists() or dest.is_symlink():
         raise ValueError("Duplicate observation event; coverage incomplete")
@@ -244,13 +391,14 @@ def summary(root, state):
         items.append(item)
         calls.setdefault(item["call"], []).append(item)
     paired, failures, pending, unmatched = 0, 0, 0, 0
-    groups, failed_ids = {}, []
+    groups, failed_ids, failure_details, durations = {}, [], [], []
     for key, events in calls.items():
         pre = [e for e in events if e["event"] == "PreToolUse"]
         post = [e for e in events if e["event"] != "PreToolUse"]
         groups[events[0]["group"]] = groups.get(events[0]["group"], 0) + 1
         if len(pre) == 1 and len(post) == 1 and post[0]["time_ns"] >= pre[0]["time_ns"]:
             paired += 1
+            durations.append((post[0]["time_ns"] - pre[0]["time_ns"]) // 1000000)
         elif pre and not post:
             pending += 1
         else:
@@ -258,10 +406,18 @@ def summary(root, state):
         if any(e["status"] == "failed" for e in post):
             failures += 1
             failed_ids.append(key)
+            for e in post:
+                if e["status"] == "failed" and len(failure_details) < 20:
+                    failure_details.append({"call": key, "group": e["group"],
+                                            "exit_code": e.get("exit_code"),
+                                            "diagnostic": e.get("diagnostic"),
+                                            "signature": e.get("failure_signature")})
     return {"coverage": "incomplete" if incomplete or pending or unmatched else "observed_only", "events": len(items), "calls": len(calls),
             "paired": paired, "pending": pending, "unmatched": unmatched,
             "observed_failures": failures, "failed_call_ids": failed_ids[:20],
-            "groups": groups, "sha256": digest(canonical(items))}
+            "groups": groups, "sha256": digest(canonical(items)),
+            "failure_details": failure_details,
+            "duration_samples": len(durations), "observed_call_duration_ms": sum(durations)}
     
 
 def git(cwd, *args, input=None, gitdir=None, index=None, timeout=20):
