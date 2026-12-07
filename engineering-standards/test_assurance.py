@@ -67,6 +67,29 @@ class KnowledgeTests(unittest.TestCase):
                 a.review(repo, cfg, {"required": ["independent"]})
 
 
+    def test_independent_review_requires_nonempty_bounded_proof(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            script = root / "judge.py"
+            request = {"required": ["independent", "learning"], "version": "fixture"}
+            for proof in ("source", "", "   ", 1, "x" * 4001):
+                with self.subTest(proof=repr(proof)[:40]):
+                    evidence = {"independent": "actual fixture reference", "learning": proof}
+                    script.write_text(
+                        "import sys,json,hashlib\n"
+                        "raw=sys.stdin.buffer.read()\n"
+                        "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),"
+                        "'verdict':'pass','evidence':" + repr(evidence) + "}))\n", encoding="utf-8")
+                    cfg = {"reviewer": {"path": str(script), "sha256": a.digest(script.read_bytes())}}
+                    if proof == "source":
+                        self.assertEqual(a.review(repo, cfg, request)["evidence"], evidence)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Independent evidence missing: learning"):
+                            a.review(repo, cfg, request)
+
+
 class SyncTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -174,7 +197,11 @@ class SyncTests(unittest.TestCase):
     def test_unreviewed_commit_and_stale_note_never_pushed(self):
         notes = self.note(self.one, "bad", "before")
         self.note(self.one, "bad", "after")
-        self.assertIn("changed since review", a.synchronize(self.one, notes)["reason"])
+        before = a.head(self.remote)
+        result = a.synchronize(self.one, notes)
+        self.assertEqual(result.get("status"), "pending", result)
+        self.assertIn("changed since review", result.get("reason", ""))
+        self.assertEqual(a.head(self.remote), before)
         self.git(self.one, "add", "--", next(iter(notes)))
         self.git(self.one, "commit", "-m", "not reviewed by outbox")
         result = a.synchronize(self.one)

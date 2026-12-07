@@ -39,7 +39,8 @@ class HookTests(unittest.TestCase):
         self.install()
         (self.root / "engineering" / NAMES[0]).write_text("tampered", encoding="utf-8")
         for harness in ("claude", "codex"):
-            self.assertEqual(dispatch(harness, "Stop", {}, self.root)["decision"], "block")
+            result = dispatch(harness, "Stop", {}, self.root)
+            self.assertEqual(result.get("decision"), "block", result)
             self.assertEqual(dispatch(harness, "Stop", {"stop_hook_active": True}, self.root), {})
         payload = {"fullyIdle": True, "lastUserInput": "work", "executionNum": 0}
         self.assertEqual(dispatch("antigravity", "Stop", payload, self.root)["decision"], "continue")
@@ -68,7 +69,7 @@ class HookTests(unittest.TestCase):
         run("update", self.root, self.source, approve_checks=True)
         manifest = json.loads((self.root / "engineering" / "manifest.json").read_text())
         result = dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"])
-        self.assertEqual(result["decision"], "block")
+        self.assertEqual(result.get("decision"), "block", result)
         self.assertIn("exit 3", result["reason"])
         path.write_text(json.dumps({"checks": [{"name": "pass", "argv": [sys.executable, "-c", "pass"]}]}))
         self.assertIn("not approved", dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"])["reason"])

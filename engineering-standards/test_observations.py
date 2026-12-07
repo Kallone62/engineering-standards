@@ -36,6 +36,15 @@ class ObservationTests(unittest.TestCase):
             self.assertNotIn("RAW_SECRET", text)
             self.assertNotIn('"status": "success"', text)
 
+    def test_duplicate_observation_cannot_overwrite_original(self):
+        payload = {"tool_use_id": "same-call", "tool_name": "Read", "tool_input": {"path": "first"}}
+        obs.observe(self.root, self.state, "claude", "PreToolUse", payload)
+        folder = obs.area(self.root, self.state["nonce"], "observations")
+        before = {p.name: p.read_bytes() for p in folder.glob("*.json")}
+        with self.assertRaisesRegex(ValueError, "Duplicate observation"):
+            obs.observe(self.root, self.state, "claude", "PreToolUse", dict(payload, tool_input={"path": "changed"}))
+        self.assertEqual(before, {p.name: p.read_bytes() for p in folder.glob("*.json")})
+
     def test_incomplete_pairs_and_coverage_marker(self):
         obs.observe(self.root, self.state, "claude", "PreToolUse",
                     {"tool_use_id": "only-pre", "tool_name": "Read", "tool_input": {}})
@@ -109,6 +118,17 @@ class CheckpointTests(unittest.TestCase):
         self.assertEqual(len(refs), 2)
         obs.recover(self.root, self.repo, first["id"], self.base / "first")
         obs.recover(self.root, self.repo, second["id"], self.base / "second")
+
+    def test_missing_manifest_entry_cannot_export_partial_tree(self):
+        snap = obs.checkpoint(self.root, self.repo, "f" * 64)
+        folder = obs.area(self.root, snap["id"], "checkpoints")
+        manifest = life.load(folder / "manifest.json")
+        del manifest["files"]["app.txt"]
+        life.save(folder / "manifest.json", manifest)
+        target = self.base / "incomplete"
+        with self.assertRaisesRegex(ValueError, "manifest differs from stored tree"):
+            obs.recover(self.root, self.repo, snap["id"], target)
+        self.assertFalse(target.exists())
 
     def test_tampered_blob_manifest_never_published(self):
         snap = obs.checkpoint(self.root, self.repo, "c" * 64)

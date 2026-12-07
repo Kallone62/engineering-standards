@@ -107,6 +107,40 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configured_checks(self.repo, life.policy(self.root, self.repo)["checks_sha256"])
 
+    def test_changed_project_requires_approved_checks(self):
+        token = self.start()
+        self.file.write_text("changed without checks")
+        life.reflect(self.root, token, none="no new lesson", vault=self.vault,
+                     cwd=self.repo, decision_review="reviewed", experience="changed fixture")
+        result = self.event("Stop")
+        self.assertEqual(result.get("decision"), "block", result)
+        self.assertIn("Project changed but no approved technical checks", result.get("reason", ""))
+        state = life.load(self.p)
+        self.assertEqual(state["status"], "unverified")
+        self.assertIsNone(state["verified_version"])
+
+    def test_stale_reflection_rejected_even_with_valid_checks_and_review(self):
+        record = self.repo / "decisions.md"
+        record.write_text("unchanged decision")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks": [{"name": "fixture", "argv": [sys.executable, "-c", "pass"]}],
+                                   "assurance": {"decision_records": ["decisions.md"]}}))
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        self.file.write_text("v2")
+        life.reflect(self.root, token, none="no new lesson", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="fixture change")
+        with patch.object(life.assurance, "review", return_value={"evidence": {"independent": "fixture", "learning": "fixture"}}) as review:
+            self.assertEqual(self.event("Stop"), {})
+            self.file.write_text("v3")
+            review.reset_mock()
+            result = self.event("Stop")
+            self.assertEqual(result.get("decision"), "block", result)
+            self.assertIn("older version", result.get("reason", ""))
+            review.assert_not_called()
+        self.assertIsNone(life.load(self.p)["verified_version"])
+
     def test_removed_engine_cannot_verify(self):
         token = self.start()
         life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
@@ -169,7 +203,9 @@ class LifecycleTests(unittest.TestCase):
         life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo,
                      decision_review="no change")
         with patch.object(life.assurance, "synchronize", return_value={"status": "pending", "reason": "offline"}):
-            self.assertIn("synchronization pending", self.event("Stop")["reason"])
+            result = self.event("Stop")
+            self.assertEqual(result.get("decision"), "block", result)
+            self.assertIn("synchronization pending", result.get("reason", ""))
         value = life.load(self.p)
         self.assertIsNotNone(value["local_verified_version"])
         self.assertIsNone(value["verified_version"])
