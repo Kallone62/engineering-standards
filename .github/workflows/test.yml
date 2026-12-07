@@ -17,7 +17,6 @@ jobs:
           python-version: '3.11'
       - run: python -m unittest discover -s engineering-standards -v
       - name: Pinned memory engine integration
-        if: runner.os == 'Linux'
         env:
           ENGINEERING_MEMORY_INTEGRATION: '1'
           BEYIN_UPDATES_OFF: '1'

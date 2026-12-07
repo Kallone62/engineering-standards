@@ -48,6 +48,59 @@ class RealMemoryTests(unittest.TestCase):
             self.assertIn("independent negative control", reread["content"])
             self.assertNotEqual(note["sha256"], reread["sha256"])
 
+            # Real installed motor through the workspace submission path.
+            # Synthetic local policy/reviewer/sync are test doubles, not live AI or GitHub.
+            root = base / "standards"
+            root.mkdir()
+            project = base / "project"
+            project.mkdir()
+            def git(*args):
+                subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True)
+            git("init")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "commit.gpgsign", "false")
+            (project / "app.txt").write_text("fixture")
+            git("add", "app.txt")
+            git("commit", "-m", "base")
+            project = project.resolve()
+            lifecycle.enable(root, project)
+            p = lifecycle.state_dir(root) / ("turn-" + "a" * 64 + ".json")
+            def begin(nonce):
+                state = {"project": str(project), "nonce": nonce, "status": "pending",
+                         "recall_ok": True, "before": lifecycle.fingerprint(project),
+                         "notes_before": lifecycle.notes(vault), "reflection": None}
+                lifecycle.save(p, state)
+                return "a" * 64 + "." + nonce
+            token = begin("b" * 64)
+            new_source = "knowledge/concepts/synthetic-submission.md"
+            content = ("# Synthetic learning\n\nStatus: hypothesis\nOrigin: experience\n"
+                       "Evidence: synthetic submission fixture\nScope: synthetic test\n"
+                       "Limits: not a production finding\n")
+            proposal = {"decision_review": "fixture", "experience": "synthetic test",
+                        "notes": [{"source": new_source, "text": content}]}
+            lifecycle.submit(root, token, proposal, project)
+            self.assertFalse((vault / new_source).exists())
+            state = lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault,
+                                               lifecycle.fingerprint(project))
+            self.assertIn(new_source, state["reflection"]["notes"])
+            new_note = lifecycle.memory(vault, "note-read", new_source, "--must-exist")
+            self.assertIn("synthetic submission fixture", new_note["content"])
+            # A retry cannot duplicate the creation.
+            again = lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault,
+                                               lifecycle.fingerprint(project))
+            self.assertEqual(state["submission_sha256"], again["submission_sha256"])
+            token = begin("c" * 64)
+            proposal = {"decision_review": "fixture", "experience": "synthetic test edit",
+                        "notes": [{"source": new_source, "expected_sha256": new_note["sha256"],
+                                   "edits": [{"old": "synthetic submission fixture", "new": "synthetic revised fixture"}]}]}
+            lifecycle.submit(root, token, proposal, project)
+            state = lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault,
+                                               lifecycle.fingerprint(project))
+            self.assertIn(new_source, state["reflection"]["notes"])
+            self.assertIn("synthetic revised fixture",
+                          lifecycle.memory(vault, "note-read", new_source, "--must-exist")["content"])
+
 
 if __name__ == "__main__":
     unittest.main()
