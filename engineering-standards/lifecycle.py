@@ -208,7 +208,7 @@ def recall(vault, prompt):
             continue
         try:
             fields = assurance.knowledge(note_path(vault, rec["source"]))
-            status = fields["Status"]
+            status = "verified-claim" if fields["Status"] == "verified" else fields["Status"]
         except (OSError, ValueError):
             status = "unclassified"
         if status == "rejected":
@@ -260,6 +260,7 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
     cfg = assurance.settings(repo, active["checks_sha256"])
     value["decision_snapshot"] = assurance.decisions(repo, cfg)
     value["decision_review_sha256"] = sha(decision_review.encode())
+    value["decision_review"] = decision_review
     value["policy_sha256"] = active["checks_sha256"]
     if sources:
         evidence = {}
@@ -277,7 +278,7 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
     else:
         if not none.strip() or len(none) > 300:
             raise ValueError("A short no-learning reason is required")
-        reflection = {"none": True, "reason_sha256": sha(none.encode())}
+        reflection = {"none": True, "reason_sha256": sha(none.encode()), "reason": none}
     value["reflection"] = reflection
     value["reflection_version"] = fingerprint(repo)
     save(p, value)
@@ -337,7 +338,7 @@ def dispatch(root, harness, event, payload, vault=None):
             '--none "kısa gerekçe" kullan. Projeye özgü kararları önce kendi repo kayıtlarına işle. '
             "Her yeni/güncellenen notta ayrı satırlarda Status: verified/hypothesis/rejected, "
             "Origin: user/experience/both, Evidence: kaynak ve kanıt, Scope: uygulama alanı, Limits: sınırlar bulunmalı. "
-            "Hypothesis ve unclassified sonuçları doğrulanmış bilgi sayma; verified yeni notlar bağımsız kanıt ister. "
+            "Hypothesis ve unclassified sonuçları doğrulanmış bilgi sayma; verified-claim önceki doğrulama iddiasıdır, kaynaklarını kontrol et. Verified yeni notlar bağımsız kanıt ister. "
             "Kişisel/gizli/müşteri verisi içermediğini incele; --note ile bildirdiğin sürüm özel hafızada otomatik senkronize edilebilir. "
             "Öğrenim kaydı doğruluk kanıtı değildir; kaynakları ve geçerliliği ayrıca doğrula."
         )
@@ -359,6 +360,8 @@ def dispatch(root, harness, event, payload, vault=None):
         from hook_runtime import documents, configured_checks
         documents(root)
         value = load(p)
+        value.pop("local_verified_version", None)
+        value.pop("independent_evidence", None)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
         memory_engine(vault)
@@ -388,7 +391,7 @@ def dispatch(root, harness, event, payload, vault=None):
                     failures.append(check["name"] + ": exit " + str(result.returncode))
             if fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
-        note_evidence = value.get("reflection", {}).get("notes", {})
+        note_evidence = (value.get("reflection") or {}).get("notes", {})
         required = []
         if changed:
             if not cfg["decision_records"]:
@@ -412,7 +415,13 @@ def dispatch(root, harness, event, payload, vault=None):
             value["sync"] = assurance.synchronize(vault, note_evidence)
             # Pending sharing is not a verified distributed closeout. Local code evidence
             # remains distinguishable from the remote publication status.
-            value["local_verified_version"] = current
+            if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
+                failures.append("Project changed during memory synchronization")
+            for name, digest in note_evidence.items():
+                if sha(note_path(vault, name).read_bytes()) != digest:
+                    failures.append("Learning changed during memory synchronization")
+            if not failures:
+                value["local_verified_version"] = current
             if value["sync"]["status"] != "synced":
                 failures.append("Memory synchronization pending: " + value["sync"].get("reason", "unknown"))
         value["verified_version"] = current if not failures else None

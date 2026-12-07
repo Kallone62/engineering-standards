@@ -121,6 +121,57 @@ class LifecycleTests(unittest.TestCase):
             life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         self.assertEqual(self.event("Stop")["decision"], "block")
 
+    def test_verified_learning_requires_independent_evidence(self):
+        token = self.start()
+        source = "knowledge/concepts/lesson.md"
+        self.note.write_text("Status: verified\nOrigin: user\nEvidence: claim\nScope: fixture\nLimits: unknown\n")
+        with patch.object(life, "memory", return_value={"source": source}):
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo,
+                         decision_review="no change")
+        self.assertIn("Independent reviewer is not configured", self.event("Stop")["reason"])
+
+    def test_decision_and_independent_review_bound_to_version(self):
+        record = self.repo / "decisions.md"
+        record.write_text("Decision: initial")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text(
+            "import sys,json,hashlib,pathlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            "project=pathlib.Path(req['project'])\n"
+            "assert (project/'app.txt').read_text() == 'v2'\n"
+            "assert (project/'decisions.md').read_text() == 'Decision: updated'\n"
+            "assert set(req['required']) == {'independent','handoff'}\n"
+            "assert hashlib.sha256((project/'decisions.md').read_bytes()).hexdigest() == req['decisions']['decisions.md']\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{'independent':'external fixture oracle','handoff':'external fixture decision check'}}))\n",
+            encoding="utf-8")
+        cfg.write_text(json.dumps({"checks": [{"name": "fixture", "argv": [sys.executable, "-c", "pass"]}],
+                                   "assurance": {"decision_records": ["decisions.md"], "reviewer": {
+                                       "path": str(reviewer), "sha256": life.sha(reviewer.read_bytes())}}}))
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        self.file.write_text("v2")
+        record.write_text("Decision: updated")
+        life.reflect(self.root, token, none="no new learning", vault=self.vault, cwd=self.repo,
+                     decision_review="updated decision record")
+        self.assertEqual(self.event("Stop"), {})
+        self.assertIn("handoff", life.load(self.p)["independent_evidence"]["evidence"])
+        reviewer.write_text("print('tampered')")
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.assertIsNone(life.load(self.p)["verified_version"])
+
+    def test_pending_sync_does_not_claim_distributed_success(self):
+        token = self.start()
+        life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo,
+                     decision_review="no change")
+        with patch.object(life.assurance, "synchronize", return_value={"status": "pending", "reason": "offline"}):
+            self.assertIn("synchronization pending", self.event("Stop")["reason"])
+        value = life.load(self.p)
+        self.assertIsNotNone(value["local_verified_version"])
+        self.assertIsNone(value["verified_version"])
+
     def test_memory_identity_rejected(self):
         (self.vault / ".engineering-memory.json").unlink()
         with self.assertRaises(ValueError):

@@ -39,7 +39,7 @@ beyin.py'nin mutlak yolunu kullan ve gerekirse çalışma dizinini bu vault yap.
 
 Yeni not isteği örneği (geçici JSON'u repo dışında oluştur):
 
-    {"source":"knowledge/concepts/ornek.md","text":"# Başlık\\n\\nBulgu, dayanak, geçerlilik sınırı ve tekrar kullanım koşulları.","metadata":{"kind":"fact","visibility":"internal"}}
+    {"source":"knowledge/concepts/ornek.md","text":"# Başlık\\n\\nStatus: hypothesis\\nOrigin: both\\nEvidence: örnek teknik kaynak\\nScope: örnek kapsam\\nLimits: henüz sınanmadı","metadata":{"kind":"fact","visibility":"internal"}}
 
 Anlamlı kod işine başlarken görevle ilgili mevcut bilgileri kendiliğinden ara.
 Hem kullanıcının teknik açıklamalarından ve düzeltmelerinden hem kendi teknik

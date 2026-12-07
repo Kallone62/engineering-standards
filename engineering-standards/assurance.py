@@ -289,6 +289,9 @@ def synchronize(vault, approved=None):
             if outgoing:
                 if not set(outgoing) <= set(pending):
                     raise ValueError("Unreviewed local commits; automatic push refused")
+                if identity(vault) != repo:
+                    raise ValueError("Memory identity changed")
+                private_remote(vault, repo)
                 # Push exactly the inspected commit, not a mutable HEAD ref.
                 git(vault, "push", "origin", local + ":refs/heads/main", timeout=15)
             actual = lines(git(vault, "ls-remote", "--heads", "origin", "refs/heads/main"))

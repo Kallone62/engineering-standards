@@ -34,7 +34,7 @@ Kaynak araştırması: [Coding Constitution doğrulama kapısı](https://github.
 
 ## Dört güvence
 
-**Bilgi:** Not gövdesinde `Status: verified|hypothesis|rejected`, `Origin: user|experience|both`, `Evidence: ...`, `Scope: ...`, `Limits: ...` ayrı satırlarda yer alır. Eski biçimsiz notlar `unclassified` adaydır; reddedilenler otomatik hatırlamaya verilmez. Yeni verified not için bağımsız bilgi kanıtı gerekir. Yapısal denetim tek başına doğruluk kanıtı değildir.
+**Bilgi:** Not gövdesinde `Status: verified|hypothesis|rejected`, `Origin: user|experience|both`, `Evidence: ...`, `Scope: ...`, `Limits: ...` ayrı satırlarda yer alır. Eski biçimsiz notlar `unclassified` adaydır; reddedilenler otomatik hatırlamaya verilmez. `verified-claim` hatırlanan notun önceki doğrulama iddiasıdır; otomatik doğruluk garantisi değildir. Yeni verified not için bağımsız bilgi kanıtı gerekir. Yapısal denetim tek başına doğruluk kanıtı değildir.
 
 **Karar izlenebilirliği ve bağımsız doğrulama:** Mevcut `engineering/checks.json` içine isteğe göre `assurance` nesnesi eklenir: `decision_records` mevcut proje karar/takip dosyalarının repo göreli yolları, `reviewer` ise `{ "path": "<proje dışındaki mutlak Python adaptörü>", "sha256": "<adaptörün SHA-256 değeri>" }`. `enable --approve-checks` aynı yapılandırmayı onaylar. Yeni bir karar veritabanı zorunlu değildir. Değişen projede kayıt yolları ve bağımsız kanıt olmadan tam kapanış gerçekleşmez. `reflect` her turda `--decision-review "kısa gerekçe"` ister; karar kayıtları sürüme bağlanır. Karar dosyası değiştiğinde kör devir kanıtı da gerekir.
 
