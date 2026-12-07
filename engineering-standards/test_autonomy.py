@@ -1,4 +1,5 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -74,3 +75,56 @@ class AutonomyTests(unittest.TestCase):
                     autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"harbor"})
                 with self.assertRaisesRegex(ValueError,"Signal scope is not authorized"):
                     autonomy.plan_for(None,None,envelope,{**req,"origin":"reactive","signal_scope":"cross_project"})
+
+    def test_history_includes_learned_failures_and_matches_normalized_objective(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            area = Path(tmp)
+            (area / "runs").mkdir()
+            def record(objective, status):
+                plan = {"objective": objective, "hypothesis": "test a different mechanism",
+                        "baseline": "a"*40, "evaluation_kind": "deterministic",
+                        "evidence": ["never expose this raw evidence"]}
+                cid = autonomy.life.sha(autonomy.improvement.canonical(plan))
+                (area / (cid + ".json")).write_text(json.dumps({"schema":1,"plan":plan}),encoding="utf-8")
+                folder = area / "runs" / cid
+                folder.mkdir()
+                (folder / "result.json").write_text(json.dumps({
+                    "campaign_id":cid,"plan_sha256":cid,"baseline":plan["baseline"],
+                    "status":status,"failure_type":"ValueError"}),encoding="utf-8")
+                receipt = autonomy.life.campaign_receipt(area,cid)
+                (area / ("learned-" + cid + ".json")).write_text(json.dumps(receipt),encoding="utf-8")
+                return cid
+            first = record("Improve  Diagnostics", "blocked")
+            second = record("Improve unrelated code", "no_candidate")
+            with patch.object(autonomy.life, "campaign_area", return_value=area):
+                result = autonomy.campaign_history(None,None)
+                self.assertEqual({r["campaign_id"] for r in result["records"]},{first,second})
+                matched = autonomy.campaign_history(None,None,"  IMPROVE diagnostics ")
+                self.assertEqual([r["campaign_id"] for r in matched["records"]],[first])
+                self.assertEqual(matched["records"][0]["status"],"blocked")
+                self.assertNotIn("never expose",json.dumps(result))
+                self.assertEqual(len(autonomy.campaign_history(None,None,limit=1)["records"]),1)
+                with self.assertRaises(ValueError):
+                    autonomy.campaign_history(None,None,limit=0)
+                # A corrupted result must not become reusable history.
+                (area / "runs" / first / "result.json").write_text("{}",encoding="utf-8")
+                self.assertEqual(autonomy.campaign_history(None,None,"Improve diagnostics")["records"],[])
+
+    def test_history_visible_in_standing_context_without_pending_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = root / "standing-policy.json"
+            policy.touch()
+            folder = root / "budget"
+            folder.mkdir()
+            envelope = {"policy":{"max_campaigns":2,"publish":False}}
+            history = {"records":[{"objective":"old failed campaign","status":"blocked"}]}
+            with patch.object(autonomy,"state_path",return_value=policy), \
+                 patch.object(autonomy,"current",return_value=envelope), \
+                 patch.object(autonomy,"budget_folder",return_value=folder), \
+                 patch.object(autonomy,"campaign_history",return_value=history):
+                context = autonomy.context(root,root)
+                self.assertIn("old failed campaign",context)
+                self.assertIn("improvement-history",context)
+                self.assertIn("2 campaigns remain",context)
+                self.assertNotIn("Pending approved release candidates",context)

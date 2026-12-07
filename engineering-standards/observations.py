@@ -196,6 +196,91 @@ def diagnostic_hint(evidence):
                                            "diagnostic", "output_truncated")}
 
 
+# A source-range observation is not proof of final model delivery or comprehension.
+READ_EVIDENCE_BYTES = 512 * 1024
+
+
+def read_range(state, args, response):
+    """Verify a native Claude text Read range against the exact local bytes.
+
+    Unsupported schemas, truncated responses and modified sources are unknown.
+    Persist no content or absolute path, and do not infer ranges from shell text.
+    """
+    if (not isinstance(args, dict) or not isinstance(response, dict)
+            or response.get("type") != "text" or not isinstance(response.get("file"), dict)):
+        return None
+    f = response["file"]
+    if f.get("truncatedByTokenCap") or f.get("truncated") or response.get("truncated"):
+        return None
+    requested, returned = args.get("file_path"), f.get("filePath")
+    repo = state.get("project")
+    if not all(isinstance(x, str) and x for x in (requested, returned, repo)):
+        return None
+    if not Path(requested).is_absolute() or not Path(returned).is_absolute():
+        return None
+    start, count, total = (f.get(k) for k in ("startLine", "numLines", "totalLines"))
+    content = f.get("content")
+    if (any(type(x) is not int for x in (start, count, total))
+            or not 1 <= start <= total <= 1000000 or not 1 <= count <= total-start+1
+            or not isinstance(content, str) or len(content) > READ_EVIDENCE_BYTES):
+        return None
+    try:
+        if Path(requested).resolve(strict=True) != Path(returned).resolve(strict=True):
+            return None
+        frame = local_frame(repo, returned, start)
+        if frame is None:
+            return None
+        path = Path(repo) / frame["file"]
+        # Refuse symlink/escaping paths and bound even a concurrently growing file.
+        with path.open("rb") as stream:
+            raw = stream.read(READ_EVIDENCE_BYTES + 1)
+        if len(raw) > READ_EVIDENCE_BYTES or b"\x00" in raw:
+            return None
+        text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        lines = text.split("\n")
+        if len(lines) != total and lines[-1] == "":
+            lines.pop()
+        if len(lines) != total:
+            return None
+        if content.replace("\r\n", "\n").replace("\r", "\n") != "\n".join(lines[start-1:start-1+count]):
+            return None
+        return {"file": frame["file"], "source_id": digest(state["nonce"].encode()+b"\0"+raw),
+                "start": start, "end": start+count-1, "total": total}
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def read_coverage(ranges):
+    """Union observed intervals only within the same file and source version."""
+    buckets = {}
+    for item in ranges:
+        if not isinstance(item, dict):
+            continue
+        name, source = item.get("file"), item.get("source_id")
+        a, b, total = (item.get(k) for k in ("start", "end", "total"))
+        if (not isinstance(name, str) or not name or not isinstance(source, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", source)
+                or any(type(x) is not int for x in (a,b,total))
+                or not 1 <= a <= b <= total <= 1000000):
+            continue
+        buckets.setdefault((name,source,total), []).append((a,b))
+    rows = []
+    for (name, source, total), spans in sorted(buckets.items()):
+        merged = []
+        for a,b in sorted(spans):
+            if merged and a <= merged[-1][1]+1:
+                merged[-1][1] = max(b,merged[-1][1])
+            else:
+                merged.append([a,b])
+        covered = sum(b-a+1 for a,b in merged)
+        rows.append({"file":name,"source_id":source,"covered_lines":covered,
+                     "total_lines":total,"status":"full_observed" if covered==total else "partial_observed"})
+    return {"records":rows[:40],"omitted":max(0,len(rows)-40),
+            "limits":["Native tool response coverage only; final model delivery and comprehension not proven.",
+                      "Unobserved sources are unknown; separate file versions never combined.",
+                      "Currently supports structured Claude Read text results only."]}
+
+
 def observe(root, state, harness, event, payload):
     """Write exactly one small event file; atomic replace avoids JSONL interleaving."""
     from lifecycle import save
@@ -233,12 +318,17 @@ def observe(root, state, harness, event, payload):
               "status": status, "exit_code": exit_code, "time_ns": time.time_ns(),
               "input_sha256": digest(nonce.encode() + canonical(args)),
               "output_sha256": None if event == "PreToolUse" else digest(nonce.encode() + canonical(response))}
+    tool_identity = digest(canonical([harness, group(name), name if isinstance(name, str) else None]))
+    record["tool_identity"] = tool_identity
     if status == "failed":
         diagnostic = tool_failure_projection(response, payload, state.get("project"))
         record["diagnostic"] = diagnostic
         # Distinguish different native tools without keeping their raw names.
-        tool_identity = digest(canonical([harness, group(name), name if isinstance(name, str) else None]))
         record["failure_signature"] = failure_signature(tool_identity, diagnostic)
+    if harness == "claude" and event == "PostToolUse" and name == "Read" and status != "failed":
+        measured = read_range(state, args, response)
+        if measured is not None:
+            record["read_range"] = measured
     dest = folder / (call_id + "-" + event + ".json")
     if dest.exists() or dest.is_symlink():
         raise ValueError("Duplicate observation event; coverage incomplete")
@@ -377,6 +467,70 @@ def usage_delta(before, after):
     return delta
 
 
+def failure_windows(calls):
+    """Bounded chronological context for failed calls, not causal attribution.
+
+    Reuse the projected hook events; never read or retain raw transcripts.
+    Distinguish overlapping operations and missing/ambiguous pairs explicitly.
+    """
+    rows = []
+    for key, events in calls.items():
+        pre = [e for e in events if e["event"] == "PreToolUse"]
+        post = [e for e in events if e["event"] != "PreToolUse"]
+        start = pre[0] if len(pre) == 1 else None
+        end = post[0] if len(post) == 1 else None
+        paired = (start is not None and end is not None
+                  and end["time_ns"] >= start["time_ns"]
+                  and start.get("input_sha256") == end.get("input_sha256")
+                  and start.get("group") == end.get("group")
+                  and start.get("tool_identity") == end.get("tool_identity"))
+        failed = any(e["status"] == "failed" for e in post)
+        row = {"call": key, "group": events[0]["group"],
+               "status": end["status"] if paired else "unknown",
+               "observed_failure": failed,
+               "start_ns": start["time_ns"] if paired else None,
+               "end_ns": end["time_ns"] if paired else None,
+               "observed_at": min(e["time_ns"] for e in events),
+               "exit_code": end.get("exit_code") if paired else None,
+               "signature": end.get("failure_signature") if paired else None,
+               "tool_identity": start.get("tool_identity") if paired else None,
+               "input_sha256": start.get("input_sha256") if paired else None}
+        rows.append(row)
+    rows.sort(key=lambda r: (r["observed_at"], r["call"]))
+    failures = [i for i, row in enumerate(rows) if row["observed_failure"]]
+    windows = []
+    for index in failures[-6:]:
+        anchor = rows[index]
+        lo, hi = max(0,index-4), min(len(rows),index+5)
+        neighbors = []
+        for pos in range(lo,hi):
+            row = rows[pos]
+            if pos == index:
+                relation = "failure_anchor"
+            elif None in (anchor["start_ns"], anchor["end_ns"], row["start_ns"], row["end_ns"]):
+                relation = "timing_unknown"
+            elif row["end_ns"] < anchor["start_ns"]:
+                relation = "completed_before"
+            elif row["start_ns"] > anchor["end_ns"]:
+                relation = "started_after"
+            else:
+                relation = "overlapping_or_same_timestamp"
+            same = None
+            if (anchor["tool_identity"] and row["tool_identity"]
+                    and anchor["input_sha256"] and row["input_sha256"]):
+                same = (anchor["tool_identity"] == row["tool_identity"]
+                        and anchor["input_sha256"] == row["input_sha256"])
+            neighbors.append({k:row[k] for k in ("call","group","status","observed_failure",
+                                                  "exit_code","signature")}
+                             | {"relation":relation,"same_observed_input":same})
+        windows.append({"failure_call":anchor["call"],"neighbors":neighbors,
+                        "earlier_calls_omitted":lo,"later_calls_omitted":len(rows)-hi})
+    return {"windows":windows,"failure_calls_omitted":max(0,len(failures)-6),
+            "limits":["Observed hook chronology only; missing calls and model decisions are unknown.",
+                      "Same input and later exit zero do not prove task recovery or causal responsibility.",
+                      "Concurrent or equal timestamps do not establish sequential dependence."]}
+
+
 def summary(root, state):
     from lifecycle import load
     folder = area(root, state["nonce"], "observations")
@@ -391,7 +545,7 @@ def summary(root, state):
         items.append(item)
         calls.setdefault(item["call"], []).append(item)
     paired, failures, pending, unmatched = 0, 0, 0, 0
-    groups, failed_ids, failure_details, durations = {}, [], [], []
+    groups, failed_ids, failure_details, durations, ranges = {}, [], [], [], []
     for key, events in calls.items():
         pre = [e for e in events if e["event"] == "PreToolUse"]
         post = [e for e in events if e["event"] != "PreToolUse"]
@@ -399,6 +553,9 @@ def summary(root, state):
         if len(pre) == 1 and len(post) == 1 and post[0]["time_ns"] >= pre[0]["time_ns"]:
             paired += 1
             durations.append((post[0]["time_ns"] - pre[0]["time_ns"]) // 1000000)
+            if (post[0].get("read_range") is not None and post[0]["status"] != "failed"
+                    and pre[0]["input_sha256"] == post[0]["input_sha256"]):
+                ranges.append(post[0]["read_range"])
         elif pre and not post:
             pending += 1
         else:
@@ -417,6 +574,8 @@ def summary(root, state):
             "observed_failures": failures, "failed_call_ids": failed_ids[:20],
             "groups": groups, "sha256": digest(canonical(items)),
             "failure_details": failure_details,
+            "source_read_coverage": read_coverage(ranges),
+            "failure_sequence": failure_windows(calls) if failures else None,
             "duration_samples": len(durations), "observed_call_duration_ms": sum(durations)}
     
 

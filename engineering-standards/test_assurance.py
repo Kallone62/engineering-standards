@@ -90,6 +90,54 @@ class KnowledgeTests(unittest.TestCase):
                             a.review(repo, cfg, request)
 
 
+    def test_explicit_acceptance_coverage_blocks_incomplete_and_false_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            script = root / "judge.py"
+            criteria = {"scope":"Unrelated files remain unchanged",
+                        "boundary":"Empty input is handled correctly"}
+            request = a.bind_acceptance({"required":["independent"],"version":"fixture"},
+                                        {"acceptance_criteria":criteria})
+            good = {key:{"status":"pass","evidence":"fixture test reference"} for key in criteria}
+            variants = [good, {"scope":good["scope"]},
+                        {**good,"boundary":{"status":"fail","evidence":"failed test"}},
+                        {**good,"boundary":{"status":"insufficient","evidence":"not observed"}},
+                        {**good,"boundary":{"status":"pass","evidence":""}},
+                        {**good,"invented":good["scope"]}]
+            for index, results in enumerate(variants):
+                script.write_text("import sys,json,hashlib\n"
+                    "raw=sys.stdin.buffer.read()\n"
+                    "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),"
+                    "'verdict':'pass','evidence':{'independent':'general proof'},"
+                    "'acceptance_results':" + repr(results) + "}))\n",encoding="utf-8")
+                cfg = {"reviewer":{"path":str(script),"sha256":a.digest(script.read_bytes())},
+                       "acceptance_criteria":criteria}
+                if index == 0:
+                    self.assertEqual(a.review(repo,cfg,request)["acceptance_results"],good)
+                else:
+                    with self.assertRaises(ValueError):
+                        a.review(repo,cfg,request)
+            with self.assertRaisesRegex(ValueError,"do not match"):
+                a.review(repo,cfg,{"required":["independent"],"version":"fixture"})
+            with self.assertRaises(ValueError):
+                a.acceptance_criteria({"invalid key":"criterion"})
+            self.assertNotIn("acceptance_criteria",a.bind_acceptance({"required":["learning"]},cfg))
+
+    def test_codex_acceptance_uses_existing_call_and_exact_ids(self):
+        criteria = {"scope":"Preserve unrelated files"}
+        request = a.bind_acceptance({"required":["independent"],"project":"/fixture"},
+                                    {"acceptance_criteria":criteria})
+        result = {"verdict":"pass","evidence":{"independent":"test"},"findings":"",
+                  "acceptance_results":{"scope":{"status":"pass","evidence":"diff reference"}}}
+        with patch.object(a,"codex_call",return_value=result) as call:
+            actual = a.codex_review(Path("codex"),request,"bound")
+        self.assertEqual(call.call_count,1)
+        self.assertEqual(actual["acceptance_results"],result["acceptance_results"])
+        self.assertEqual(call.call_args.args[2]["properties"]["acceptance_results"]["required"],["scope"])
+
+
 class SyncTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

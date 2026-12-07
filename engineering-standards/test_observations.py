@@ -37,6 +37,49 @@ class ObservationTests(unittest.TestCase):
             self.assertNotIn("RAW_SECRET", text)
             self.assertNotIn('"status": "success"', text)
 
+    def test_read_coverage_exact_ranges_versions_and_unknown(self):
+        self.state["project"] = str(self.base)
+        source = self.base / "source.py"
+        source.write_text("PRIVATE_SENTINEL\nsecond\nthird\nfourth",encoding="utf-8")
+        def read(call, start, content, total=4, **extra):
+            payload = {"tool_name":"Read","tool_use_id":call,"tool_input":{"file_path":str(source)}}
+            obs.observe(self.root,self.state,"claude","PreToolUse",payload)
+            response = {"type":"text","file":{"filePath":str(source),"content":content,
+                        "startLine":start,"numLines":len(content.split("\n")),"totalLines":total,**extra}}
+            obs.observe(self.root,self.state,"claude","PostToolUse",dict(payload,tool_response=response))
+        read("a",1,"PRIVATE_SENTINEL\nsecond")
+        first = obs.summary(self.root,self.state)["source_read_coverage"]["records"]
+        self.assertEqual(first[0]["covered_lines"],2)
+        self.assertEqual(first[0]["status"],"partial_observed")
+        read("b",2,"second\nthird")
+        read("c",4,"fourth")
+        read("bad",1,"wrong")
+        read("truncated",1,"PRIVATE_SENTINEL",truncatedByTokenCap=True)
+        full = obs.summary(self.root,self.state)["source_read_coverage"]["records"]
+        self.assertEqual(len(full),1)
+        self.assertEqual(full[0]["covered_lines"],4)
+        self.assertEqual(full[0]["status"],"full_observed")
+        source.write_text("changed\nsecond\nthird\nfourth",encoding="utf-8")
+        read("changed",1,"changed")
+        rows = obs.summary(self.root,self.state)["source_read_coverage"]["records"]
+        self.assertEqual(sorted(r["covered_lines"] for r in rows),[1,4])
+        for path in (self.root / "engineering-state").rglob("*.json"):
+            self.assertNotIn("PRIVATE_SENTINEL",path.read_text())
+            self.assertNotIn(str(source),path.read_text())
+
+    def test_read_coverage_rejects_unmatched_and_unsupported_results(self):
+        self.state["project"] = str(self.base)
+        source = self.base / "source.py"
+        source.write_text("content",encoding="utf-8")
+        p = {"tool_name":"Read","tool_use_id":"unpaired","tool_input":{"file_path":str(source)},
+             "tool_response":{"type":"text","file":{"filePath":str(source),"content":"content",
+                               "startLine":1,"numLines":1,"totalLines":1}}}
+        obs.observe(self.root,self.state,"claude","PostToolUse",p)
+        q = dict(p,tool_use_id="codex")
+        obs.observe(self.root,self.state,"codex","PreToolUse",q)
+        obs.observe(self.root,self.state,"codex","PostToolUse",q)
+        self.assertEqual(obs.summary(self.root,self.state)["source_read_coverage"]["records"],[])
+
     def test_real_check_captures_structural_error_without_raw_output(self):
         script = self.base / "test_sample.py"
         script.write_text("raise AssertionError('PRIVATE_SENTINEL')\n", encoding="utf-8")
@@ -79,6 +122,48 @@ class ObservationTests(unittest.TestCase):
         self.assertIsNotNone(result["failure_details"][0]["signature"])
         self.assertNotIn("PRIVATE_SENTINEL",json.dumps(result))
         self.assertNotIn("SECRET_COMMAND",json.dumps(result))
+
+    def test_failure_sequence_reconstructs_order_overlap_and_retry_without_raw_input(self):
+        def event(call, kind, tick, command, exit_code=None):
+            p = {"tool_name":"Bash","tool_use_id":call,"tool_input":{"command":command}}
+            if kind != "PreToolUse":
+                p["tool_response"] = {"exit_code":exit_code,"output":"PRIVATE_OUTPUT"}
+            with patch.object(obs.time,"time_ns",return_value=tick):
+                obs.observe(self.root,self.state,"claude",kind,p)
+        event("before","PreToolUse",1,"before")
+        event("before","PostToolUse",2,"before",0)
+        event("failed","PreToolUse",3,"PRIVATE_COMMAND")
+        event("parallel","PreToolUse",4,"parallel")
+        event("failed","PostToolUse",5,"PRIVATE_COMMAND",1)
+        event("parallel","PostToolUse",6,"parallel",0)
+        event("retry","PreToolUse",7,"PRIVATE_COMMAND")
+        event("retry","PostToolUse",8,"PRIVATE_COMMAND",0)
+        event("missing","PreToolUse",9,"missing")
+        result = obs.summary(self.root,self.state)
+        rows = result["failure_sequence"]["windows"][0]["neighbors"]
+        self.assertEqual([r["relation"] for r in rows],
+                         ["completed_before","failure_anchor","overlapping_or_same_timestamp",
+                          "started_after","timing_unknown"])
+        self.assertTrue(rows[3]["same_observed_input"])
+        self.assertEqual(rows[3]["status"],"exit_zero")
+        self.assertEqual(rows[4]["status"],"unknown")
+        self.assertEqual(result["coverage"],"incomplete")
+        self.assertNotIn("PRIVATE_COMMAND",json.dumps(result))
+        self.assertNotIn("PRIVATE_OUTPUT",json.dumps(result))
+
+    def test_failure_sequence_is_bounded_and_legacy_identity_unknown(self):
+        calls = {}
+        for i in range(20):
+            calls[str(i)] = [{"event":"PreToolUse","group":"shell","status":"started",
+                             "time_ns":i*3,"input_sha256":"same"},
+                            {"event":"PostToolUse","group":"shell","status":"failed",
+                             "time_ns":i*3+1,"input_sha256":"same"}]
+        result = obs.failure_windows(calls)
+        self.assertEqual(len(result["windows"]),6)
+        self.assertEqual(result["failure_calls_omitted"],14)
+        self.assertTrue(all(len(w["neighbors"]) <= 9 for w in result["windows"]))
+        self.assertTrue(all(row["same_observed_input"] is None for w in result["windows"]
+                            for row in w["neighbors"]))
 
     def test_duplicate_observation_cannot_overwrite_original(self):
         payload = {"tool_use_id": "same-call", "tool_name": "Read", "tool_input": {"path": "first"}}
