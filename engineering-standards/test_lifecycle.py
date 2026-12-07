@@ -671,14 +671,16 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn(token,restored)
         self.file.write_text("incorrect",encoding="utf-8")
         life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
-                     decision_review="criteria checked")
+                     decision_review="criteria checked",
+                     experience="First attempt wrote incorrect content to app.txt; smoke check passes but deliverable criterion must fail.")
         stop = self.event("Stop")
         self.assertEqual(stop["decision"],"block")
         self.assertIn("Acceptance criteria not verified: deliverable",stop["reason"])
         self.assertIsNone(life.load(self.p)["verified_version"])
         self.file.write_text("v2",encoding="utf-8")
         life.reflect(self.root,token,none="fixture corrected",vault=self.vault,cwd=self.repo,
-                     decision_review="criteria checked again")
+                     decision_review="criteria checked again",
+                     experience="Previous attempt failed deliverable criterion; corrected app.txt to v2 and reran review.")
         self.assertEqual(self.event("Stop"),{})
         verified = life.load(self.p)
         self.assertIsNotNone(verified["verified_version"])
