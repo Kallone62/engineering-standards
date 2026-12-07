@@ -251,11 +251,57 @@ class LifecycleTests(unittest.TestCase):
 
     def test_submission_rejects_stale_version_before_memory_write(self):
         token = self.start()
-        life.submit(self.root, token, {"decision_review": "reviewed", "none": "routine"}, self.repo)
+        proposal = {"decision_review": "reviewed", "experience": "fixture evidence",
+                    "notes": [{"source": "knowledge/concepts/stale.md",
+                               "text": "Status: hypothesis\nOrigin: both\nEvidence: fixture\nScope: fixture\nLimits: unverified\n"}]}
+        life.submit(self.root, token, proposal, self.repo)
         self.file.write_text("new version")
-        with patch.object(life, "memory") as motor:
-            self.assertIn("Stale or invalid learning submission", self.event("Stop")["reason"])
+        with patch.object(life, "memory", return_value={}) as motor:
+            result = self.event("Stop")
+            self.assertEqual(result.get("decision"), "block", result)
+            self.assertIn("Stale or invalid learning submission", result.get("reason", ""))
             motor.assert_not_called()
+        self.assertFalse((self.vault / "knowledge/concepts/stale.md").exists())
+        self.assertIsNone(life.load(self.p)["verified_version"])
+
+    def test_submission_rejects_stale_note_edit_before_motor_writes(self):
+        token = self.start()
+        source = "knowledge/concepts/lesson.md"
+        content = "Status: hypothesis\nOrigin: both\nEvidence: fixture\nScope: fixture\nLimits: unverified\n"
+        self.note.write_text(content, encoding="utf-8")
+        current = life.sha(self.note.read_bytes())
+        proposal = {"decision_review": "reviewed", "experience": "fixture edit",
+                    "notes": [{"source": source, "expected_sha256": "0" * 64,
+                               "edits": [{"old": "Evidence: fixture", "new": "Evidence: revised"}]}]}
+        life.submit(self.root, token, proposal, self.repo)
+        before = self.note.read_bytes()
+        with patch.object(life, "memory", return_value={"source": source, "sha256": current, "content": content}) as motor:
+            result = self.event("Stop")
+            self.assertEqual(result.get("decision"), "block", result)
+            self.assertIn("Learning note version conflict", result.get("reason", ""))
+            motor.assert_called_once_with(self.vault, "note-read", source, "--must-exist")
+        self.assertEqual(self.note.read_bytes(), before)
+        self.assertIsNone(life.load(self.p)["verified_version"])
+
+    def test_checks_that_change_project_invalidate_evidence_before_review(self):
+        (self.repo / "decisions.md").write_text("fixture decision")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks": [{"name": "mutating test", "argv": [
+            sys.executable, "-c", "from pathlib import Path; Path('app.txt').write_text('modified during test')"]}],
+            "assurance": {"decision_records": ["decisions.md"]}}))
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        self.file.write_text("intended change")
+        life.reflect(self.root, token, none="no lesson", vault=self.vault, cwd=self.repo,
+                     decision_review="reviewed", experience="fixture change")
+        with patch.object(life.assurance, "review", return_value={"evidence": {"independent": "fixture", "learning": "fixture"}}) as review:
+            result = self.event("Stop")
+            self.assertEqual(result.get("decision"), "block", result)
+            self.assertIn("Project changed during checks; evidence is stale", result.get("reason", ""))
+            review.assert_not_called()
+        self.assertEqual(self.file.read_text(), "modified during test")
+        self.assertIsNone(life.load(self.p)["verified_version"])
 
     def test_submission_rejects_traversal_and_invalid_note(self):
         token = self.start()
