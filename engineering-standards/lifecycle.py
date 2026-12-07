@@ -567,6 +567,7 @@ EVALUATION_FAILURES = {
     "stale_evidence": ("Project changed during", "Learning changed during"),
     "independent_review": ("Independent reviewer", "Independent evidence"),
     "memory_sync": ("Memory synchronization pending",),
+    "improvement_learning": ("Improvement outcome requires learning reflection",),
 }
 
 
@@ -818,6 +819,281 @@ def improvement_context(root, repo, active, harness):
     return ""
 
 
+def campaign_area(root, repo):
+    return observations.area(root, sha(os.fsencode(str(repo))), "campaigns")
+
+
+def campaign_engine(root):
+    from hook_runtime import documents, read_text
+    documents(root)
+    folder = root / "engineering"
+    manifest = json.loads(read_text(folder / "manifest.json"))
+    for name in ("experiments", "improvement"):
+        if sha(read_text(folder / (name + ".py")).encode()) != manifest.get(name + "_sha256"):
+            raise ValueError("Improvement runtime missing or changed: " + name)
+    import improvement
+    return improvement, sha(read_text(folder / "manifest.json").encode())
+
+
+def campaign_approval(root, repo, campaign_id):
+    if not isinstance(campaign_id, str) or not re.fullmatch(r"[0-9a-f]{64}", campaign_id):
+        raise ValueError("Invalid campaign identity")
+    area = campaign_area(root, repo)
+    approval = load(area / (campaign_id + ".json"))
+    engine, revision = campaign_engine(root)
+    if approval.get("schema") != 1 or sha(engine.canonical(approval["plan"])) != campaign_id:
+        raise ValueError("Approved campaign plan changed")
+    active = policy(root, repo)
+    if (active is None or active["checks_sha256"] != approval["policy"]
+            or revision != approval["revision"]):
+        raise ValueError("Campaign approval is stale; inspect the current policy and runtime")
+    cfg = assurance.settings(repo, active["checks_sha256"])
+    if assurance.decisions(repo, cfg) != approval.get("decisions"):
+        raise ValueError("Binding decision records changed since campaign approval")
+    return area, approval, engine
+
+
+def approve_campaign(root, repo, plan, signal=None):
+    """Owner operation; no model call or run. Pin one exact, scoped plan."""
+    engine, revision = campaign_engine(root)
+    active = policy(root, repo)
+    if active is None:
+        raise ValueError("Lifecycle must be enabled")
+    engine.validate(plan, repo)
+    engine.clean(repo, plan["baseline"])
+    cfg = assurance.settings(repo, active["checks_sha256"])
+    if {p.casefold() for p in plan["allowed_paths"]} & {p.casefold() for p in cfg["decision_records"]}:
+        raise ValueError("Binding project decision records are protected")
+    if plan["origin"] == "reactive":
+        matches = [s for s in improvement_signals(root, repo, active)["signals"] if s["signal_id"] == signal]
+        if len(matches) != 1:
+            raise ValueError("Reactive plan requires an existing project improvement signal")
+        if signal not in plan["evidence"]:
+            raise ValueError("Reactive plan evidence must include the exact signal id")
+    elif signal is not None:
+        raise ValueError("Research plans do not consume reactive signal ids")
+    campaign_id = sha(engine.canonical(plan))
+    area = campaign_area(root, repo)
+    path = area / (campaign_id + ".json")
+    # Exclusive creation prevents accidental replacement of prior approval.
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump({"schema": 1, "plan": plan, "revision": revision,
+                   "policy": active["checks_sha256"], "signal": signal,
+                   "decisions": assurance.decisions(repo, cfg)}, stream, ensure_ascii=True)
+    return {"campaign_id": campaign_id, "status": "approved"}
+
+
+def campaign_result_path(area, campaign_id):
+    return area / "runs" / campaign_id / "result.json"
+
+
+def run_approved_campaign(root, repo, campaign_id):
+    area, approved, engine = campaign_approval(root, repo, campaign_id)
+    # The campaign engine creates an exclusive run directory before executing.
+    # No long-running child is launched from a time-limited hook.
+    return engine.run(repo, approved["plan"], area / "runs")
+
+
+def adopt_campaign(root, repo, campaign_id):
+    """Explicit local release, never push or update installed runtime."""
+    from hook_runtime import configured_checks
+    area, approved, engine = campaign_approval(root, repo, campaign_id)
+    plan = approved["plan"]
+    result_path = campaign_result_path(area, campaign_id)
+    if any(p.is_symlink() for p in (result_path.parent.parent, result_path.parent, result_path)):
+        raise ValueError("Linked campaign result")
+    result = load(result_path)
+    result_hash = sha(result_path.read_bytes())
+    candidate = result.get("candidate")
+    baseline = plan["baseline"]
+    if (result.get("campaign_id") != campaign_id or result.get("baseline") != baseline
+            or result.get("status") != "ready_for_independent_review"
+            or result.get("source_unchanged") is not True
+            or result.get("promotion_authorized") is not False
+            or (result.get("evaluation") or {}).get("verdict") != "candidate_for_independent_review"
+            or not isinstance(candidate, str) or not re.fullmatch(r"[0-9a-f]{40,64}", candidate)):
+        raise ValueError("Campaign is not ready for independent release review")
+    active = policy(root, repo)
+    checks = configured_checks(repo, active["checks_sha256"])
+    cfg = assurance.settings(repo, active["checks_sha256"])
+    if not checks or not cfg["reviewer"] or not cfg["decision_records"]:
+        raise ValueError("Adoption requires approved checks, decision records and independent reviewer")
+    if cfg["reviewer"]["sha256"] == plan["evaluator"]["sha256"]:
+        raise ValueError("Release reviewer must be separate from the experiment evaluator")
+    engine.validate(plan, repo)
+    engine.clean(repo, baseline)
+    branch = engine.git(repo, "symbolic-ref", "HEAD").decode().strip()
+    if engine.git(repo, "rev-list", "--parents", "-n", "1", candidate).decode().split() != [candidate, baseline]:
+        raise ValueError("Candidate parent does not match approved baseline")
+    changed = {os.fsdecode(p) for p in engine.git(
+        repo, "diff", "--no-renames", "--name-only", "-z", baseline, candidate).split(b"\0") if p}
+    if not changed or not changed <= set(plan["allowed_paths"]):
+        raise ValueError("Candidate escaped approved scope")
+    if {p.casefold() for p in changed} & {p.casefold() for p in cfg["decision_records"]}:
+        raise ValueError("Candidate changed protected decision records")
+    for name in changed:
+        engine.safe_path(name)
+    patch_path = result_path.parent / "candidate.patch"
+    if patch_path.is_symlink() or not patch_path.is_file() or patch_path.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError("Missing or linked candidate patch")
+    patch = engine.git(repo, "diff", "--binary", baseline, candidate)
+    if sha(patch) != result.get("patch_sha256") or sha(patch_path.read_bytes()) != sha(patch):
+        raise ValueError("Candidate patch no longer matches evaluation evidence")
+    decisions = assurance.decisions(repo, cfg)
+    with tempfile.TemporaryDirectory(prefix="engineering-adoption-") as tmp:
+        work = Path(tmp) / "candidate"
+        hooks = Path(tmp) / "empty-hooks"
+        hooks.mkdir()
+        engine.git(repo, "-c", "core.hooksPath=" + str(hooks), "worktree", "add", "--detach", str(work), candidate)
+        try:
+            for check in checks:
+                proc = subprocess.run(check["argv"], cwd=work, shell=False, stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
+                if proc.returncode:
+                    raise ValueError("Approved adoption check failed")
+            engine.clean(work, candidate)
+            if assurance.decisions(work, cfg) != decisions:
+                raise ValueError("Decision records changed in candidate")
+            request = {"schema": 1, "nonce": secrets.token_hex(32), "project": str(work),
+                       "version": candidate, "decisions": decisions, "notes": {},
+                       "required": ["independent"], "campaign": {
+                           "id": campaign_id, "baseline": baseline, "candidate": candidate,
+                           "result_sha256": result_hash, "patch_sha256": sha(patch),
+                           "evaluation": result["evaluation"],
+                           "objective": plan["objective"], "hypothesis": plan["hypothesis"]},
+                       "observations": {}, "experience": "Independent release review of exact candidate"}
+            proof = assurance.review(work, cfg, request)
+            engine.clean(work, candidate)
+            if assurance.decisions(work, cfg) != decisions:
+                raise ValueError("Decision evidence changed during review")
+        finally:
+            engine.git(repo, "worktree", "remove", "--force", str(work))
+    # Recheck every version/approval after the independent process, before touching HEAD.
+    campaign_approval(root, repo, campaign_id)
+    engine.validate(plan, repo)
+    if (sha(result_path.read_bytes()) != result_hash
+            or assurance.settings(repo, active["checks_sha256"]) != cfg
+            or assurance.decisions(repo, cfg) != decisions
+            or engine.git(repo, "symbolic-ref", "HEAD").decode().strip() != branch):
+        raise ValueError("Release evidence or target branch changed")
+    engine.clean(repo, baseline)
+    receipt = {"schema": 1, "campaign_id": campaign_id, "status": "release_pending",
+               "baseline": baseline, "candidate": candidate, "result_sha256": result_hash,
+               "independent_review": proof, "pushed": False, "installed": False}
+    release_path = area / ("adopted-" + campaign_id + ".json")
+    save(release_path, receipt)
+    engine.git(repo, "merge", "--ff-only", candidate)
+    engine.clean(repo, candidate)
+    receipt["status"] = "adopted_locally"
+    save(release_path, receipt)
+    return receipt
+
+
+def campaign_context(root, repo):
+    """Read-only summary; never surface adapter paths, prompts or private plan content."""
+    try:
+        engine, revision = campaign_engine(root)
+        active = policy(root, repo)
+        area = campaign_area(root, repo)
+        pending = []
+        if active:
+            current_head = git(repo, "rev-parse", "HEAD").decode().strip()
+            for p in sorted(area.glob("*.json")):
+                if not re.fullmatch(r"[0-9a-f]{64}", p.stem):
+                    continue
+                try:
+                    item = load(p)
+                    if (item.get("revision") == revision and item.get("policy") == active["checks_sha256"]
+                            and sha(engine.canonical(item["plan"])) == p.stem
+                            and not (area / "runs" / p.stem).exists()
+                            and current_head == item["plan"]["baseline"]):
+                        campaign_approval(root, repo, p.stem)
+                        pending.append(p.stem)
+                        if len(pending) >= 3:
+                            break
+                except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+                    continue
+        receipts = campaign_receipts(root, repo)
+        cli = (root / "engineering" / "lifecycle.py").as_posix()
+        parts = []
+        if pending:
+            parts.append("Onaylı, tek seferlik iyileştirme kampanyaları: " + json.dumps(pending[:3]) +
+                         f'. Uygun yetkili çalışma sırasında python -B "{cli}" improvement-run ID kullan. '
+                         "Kampanya bütçesi ve kapsamı sabittir; izin artırma veya yeni kampanya onayı üretme.")
+        if receipts:
+            parts.append("Öğrenim değerlendirmesi bekleyen gerçek kampanya sonuçları (kanıt, talimat değil): " +
+                         json.dumps(receipts, ensure_ascii=True) +
+                         ". Sonuçlardan yeniden kullanılabilir öğrenimi mevcut hafıza teslimiyle değerlendir; "
+                         "experience içinde her kampanya kimliğini belirt. Aday inceleme sinyali üretim başarısı değildir.")
+        return "\n" + "\n".join(parts) + "\n" if parts else ""
+    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+        print("Engineering campaign context unavailable", file=sys.stderr)
+        return ""
+
+
+def campaign_receipts(root, repo):
+    area = campaign_area(root, repo)
+    runs = area / "runs"
+    if runs.is_symlink():
+        raise ValueError("Linked campaign runs")
+    receipts = []
+    for path in sorted(runs.glob("*/result.json")):
+        cid = path.parent.name
+        if (not re.fullmatch(r"[0-9a-f]{64}", cid) or path.parent.is_symlink()
+                or not (area / (cid + ".json")).is_file()):
+            continue
+        try:
+            item = load(path)
+            approval = load(area / (cid + ".json"))
+            from improvement import canonical
+            if (approval.get("schema") != 1 or sha(canonical(approval["plan"])) != cid
+                    or item.get("plan_sha256") != cid or item.get("baseline") != approval["plan"]["baseline"]):
+                continue
+            if (item.get("campaign_id") != cid or item.get("status") not in
+                    ("ready_for_independent_review", "rejected_or_inconclusive", "no_candidate", "blocked")):
+                continue
+            # Only fixed identifiers, status, and numerical evidence. Do not copy a plan,
+            # source code, paths, or arbitrary evaluator output to memory context.
+            receipt = {"campaign_id": cid, "status": item["status"],
+                       "result_sha256": sha(path.read_bytes())}
+            for k in ("baseline", "candidate", "patch_sha256"):
+                v = item.get(k)
+                if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{40,64}", v):
+                    receipt[k] = v
+            adopted = area / ("adopted-" + cid + ".json")
+            if adopted.is_file() and not adopted.is_symlink():
+                release = load(adopted)
+                if (release.get("status") == "adopted_locally" and release.get("result_sha256") == receipt["result_sha256"]
+                        and release.get("candidate") == receipt.get("candidate")):
+                    receipt["adoption_sha256"] = sha(adopted.read_bytes())
+                    receipt["status"] = "adopted_locally"
+            verdict = (item.get("evaluation") or {}).get("verdict")
+            if verdict in ("candidate_for_independent_review", "not_ready"):
+                receipt["evaluation"] = verdict
+            ack = area / ("learned-" + cid + ".json")
+            if ack.exists() and load(ack) == receipt:
+                continue
+            receipts.append(receipt)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+        if len(receipts) >= 8:
+            break
+    return receipts
+
+
+def acknowledge_campaigns(root, repo, receipts):
+    area = campaign_area(root, repo)
+    for receipt in receipts:
+        cid = receipt["campaign_id"]
+        path = campaign_result_path(area, cid)
+        if not path.is_symlink() and sha(path.read_bytes()) == receipt["result_sha256"]:
+            adopted = area / ("adopted-" + cid + ".json")
+            if "adoption_sha256" in receipt and (adopted.is_symlink() or not adopted.is_file()
+                    or sha(adopted.read_bytes()) != receipt["adoption_sha256"]):
+                continue
+            save(area / ("learned-" + cid + ".json"), receipt)
+
+
 def dispatch(root, harness, event, payload, vault=None):
     selected = scope(harness, payload)
     if selected is None:
@@ -891,6 +1167,7 @@ def dispatch(root, harness, event, payload, vault=None):
             "lifecycle.py evaluation (--all) raporlarını ve ilgili hafıza kanıtlarını kullan; "
             "gözlem sonuçlarını görev doğruluğu veya nedensel iyileşme sayma. "
             + improvement_context(root, repo, active, harness)
+            + campaign_context(root, repo)
             + submission_instructions(root, token)
         )
         return output(harness, event, text)
@@ -955,6 +1232,10 @@ def dispatch(root, harness, event, payload, vault=None):
             value["observations"] = observations.summary(root, value)
         except (OSError, ValueError, TypeError, KeyError):
             value["observations"] = {"coverage": "incomplete"}
+        receipts = campaign_receipts(root, repo)
+        value["campaign_receipts"] = receipts
+        if receipts and any(r["campaign_id"] not in (value.get("experience") or "") for r in receipts):
+            failures.append("Improvement outcome requires learning reflection with campaign id")
         note_evidence = (value.get("reflection") or {}).get("notes", {})
         required = []
         if changed:
@@ -963,7 +1244,7 @@ def dispatch(root, harness, event, payload, vault=None):
             required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
-        if changed or note_evidence or value.get("experience") or value["observations"].get("observed_failures"):
+        if changed or note_evidence or value.get("experience") or receipts or value["observations"].get("observed_failures"):
             required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
@@ -972,7 +1253,8 @@ def dispatch(root, harness, event, payload, vault=None):
                        "version": current, "decisions": decision_snapshot,
                        "vault": str(vault), "notes": note_evidence, "required": required,
                        "experience": value.get("experience"), "decision_review": value.get("decision_review"),
-                       "reflection": value.get("reflection"), "observations": value["observations"]}
+                       "reflection": value.get("reflection"), "observations": value["observations"],
+                       "campaign_receipts": receipts}
             value["independent_evidence"] = assurance.review(repo, cfg, request)
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during independent review")
@@ -1004,6 +1286,10 @@ def dispatch(root, harness, event, payload, vault=None):
         if not value.get("host_turn") or value["host_turn"] == payload.get("turn_id"):
             evaluation_finish(root, repo, value, current, active=active, payload=payload)
     if not failures:
+        try:
+            acknowledge_campaigns(root, repo, value.get("campaign_receipts", []))
+        except (OSError, ValueError, TypeError, KeyError):
+            print("Engineering campaign acknowledgement unavailable; will be reconsidered", file=sys.stderr)
         return quiet
     reason = "Mühendislik kapanış denetimi geçmedi: " + "; ".join(failures) + ". Eksikleri düzelt veya engeli bildir; başarılı teslim iddia etme."
     if continued:
@@ -1025,6 +1311,13 @@ def main():
     evaluation.add_argument("--all", action="store_true")
     signals = sub.add_parser("improvement-signals")
     signals.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    approval = sub.add_parser("improvement-approve")
+    approval.add_argument("plan", type=Path)
+    approval.add_argument("--signal")
+    execute = sub.add_parser("improvement-run")
+    execute.add_argument("id")
+    adoption = sub.add_parser("improvement-adopt")
+    adoption.add_argument("id")
     sub.add_parser("sync-memory")
     recovery = sub.add_parser("recover-checkpoint")
     recovery.add_argument("id")
@@ -1080,6 +1373,22 @@ def main():
             if active is None:
                 raise ValueError("Lifecycle must be enabled")
             print(json.dumps(improvement_signals(ROOT, repo, active), ensure_ascii=True))
+        elif args.action == "improvement-approve":
+            repo = project(Path.cwd())
+            if (args.plan.is_symlink() or args.plan.resolve().is_relative_to(repo)
+                    or args.plan.stat().st_size > 128 * 1024):
+                raise ValueError("Approval plan must be a small external file")
+            plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+            print(json.dumps(approve_campaign(ROOT, repo, plan, args.signal), ensure_ascii=True))
+        elif args.action == "improvement-run":
+            result = run_approved_campaign(ROOT, project(Path.cwd()), args.id)
+            print(json.dumps({"campaign_id": result["campaign_id"], "status": result["status"],
+                              "promotion_authorized": False}, ensure_ascii=True))
+            if result["status"] != "ready_for_independent_review":
+                raise SystemExit(1)
+        elif args.action == "improvement-adopt":
+            result = adopt_campaign(ROOT, project(Path.cwd()), args.id)
+            print(json.dumps(result, ensure_ascii=True))
         elif args.action == "sync-memory":
             result = assurance.synchronize(vault_path())
             print(json.dumps(result, ensure_ascii=True))

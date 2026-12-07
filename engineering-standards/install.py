@@ -170,6 +170,20 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Local observation runtime changed or missing")
     elif installed_observation is not None and digest(installed_observation) != observation_hash:
         raise ValueError("Unmanaged observation runtime preserved")
+    improvement_modules = {}
+    for name in ("experiments", "improvement"):
+        dest = root / "engineering" / (name + ".py")
+        content = read(Path(__file__).resolve().parent / (name + ".py"))
+        if not content:
+            raise ValueError("Missing improvement runtime: " + name)
+        key = name + "_sha256"
+        current = read(dest)
+        if previous is not None and key in previous:
+            if current is None or digest(current) != previous[key]:
+                raise ValueError("Local improvement runtime changed or missing: " + name)
+        elif current is not None and digest(current) != digest(content):
+            raise ValueError("Unmanaged improvement runtime preserved: " + name)
+        improvement_modules[key] = (dest, content, digest(content))
     approved = previous.get("checks_sha256") if previous else None
     if approve_checks:
         if action == "verify":
@@ -195,6 +209,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Legacy installation; run update to install assurance runtime")
         if "observation_sha256" not in previous:
             raise ValueError("Legacy installation; run update for observations")
+        if any(key not in previous for key in improvement_modules):
+            raise ValueError("Legacy installation; run update for improvement")
         hook_config.verify(root, approved, global_home)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
@@ -212,6 +228,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
         replacement = replacement.replace('proje köküne göre aşağıdaki', 'aşağıdaki mutlak yollardaki')
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
                "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "assurance_sha256": assurance_hash, "observation_sha256": observation_hash, "checks_sha256": approved}
+    desired.update({key: value[2] for key, value in improvement_modules.items()})
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
     from hook_runtime import configured_checks
@@ -221,6 +238,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     changes[lifecycle_path] = lifecycle
     changes[assurance_path] = assurance
     changes[observation_path] = observation
+    changes.update({value[0]: value[1] for value in improvement_modules.values()})
     for name, content in docs.items():
         dest = root / "engineering" / name
         existing = read(dest)

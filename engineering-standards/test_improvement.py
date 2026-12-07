@@ -1,4 +1,5 @@
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -72,6 +73,60 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
             improvement.run(self.repo, self.plan, self.state)
         other = dict(self.plan, objective="another candidate")
         self.assertEqual(improvement.run(self.repo, other, self.state)["status"],"blocked")
+
+    def test_installed_lifecycle_campaign_adoption(self):
+        import lifecycle as life
+        from install import run as install, NAMES
+
+        installed = self.root / "installed"
+        installed.mkdir()
+        docs = self.root / "source" / "docs"
+        docs.mkdir(parents=True)
+        for name in NAMES:
+            (docs / name).write_text("# " + name, encoding="utf-8")
+        install("install", installed, docs)
+        decision = self.repo / "decision.md"
+        decision.write_text("preserve project scope", encoding="utf-8")
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text("""import hashlib,json,sys
+from pathlib import Path
+raw=sys.stdin.buffer.read()
+r=json.loads(raw)
+assert r['campaign']['candidate']==r['version']
+assert (Path(r['project'])/'app.py').read_text().strip()=='x = 2'
+print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass','evidence':{'independent':'fixture oracle'}}))
+""", encoding="utf-8")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks":[{"name":"fixture","argv":[
+            __import__("sys").executable, "-c", "from pathlib import Path; assert Path('app.py').read_text().strip() == 'x = 2'"]}],
+            "assurance":{"decision_records":["decision.md"],"reviewer":self.pin(reviewer)}}), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "approved project checks")
+        life.enable(installed, self.repo, approve=True)
+        plan = dict(self.plan, baseline=improvement.head(self.repo), origin="research")
+        approved = life.approve_campaign(installed, self.repo, plan)
+        cid = approved["campaign_id"]
+        self.assertIn(cid, life.campaign_context(installed, self.repo))
+        result = life.run_approved_campaign(installed, self.repo, cid)
+        self.assertEqual(result["status"], "ready_for_independent_review")
+        self.assertEqual(improvement.head(self.repo), plan["baseline"])
+        self.assertEqual(life.campaign_receipts(installed, self.repo)[0]["campaign_id"], cid)
+        # A positive comparison alone does not change the checked-out branch.
+        original = reviewer.read_bytes()
+        reviewer.write_text("print('{}')", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            life.adopt_campaign(installed, self.repo, cid)
+        self.assertEqual(improvement.head(self.repo), plan["baseline"])
+        reviewer.write_bytes(original)
+        receipt = life.adopt_campaign(installed, self.repo, cid)
+        self.assertEqual(receipt["status"], "adopted_locally")
+        self.assertFalse(receipt["pushed"])
+        self.assertFalse(receipt["installed"])
+        self.assertEqual(improvement.head(self.repo), result["candidate"])
+        self.assertEqual((self.repo / "app.py").read_text().strip(), "x = 2")
+        self.assertEqual(life.campaign_receipts(installed, self.repo)[0]["status"], "adopted_locally")
+        self.assertEqual((self.repo / "decision.md").read_text(), "preserve project scope")
 
     def test_scope_and_pins(self):
         bad = dict(self.plan, allowed_paths=["AGENTS.md"])

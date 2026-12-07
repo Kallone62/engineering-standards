@@ -77,6 +77,27 @@ class LifecycleTests(unittest.TestCase):
         changed = dict(active, checks_sha256="0" * 64)
         self.assertEqual(life.improvement_signals(self.root, self.repo, changed)["signals"], [])
 
+    def test_campaign_receipt_joins_existing_learning_gate(self):
+        token = self.start()
+        from improvement import canonical
+        plan = {"baseline":"b"*40}
+        cid = life.sha(canonical(plan))
+        area = life.campaign_area(self.root, self.repo)
+        life.save(area / (cid + ".json"), {"schema":1,"plan":plan})
+        folder = area / "runs" / cid
+        folder.mkdir(parents=True)
+        life.save(folder / "result.json", {"campaign_id":cid,"plan_sha256":cid,
+                                          "status":"rejected_or_inconclusive","baseline":"b"*40})
+        life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo,
+                     decision_review="reviewed")
+        self.assertIn("Improvement outcome requires learning reflection", self.event("Stop")["reason"])
+        life.reflect(self.root, token, none="fixture has no reusable lesson", vault=self.vault,
+                     cwd=self.repo, decision_review="reviewed", experience="Campaign "+cid+" failed")
+        with patch.object(life.assurance, "review", return_value={"evidence":{"learning":"fixture"}}) as review:
+            self.assertEqual(self.event("Stop"), {})
+            self.assertEqual(review.call_args.args[2]["campaign_receipts"][0]["campaign_id"], cid)
+        self.assertEqual(life.campaign_receipts(self.root, self.repo), [])
+
     def test_evaluation_retains_turns_and_first_close(self):
         token = self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")

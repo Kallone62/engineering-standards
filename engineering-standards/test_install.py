@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +32,27 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot())
         for name in NAMES:
             self.assertEqual((self.source / name).read_bytes(), before[f"engineering/{name}"])
+
+    def test_improvement_install_update_and_integrity(self):
+        self.act("install")
+        manifest = self.target / MANIFEST
+        old = json.loads(manifest.read_text(encoding="utf-8"))
+        for name in ("experiments", "improvement"):
+            self.assertIn(name + "_sha256", old)
+            p = self.target / "engineering" / (name + ".py")
+            self.assertTrue(p.is_file())
+            p.unlink()
+            old.pop(name + "_sha256")
+        manifest.write_text(json.dumps(old), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.act("verify")
+        self.act("update")
+        self.act("verify")
+        (self.target / "engineering" / "experiments.py").write_text("tampered", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.act("verify")
+        with self.assertRaises(ValueError):
+            self.act("update")
 
     def test_preserve_existing_instructions(self):
         for name in ("AGENTS.md", "CLAUDE.md", "AGENTS.override.md", "GEMINI.md"):

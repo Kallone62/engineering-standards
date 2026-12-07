@@ -39,7 +39,10 @@ def safe_path(name):
             or any(p in (".", "..", ".git") for p in PurePosixPath(name).parts)):
         raise ValueError("Invalid allowed path")
     lower = name.lower()
-    if (lower in {p.lower() for p in PROTECTED} or lower.startswith((".github/", ".git"))
+    if (lower in {p.lower() for p in PROTECTED} or lower.startswith((".github/", ".git",
+            ".claude/", ".codex/", ".agents/", ".gemini/", "engineering/"))
+            or lower in {"gemini.md", "engineering-standards/install.py",
+                         "engineering-standards/hook_config.py", "engineering-standards/hook_runtime.py"}
             or any(p in ("test", "tests") or p.startswith("test_")
                    for p in PurePosixPath(lower).parts)):
         raise ValueError("Protected standards, tests or acceptance control path")
