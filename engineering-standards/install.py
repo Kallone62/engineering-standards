@@ -85,7 +85,7 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
-def run(action, root, source=SOURCE):
+def run(action, root, source=SOURCE, approve_checks=False):
     root = Path(root).resolve(strict=True)
     source = Path(source).resolve(strict=True)
     if not root.is_dir() or (root / "engineering").is_symlink():
@@ -116,6 +116,16 @@ def run(action, root, source=SOURCE):
             raise ValueError("Local hook runtime changed or missing; inspect before updating")
     elif installed_runtime is not None and digest(installed_runtime) != runtime_hash:
         raise ValueError("Unmanaged hook runtime preserved")
+    approved = previous.get("checks_sha256") if previous else None
+    if approve_checks:
+        if action == "verify":
+            raise ValueError("Approval is only available during install or update")
+        check_text = read(root / "engineering" / "checks.json")
+        if check_text is None:
+            raise ValueError("No checks.json to approve")
+        approved = digest(check_text)
+        from hook_runtime import configured_checks
+        configured_checks(root, approved)
     if action == "verify":
         if previous is None:
             raise ValueError("Standart henüz kurulu değil.")
@@ -125,7 +135,9 @@ def run(action, root, source=SOURCE):
                 raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
         if "hook_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install hooks")
-        hook_config.verify(root)
+        hook_config.verify(root, approved)
+        from hook_runtime import configured_checks
+        configured_checks(root, approved)
         return "Belgeler, başlangıç blokları ve hook ayarları doğrulandı."
     if root == source.parent:
         raise ValueError("Ana kaynak reposunda kopya oluşturma; başka bir proje seç.")
@@ -137,10 +149,12 @@ def run(action, root, source=SOURCE):
     hashes = {name: digest(text) for name, text in docs.items()}
     replacement = startup()
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
-               "hook_sha256": runtime_hash}
+               "hook_sha256": runtime_hash, "checks_sha256": approved}
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
-    changes = hook_config.plan(root)
+    from hook_runtime import configured_checks
+    configured_checks(root, approved)
+    changes = hook_config.plan(root, approved)
     changes[runtime_path] = runtime
     for name, content in docs.items():
         dest = root / "engineering" / name
@@ -166,9 +180,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("install", "update", "verify"))
     parser.add_argument("project", type=Path, help="Mevcut proje kök dizini")
+    parser.add_argument("--approve-checks", action="store_true", help="Explicitly approve the current checks.json; review its commands first")
     args = parser.parse_args()
     try:
-        print(run(args.action, args.project))
+        print(run(args.action, args.project, approve_checks=args.approve_checks))
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         parser.exit(1, f"HATA: {exc}\n")
 

@@ -17,8 +17,10 @@ def owned(handler):
     return isinstance(handler, dict) and isinstance(handler.get("command"), str) and MANAGED in handler["command"].split() and "hook_runtime.py" in handler["command"]
 
 
-def command(root, harness, event):
+def command(root, harness, event, approved_sha256=None):
     args = [sys.executable, str(root / RUNTIME), MANAGED, harness, event]
+    if event == "Stop" and approved_sha256:
+        args.extend(["--checks-sha256", approved_sha256])
     # Windows hook hosts use their command shell; reject expansion metacharacters.
     if os.name == "nt":
         if any(any(c in arg for c in '%!&|<>^"\r\n') for arg in args):
@@ -37,7 +39,7 @@ def checked_path(root, relative):
     return path
 
 
-def render(root, harness, existing):
+def render(root, harness, existing, approved_sha256=None):
     current = json.loads(existing) if existing is not None else {}
     if not isinstance(current, dict):
         raise ValueError("Hook config must be an object")
@@ -46,7 +48,7 @@ def render(root, harness, existing):
         events.append("SubagentStart")
     handlers = {}
     for event in events:
-        handler = {"type": "command", "command": command(root, harness, event),
+        handler = {"type": "command", "command": command(root, harness, event, approved_sha256),
                    "timeout": 95 if event == "Stop" else 15}
         if harness == "codex" and event != "Stop":
             handler["additionalContextLimit"] = 20000
@@ -84,16 +86,16 @@ def render(root, harness, existing):
     return json.dumps(current, indent=2, ensure_ascii=False) + "\n"
 
 
-def plan(root):
+def plan(root, approved_sha256=None):
     changes = {}
     for harness, relative in CONFIGS.items():
         path = checked_path(root, relative)
         existing = path.read_bytes().decode("utf-8") if path.exists() else None
-        changes[path] = render(root, harness, existing)
+        changes[path] = render(root, harness, existing, approved_sha256)
     return changes
 
 
-def verify(root):
-    for path, expected in plan(root).items():
+def verify(root, approved_sha256=None):
+    for path, expected in plan(root, approved_sha256).items():
         if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != json.loads(expected):
             raise ValueError(f"Missing or outdated hook configuration: {path.name}; run update")

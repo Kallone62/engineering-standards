@@ -71,12 +71,15 @@ def normal_stop(harness, payload):
     return not (payload.get("stop_hook_active") or payload.get("error"))
 
 
-def configured_checks(root):
+def configured_checks(root, approved_sha256=None):
     """Only explicitly configured, trusted project commands; never run shell strings."""
     path = root / "engineering" / "checks.json"
     if not path.exists() and not path.is_symlink():
         return []
-    config = json.loads(read_text(path))
+    text = read_text(path)
+    if not approved_sha256 or hashlib.sha256(text.encode("utf-8")).hexdigest() != approved_sha256:
+        raise ValueError("Project checks are not approved or have changed; owner approval required")
+    config = json.loads(text)
     if not isinstance(config, dict) or set(config) != {"checks"}:
         raise ValueError("checks.json must contain only a checks array")
     checks = config["checks"]
@@ -93,10 +96,10 @@ def configured_checks(root):
     return checks
 
 
-def gate(root):
+def gate(root, approved_sha256=None):
     documents(root)
     failures = []
-    for check in configured_checks(root):
+    for check in configured_checks(root, approved_sha256):
         try:
             result = subprocess.run(check["argv"], cwd=root, shell=False,
                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -108,14 +111,14 @@ def gate(root):
     return failures
 
 
-def dispatch(harness, event, payload, root=ROOT):
+def dispatch(harness, event, payload, root=ROOT, approved_sha256=None):
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("SessionStart", "SubagentStart"):
         return context(harness, event, payload, root)
     if event != "Stop" or not normal_stop(harness, payload):
         return quiet
     try:
-        failures = gate(root)
+        failures = gate(root, approved_sha256)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         failures = [str(exc)]
     if not failures:
@@ -132,6 +135,7 @@ def main():
     parser.add_argument("--engineering-standards", action="store_true", required=True)
     parser.add_argument("harness", choices=("antigravity", "codex", "claude"))
     parser.add_argument("event", choices=("SessionStart", "SubagentStart", "Stop"))
+    parser.add_argument("--checks-sha256")
     args = parser.parse_args()
     try:
         raw = sys.stdin.buffer.read(1048577)
@@ -140,7 +144,7 @@ def main():
         payload = json.loads(raw.decode("utf-8-sig") or "{}")
         if not isinstance(payload, dict):
             raise ValueError("Invalid hook input")
-        output = dispatch(args.harness, args.event, payload)
+        output = dispatch(args.harness, args.event, payload, approved_sha256=args.checks_sha256)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         # Do not pretend context was delivered; leave static entrypoint available.
         warning = "Engineering hook: " + str(exc)

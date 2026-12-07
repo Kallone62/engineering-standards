@@ -63,11 +63,18 @@ class HookTests(unittest.TestCase):
         self.install()
         path = self.root / "engineering" / "checks.json"
         path.write_text(json.dumps({"checks": [{"name": "fail", "argv": [sys.executable, "-c", "raise SystemExit(3)"]}]}))
-        result = dispatch("codex", "Stop", {}, self.root)
+        unapproved = dispatch("codex", "Stop", {}, self.root)
+        self.assertIn("not approved", unapproved["reason"])
+        run("update", self.root, self.source, approve_checks=True)
+        manifest = json.loads((self.root / "engineering" / "manifest.json").read_text())
+        result = dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"])
         self.assertEqual(result["decision"], "block")
         self.assertIn("exit 3", result["reason"])
         path.write_text(json.dumps({"checks": [{"name": "pass", "argv": [sys.executable, "-c", "pass"]}]}))
-        self.assertEqual(dispatch("codex", "Stop", {}, self.root), {})
+        self.assertIn("not approved", dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"])["reason"])
+        run("update", self.root, self.source, approve_checks=True)
+        manifest = json.loads((self.root / "engineering" / "manifest.json").read_text())
+        self.assertEqual(dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"]), {})
 
     def test_hook_config_missing_detected(self):
         self.install()
