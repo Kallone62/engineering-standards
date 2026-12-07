@@ -39,32 +39,3 @@ python engineering-standards/install.py update --global
 ```
 
 Kurulumdan sonra kullandığın uygulamaları yeniden başlat.
-
-### Projelerde tam çalışma döngüsünü etkinleştirme
-
-Global kurulum üç uygulamaya ortak ilkeleri ve hook'ları kurar. Otomatik mühendislik hafızası, öğrenme kaydı, proje kararlarının denetimi ve gelişmiş kapanış doğrulaması ise yalnızca ayrıca etkinleştirilmiş Git projelerinde çalışır. Global `verify` çıktısı bu özelliklerin proje için etkin olduğunu göstermez.
-
-Önkoşullar:
-
-- Ev dizininde, kendi README'sine göre kurulmuş ayrı ve özel `engineering-memory` deposu bulunmalı. Kişisel `beyin` deposu kullanılmaz. GitHub CLI (`gh`) kurulu ve özel hafıza deposuna erişim için yetkilendirilmiş olmalı.
-- Projenin `engineering/checks.json` dosyasında gerçek teknik kontroller (`checks`: `name` ve `argv` alanlarına sahip komutlar), mevcut karar/takip dosyaları (`assurance.decision_records`: proje köküne göre yollar) ve bağımsız inceleyici (`assurance.reviewer`: proje dışındaki mutlak `path`, dosyanın SHA-256 değeri `sha256`, gerekirse `kind`: `python` veya `codex`) tanımlanmalı. Komutları ve inceleyiciyi onaylamadan önce incele; boş veya yapay başarı kontrolleri kullanma.
-
-Her yazılım projesinin kök dizininde bir kez:
-
-```powershell
-$lifecycle = Join-Path $HOME ".engineering-standards/engineering/lifecycle.py"
-python $lifecycle enable --approve-checks
-python $lifecycle status
-```
-
-`status` sonucunda `enabled: true` ve `checks_approved: true` görülmeli. Proje kontrolleri veya inceleyici yapılandırması değişirse yeniden inceleyip aynı etkinleştirme komutuyla onayla.
-
-Hafıza bağlantısını kontrol etmek için:
-
-```powershell
-python $lifecycle sync-memory
-```
-
-`status: synced` hafıza senkronizasyonunu doğrular. Ardından gerçek bir mühendislik görevi çalıştır ve `python $lifecycle status` ile son çalışma kaydında `status: verified`, dolu bir `verified_version` ve başarılı hafıza senkronizasyonu bulunduğunu doğrula. Bunlar yoksa tam çalışma döngüsü doğrulanmış sayılmaz.
-
-Proje bazlı açık onay, ilgisiz Git depolarının ve kişisel hafızanın otomatik çalışma döngüsüne alınmaması için korunur.
