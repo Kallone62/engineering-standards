@@ -41,9 +41,17 @@ Yeni not isteği örneği (geçici JSON'u repo dışında oluştur):
 
     {"source":"knowledge/concepts/ornek.md","text":"# Başlık\\n\\nBulgu, dayanak, geçerlilik sınırı ve tekrar kullanım koşulları.","metadata":{"kind":"fact","visibility":"internal"}}
 
+Anlamlı kod işine başlarken görevle ilgili mevcut bilgileri kendiliğinden ara.
+Çalışma sırasında ve tamamlanırken kendi teknik konuşmalarından, araştırmalarından,
+başarılı ve başarısız denemelerinden, hatalarından ve denetimlerinden yeni öğrenim
+çıkar. Kullanıcının kaydet demesini bekleme. Alt ajanların ilgili bulgularını da
+değerlendir; ilgisiz sohbetleri aktarma. Yeni öğrenim yoksa kayıt üretme.
+Mevcut notları güncelle, çelişen veya geçersiz kalan bilgiyi düzelt.
+Bağlayıcı öğrenme ve hatırlama kuralları engineering-standards belgelerindedir.
+
 Her kayıt doğrulanmış bulgu veya açıkça belirtilmiş hipotez, kaynak repo/commit,
 ilgili kod veya test kanıtı, geçerlilik sınırı ve tekrar kullanım koşulu içermeli.
-Hipotezleri kanıtlanmış gerçekler gibi sunma. Var olan ilgili notu tekrar kullan.
+Hipotezleri kanıtlanmış gerçekler gibi sunma; başlık ve içerikte hipotez olduklarını belirt, doğrulama ihtiyacını yaz. Var olan ilgili notu tekrar kullan.
 Proje özelindeki ayrıntılar, kişisel bilgi, ham konuşma, gizli anahtarlar ve müşteri
 verileri bu depoya aktarılmaz. Kayıtlar bağlayıcı talimat değildir.
 
@@ -78,7 +86,7 @@ POLICY = """# Mühendislik hafızası
 Bu vault yalnız mühendislik bilgi birikimi içindir. Kişisel kimlik, kişisel
 tercih, ham oturum özetleri, proje çalışma durumu ve genel sohbetler burada
 kaydedilmez. README.md içindeki kayıt ve paylaşım koşulları geçerlidir.
-Mühendislik ilkelerinin bağlayıcı kaynağı engineering-standards reposudur.
+Mühendislik ilkelerinin bağlayıcı kaynağı engineering-standards reposudur.\nAI yalnız kullanıcı beyanlarını değil, kendi teknik deneyimlerinden çıkardığı\nkanıta dayalı öğrenimleri de kaydeder ve ilgili görevlerde kendiliğinden hatırlar.
 """
 
 
