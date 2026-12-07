@@ -131,7 +131,29 @@ def compare(before, after, minimum_repeats=3):
                        "Assertion results must originate in a genuinely independent oracle."]}
 
 
-def assess(dev_before, dev_after, hold_before, hold_after, minimum_repeats=3):
+def holdout_statistics(comparison):
+    """One-sided exact sign test over task-level gains, not arbitrary rollout pairs.
+
+    The acceptance rule already rejects any task regression. Only compute the
+    probability for a non-regressing candidate; distinct tasks are assumed
+    independent under the symmetric null, which the data alone cannot establish.
+    """
+    rows = comparison["rows"]
+    gains = [r["candidate"]["success_rate"] - r["baseline"]["success_rate"]
+             for r in rows if r["candidate"]["success_rate"] is not None
+             and r["baseline"]["success_rate"] is not None]
+    wins, losses = comparison["improved_tasks"], comparison["regressed_tasks"]
+    return {"tasks": len(rows), "improved": wins, "regressed": losses,
+            "mean_task_gain": math.fsum(gains) / len(gains) if len(gains) == len(rows) and gains else None,
+            "one_sided_sign_p": 2.0 ** (-wins) if wins and not losses else None,
+            "method": "exact sign test conditional on non-tied independent tasks; descriptive if assumptions fail"}
+
+
+def assess(dev_before, dev_after, hold_before, hold_after, minimum_repeats=3,
+           minimum_gain=0.01, alpha=0.05):
+    if (type(minimum_gain) not in (int, float) or not 0 < minimum_gain <= 1
+            or type(alpha) not in (int, float) or not 0 < alpha <= 0.05):
+        raise ValueError("Invalid predeclared improvement thresholds")
     dev = compare(dev_before, dev_after, minimum_repeats)
     hold = compare(hold_before, hold_after, minimum_repeats)
     d = {r["task_id_sha256"] for r in dev["rows"]}
@@ -143,6 +165,11 @@ def assess(dev_before, dev_after, hold_before, hold_after, minimum_repeats=3):
         blockers.append("development_not_clean")
     if hold["verdict"] != "positive_signal":
         blockers.append("no_clean_holdout_improvement")
+    stats = holdout_statistics(hold)
+    if stats["one_sided_sign_p"] is None or stats["one_sided_sign_p"] > alpha:
+        blockers.append("insufficient_holdout_signal")
+    if stats["mean_task_gain"] is None or stats["mean_task_gain"] < minimum_gain:
+        blockers.append("below_minimum_practical_gain")
     # Keep the same evaluated model/backend and judge in both suites.
     metas = [parse(r)[0] for r in (dev_before, dev_after, hold_before, hold_after)]
     same = [k for k in MATCH if k != "spec" and
@@ -151,8 +178,10 @@ def assess(dev_before, dev_after, hold_before, hold_after, minimum_repeats=3):
         blockers.append("different_development_holdout_conditions:" + ",".join(same))
     return {"verdict": "candidate_for_independent_review" if not blockers else "not_ready",
             "blockers": blockers, "development": dev, "holdout": hold,
+            "holdout_statistics": stats, "thresholds": {"alpha": alpha, "minimum_gain": minimum_gain},
             "promotion_authorized": False,
             "limits": ["The holdout must be independently frozen and hidden from candidate generation.",
+                       "The sign test assumes independent tasks and one predeclared candidate per holdout; it is not a guarantee.",
                        "Bind source revisions, suite digests, budget, protections and CI evidence before release.",
                        "This command never edits code, acceptance criteria or Git refs."]}
 
@@ -164,6 +193,9 @@ def main():
         p = sub.add_parser(name)
         p.add_argument("results", nargs=n, type=Path)
         p.add_argument("--minimum-repeats", type=int, default=3)
+        if name == "assess":
+            p.add_argument("--minimum-gain", type=float, default=0.01)
+            p.add_argument("--alpha", type=float, default=0.05)
     args = parser.parse_args()
     try:
         files = [read_result(p) for p in args.results]
@@ -172,7 +204,7 @@ def main():
             raise ValueError("Use distinct result artifacts")
         data = [r for r, _ in files]
         result = (compare(*data, args.minimum_repeats) if args.action == "compare"
-                  else assess(*data, args.minimum_repeats))
+                  else assess(*data, args.minimum_repeats, args.minimum_gain, args.alpha))
         print(json.dumps({"schema": 1, "artifact_sha256": hashes, **result}, ensure_ascii=True))
         # An inconclusive result or regression cannot silently pass CI.
         if result["verdict"] not in ("positive_signal", "candidate_for_independent_review"):

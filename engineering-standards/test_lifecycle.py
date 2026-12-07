@@ -61,6 +61,22 @@ class LifecycleTests(unittest.TestCase):
         value = life.load(self.p)
         return self.p.stem.removeprefix("turn-") + "." + value["nonce"]
 
+    def test_improvement_signals_require_distinct_turns_current_configuration(self):
+        self.start()
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        active = life.policy(self.root, self.repo)
+        self.assertEqual(life.improvement_signals(self.root, self.repo, active)["signals"], [])
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.assertEqual(life.improvement_signals(self.root, self.repo, active)["signals"], [])
+        self.start()
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        signals = life.improvement_signals(self.root, self.repo, active)["signals"]
+        self.assertEqual({s["category"] for s in signals}, {"reflection", "decision"})
+        self.assertTrue(all(s["samples"] == 2 for s in signals))
+        self.assertEqual(life.improvement_signals(self.root, self.repo, active, "codex")["signals"], [])
+        changed = dict(active, checks_sha256="0" * 64)
+        self.assertEqual(life.improvement_signals(self.root, self.repo, changed)["signals"], [])
+
     def test_evaluation_retains_turns_and_first_close(self):
         token = self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")

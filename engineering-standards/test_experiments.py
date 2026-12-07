@@ -43,8 +43,16 @@ class ExperimentTests(unittest.TestCase):
 
     def test_holdout_and_no_automatic_promotion(self):
         a, b = fixture(), fixture(wins=3)
-        result = assess(a, b, fixture("hold", "t2"), fixture("hold", "t2", 3))
+        weak = assess(a, b, fixture("hold", "t2"), fixture("hold", "t2", 3))
+        self.assertIn("insufficient_holdout_signal", weak["blockers"])
+        hold_a, hold_b = fixture("hold", "t2"), fixture("hold", "t2", 3)
+        for i in range(3, 7):
+            hold_a["task_results"] += fixture("hold", "t" + str(i))["task_results"]
+            hold_b["task_results"] += fixture("hold", "t" + str(i), 3)["task_results"]
+        result = assess(a, b, hold_a, hold_b)
         self.assertEqual(result["verdict"], "candidate_for_independent_review")
+        self.assertEqual(result["holdout_statistics"]["one_sided_sign_p"], 0.03125)
+        self.assertIn("below_minimum_practical_gain", assess(a, b, hold_a, hold_b, minimum_gain=0.5)["blockers"])
         self.assertFalse(result["promotion_authorized"])
         self.assertIn("development_and_holdout_overlap", assess(a, b, a, b)["blockers"])
         result = assess(a, b, fixture("hold", "t2"), fixture("hold", "t2", 1))

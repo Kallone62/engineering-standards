@@ -1,0 +1,108 @@
+import hashlib
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import improvement
+
+
+class CampaignTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        self.git("init")
+        self.git("config", "user.name", "Test")
+        self.git("config", "user.email", "test@example.invalid")
+        (self.repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+        (self.repo / "AGENTS.md").write_text("binding\n", encoding="utf-8")
+        (self.repo / ".gitignore").write_text("scratch.txt\n", encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "base")
+        self.base = improvement.head(self.repo)
+        self.proposer = self.root / "proposer.py"
+        self.proposer.write_text("from pathlib import Path\nPath('app.py').write_text('x = 2\\n')\nPath('scratch.txt').write_text('untracked ignored artifact')\n", encoding="utf-8")
+        self.evaluator = self.root / "evaluator.py"
+        self.evaluator.write_text("""import sys,json,hashlib
+from pathlib import Path
+raw=sys.stdin.buffer.read()
+r=json.loads(raw)
+assert (Path(r['baseline_workspace'])/'app.py').read_text().strip()=='x = 1'
+assert (Path(r['candidate_workspace'])/'app.py').read_text().strip()=='x = 2'
+assert not (Path(r['candidate_workspace'])/'scratch.txt').exists()
+def sample(spec,wins):
+    return {'run':{'spec':spec,'k':3,'backend':'codex','model':'synthetic','cli_version':'test','user_customizations':False,'interrupted':False,'hook_failures':[]},
+        'task_results':[{'task_id':spec+str(i),'attempts':[{'attempt':j,'outcome':'pass' if j<wins else 'task_fail','assert_passed':j<wins,'duration_seconds':1.0} for j in range(3)]} for i in range(5)]}
+print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'dev_before':sample('dev',2),'dev_after':sample('dev',3),'hold_before':sample('hold',2),'hold_after':sample('hold',3)}}))
+""", encoding="utf-8")
+        self.dev, self.hold = self.root / "dev.json", self.root / "hold.json"
+        self.dev.write_text('{"suite":"dev"}', encoding="utf-8")
+        self.hold.write_text('{"suite":"hold"}', encoding="utf-8")
+        self.plan = {"schema":1,"origin":"reactive","objective":"fixture correction",
+                     "hypothesis":"independent tasks improve", "evidence":["synthetic evidence"],
+                     "allowed_paths":["app.py"],"baseline":self.base,
+                     "proposer":self.pin(self.proposer,"python"),
+                     "evaluator":self.pin(self.evaluator,"python"),
+                     "development_suite":self.pin(self.dev),"holdout_suite":self.pin(self.hold),
+                     "max_seconds":60,"minimum_repeats":3,"minimum_gain":0.01,"alpha":0.05}
+        self.state = self.root / "state"
+
+    def git(self, *args):
+        subprocess.run(["git","-C",str(self.repo),*args], check=True, capture_output=True)
+
+    def pin(self, path, kind=None):
+        v={"path":str(path),"sha256":hashlib.sha256(path.read_bytes()).hexdigest()}
+        if kind:
+            v["kind"]=kind
+        return v
+
+    def test_real_worktrees_stage_candidate_without_promotion(self):
+        result = improvement.run(self.repo, self.plan, self.state)
+        self.assertEqual(result["status"], "ready_for_independent_review")
+        self.assertFalse(result["promotion_authorized"])
+        self.assertTrue(result["source_unchanged"])
+        self.assertEqual(improvement.head(self.repo), self.base)
+        self.assertEqual((self.repo/"app.py").read_text().strip(), "x = 1")
+        self.assertTrue((self.state/result["campaign_id"]/"candidate.patch").is_file())
+        self.assertEqual(len(improvement.git(self.repo,"worktree","list","--porcelain").split(b"worktree ")),2)
+        with self.assertRaises(FileExistsError):
+            improvement.run(self.repo, self.plan, self.state)
+        other = dict(self.plan, objective="another candidate")
+        self.assertEqual(improvement.run(self.repo, other, self.state)["status"],"blocked")
+
+    def test_scope_and_pins(self):
+        bad = dict(self.plan, allowed_paths=["AGENTS.md"])
+        with self.assertRaises(ValueError):
+            improvement.validate(bad, self.repo)
+        self.proposer.write_text("print('changed')", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            improvement.validate(self.plan, self.repo)
+
+    def test_out_of_scope_candidate_is_blocked(self):
+        self.proposer.write_text("from pathlib import Path\nPath('AGENTS.md').write_text('wrong')\n", encoding="utf-8")
+        plan = dict(self.plan, proposer=self.pin(self.proposer,"python"))
+        result = improvement.run(self.repo, plan, self.state)
+        self.assertEqual(result["status"],"blocked")
+        self.assertEqual((self.repo/"AGENTS.md").read_text().strip(),"binding")
+        self.assertEqual(improvement.head(self.repo),self.base)
+
+    def test_staged_protected_change_cannot_hide_behind_working_tree(self):
+        self.proposer.write_text("from pathlib import Path\nimport subprocess\np=Path('AGENTS.md')\np.write_text('wrong\\n')\nsubprocess.run(['git','add','AGENTS.md'],check=True)\np.write_text('binding\\n')\nPath('app.py').write_text('x = 2\\n')\n", encoding="utf-8")
+        plan = dict(self.plan, proposer=self.pin(self.proposer,"python"))
+        result = improvement.run(self.repo, plan, self.state)
+        self.assertEqual(result["status"], "blocked")
+        self.assertTrue(result["source_unchanged"])
+
+    def test_bad_evaluator_binding(self):
+        self.evaluator.write_text("print('{}')\n", encoding="utf-8")
+        plan = dict(self.plan, evaluator=self.pin(self.evaluator,"python"))
+        result = improvement.run(self.repo, plan, self.state)
+        self.assertEqual(result["status"],"blocked")
+        self.assertFalse(result["promotion_authorized"])
+
+
+if __name__ == "__main__":
+    unittest.main()

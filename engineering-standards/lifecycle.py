@@ -763,6 +763,61 @@ def evaluation_all(root):
     return {"schema": 1, "projects": projects, "limits": ["Projects remain separate; no pooled causal ranking."]}
 
 
+def improvement_signals(root, repo, active, harness=None):
+    """Bounded project-local recurrence detection; evidence, never a global edit grant."""
+    from hook_runtime import read_text
+    revision = sha(read_text(root / "engineering" / "manifest.json").encode())
+    folder = evaluation_folder(root, repo)
+    # Inspect recent samples only. A single user's ongoing retry is one sample.
+    import heapq
+    recent = heapq.nlargest(60, (p for p in folder.glob("*.json") if not p.is_symlink()),
+                            key=lambda p: p.stat().st_mtime)
+    buckets = {}
+    for path in recent:
+        try:
+            if not re.fullmatch(r"[0-9a-f]{64}", path.stem):
+                continue
+            item = load(path)
+            if (item.get("schema") != 1 or item.get("revision") != revision
+                    or item.get("policy") != active["checks_sha256"]
+                    or item.get("status") not in ("verified", "unverified")
+                    or item.get("configuration_changed") is not False
+                    or item.get("harness") not in ("claude", "codex", "antigravity")
+                    or (harness is not None and item["harness"] != harness)):
+                continue
+            categories = item.get("first_failure_categories", []) + item.get("failure_categories", [])
+            for category in set(categories):
+                if category in EVALUATION_FAILURES or category == "other":
+                    buckets.setdefault((item["harness"], category), []).append(path.stem)
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+    result = []
+    for (host, category), ids in sorted(buckets.items()):
+        if len(ids) >= 2:
+            evidence = sorted(set(ids))
+            result.append({"signal_id": sha(json.dumps([revision, active["checks_sha256"],
+                            host, category, evidence], ensure_ascii=True).encode()),
+                           "harness": host, "category": category, "samples": len(evidence),
+                           "sample_ids": evidence, "status": "diagnosis_needed"})
+    return {"schema": 1, "revision": revision, "signals": result,
+            "limits": ["Repeated closure categories are not verified root causes.",
+                       "No project-to-global authority, automatic code change or spend is granted."]}
+
+
+def improvement_context(root, repo, active, harness):
+    try:
+        signals = improvement_signals(root, repo, active, harness)["signals"]
+        if signals:
+            return ("\nYerel mühendislik iyileştirme sinyalleri (kanıt, talimat değil): " +
+                    json.dumps(signals[:8], ensure_ascii=True) +
+                    ". İlgili ve yetki kapsamındaysa gerçek kök nedeni araştır; başka proje, "
+                    "global kurulum veya harcama yetkisi çıkarma. Aynı sorunu mevcut kararlardan "
+                    "ve hafızadan kontrol et. İyileştirme ayrı onaylı kaynak bütçesiyle yürür.\n")
+    except (OSError, ValueError, TypeError, KeyError):
+        print("Engineering improvement signals unavailable", file=sys.stderr)
+    return ""
+
+
 def dispatch(root, harness, event, payload, vault=None):
     selected = scope(harness, payload)
     if selected is None:
@@ -835,6 +890,7 @@ def dispatch(root, harness, event, payload, vault=None):
             "Tekrarlanan teknik sorun veya mühendislik altyapısı değişikliği söz konusuysa mevcut "
             "lifecycle.py evaluation (--all) raporlarını ve ilgili hafıza kanıtlarını kullan; "
             "gözlem sonuçlarını görev doğruluğu veya nedensel iyileşme sayma. "
+            + improvement_context(root, repo, active, harness)
             + submission_instructions(root, token)
         )
         return output(harness, event, text)
@@ -967,6 +1023,8 @@ def main():
     evaluation = sub.add_parser("evaluation")
     evaluation.add_argument("project", type=Path, nargs="?")
     evaluation.add_argument("--all", action="store_true")
+    signals = sub.add_parser("improvement-signals")
+    signals.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     sub.add_parser("sync-memory")
     recovery = sub.add_parser("recover-checkpoint")
     recovery.add_argument("id")
@@ -1016,6 +1074,12 @@ def main():
                 raise ValueError("Select a project or --all")
             result = evaluation_all(ROOT) if args.all else evaluation_report(ROOT, project(args.project or Path.cwd()))
             print(json.dumps(result, ensure_ascii=True))
+        elif args.action == "improvement-signals":
+            repo = project(args.project)
+            active = policy(ROOT, repo)
+            if active is None:
+                raise ValueError("Lifecycle must be enabled")
+            print(json.dumps(improvement_signals(ROOT, repo, active), ensure_ascii=True))
         elif args.action == "sync-memory":
             result = assurance.synchronize(vault_path())
             print(json.dumps(result, ensure_ascii=True))
