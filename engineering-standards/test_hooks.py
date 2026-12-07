@@ -47,6 +47,35 @@ class HookTests(unittest.TestCase):
         for change in ({"executionNum": 1}, {"terminationReason": "USER_CANCELED"}):
             self.assertEqual(dispatch("antigravity", "Stop", dict(payload, **change), self.root)["decision"], "stop")
 
+    def test_exceptional_stop_fails_closed_without_continuation_loop(self):
+        from unittest.mock import patch
+        import lifecycle
+        self.install()
+        with patch.object(lifecycle,"dispatch",side_effect=RuntimeError("private error")):
+            for harness,payload,decision in (
+                    ("claude",{},"block"),("codex",{},"block"),
+                    ("antigravity",{"fullyIdle":True,"lastUserInput":"work"},"continue")):
+                result=dispatch(harness,"Stop",payload,self.root,global_lifecycle=True)
+                self.assertEqual(result.get("decision"),decision)
+                self.assertIn("unverified",result["reason"])
+                self.assertNotIn("private error",json.dumps(result))
+            repeat=dispatch("claude","Stop",{"stop_hook_active":True},self.root,global_lifecycle=True)
+            self.assertIn("unverified",repeat["systemMessage"])
+            repeat=dispatch("antigravity","Stop",{"fullyIdle":True,"executionNum":1},self.root,global_lifecycle=True)
+            self.assertEqual(repeat["decision"],"stop")
+            cancelled=dispatch("antigravity","Stop",{"terminationReason":"USER_CANCELED"},self.root,global_lifecycle=True)
+            self.assertEqual(cancelled["decision"],"stop")
+
+    def test_malformed_stop_payload_is_not_success(self):
+        import subprocess,sys
+        self.install()
+        script=self.root/"engineering"/"hook_runtime.py"
+        for harness,decision in (("claude","block"),("codex","block"),("antigravity","continue")):
+            result=subprocess.run([sys.executable,str(script),"--engineering-standards",harness,"Stop"],
+                                  input="{malformed",text=True,capture_output=True,timeout=10)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(result.stdout)["decision"],decision)
+
     def test_preserves_other_hooks(self):
         config = self.root / CONFIGS["claude"]
         config.parent.mkdir()

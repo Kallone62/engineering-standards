@@ -414,6 +414,120 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertEqual(life.load(self.p)["status"], "unverified")
 
+
+    def test_knowledge_claim_needs_matching_independent_review_receipt(self):
+        source="knowledge/concepts/lesson.md"
+        reviewer=self.root/"knowledge_reviewer.py"
+        reviewer.write_text(
+            "import sys,json,hashlib,pathlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            "assert 'knowledge' in req['required']\n"
+            "assert all(hashlib.sha256((pathlib.Path(req['vault'])/p).read_bytes()).hexdigest()==h for p,h in req['notes'].items())\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass','evidence':{k:'independent fixture evidence' for k in req['required']}}))\n",
+            encoding="utf-8")
+        cfg=self.repo/"engineering"/"checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks":[{"name":"fixture","argv":[sys.executable,"-c","pass"]}],
+                                  "assurance":{"reviewer":{"path":str(reviewer),"sha256":life.sha(reviewer.read_bytes())}}}))
+        self.git("add",".")
+        self.git("commit","-m","knowledge fixture")
+        life.enable(self.root,self.repo,approve=True)
+        token=self.start()
+        self.note.write_text("Status: verified\nOrigin: experience\nEvidence: fixture evidence\nScope: fixture\nLimits: fixture\n",encoding="utf-8")
+        search={"records":[{"source":source,"title":"fixture","text":"STALE_INDEX_TEXT"}]}
+        with patch.object(life,"memory",return_value=search):
+            hit=life.recall(self.vault,"fixture",self.root)[0]
+            self.assertEqual(hit["status"],"verified-claim")
+            self.assertEqual(hit["verification"]["status"],"no_matching_receipt")
+            self.assertNotIn("STALE_INDEX_TEXT",hit["text"])
+        with patch.object(life,"memory",return_value={"source":source}):
+            life.reflect(self.root,token,sources=[source],vault=self.vault,cwd=self.repo,
+                         decision_review="reviewed",experience="fixture verified")
+        self.assertEqual(self.event("Stop"),{})
+        with patch.object(life,"memory",return_value=search):
+            hit=life.recall(self.vault,"fixture",self.root)[0]
+            self.assertEqual(hit["verification"]["status"],"independently_reviewed")
+            self.assertEqual(hit["verification"]["note_sha256"],life.sha(self.note.read_bytes()))
+            self.note.write_text(self.note.read_text()+"changed\n",encoding="utf-8")
+            self.assertEqual(life.recall(self.vault,"fixture",self.root)[0]["verification"]["status"],"no_matching_receipt")
+
+    def test_process_review_history_retains_rejected_and_successful_reasons(self):
+        token=self.start()
+        life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                     decision_review="reviewed",experience="fixture")
+        first={name:{"status":"insufficient","evidence":"unknown"} for name in life.assurance.PROCESS_DIMENSIONS}
+        first["tool_use"]={"status":"deficient","evidence":"first diagnostic reason"}
+        with patch.object(life.assurance,"review",side_effect=life.assurance.ReviewRejected(
+                          "Independent reviewer did not pass",first,"fail","1"*64,"2"*64)):
+            self.assertEqual(self.event("Stop")["decision"],"block")
+        second={**first,"tool_use":{"status":"adequate","evidence":"later correction"}}
+        with patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture"},
+                         "process_quality":second,"request_sha256":"3"*64,"response_sha256":"4"*64}):
+            self.assertEqual(self.event("Stop"),{})
+        turn=life.load(self.p)["nonce"]
+        record=life.diagnostic_report(self.root,self.repo,turn)["records"][0]
+        self.assertEqual([p["verdict"] for p in record["process_reviews"]],["fail","pass"])
+        self.assertEqual(record["process_reviews"][0]["quality"]["tool_use"]["evidence"],"first diagnostic reason")
+        self.assertEqual(record["process_reviews"][1]["quality"]["tool_use"]["evidence"],"later correction")
+        self.assertEqual(record["process_reviews"][0]["request_sha256"],"1"*64)
+        path=self.root/"engineering-state"/"diagnostics"/turn/"record.json"
+        record["process_reviews"][0]["quality"]["tool_use"]["evidence"]="changed"
+        life.save(path,record)
+        self.assertEqual(life.diagnostic_report(self.root,self.repo,turn)["unavailable"],1)
+
+    def test_cross_project_evidence_is_signal_scoped_and_detail_authorized(self):
+        import autonomy
+        from hook_runtime import read_text
+        revision=life.sha(read_text(self.root/"engineering/manifest.json").encode())
+        self.start()
+        other=self.repo.parent/"other"
+        other.mkdir()
+        subprocess.run(["git","-C",str(other),"init"],check=True,capture_output=True)
+        life.enable(self.root,other)
+        ids=[]
+        for index,project in enumerate((self.repo,other),1):
+            tid=str(index)*64
+            pid=life.sha(__import__("os").fsencode(str(project.resolve())))
+            ids.append(pid)
+            sample={"schema":1,"revision":revision,"policy":None,"harness":"claude",
+                    "status":"unverified","configuration_changed":False,"process_deficiencies":["tool_use"]}
+            folder=life.evaluation_folder(self.root,project.resolve())
+            life.save(folder/(tid+".json"),sample)
+            quality={name:{"status":"insufficient","evidence":"unknown"} for name in life.assurance.PROCESS_DIMENSIONS}
+            quality["tool_use"]={"status":"deficient","evidence":"private-reason-"+str(index)}
+            value={"nonce":tid,"observations":{},"process_review_history":[{"verdict":"fail","quality":quality}]}
+            sample["diagnostic_sha256"]=life.diagnostic_record(self.root,project.resolve(),value,sample)
+            life.save(folder/(tid+".json"),sample)
+        signal=life.cross_project_signals(self.root)["signals"][0]["signal_id"]
+        with patch.object(autonomy,"current",return_value={"policy":{"cross_project":False}}):
+            with self.assertRaises(ValueError):
+                life.cross_project_evidence(self.root,self.repo,signal)
+        with patch.object(autonomy,"current",return_value={"policy":{"cross_project":True}}):
+            data=life.cross_project_evidence(self.root,self.repo,signal)
+            self.assertEqual(len(data["records"]),2)
+            self.assertNotIn("private-reason",json.dumps(data))
+            with self.assertRaises(ValueError):
+                life.cross_project_evidence(self.root,self.repo,"f"*64)
+        with patch.object(autonomy,"current",return_value={"policy":{
+                    "cross_project":True,"cross_project_detail_projects":[ids[0]]}}):
+            data=life.cross_project_evidence(self.root,self.repo,signal)
+            self.assertIn("private-reason-1",json.dumps(data))
+            self.assertNotIn("private-reason-2",json.dumps(data))
+            life.policy_path(self.root,other.resolve()).unlink()
+            with self.assertRaises(ValueError):
+                life.cross_project_evidence(self.root,self.repo,signal)
+
+    def test_registered_stop_scope_cannot_fall_back_to_static_gate(self):
+        from hook_runtime import dispatch
+        self.start()
+        payload=dict(self.payload)
+        payload.pop("session_id")
+        result=dispatch("claude","Stop",payload,self.root,global_lifecycle=True)
+        self.assertEqual(result.get("decision"),"block")
+        with patch.object(life,"project",side_effect=OSError("fixture scope failure")):
+            result=dispatch("claude","Stop",self.payload,self.root,global_lifecycle=True)
+        self.assertEqual(result.get("decision"),"block")
+
     def test_stale_token(self):
         old = self.start()
         self.start()

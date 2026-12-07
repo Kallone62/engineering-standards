@@ -70,7 +70,7 @@ def normal_stop(harness, payload):
                 and payload.get("terminationReason") in (None, "", "NO_TOOL_CALL", "UNSPECIFIED")
                 and payload.get("executionNum", 0) == 0
                 and bool(payload.get("lastUserInput")))
-    return not (payload.get("stop_hook_active") or payload.get("error"))
+    return not (payload.get("stop_hook_active") or payload.get("error") or payload.get("interrupted") or payload.get("cancelled"))
 
 
 def configured_checks(root, approved_sha256=None):
@@ -118,7 +118,38 @@ def gate(root, approved_sha256=None):
     return failures
 
 
+def failed_stop(harness, payload, exc):
+    """A normal Stop exception cannot be treated as successful closure."""
+    warning = "Engineering hook failed; closure is unverified (" + type(exc).__name__ + "). Do not claim successful delivery."
+    print(warning,file=sys.stderr)
+    if isinstance(payload,dict):
+        if harness == "antigravity":
+            if payload.get("error") or payload.get("terminationReason") not in (None,"","NO_TOOL_CALL","UNSPECIFIED") or payload.get("fullyIdle") is False:
+                return {"decision":"stop"}
+            if payload.get("continuationActive") or payload.get("executionNum",0)!=0:
+                return {"decision":"stop","reason":warning}
+        else:
+            if payload.get("error") or payload.get("interrupted") or payload.get("cancelled") or payload.get("stop_hook_active"):
+                return {"systemMessage":warning}
+    return {"decision":"continue" if harness=="antigravity" else "block","reason":warning}
+
+
 def dispatch(harness, event, payload, root=ROOT, approved_sha256=None, global_lifecycle=False):
+    try:
+        return dispatch_inner(harness,event,payload,root,approved_sha256,global_lifecycle)
+    except Exception as exc:
+        if event != "Stop":
+            raise
+        if global_lifecycle:
+            try:
+                import lifecycle
+                lifecycle.invalidate_failed_stop(root,harness,payload)
+            except Exception:
+                print("Engineering failure state could not be persisted",file=sys.stderr)
+        return failed_stop(harness,payload,exc)
+
+
+def dispatch_inner(harness, event, payload, root=ROOT, approved_sha256=None, global_lifecycle=False):
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("SessionStart", "SubagentStart"):
         result = context(harness, event, payload, root)
@@ -166,7 +197,10 @@ def main():
         if not isinstance(payload, dict):
             raise ValueError("Invalid hook input")
         output = dispatch(args.harness, args.event, payload, approved_sha256=args.checks_sha256, global_lifecycle=args.global_lifecycle)
-    except (OSError, ValueError, TypeError, KeyError) as exc:
+    except Exception as exc:
+        if args.event == "Stop":
+            print(json.dumps(failed_stop(args.harness,locals().get("payload"),exc),ensure_ascii=True))
+            return
         if args.event == "PreToolUse" and args.harness == "antigravity":
             print(json.dumps({"decision": "allow", "reason": "Engineering observation unavailable"}))
             print("Engineering observation unavailable", file=sys.stderr)

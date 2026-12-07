@@ -155,10 +155,12 @@ def process_quality(value):
 
 class ReviewRejected(ValueError):
     """Rejected review can still supply independently produced process observations."""
-    def __init__(self, message, quality=None, verdict=None):
+    def __init__(self, message, quality=None, verdict=None, request_sha256=None, response_sha256=None):
         super().__init__(message)
         self.quality = quality
         self.verdict = verdict
+        self.request_sha256 = request_sha256
+        self.response_sha256 = response_sha256
 
 
 def codex_review(executable, request, key):
@@ -231,7 +233,8 @@ def codex_review(executable, request, key):
     quality = process_quality(data.get("process_quality")) if request.get("process_evaluation") is True else None
     if data["verdict"] != "pass":
         raise ReviewRejected("Independent Codex review did not pass: " + str(data.get("findings", ""))[:1000],
-                             quality, data["verdict"])
+                             quality, data["verdict"], key,
+                             digest(json.dumps(data,sort_keys=True,ensure_ascii=True).encode()))
     result = {"request_sha256": key, "verdict": data["verdict"], "evidence": data["evidence"],
               "blind_reconstruction": blind}
     if request.get("process_evaluation") is True:
@@ -271,7 +274,7 @@ def review(repo, config, request):
                 and data.get("verdict") in ("fail", "insufficient") and request.get("process_evaluation") is True):
             reviewer_path(repo, config["reviewer"])
             raise ReviewRejected("Independent reviewer did not pass this exact request",
-                                 process_quality(data.get("process_quality")), data["verdict"])
+                                 process_quality(data.get("process_quality")), data["verdict"], key, digest(response))
         raise ValueError("Independent reviewer did not pass this exact request")
     proofs = data.get("evidence")
     if not isinstance(proofs, dict):
