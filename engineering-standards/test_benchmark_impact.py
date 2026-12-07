@@ -1,0 +1,42 @@
+import copy
+import unittest
+from pathlib import Path
+
+import benchmark_impact as b
+
+
+class ImpactTests(unittest.TestCase):
+    def test_intervention_is_the_only_lock_difference(self):
+        plan={"repeats":2,"harbor_version":"fixture","model":"model","codex_version":"cli","effort":"high"}
+        def fixture(arm):
+            cfg=b.configuration(arm,Path("dataset"),Path("source"),Path("jobs"),"model","cli","high",2)
+            row={"task":{"name":"one","digest":"fixed"},"agent":cfg["agents"][0],
+                 "environment":cfg["environment"],"verifier":{"environment_mode":"separate","disable":False}}
+            return {"schema_version":3,"harbor":{"version":"fixture"},"n_concurrent_trials":1,
+                    "retry":{"max_retries":0},"trials":[copy.deepcopy(row),copy.deepcopy(row)]}
+        n,e=fixture("native"),fixture("engineering")
+        self.assertEqual(b.normalized_lock(n,"native",Path("source"),["one"],plan),
+                         b.normalized_lock(e,"engineering",Path("source"),["one"],plan))
+        e["trials"][0]["agent"]["kwargs"]["reasoning_effort"]="low"
+        with self.assertRaises(ValueError):
+            b.normalized_lock(e,"engineering",Path("source"),["one"],plan)
+
+    def test_missing_rewards_do_not_disappear_and_regressions_are_reported(self):
+        def row(i,status):
+            return {"outcome":status,"reward_valid":status!="not_checked",
+                    "native_reward":int(status=="pass") if status!="not_checked" else None,
+                    "task_checksum":"same","trial_id_sha256":str(i),"duration_known":True,
+                    "duration_seconds":1,"fault_domains":[],
+                    "usage":dict.fromkeys(b.harbor.USAGE)}
+        n={"arm":"native","lock_sha256":"same","agent":["codex","cli","model","provider"],
+           "tasks":{"one":[row(1,"pass"),row(2,"pass")]}}
+        e={"arm":"engineering","lock_sha256":"same","agent":n["agent"],
+           "tasks":{"one":[row(3,"pass"),row(4,"not_checked")]}}
+        result=b.report(n,e,{"repeats":2})
+        self.assertEqual(result["mean_task_clean_success_delta"],-0.5)
+        self.assertEqual(result["tasks"][0]["engineering"]["unusable"],1)
+        self.assertIsNone(result["tasks"][0]["engineering"]["observed_usage"]["cost_usd"]["total"])
+        self.assertEqual(result["coverage"],"public_single_step_pilot")
+        e["tasks"]["one"][1]["trial_id_sha256"]="1"
+        with self.assertRaises(ValueError):
+            b.report(n,e,{"repeats":2})
