@@ -102,6 +102,22 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             configured_checks(self.repo, life.policy(self.root, self.repo)["checks_sha256"])
 
+    def test_removed_engine_cannot_verify(self):
+        token = self.start()
+        life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo)
+        (self.vault / "beyin.py").unlink()
+        self.assertEqual(self.event("Stop")["decision"], "block")
+
+    def test_recall_failure_never_certified(self):
+        life.enable(self.root, self.repo)
+        with patch.object(life, "memory", side_effect=ValueError("engine failure")):
+            self.assertIn("engine failure", json.dumps(self.event("UserPromptSubmit")))
+        value = life.load(self.p)
+        token = self.p.stem.removeprefix("turn-") + "." + value["nonce"]
+        with self.assertRaises(ValueError):
+            life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo)
+        self.assertEqual(self.event("Stop")["decision"], "block")
+
     def test_memory_identity_rejected(self):
         (self.vault / ".engineering-memory.json").unlink()
         with self.assertRaises(ValueError):

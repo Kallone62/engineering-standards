@@ -26,6 +26,8 @@ Değişen projede onaylı kontrol yoksa başarılı kapanış kaydı oluşmaz. K
 
 Gerekli kontrol eksikse ilk Stop dönüşünde devam isteği verilir. Devam turunda tekrar denetlenir; sonsuz döngü kurulmaması için ikinci başarısızlık yerel state'te unverified kalır. Kesilen tur doğrulanmış sayılmaz. Birden fazla workspace veya bilinmeyen oturum kimliği olan hook otomatik kapsam seçmez. Aynı harness oturumunda eşzamanlı kullanıcı turları desteklenmez. Gerçek istemci hook teslimi ve izinleri her harness'ta ayrıca sınanmalıdır. Private hafızanın Git senkronizasyonu mevcut yetkili, gözden geçirilmiş not commit/push prosedürünü izler; hook kendiliğinden push yapmaz.
 
+Son kapanış durumlarını incelemek için proje dizininde `python "$HOME/.engineering-standards/engineering/lifecycle.py" status` çalıştır. `verified` yerel mekanik kontrollerin geçtiğini ifade eder, bağımsız semantik doğruluk veya başarı garantisi değildir.
+
 Devre dışı bırakma: aynı proje dizininde `python "$HOME/.engineering-standards/engineering/lifecycle.py" disable`.
 
 Kaynak araştırması: [Coding Constitution doğrulama kapısı](https://github.com/pdewost/coding-constitution/tree/6d3006f6c16c1c62e974f4585b345fdd24bc4494/_skills/verify_gate) değişiklik sürümüne bağlı doğrulama ve bağımsız attestation ayrımı için incelendi. Burada dış denetim altyapısı kopyalanmadı; mevcut mekanizmalar sade biçimde genişletildi.

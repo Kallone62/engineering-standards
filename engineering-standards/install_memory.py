@@ -42,6 +42,9 @@ Yeni not isteği örneği (geçici JSON'u repo dışında oluştur):
     {"source":"knowledge/concepts/ornek.md","text":"# Başlık\\n\\nBulgu, dayanak, geçerlilik sınırı ve tekrar kullanım koşulları.","metadata":{"kind":"fact","visibility":"internal"}}
 
 Anlamlı kod işine başlarken görevle ilgili mevcut bilgileri kendiliğinden ara.
+Hem kullanıcının teknik açıklamalarından ve düzeltmelerinden hem kendi teknik
+çalışmandan öğren. Proje kararları ve gerekçeleri kendi repo kayıtlarında kalır;
+genel geçer teknik öğrenimi ayırarak kaynak ve doğrulama durumuyla kaydet.
 Çalışma sırasında ve tamamlanırken kendi teknik konuşmalarından, araştırmalarından,
 başarılı ve başarısız denemelerinden, hatalarından ve denetimlerinden yeni öğrenim
 çıkar. Kullanıcının kaydet demesini bekleme. Alt ajanların ilgili bulgularını da

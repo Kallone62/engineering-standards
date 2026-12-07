@@ -106,6 +106,8 @@ def fingerprint(repo):
     """Hash HEAD, index and tracked/nonignored untracked bytes, not ignored artifacts."""
     head = git(repo, "rev-parse", "HEAD")
     index = git(repo, "ls-files", "--stage", "-z")
+    if any(line.split(b"\t", 1)[0].endswith((b" 1", b" 2", b" 3")) for line in index.split(b"\0")):
+        raise ValueError("Unmerged index requires conflict resolution")
     if any(line.startswith(b"160000 ") for line in index.split(b"\0")):
         raise ValueError("Submodule contents require separate verification")
     names = sorted(set(git(repo, "ls-files", "--cached", "--others",
@@ -236,6 +238,8 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None):
     repo = project(cwd or Path.cwd())
     if value.get("nonce") != nonce or value.get("project") != str(repo) or policy(root, repo) is None:
         raise ValueError("Stale or unrelated turn token")
+    if not value.get("recall_ok"):
+        raise ValueError("Memory recall was not verified")
     if bool(none) == bool(sources):
         raise ValueError("Specify learning notes or a no-learning reason")
     vault = vault or vault_path()
@@ -318,7 +322,7 @@ def dispatch(root, harness, event, payload, vault=None):
             return quiet
         continued = bool(payload.get("continuationActive")) or payload.get("executionNum", 0) != 0
     else:
-        if payload.get("error"):
+        if payload.get("error") or payload.get("interrupted") or payload.get("cancelled"):
             return quiet
         continued = bool(payload.get("stop_hook_active"))
     failures = []
@@ -329,6 +333,7 @@ def dispatch(root, harness, event, payload, vault=None):
         value = load(p)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
+        memory_engine(vault)
         current = fingerprint(repo)
         if not value.get("reflection") or value.get("reflection_version") != current:
             failures.append("Learning reflection missing or belongs to an older version")
@@ -372,6 +377,8 @@ def main():
     on = sub.add_parser("enable")
     on.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     on.add_argument("--approve-checks", action="store_true")
+    status = sub.add_parser("status")
+    status.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     off = sub.add_parser("disable")
     off.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     report = sub.add_parser("reflect")
@@ -383,6 +390,19 @@ def main():
     try:
         if args.action == "enable":
             print("Enabled:", enable(ROOT, args.project, args.approve_checks))
+        elif args.action == "status":
+            repo = project(args.project)
+            active = policy(ROOT, repo)
+            turns = []
+            if active is not None:
+                for path in state_dir(ROOT).glob("turn-*.json"):
+                    item = load(path)
+                    if item.get("project") == str(repo):
+                        turns.append({"updated": path.stat().st_mtime, "status": item.get("status"),
+                                      "recall_ok": item.get("recall_ok"), "failures": item.get("failures", []),
+                                      "verified_version": item.get("verified_version")})
+            print(json.dumps({"enabled": active is not None, "checks_approved": bool(active and active["checks_sha256"]),
+                              "recent": sorted(turns, key=lambda x: x["updated"], reverse=True)[:5]}, ensure_ascii=True))
         elif args.action == "disable":
             policy_path(ROOT, project(args.project)).unlink(missing_ok=True)
             print("Disabled")
