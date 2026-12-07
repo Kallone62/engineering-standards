@@ -76,7 +76,8 @@ class VerificationQualityAudit(unittest.TestCase):
                 else:
                     target = root / "engineering-standards" / file
                     original = target.read_bytes()
-                    text = original.decode("utf-8")
+                    # Match logical source lines on both CRLF and LF checkouts.
+                    text = original.decode("utf-8").replace("\r\n", "\n")
                     if text.count(old) != 1:
                         outcome = "INVALID_MUTANT"
                     else:
