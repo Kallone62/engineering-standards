@@ -142,5 +142,48 @@ class CheckpointTests(unittest.TestCase):
         self.assertFalse(target.exists())
 
 
+class NativeUsageTests(unittest.TestCase):
+    def test_codex_cumulative_and_identity(self):
+        events = [{"type":"session_meta","payload":{"id":"s"}},
+                  {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":12,"cached_input_tokens":3,"output_tokens":5}}}}]
+        self.assertEqual(obs.token_counts("codex", events, "s"),
+                         {"input_total":12,"cached_input":3,"cache_write":0,"output":5})
+        with self.assertRaises(ValueError):
+            obs.token_counts("codex", events, "other")
+
+    def test_claude_dedup_and_delta(self):
+        entry = {"type":"assistant","sessionId":"s","message":{"id":"m","usage":{"input_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4,"output_tokens":5}}}
+        total = obs.token_counts("claude", [entry, entry], "s")
+        self.assertEqual(total, {"input_total":9,"cached_input":3,"cache_write":4,"output":5})
+        start = {"source":"same","counts":dict.fromkeys(obs.USAGE_KEYS,0)}
+        end = {"source":"same","counts":total}
+        self.assertEqual(obs.usage_delta(start,end),total)
+        self.assertIsNone(obs.usage_delta(end,start))
+        self.assertIsNone(obs.usage_delta(start,{**end,"source":"different"}))
+        self.assertIsNone(obs.usage_snapshot("antigravity",{},"nonce"))
+
+    def test_usage_snapshot_requires_native_scoped_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp).resolve()
+            native = home / ".codex" / "sessions"
+            native.mkdir(parents=True)
+            path = native / "rollout.jsonl"
+            rows = [{"type":"session_meta","payload":{"id":"s"}},
+                    {"type":"event_msg","payload":{"type":"token_count","info":{
+                        "total_token_usage":{"input_tokens":12,"output_tokens":5}}}}]
+            raw = "".join(json.dumps(row) + "\n" for row in rows)
+            path.write_text(raw, encoding="utf-8")
+            payload = {"transcript_path":str(path),"session_id":"s"}
+            measured = obs.usage_snapshot("codex",payload,"nonce",home)
+            self.assertEqual(measured["counts"]["input_total"],12)
+            self.assertNotIn(str(path),json.dumps(measured))
+            self.assertIsNone(obs.usage_snapshot("codex",{**payload,"session_id":"other"},"nonce",home))
+            outside = home / "other.jsonl"
+            outside.write_text(raw,encoding="utf-8")
+            self.assertIsNone(obs.usage_snapshot("codex",{**payload,"transcript_path":str(outside)},"nonce",home))
+            path.write_text(raw + '{"partial":',encoding="utf-8")
+            self.assertIsNone(obs.usage_snapshot("codex",payload,"nonce",home))
+
+
 if __name__ == "__main__":
     unittest.main()

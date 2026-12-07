@@ -98,6 +98,138 @@ def observe(root, state, harness, event, payload):
     save(dest, record)
 
 
+
+# Session counters are observations, not exact turn billing. Do not store paths or
+# raw transcript data. The hook-supplied file must belong to the native log root.
+USAGE_MAX_BYTES = 32 * 1024 * 1024
+USAGE_MAX_LINE = 2 * 1024 * 1024
+USAGE_KEYS = ("input_total", "cached_input", "cache_write", "output")
+
+
+def model_name(payload, harness):
+    value = payload.get("modelName" if harness == "antigravity" else "model")
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}", value) else None
+
+
+def token_counts(harness, events, session):
+    """Extract only native numeric counters; reject unknown/ambiguous records."""
+    def count(data, key, optional=False):
+        value = data.get(key, 0 if optional else None)
+        if type(value) is not int or value < 0:
+            raise ValueError("Invalid token counter")
+        return value
+
+    total = None
+    seen = {}
+    identity = False
+    for ev in events:
+        if not isinstance(ev, dict):
+            raise ValueError("Invalid log event")
+        if harness == "codex":
+            data = ev.get("payload")
+            if not isinstance(data, dict):
+                continue
+            if ev.get("type") == "session_meta":
+                if data.get("id") != session:
+                    raise ValueError("Wrong log session")
+                identity = True
+            if ev.get("type") != "event_msg" or data.get("type") != "token_count":
+                continue
+            info = data.get("info")
+            if info is None:
+                continue
+            counters = info.get("total_token_usage")
+            if not isinstance(counters, dict):
+                raise ValueError("Unknown Codex usage format")
+            row = {"input_total": count(counters, "input_tokens"),
+                   "cached_input": count(counters, "cached_input_tokens", True),
+                   "cache_write": count(counters, "cache_write_input_tokens", True),
+                   "output": count(counters, "output_tokens")}
+            if row["cached_input"] > row["input_total"]:
+                raise ValueError("Invalid cached input")
+            if total is not None and any(row[k] < total[k] for k in USAGE_KEYS):
+                raise ValueError("Nonmonotonic cumulative usage")
+            total = row
+        elif harness == "claude":
+            sid = ev.get("sessionId")
+            if sid is not None:
+                if sid != session:
+                    raise ValueError("Wrong log session")
+                identity = True
+            msg = ev.get("message")
+            if ev.get("type") != "assistant" or not isinstance(msg, dict):
+                continue
+            counters = msg.get("usage")
+            if counters is None:
+                continue
+            if not isinstance(counters, dict) or not isinstance(msg.get("id"), str):
+                raise ValueError("Unknown Claude usage format")
+            # Native logs may repeat an assistant response. One message id is
+            # counted once; revised counters must never decrease.
+            key = msg["id"]
+            read = count(counters, "cache_read_input_tokens", True)
+            write = count(counters, "cache_creation_input_tokens", True)
+            row = {"input_total": count(counters, "input_tokens") + read + write,
+                   "cached_input": read, "cache_write": write,
+                   "output": count(counters, "output_tokens")}
+            old = seen.get(key)
+            if old is not None and any(row[k] < old[k] for k in USAGE_KEYS):
+                raise ValueError("Ambiguous duplicate usage")
+            seen[key] = row
+        else:
+            return None
+    if not identity:
+        return None
+    if harness == "claude":
+        return {k: sum(row[k] for row in seen.values()) for k in USAGE_KEYS}
+    return total
+
+
+def usage_snapshot(harness, payload, nonce, home=None):
+    if harness not in ("claude", "codex"):
+        return None
+    path, session = payload.get("transcript_path"), payload.get("session_id")
+    if not isinstance(path, str) or not isinstance(session, str) or not session:
+        return None
+    try:
+        home = Path.home() if home is None else home
+        native = home / (".claude" if harness == "claude" else ".codex") / ("projects" if harness == "claude" else "sessions")
+        p = Path(path)
+        if not p.is_absolute() or p.suffix.lower() != ".jsonl" or p.is_symlink():
+            return None
+        if native.is_symlink() or not p.resolve(strict=True).is_relative_to(native.resolve(strict=True)):
+            return None
+        p = p.resolve(strict=True)
+        if not p.is_file() or p.stat().st_size > USAGE_MAX_BYTES:
+            return None
+        with p.open("rb") as stream:
+            raw = stream.read(USAGE_MAX_BYTES + 1)
+        if len(raw) > USAGE_MAX_BYTES or (raw and not raw.endswith(b"\n")):
+            return None
+        def events():
+            for line in raw.splitlines():
+                if len(line) > USAGE_MAX_LINE:
+                    raise ValueError("Oversized log event")
+                if line.strip():
+                    yield json.loads(line)
+        counts = token_counts(harness, events(), session)
+        if counts is None:
+            return None
+        return {"source": digest((nonce + "\0" + str(p) + "\0" + session).encode()),
+                "counts": counts}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def usage_delta(before, after):
+    if not before or not after or before["source"] != after["source"]:
+        return None
+    delta = {k: after["counts"][k] - before["counts"][k] for k in USAGE_KEYS}
+    if any(v < 0 for v in delta.values()) or delta["cached_input"] > delta["input_total"]:
+        return None
+    return delta
+
+
 def summary(root, state):
     from lifecycle import load
     folder = area(root, state["nonce"], "observations")

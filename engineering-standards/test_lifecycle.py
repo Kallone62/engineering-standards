@@ -100,12 +100,22 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(group["verified"], 0)
         self.assertEqual(group["observed_samples"], 0)
         self.assertEqual(group["observed_calls"], 0)
+        self.assertIsNone(group["observed_token_totals"])
         self.assertIsNone(group["mean_verified_wall_seconds"])
         folder = life.evaluation_folder(self.root, self.repo)
         (folder / "invalid.json").write_text('{"schema":1}', encoding="utf-8")
         report = life.evaluation_report(self.root, self.repo)
         self.assertEqual(report["unreadable_samples"], 1)
         self.assertEqual(report["groups"][0]["samples"], 1)
+        self.assertEqual(life.evaluation_all(self.root)["projects"][0]["groups"][0]["interrupted"], 1)
+
+    def test_evaluation_records_document_integrity_failure(self):
+        self.start()
+        (self.root / "engineering" / NAMES[0]).write_text("# changed", encoding="utf-8")
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        group = life.evaluation_report(self.root, self.repo)["groups"][0]
+        self.assertEqual(group["unverified"], 1)
+        self.assertEqual(group["verified"], 0)
 
     def test_unregistered_project_does_not_read_memory(self):
         with patch.object(life, "memory") as m:

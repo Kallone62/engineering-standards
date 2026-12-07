@@ -60,3 +60,7 @@ Hafıza ve kapanış için uygulamalara bütün bilgisayara yazma izni vermiyoru
 Testlerin oluşturduğu geçici dosyaları da proje kaynaklarından ayırıyorum. Örneğin Python projelerinde `__pycache__/` ve `*.pyc` dosyalarının Git tarafından yok sayılması gerekiyor. Aksi halde test sırasında bu dosyaların değişmesi kapanış doğrulamasını geçersiz kılabilir.
 
 Ayrıntılar: [Mühendislik yaşam döngüsü](docs/lifecycle.md).
+
+## Mühendislik değerlendirmesi ve iyileştirme
+
+Etkin projelerin çalışma sırasında ürettiği ayıklanmış ölçümler yerel olarak tutulur. Proje kökünde `python "$HOME/.engineering-standards/engineering/lifecycle.py" evaluation`, tüm yerel projeleri ayrı ayrı görmek için `evaluation --all` kullanılır. Kapanış güvencesi gerçek görev doğruluğuyla eş anlamlı değildir. Kontrollü CLI deneyleri ve aday iyileştirme karşılaştırması için [yaşam döngüsü belgesindeki ilgili bölüm](docs/lifecycle.md#kontrollü-değerlendirme-ve-engineering-improvement) geçerlidir. Bu araçlar olağan proje çalışmasına yeni bir zorunlu bağımlılık eklemez.
