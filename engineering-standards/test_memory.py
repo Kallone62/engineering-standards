@@ -30,6 +30,16 @@ class MemoryTests(unittest.TestCase):
                 memory.extract_package(archive, target)
             self.assertFalse((root / "outside.txt").exists())
 
+    def test_existing_companion_engine_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            vault = Path(temp)
+            (vault / "beyin.py").write_text("# existing engine", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                memory.install_engine(vault)
+            (vault / ".beyin-exclusions.json").write_text(
+                '{"excluded_components":["agents_block"]}', encoding="utf-8")
+            memory.install_engine(vault)
+
     def test_scope_is_separate(self):
         self.assertIn("Kişisel hafızamdan ayrıdır", memory.README)
         self.assertIn("!/knowledge/concepts/*.md", memory.IGNORE)

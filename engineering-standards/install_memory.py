@@ -150,6 +150,13 @@ def install_engine(vault):
     if engine.is_symlink():
         raise ValueError("Linked engine entrypoint is not allowed.")
     if engine.is_file():
+        exclusions = vault / ".beyin-exclusions.json"
+        if not exclusions.is_file() or exclusions.is_symlink():
+            raise ValueError("Existing engine scope not verified; inspect before using.")
+        data = json.loads(exclusions.read_text(encoding="utf-8"))
+        excluded = data.get("excluded_components", []) if isinstance(data, dict) else data
+        if not isinstance(excluded, list) or "agents_block" not in excluded:
+            raise ValueError("Existing engine has companion instructions enabled; inspect before using.")
         return
     with tempfile.TemporaryDirectory(prefix="engineering-memory-") as work:
         base = Path(work)
@@ -165,8 +172,15 @@ def install_engine(vault):
         installers = list(extracted.rglob("scripts/install_v3.py"))
         if len(installers) != 1:
             raise ValueError("Unexpected engine package layout.")
-        # Installer writes vault-local adapters only; never call bridge/kapi kur.
+        # Exclude the personal companion instructions and optional adapters.
+        # Core Claude/Codex vault-local hooks are upstream-managed; never
+        # install the global bridge or start a companion session here.
         run(sys.executable, installers[0], "--vault", vault,
+            "--exclude-component", "agents_block",
+            "--exclude-component", "adapters",
+            "--exclude-component", "harnesses/antigravity",
+            "--exclude-component", "skills",
+            "--exclude-component", "launchers",
             cwd=installers[0].parent.parent)
     if not engine.is_file():
         raise ValueError("Engine did not install.")
@@ -181,12 +195,14 @@ def setup(repo):
     vault = Path.home() / "engineering-memory"
     prepare_repo(repo, vault)
     install_engine(vault)
-    # Local scope instructions remain outside the tracked memory; preserve the
-    # upstream managed block, and do not modify any other vault or global hooks.
+    # Local scope instructions remain outside the tracked memory; do not
+    # modify any other vault or global hooks.
     instructions = vault / "AGENTS.md"
     if instructions.is_symlink():
         raise ValueError("Linked instructions file.")
     existing = instructions.read_text(encoding="utf-8") if instructions.exists() else ""
+    if "<!-- beyin-v3:start -->" in existing:
+        raise ValueError("Companion instruction block found; inspect before using this vault.")
     tag = "<!-- engineering-memory:scope -->"
     if tag not in existing:
         with instructions.open("a", encoding="utf-8") as handle:

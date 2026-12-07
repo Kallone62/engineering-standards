@@ -89,7 +89,7 @@ class HookTests(unittest.TestCase):
         for relative in (".claude/settings.json", ".codex/hooks.json", ".gemini/config/hooks.json"):
             self.assertTrue((home / relative).is_file())
         for relative in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md"):
-            self.assertIn((root / "engineering").as_posix(), (home / relative).read_text(encoding="utf-8"))
+            self.assertIn((root.resolve() / "engineering").as_posix(), (home / relative).read_text(encoding="utf-8"))
         self.assertFalse((root / "AGENTS.md").exists())
         before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
         run("install", root, self.source, global_home=home)
