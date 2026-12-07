@@ -581,13 +581,22 @@ def output(harness, event, text):
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
+def acceptance_context(criteria):
+    if not criteria:
+        return ""
+    return ("\nApproved project acceptance criteria (binding for changed-project independent review): "
+            + json.dumps(criteria, ensure_ascii=True)
+            + ". Consult the relevant requirements and establish evidence for each criterion.\n")
+
+
 def resume_context(root, harness, payload):
     """Rebind current turn after host compaction without resetting it or reading transcripts."""
     selected = scope(harness, payload)
     if selected is None:
         return ""
     repo, sid = selected
-    if policy(root, repo) is None:
+    active = policy(root, repo)
+    if active is None:
         return ""
     p = session_path(root, repo, sid)
     if not p.exists():
@@ -596,12 +605,17 @@ def resume_context(root, harness, payload):
     if state.get("status") not in ("pending", "unverified") or not state.get("recall_ok"):
         return ""
     token = p.stem.removeprefix("turn-") + "." + state["nonce"]
+    try:
+        cfg = assurance.settings(repo, active["checks_sha256"])
+        criteria = acceptance_context(cfg.get("acceptance_criteria", {}))
+    except (OSError, ValueError, TypeError, KeyError):
+        criteria = "\nApproved acceptance policy unavailable; do not assume criteria are satisfied.\n"
     return ("Current engineering turn remains active after compaction. Read current project purpose, "
             "requirements, constraints, decisions and tracking records; preserve actual error and test "
             "evidence, open issues and next action. Do not infer completed work from the summary. "
             "Decision files: " + json.dumps(list(state.get("decisions_before", {}))) +
             ". Current turn token: " + token + ". Do not start a new turn or change the binding standards.\n"
-            + submission_instructions(root, token))
+            + criteria + submission_instructions(root, token))
 
 
 def evaluation_folder(root, repo):
@@ -1872,6 +1886,7 @@ def dispatch(root, harness, event, payload, vault=None):
             + improvement_context(root, repo, active, harness)
             + campaign_context(root, repo)
             + standing_context(root, repo)
+            + acceptance_context(cfg.get("acceptance_criteria", {}))
             + submission_instructions(root, token)
         )
         return output(harness, event, text)

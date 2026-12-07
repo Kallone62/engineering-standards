@@ -638,6 +638,52 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertIsNone(life.load(self.p)["verified_version"])
 
+    def test_acceptance_contract_visible_and_enforced_through_lifecycle(self):
+        record = self.repo / "decisions.md"
+        record.write_text("Explicit requirements", encoding="utf-8")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text(
+            "import sys,json,hashlib,pathlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            "assert req['acceptance_criteria']=={'deliverable':'app.txt must contain v2'}\n"
+            "passed=(pathlib.Path(req['project'])/'app.txt').read_text()=='v2'\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{name:'fixture inspection' for name in req['required']},"
+            "'acceptance_results':{'deliverable':{'status':'pass' if passed else 'fail',"
+            "'evidence':'actual app.txt content checked'}}}))\n",
+            encoding="utf-8")
+        cfg.write_text(json.dumps({"checks":[{"name":"smoke","argv":[sys.executable,"-c","pass"]}],
+            "assurance":{"decision_records":["decisions.md"],
+                         "reviewer":{"path":str(reviewer),"sha256":life.sha(reviewer.read_bytes())},
+                         "acceptance_criteria":{"deliverable":"app.txt must contain v2"}}}),encoding="utf-8")
+        self.git("add",".")
+        self.git("commit","-m","acceptance fixture")
+        life.enable(self.root,self.repo,approve=True)
+        with patch.object(life,"memory",return_value={"records":[]}):
+            out = self.event("UserPromptSubmit")
+        self.assertIn("app.txt must contain v2",json.dumps(out))
+        state = life.load(self.p)
+        token = self.p.stem.removeprefix("turn-") + "." + state["nonce"]
+        restored = life.resume_context(self.root,"claude",self.payload)
+        self.assertIn("app.txt must contain v2",restored)
+        self.assertIn(token,restored)
+        self.file.write_text("incorrect",encoding="utf-8")
+        life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                     decision_review="criteria checked")
+        stop = self.event("Stop")
+        self.assertEqual(stop["decision"],"block")
+        self.assertIn("Acceptance criteria not verified: deliverable",stop["reason"])
+        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.file.write_text("v2",encoding="utf-8")
+        life.reflect(self.root,token,none="fixture corrected",vault=self.vault,cwd=self.repo,
+                     decision_review="criteria checked again")
+        self.assertEqual(self.event("Stop"),{})
+        verified = life.load(self.p)
+        self.assertIsNotNone(verified["verified_version"])
+        self.assertEqual(verified["independent_evidence"]["acceptance_results"]["deliverable"]["status"],"pass")
+
     def test_pending_sync_does_not_claim_distributed_success(self):
         token = self.start()
         life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo,
