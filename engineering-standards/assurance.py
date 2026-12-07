@@ -144,7 +144,9 @@ def codex_review(executable, request, key):
         "required": ["verdict", "evidence", "findings"], "additionalProperties": False}
     prompt = (scope + "\nIndependent verifier, not author. Challenge actual correctness against "
               "requirements and independent expected outcomes, negative and boundary cases; do not "
-              "accept the author's test exit code alone. For handoff compare blind reconstruction "
+              "accept the author's test exit code alone. Use the observations field as limited hook evidence; "
+              "investigate observed failures, do not infer that unobserved or returned calls succeeded. "
+              "For handoff compare blind reconstruction "
               "with actual requirements, decision dependencies and superseded decisions. "
               "For learning compare available successful and failed attempts and user corrections "
               "with proposed notes or no-learning reason; identify missed lessons, duplicates and "

@@ -91,6 +91,13 @@ class HookTests(unittest.TestCase):
         for relative in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md"):
             self.assertIn((root.resolve() / "engineering").as_posix(), (home / relative).read_text(encoding="utf-8"))
         self.assertFalse((root / "AGENTS.md").exists())
+        ag = json.loads((home / ".gemini/config/hooks.json").read_text())["engineering-standards"]
+        self.assertEqual(ag["PreToolUse"][0]["matcher"], "*")
+        self.assertIn("PreToolUse", ag["PreToolUse"][0]["hooks"][0]["command"])
+        for relative in (".claude/settings.json", ".codex/hooks.json"):
+            hooks = json.loads((home / relative).read_text())["hooks"]
+            self.assertIn("PreToolUse", hooks)
+            self.assertIn("PostToolUse", hooks)
         before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
         run("install", root, self.source, global_home=home)
         self.assertEqual(before, {p: p.read_bytes() for p in home.rglob("*") if p.is_file()})

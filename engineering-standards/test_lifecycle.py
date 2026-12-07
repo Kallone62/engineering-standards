@@ -174,6 +174,33 @@ class LifecycleTests(unittest.TestCase):
         self.assertIsNotNone(value["local_verified_version"])
         self.assertIsNone(value["verified_version"])
 
+    def test_host_observations_and_compaction_keep_current_turn(self):
+        from hook_runtime import dispatch
+        token = self.start()
+        before = life.load(self.p)
+        self.assertEqual(before["checkpoint"]["status"], "available", before["checkpoint"])
+        payload = dict(self.payload, tool_name="Bash", tool_use_id="example",
+                       tool_input={"command": "SECRET_MARKER"})
+        self.assertEqual(self.event("PreToolUse", **payload), {})
+        self.assertEqual(self.event("PostToolUseFailure", **dict(payload, error="SECRET_ERROR")), {})
+        restored = dispatch("claude", "SessionStart", dict(self.payload, source="compact"),
+                            self.root, global_lifecycle=True)
+        self.assertIn(token, restored["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(life.load(self.p)["nonce"], before["nonce"])
+        life.reflect(self.root, token, none="no reusable lesson", vault=self.vault, cwd=self.repo,
+                     decision_review="no change")
+        self.assertIn("Independent reviewer is not configured", self.event("Stop")["reason"])
+        state = life.load(self.p)
+        self.assertEqual(state["observations"]["observed_failures"], 1)
+        self.assertEqual(state["observations"]["paired"], 1)
+        with patch.object(life.assurance, "review", return_value={"evidence": {"learning": "fixture"}}) as review:
+            self.assertEqual(self.event("Stop"), {})
+            request = review.call_args.args[2]
+            self.assertEqual(request["observations"]["observed_failures"], 1)
+            self.assertNotIn("SECRET", json.dumps(request))
+        for path in (self.root / "engineering-state" / "observations").rglob("*.json"):
+            self.assertNotIn("SECRET", path.read_text())
+
     def test_memory_identity_rejected(self):
         (self.vault / ".engineering-memory.json").unlink()
         with self.assertRaises(ValueError):

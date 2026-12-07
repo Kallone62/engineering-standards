@@ -102,7 +102,10 @@ def summary(root, state):
     from lifecycle import load
     folder = area(root, state["nonce"], "observations")
     items, calls = [], {}
+    incomplete = (folder / "coverage-error.json").exists()
     for p in sorted(folder.glob("*.json")):
+        if p.name == "coverage-error.json":
+            continue
         item = load(p)
         if item.get("schema") != 1 or item.get("event") not in TOOL_EVENTS:
             raise ValueError("Invalid observation")
@@ -123,7 +126,7 @@ def summary(root, state):
         if any(e["status"] == "failed" for e in post):
             failures += 1
             failed_ids.append(key)
-    return {"coverage": "observed_only", "events": len(items), "calls": len(calls),
+    return {"coverage": "incomplete" if incomplete or pending or unmatched else "observed_only", "events": len(items), "calls": len(calls),
             "paired": paired, "pending": pending, "unmatched": unmatched,
             "observed_failures": failures, "failed_call_ids": failed_ids[:20],
             "groups": groups, "sha256": digest(canonical(items))}
@@ -184,8 +187,9 @@ def checkpoint(root, repo, nonce):
         data = p.read_bytes()
         if len(data) != size:
             raise ValueError("File changed during checkpoint")
-        files[name] = {"sha256": digest(data), "size": size, "mode": mode}
-    git(folder, "init", "--bare", "--template=", str(store))
+        files[name] = {"sha256": digest(data), "size": size, "mode": mode,
+                       "expected_oid": hashlib.sha1(("blob " + str(size) + "\0").encode() + data, usedforsecurity=False).hexdigest()}
+    git(folder, "init", "--bare", "--object-format=sha1", "--template=", str(store))
     index = folder / "index"
     # Batched raw blobs avoid per-file subprocesses and Git clean/smudge filters.
     names = list(files)
@@ -195,8 +199,8 @@ def checkpoint(root, repo, nonce):
         if len(hashes) != len(batch):
             raise ValueError("Checkpoint blob count mismatch")
         for name, oid in zip(batch, hashes):
-            if not re.fullmatch(r"[0-9a-f]{40,64}", oid):
-                raise ValueError("Invalid checkpoint blob")
+            if oid != files[name].pop("expected_oid"):
+                raise ValueError("Checkpoint blob differs from observed bytes")
             files[name]["oid"] = oid
     git(folder, "read-tree", "--empty", gitdir=store, index=index)
     data = b"".join((info["mode"] + " " + info["oid"] + "\t").encode() + os.fsencode(name) + b"\0"
