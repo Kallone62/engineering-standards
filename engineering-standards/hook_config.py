@@ -1,0 +1,99 @@
+"""Install only owned hooks; preserve unrelated user settings."""
+import json
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+MANAGED = "--engineering-standards"
+RUNTIME = "engineering/hook_runtime.py"
+CONFIGS = {"antigravity": ".agents/hooks.json",
+           "codex": ".codex/hooks.json",
+           "claude": ".claude/settings.json"}
+
+
+def owned(handler):
+    return isinstance(handler, dict) and isinstance(handler.get("command"), str) and MANAGED in handler["command"].split() and "hook_runtime.py" in handler["command"]
+
+
+def command(root, harness, event):
+    args = [sys.executable, str(root / RUNTIME), MANAGED, harness, event]
+    # Windows hook hosts use their command shell; reject expansion metacharacters.
+    if os.name == "nt":
+        if any(any(c in arg for c in '%!&|<>^"\r\n') for arg in args):
+            raise ValueError("Unsupported shell metacharacter in hook path")
+        return subprocess.list2cmdline(args)
+    return shlex.join(args)
+
+
+def checked_path(root, relative):
+    path = root / relative
+    for p in (path, *path.parents):
+        if p == root:
+            break
+        if p.is_symlink():
+            raise ValueError(f"Linked hook path: {p}")
+    return path
+
+
+def render(root, harness, existing):
+    current = json.loads(existing) if existing is not None else {}
+    if not isinstance(current, dict):
+        raise ValueError("Hook config must be an object")
+    events = ["SessionStart", "Stop"]
+    if harness != "antigravity":
+        events.append("SubagentStart")
+    handlers = {}
+    for event in events:
+        handler = {"type": "command", "command": command(root, harness, event),
+                   "timeout": 95 if event == "Stop" else 15}
+        if harness == "codex" and event != "Stop":
+            handler["additionalContextLimit"] = 20000
+        handlers[event] = handler
+    if harness == "antigravity":
+        key = "engineering-standards"
+        old = current.get(key, {})
+        if not isinstance(old, dict):
+            raise ValueError("Invalid managed Antigravity group")
+        for event, entries in old.items():
+            if not isinstance(entries, list) or any(not owned(x) for x in entries):
+                raise ValueError("Unmanaged entries in engineering-standards group")
+        current[key] = {event: [handler] for event, handler in handlers.items()}
+    else:
+        hooks = current.setdefault("hooks", {})
+        if not isinstance(hooks, dict):
+            raise ValueError("Invalid hooks object")
+        for event, entries in list(hooks.items()):
+            if not isinstance(entries, list):
+                raise ValueError(f"Invalid hook event: {event}")
+            kept = []
+            for entry in entries:
+                if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+                    kept.append(entry)
+                    continue
+                remaining = [item for item in entry["hooks"] if not owned(item)]
+                if remaining:
+                    kept.append(dict(entry, hooks=remaining))
+            if kept:
+                hooks[event] = kept
+            else:
+                hooks.pop(event, None)
+        for event, handler in handlers.items():
+            hooks.setdefault(event, []).append({"hooks": [handler]})
+    return json.dumps(current, indent=2, ensure_ascii=False) + "\n"
+
+
+def plan(root):
+    changes = {}
+    for harness, relative in CONFIGS.items():
+        path = checked_path(root, relative)
+        existing = path.read_bytes().decode("utf-8") if path.exists() else None
+        changes[path] = render(root, harness, existing)
+    return changes
+
+
+def verify(root):
+    for path, expected in plan(root).items():
+        if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != json.loads(expected):
+            raise ValueError(f"Missing or outdated hook configuration: {path.name}; run update")

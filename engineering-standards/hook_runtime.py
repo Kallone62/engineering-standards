@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Project-local, dependency-free engineering hooks."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent.parent
+NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
+         "gorev-ajani-ilkeleri.md")
+MAX_CONTEXT_BYTES = 65536
+
+
+def read_text(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Missing or linked file: {path.name}")
+    return path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+
+def documents(root):
+    folder = root / "engineering"
+    manifest = json.loads(read_text(folder / "manifest.json"))
+    if manifest.get("schema") != 1 or set(manifest.get("documents", {})) != set(NAMES):
+        raise ValueError("Invalid standards manifest")
+    result = {}
+    for name in NAMES:
+        text = read_text(folder / name)
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != manifest["documents"][name]:
+            raise ValueError(f"Standard integrity failure: {name}")
+        result[name] = text
+    if sum(len(value.encode("utf-8")) for value in result.values()) > MAX_CONTEXT_BYTES:
+        raise ValueError("Standards exceed hook context size limit")
+    return result
+
+
+def context(harness, event, payload, root):
+    if event == "SubagentStart":
+        names = NAMES[-1:]
+        intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula."
+    elif harness == "antigravity":
+        # Avenox observed that native SessionStart with empty lastUserInput
+        # belongs to a nested conversation. Unknown role: do not inject master context.
+        user_input = payload.get("lastUserInput")
+        if not isinstance(user_input, str) or not user_input.strip():
+            names = NAMES[-1:]
+            intro = "Rol kesin değil: Görev ajanıysa yalnız atanan bağlamı kullan. Ana ajansa üç belge AGENTS.md üzerinden erişilebilir."
+        else:
+            names = NAMES
+            intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
+    else:
+        names = NAMES
+        intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
+    docs = documents(root)
+    content = intro + "\n\n" + "\n\n".join(docs[name] for name in names)
+    if harness == "antigravity":
+        return {"injectSteps": [{"ephemeralMessage": content}]}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": content}}
+
+
+def normal_stop(harness, payload):
+    if harness == "antigravity":
+        return (payload.get("fullyIdle") is True
+                and not payload.get("continuationActive")
+                and not payload.get("error")
+                and payload.get("terminationReason") in (None, "", "NO_TOOL_CALL", "UNSPECIFIED")
+                and payload.get("executionNum", 0) == 0
+                and bool(payload.get("lastUserInput")))
+    return not (payload.get("stop_hook_active") or payload.get("error"))
+
+
+def configured_checks(root):
+    """Only explicitly configured, trusted project commands; never run shell strings."""
+    path = root / "engineering" / "checks.json"
+    if not path.exists() and not path.is_symlink():
+        return []
+    config = json.loads(read_text(path))
+    if not isinstance(config, dict) or set(config) != {"checks"}:
+        raise ValueError("checks.json must contain only a checks array")
+    checks = config["checks"]
+    if not isinstance(checks, list) or len(checks) > 8:
+        raise ValueError("Expected at most 8 checks")
+    for check in checks:
+        if not isinstance(check, dict) or set(check) != {"name", "argv"}:
+            raise ValueError("Each check must contain name and argv")
+        argv = check["argv"]
+        if (not isinstance(check["name"], str) or not check["name"].strip()
+                or not isinstance(argv, list) or not argv
+                or any(not isinstance(arg, str) or not arg or "\0" in arg for arg in argv)):
+            raise ValueError("Invalid check name or argv")
+    return checks
+
+
+def gate(root):
+    documents(root)
+    failures = []
+    for check in configured_checks(root):
+        try:
+            result = subprocess.run(check["argv"], cwd=root, shell=False,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=10, check=False)
+            if result.returncode:
+                failures.append(f"{check['name']}: exit {result.returncode}")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failures.append(f"{check['name']}: {type(exc).__name__}")
+    return failures
+
+
+def dispatch(harness, event, payload, root=ROOT):
+    quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
+    if event in ("SessionStart", "SubagentStart"):
+        return context(harness, event, payload, root)
+    if event != "Stop" or not normal_stop(harness, payload):
+        return quiet
+    try:
+        failures = gate(root)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        failures = [str(exc)]
+    if not failures:
+        return quiet
+    reason = ("Mühendislik denetimi başarısız: " + "; ".join(failures)
+              + ". Başarılı teslim olarak gösterme. Yetki ve kaynak sınırları içinde düzelt "
+                "ve doğrula; mümkün değilse engeli açıkça bildir. Kullanıcı koşullarını veya "
+                "denetimleri geçmek için değiştirme.")
+    return {"decision": "continue" if harness == "antigravity" else "block", "reason": reason}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--engineering-standards", action="store_true", required=True)
+    parser.add_argument("harness", choices=("antigravity", "codex", "claude"))
+    parser.add_argument("event", choices=("SessionStart", "SubagentStart", "Stop"))
+    args = parser.parse_args()
+    try:
+        raw = sys.stdin.buffer.read(1048577)
+        if len(raw) > 1048576:
+            raise ValueError("Hook payload too large")
+        payload = json.loads(raw.decode("utf-8-sig") or "{}")
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid hook input")
+        output = dispatch(args.harness, args.event, payload)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # Do not pretend context was delivered; leave static entrypoint available.
+        warning = "Engineering hook: " + str(exc)
+        if args.harness == "antigravity":
+            output = ({"decision": "stop"} if args.event == "Stop"
+                      else {"injectSteps": [{"ephemeralMessage": warning}]})
+        else:
+            output = {"systemMessage": warning}
+        print(warning, file=sys.stderr)
+    print(json.dumps(output, ensure_ascii=True))
+
+
+if __name__ == "__main__":
+    main()

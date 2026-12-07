@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import hook_config
 
 SOURCE = Path(__file__).resolve().parent.parent / "docs"
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
@@ -104,6 +105,17 @@ def run(action, root, source=SOURCE):
             existing = block(read(root / name))
             if existing is not None and digest(existing) != previous["startup_sha256"]:
                 raise ValueError(f"Standart bloğu değiştirilmiş: {name}; önce incele.")
+    runtime_path = root / hook_config.RUNTIME
+    runtime = read(Path(__file__).resolve().parent / "hook_runtime.py")
+    if not runtime:
+        raise ValueError("Hook runtime missing from source")
+    runtime_hash = digest(runtime)
+    installed_runtime = read(runtime_path)
+    if previous is not None and "hook_sha256" in previous:
+        if installed_runtime is None or digest(installed_runtime) != previous["hook_sha256"]:
+            raise ValueError("Local hook runtime changed or missing; inspect before updating")
+    elif installed_runtime is not None and digest(installed_runtime) != runtime_hash:
+        raise ValueError("Unmanaged hook runtime preserved")
     if action == "verify":
         if previous is None:
             raise ValueError("Standart henüz kurulu değil.")
@@ -111,7 +123,10 @@ def run(action, root, source=SOURCE):
             existing = block(read(root / name))
             if existing is None or digest(existing) != previous["startup_sha256"]:
                 raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
-        return "Kurulu belgeler ve başlangıç blokları doğrulandı. (Canlı ajan testi değildir.)"
+        if "hook_sha256" not in previous:
+            raise ValueError("Legacy installation; run update to install hooks")
+        hook_config.verify(root)
+        return "Belgeler, başlangıç blokları ve hook ayarları doğrulandı."
     if root == source.parent:
         raise ValueError("Ana kaynak reposunda kopya oluşturma; başka bir proje seç.")
     if action == "update" and previous is None:
@@ -121,10 +136,12 @@ def run(action, root, source=SOURCE):
         raise ValueError("Kaynak belgeler eksik veya geçersiz.")
     hashes = {name: digest(text) for name, text in docs.items()}
     replacement = startup()
-    desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement)}
+    desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
+               "hook_sha256": runtime_hash}
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
-    changes = {}
+    changes = hook_config.plan(root)
+    changes[runtime_path] = runtime
     for name, content in docs.items():
         dest = root / "engineering" / name
         existing = read(dest)
