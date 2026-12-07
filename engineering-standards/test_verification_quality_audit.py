@@ -1,0 +1,79 @@
+"""One-shot verification quality audit; mutations only touch temporary copies.
+
+Baseline and each mutant run existing, unchanged tests; a failure must be
+an assertion, not a crash. Scope is targeted modules, not a global score.
+"""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+CASES = json.loads("[[\"L01\",\"lifecycle.py\",\"if status == \\\"rejected\\\":\",\"if False:\",\"test_assurance\",\"Reddedilen bilginin geri çağrılması\"],[\"L02\",\"lifecycle.py\",\"if value.get(\\\"nonce\\\") != nonce or \",\"if \",\"test_lifecycle\",\"Eski turn token kabulü\"],[\"L05\",\"lifecycle.py\",\"if current != value[\\\"before\\\"] and not checks:\",\"if False:\",\"test_lifecycle\",\"Değişen proje için kontrol zorunluluğunun kaldırılması\"],[\"L06\",\"lifecycle.py\",\"if not value.get(\\\"reflection\\\") or value.get(\\\"reflection_version\\\") != current:\",\"if not value.get(\\\"reflection\\\"):\",\"test_lifecycle\",\"Eski reflection sürümünün kabulü\"],[\"L07\",\"lifecycle.py\",\"if value[\\\"sync\\\"][\\\"status\\\"] != \\\"synced\\\":\",\"if False:\",\"test_lifecycle\",\"Senkronize edilmemiş hafızanın başarılı sayılması\"],[\"A01\",\"assurance.py\",\"data.get(\\\"request_sha256\\\") != key or \",\"\",\"test_assurance\",\"Eski bağımsız inceleme sonucunun kabulü\"],[\"A02\",\"assurance.py\",\"if digest(p.read_bytes()) != config[\\\"sha256\\\"]:\",\"if False:\",\"test_assurance\",\"Değiştirilmiş reviewer kabulü\"],[\"A03\",\"assurance.py\",\"if data[\\\"verdict\\\"] != \\\"pass\\\":\",\"if False:\",\"test_assurance\",\"Olumsuz Codex kararının kabulü\"],[\"A04\",\"assurance.py\",\"if not isinstance(proof, str) or not proof.strip() or len(proof) > 4000:\",\"if False:\",\"test_assurance\",\"Eksik bağımsız kanıt kabulü\"],[\"A05\",\"assurance.py\",\"if not set(outgoing) <= set(pending):\",\"if False:\",\"test_assurance\",\"Onaysız commit push\"],[\"A06\",\"assurance.py\",\"if digest(p.read_bytes()) != approved[name]:\",\"if False:\",\"test_assurance\",\"İnceleme sonrası değiştirilen notun kabulü\"],[\"A07\",\"assurance.py\",\"if outgoing and incoming:\",\"if False:\",\"test_assurance\",\"Ayrışmış geçmiş kontrolünün kaldırılması\"],[\"H01\",\"hook_runtime.py\",\"if hashlib.sha256(text.encode(\\\"utf-8\\\")).hexdigest() != manifest[\\\"documents\\\"][name]:\",\"if False:\",\"test_hooks\",\"Değiştirilmiş standart metni\"],[\"H02\",\"hook_runtime.py\",\"if not approved_sha256 or hashlib.sha256(text.encode(\\\"utf-8\\\")).hexdigest() != approved_sha256:\",\"if False:\",\"test_hooks test_lifecycle\",\"Onaysız/değişmiş kontrol komutu\"],[\"H03\",\"hook_runtime.py\",\"if result.returncode:\",\"if False:\",\"test_hooks\",\"Başarısız hook kontrolünün kabulü\"],[\"O01\",\"observations.py\",\"if dest.exists() or dest.is_symlink():\",\"if False:\",\"test_observations\",\"Tekrarlı gözlem kaydı\"],[\"O02\",\"observations.py\",\"if tree_files != {name: (info[\\\"mode\\\"], info[\\\"oid\\\"]) for name, info in data[\\\"files\\\"].items()}:\",\"if False:\",\"test_observations\",\"Checkpoint manifest uyuşmazlığı\"],[\"O03\",\"observations.py\",\"if len(raw) != info[\\\"size\\\"] or digest(raw) != info[\\\"sha256\\\"]:\",\"if False:\",\"test_observations\",\"Checkpoint içerik bütünlüğü kontrolü\"],[\"I01\",\"install.py\",\"if content is None or digest(content) != previous[\\\"documents\\\"][name]:\",\"if False:\",\"test_install\",\"Yerel doküman değişikliği yok sayılır\"],[\"I02\",\"install.py\",\"if existing is not None and digest(existing) != previous[\\\"startup_sha256\\\"]:\",\"if False:\",\"test_install\",\"Değiştirilmiş startup bloğu\"],[\"I03\",\"install.py\",\"if previous is None and existing is not None and digest(existing) != hashes[name]:\",\"if False:\",\"test_install\",\"Yönetilmeyen dosyanın üzerine yazma\"],[\"M01\",\"install_memory.py\",\"if meta.get(\\\"visibility\\\") != \\\"PRIVATE\\\" or meta.get(\\\"nameWithOwner\\\", \\\"\\\").lower() != repo.lower():\",\"if False:\",\"test_memory\",\"Public hafıza reposunun kabulü\"],[\"M02\",\"install_memory.py\",\"if not target.is_relative_to(destination.resolve()):\",\"if False:\",\"test_memory\",\"Arşiv path traversal\"],[\"M03\",\"install_memory.py\",\"if not isinstance(excluded, list) or \\\"agents_block\\\" not in excluded:\",\"if False:\",\"test_memory\",\"Companion modunun kabulü\"],[\"M04\",\"install_memory.py\",\"if digest != SHA256:\",\"if False:\",\"test_memory\",\"Paket hash uyuşmazlığı\"],[\"C01\",\"hook_config.py\",\"if not path.is_file() or json.loads(path.read_text(encoding=\\\"utf-8\\\")) != json.loads(expected):\",\"if False:\",\"test_hooks\",\"Eksik/yanlış hook konfigürasyonunun kabulü\"]]")
+
+def run(root, modules):
+    try:
+        p = subprocess.run([sys.executable, "-B", "-m", "unittest", *modules.split()],
+                           cwd=root / "engineering-standards", capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=90)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT", ""
+    output = p.stdout + p.stderr
+    if p.returncode == 0:
+        return "PASS", output
+    if "ERROR:" in output or "FAIL:" not in output:
+        return "ERROR", output
+    return "ASSERTION_FAILURE", output
+
+class VerificationQualityAudit(unittest.TestCase):
+    def test_audit(self):
+        counts = {}
+        results = []
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            shutil.copytree(HERE.parent, root, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+            baselines = {}
+            for case_id, file, old, new, modules, purpose in CASES:
+                if modules not in baselines:
+                    status, output = run(root, modules)
+                    baselines[modules] = status
+                    print("BASELINE", modules, status, flush=True)
+                    if status != "PASS":
+                        print(output[-3000:], flush=True)
+                if baselines[modules] != "PASS":
+                    outcome = "BASELINE_FAILED"
+                else:
+                    target = root / "engineering-standards" / file
+                    original = target.read_bytes()
+                    text = original.decode("utf-8")
+                    if text.count(old) != 1:
+                        outcome = "INVALID_MUTANT"
+                    else:
+                        try:
+                            target.write_bytes(text.replace(old, new, 1).encode("utf-8"))
+                            try:
+                                compile(target.read_bytes(), str(target), "exec")
+                            except SyntaxError:
+                                outcome = "INVALID_MUTANT"
+                            else:
+                                status, output = run(root, modules)
+                                outcome = {"PASS": "SURVIVED", "ASSERTION_FAILURE": "KILLED"}.get(status, status)
+                                if outcome == "KILLED":
+                                    print("FAILURES", case_id, [line for line in output.splitlines() if line.startswith("FAIL:")], flush=True)
+                                elif outcome != "SURVIVED":
+                                    print(output[-3000:], flush=True)
+                        finally:
+                            target.write_bytes(original)
+                counts[outcome] = counts.get(outcome, 0) + 1
+                results.append({"id": case_id, "file": file, "purpose": purpose, "tests": modules, "result": outcome})
+                print("AUDIT", json.dumps(results[-1], ensure_ascii=True), flush=True)
+        valid = counts.get("KILLED", 0) + counts.get("SURVIVED", 0)
+        print("AUDIT_SUMMARY", json.dumps({"counts": counts, "total": len(CASES),
+              "mutation_score": counts.get("KILLED", 0) / valid if valid else None}), flush=True)
+        self.assertEqual(counts.get("KILLED", 0), len(CASES), "Audit contains survivors or inconclusive cases; see AUDIT lines")
+
+if __name__ == "__main__":
+    unittest.main()
