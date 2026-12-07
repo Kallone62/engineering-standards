@@ -40,6 +40,13 @@ class RealMemoryTests(unittest.TestCase):
             note = lifecycle.memory(vault, "note-read", source, "--must-exist")
             self.assertEqual(note["source"], source)
             self.assertIn("zebrastack", note["content"])
+            request.write_text(json.dumps({"source": source, "expected_sha256": note["sha256"],
+                "edits": [{"old": "failing negative control", "new": "independent negative control"}]}),
+                encoding="utf-8")
+            updated = lifecycle.memory(vault, "note-edit", "--file", str(request))
+            reread = lifecycle.memory(vault, "note-read", source, "--must-exist")
+            self.assertIn("independent negative control", reread["content"])
+            self.assertNotEqual(note["sha256"], reread["sha256"])
 
 
 if __name__ == "__main__":

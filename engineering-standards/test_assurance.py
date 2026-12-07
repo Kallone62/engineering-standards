@@ -36,6 +36,22 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 a.knowledge(folder / "verified.md")
 
+    def test_codex_handoff_is_blind_then_reviewed(self):
+        req = {"required": ["handoff", "learning"], "project": "/fixture",
+               "decisions": {"decisions.md": "hash"}, "experience": "PRODUCER_SECRET_MARKER"}
+        reconstruction = {k: "fixture " + k for k in
+                          ("purpose", "decisions", "constraints", "next_step", "gaps", "evidence")}
+        with patch.object(a, "codex_call", side_effect=[reconstruction,
+                {"verdict": "pass", "evidence": {"handoff": "source", "learning": "source"}, "findings": ""}]) as cli:
+            result = a.codex_review(Path("codex"), req, "bound")
+        self.assertEqual(result["request_sha256"], "bound")
+        self.assertNotIn("PRODUCER_SECRET_MARKER", cli.call_args_list[0].args[1])
+        self.assertIn("PRODUCER_SECRET_MARKER", cli.call_args_list[1].args[1])
+        self.assertIn("fixture decisions", cli.call_args_list[1].args[1])
+        with patch.object(a, "codex_call", return_value={"verdict": "insufficient", "evidence": {}, "findings": "missing source"}):
+            with self.assertRaisesRegex(ValueError, "did not pass"):
+                a.codex_review(Path("codex"), {"required": ["learning"], "project": "/fixture"}, "bound")
+
     def test_reviewer_rejects_self_asserted_or_stale_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -137,6 +153,23 @@ class SyncTests(unittest.TestCase):
         self.assertIn("diverged", result["reason"])
         self.assertEqual(a.head(self.one), local)
         self.assertEqual(a.head(self.remote), remote)
+
+    def test_interrupted_commit_recovers_exact_intent(self):
+        notes = self.note(self.one, "interrupted", "recoverable")
+        original = a.recover_intent
+        def interrupt(vault, path, pending):
+            if (vault / ".git/engineering-memory-intent.json").exists():
+                a.git(vault, "commit", "-m", "Record reviewed engineering learning")
+                raise OSError("simulated interruption after commit")
+            return original(vault, path, pending)
+        with patch.object(a, "recover_intent", side_effect=interrupt):
+            self.assertEqual(a.synchronize(self.one, notes)["status"], "pending")
+        self.assertTrue((self.one / ".git/engineering-memory-intent.json").is_file())
+        self.assertEqual(a.outbox(self.one)[1], [])
+        result = a.synchronize(self.one)
+        self.assertEqual(result["status"], "synced", result)
+        self.assertFalse((self.one / ".git/engineering-memory-intent.json").exists())
+        self.assertEqual(a.head(self.one), a.head(self.remote))
 
     def test_unreviewed_commit_and_stale_note_never_pushed(self):
         notes = self.note(self.one, "bad", "before")

@@ -296,6 +296,37 @@ def outbox(vault):
     return p, commits
 
 
+def recover_intent(vault, pending_path, pending):
+    from lifecycle import load, save
+    journal = vault / ".git" / "engineering-memory-intent.json"
+    if not journal.exists() and not journal.is_symlink():
+        return
+    entry = load(journal)
+    base, blobs = entry["base"], entry["blobs"]
+    if not isinstance(base, str) or not re.fullmatch(r"[0-9a-f]{40,64}", base) or not isinstance(blobs, dict) or not blobs:
+        raise ValueError("Invalid memory commit intent")
+    for name, blob in blobs.items():
+        if not re.fullmatch(r"knowledge/concepts/[^/\\:]+\.md", name) or not isinstance(blob, str) or not re.fullmatch(r"[0-9a-f]{40,64}", blob):
+            raise ValueError("Unsafe memory commit intent")
+    current = head(vault)
+    if current == base:
+        staged = zpaths(git(vault, "diff", "--cached", "--name-only", "-z"))
+        if staged != set(blobs) or any(git(vault, "rev-parse", ":" + name).decode().strip() != blob for name, blob in blobs.items()):
+            raise ValueError("Interrupted memory staging changed; reconcile without overwriting")
+        # Commit the exact staged versions, not a second read of the worktree.
+        git(vault, "commit", "-m", "Record reviewed engineering learning")
+        current = head(vault)
+    if lines(git(vault, "rev-list", "--parents", "-n", "1", current)) != [current + " " + base]:
+        raise ValueError("Interrupted memory commit parent differs; reconcile")
+    changed = zpaths(git(vault, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", current))
+    if changed != set(blobs) or any(git(vault, "rev-parse", current + ":" + name).decode().strip() != blob for name, blob in blobs.items()):
+        raise ValueError("Interrupted memory commit differs from reviewed content")
+    if current not in pending:
+        pending.append(current)
+    save(pending_path, {"commits": pending})
+    journal.unlink()
+
+
 def commit_notes(vault, approved, pending_path, pending):
     """Commit only reviewed note versions. Never sweep unrelated vault files."""
     from lifecycle import note_path, save
@@ -320,33 +351,26 @@ def commit_notes(vault, approved, pending_path, pending):
     for name in paths:
         if git(vault, "rev-parse", ":" + name).strip() != blobs[name]:
             raise ValueError("Staged memory content differs from reviewed content")
-    previous = head(vault)
-    git(vault, "commit", "--only", "-m", "Record reviewed engineering learning", "--", *paths)
-    current = head(vault)
-    if lines(git(vault, "rev-list", "--parents", "-n", "1", current)) != [current + " " + previous]:
-        raise ValueError("Unexpected memory commit parent; not authorized for push")
-    changed = zpaths(git(vault, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", current))
-    if not changed or not changed <= set(paths):
-        raise ValueError("Unexpected committed memory paths; not authorized for push")
-    for name in changed:
-        if git(vault, "rev-parse", current + ":" + name).strip() != blobs[name]:
-            raise ValueError("Committed memory content differs from reviewed content")
-    pending.append(current)
-    save(pending_path, {"commits": pending})
+    journal = vault / ".git" / "engineering-memory-intent.json"
+    if journal.exists() or journal.is_symlink():
+        raise ValueError("Recover previous memory intent first")
+    save(journal, {"base": head(vault), "blobs": {name: blobs[name].decode("ascii") for name in staged}})
+    recover_intent(vault, pending_path, pending)
 
 
 def synchronize(vault, approved=None):
     """Local commit is durable even offline. Only outbox-owned commits may be pushed.
 
     No force, no automatic conflict resolution, no push of arbitrary local commits.
-    A crash between Git commit and outbox registration leaves a preserved but
-    unapproved-for-push commit; explicit reconciliation is required.
+    A write-ahead intent permits exact-content recovery after interruption.
+    Mismatched staged data or commit history is preserved for reconciliation.
     """
     from lifecycle import save
     try:
         repo = identity(vault)
         with lock(vault):
             p, pending = outbox(vault)
+            recover_intent(vault, p, pending)
             commit_notes(vault, approved or {}, p, pending)
             private_remote(vault, repo)
             git(vault, "fetch", "--no-tags", "origin", "refs/heads/main")
