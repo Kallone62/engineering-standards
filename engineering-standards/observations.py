@@ -158,13 +158,37 @@ def safe_file(repo, name):
     return p
 
 
+def checkpoint_store(root, repo):
+    # One private object store per project; identical blobs/trees are naturally deduplicated.
+    parent = root / "engineering-state" / "checkpoint-objects"
+    for p in (parent.parent, parent):
+        if p.is_symlink():
+            raise ValueError("Linked checkpoint storage")
+        p.mkdir(exist_ok=True)
+    store = parent / (digest(os.fsencode(str(repo))) + ".git")
+    if not store.exists() and not store.is_symlink():
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".init-") as tmp:
+            staged = Path(tmp) / "store.git"
+            git(parent, "init", "--bare", "--object-format=sha1", "--template=", str(staged))
+            try:
+                staged.rename(store)
+            except OSError:
+                if not store.is_dir():
+                    raise
+    if store.is_symlink() or not store.is_dir():
+        raise ValueError("Invalid private checkpoint store")
+    if git(parent, "rev-parse", "--is-bare-repository", gitdir=store).strip() != b"true":
+        raise ValueError("Checkpoint store must be bare")
+    return store
+
+
 def checkpoint(root, repo, nonce):
     """Tracked worktree bytes in a private bare Git store; never modify original index."""
     from lifecycle import save, fingerprint
     folder = area(root, nonce, "checkpoints")
-    store = folder / "objects.git"
-    if store.exists() or store.is_symlink():
+    if any(folder.iterdir()):
         raise ValueError("Checkpoint already exists or was interrupted")
+    store = checkpoint_store(root, repo)
     before = fingerprint(repo)
     entries = git(repo, "ls-files", "--stage", "-z").split(b"\0")
     files, missing, total = {}, [], 0
@@ -189,7 +213,6 @@ def checkpoint(root, repo, nonce):
             raise ValueError("File changed during checkpoint")
         files[name] = {"sha256": digest(data), "size": size, "mode": mode,
                        "expected_oid": hashlib.sha1(("blob " + str(size) + "\0").encode() + data, usedforsecurity=False).hexdigest()}
-    git(folder, "init", "--bare", "--object-format=sha1", "--template=", str(store))
     index = folder / "index"
     # Batched raw blobs avoid per-file subprocesses and Git clean/smudge filters.
     names = list(files)
@@ -207,7 +230,7 @@ def checkpoint(root, repo, nonce):
                     for name, info in files.items())
     git(folder, "update-index", "-z", "--index-info", input=data, gitdir=store, index=index)
     tree = git(folder, "write-tree", gitdir=store, index=index).decode().strip()
-    git(folder, "update-ref", "refs/checkpoints/worktree", tree, gitdir=store)
+    git(folder, "update-ref", "refs/checkpoints/" + nonce, tree, "0" * 40, gitdir=store)
     if fingerprint(repo) != before:
         raise ValueError("Project changed during checkpoint; no verified checkpoint")
     index.unlink(missing_ok=True)
@@ -228,11 +251,26 @@ def recover(root, repo, nonce, destination):
         raise ValueError("Recovery target must be outside the project, with no linked ancestors")
     if target.exists():
         raise ValueError("Recovery destination must not exist")
-    store = folder / "objects.git"
-    if store.is_symlink() or not store.is_dir():
-        raise ValueError("Missing checkpoint object store")
-    if git(folder, "rev-parse", "refs/checkpoints/worktree", gitdir=store).decode().strip() != data["tree"]:
+    # Earlier local snapshots used one bare store per checkpoint. Retain their recovery path.
+    legacy = folder / "objects.git"
+    if legacy.exists() or legacy.is_symlink():
+        store, ref = legacy, "refs/checkpoints/worktree"
+    else:
+        store = root / "engineering-state" / "checkpoint-objects" / (digest(os.fsencode(str(repo))) + ".git")
+        ref = "refs/checkpoints/" + nonce
+    if any(p.is_symlink() for p in (store, store.parent)) or not store.is_dir():
+        raise ValueError("Missing or linked checkpoint object store")
+    if git(folder, "rev-parse", ref, gitdir=store).decode().strip() != data["tree"]:
         raise ValueError("Checkpoint tree mismatch")
+    tree_files = {}
+    for entry in filter(None, git(folder, "ls-tree", "-r", "-z", data["tree"], gitdir=store).split(b"\0")):
+        meta, name = entry.split(b"\t", 1)
+        mode, kind, oid = meta.decode("ascii").split()
+        if kind != "blob":
+            raise ValueError("Unexpected checkpoint tree entry")
+        tree_files[os.fsdecode(name)] = (mode, oid)
+    if tree_files != {name: (info["mode"], info["oid"]) for name, info in data["files"].items()}:
+        raise ValueError("Checkpoint manifest differs from stored tree")
     # Build in a temporary sibling, verify before publishing the directory.
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".engineering-recovery-") as tmp:

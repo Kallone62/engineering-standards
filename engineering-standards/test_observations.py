@@ -96,6 +96,20 @@ class CheckpointTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             obs.recover(self.root, self.repo, snap["id"], self.repo / "nested")
 
+    def test_checkpoints_reuse_same_git_objects(self):
+        first = obs.checkpoint(self.root, self.repo, "d" * 64)
+        second = obs.checkpoint(self.root, self.repo, "e" * 64)
+        one = life.load(obs.area(self.root, first["id"], "checkpoints") / "manifest.json")
+        two = life.load(obs.area(self.root, second["id"], "checkpoints") / "manifest.json")
+        self.assertEqual(one["tree"], two["tree"])
+        stores = list((self.root / "engineering-state" / "checkpoint-objects").glob("*.git"))
+        self.assertEqual(len(stores), 1)
+        refs = obs.git(self.root, "for-each-ref", "--format=%(refname)", "refs/checkpoints/",
+                       gitdir=stores[0]).decode().splitlines()
+        self.assertEqual(len(refs), 2)
+        obs.recover(self.root, self.repo, first["id"], self.base / "first")
+        obs.recover(self.root, self.repo, second["id"], self.base / "second")
+
     def test_tampered_blob_manifest_never_published(self):
         snap = obs.checkpoint(self.root, self.repo, "c" * 64)
         folder = obs.area(self.root, snap["id"], "checkpoints")
