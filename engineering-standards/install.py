@@ -245,6 +245,10 @@ def main():
             if args.action == "install":
                 root.mkdir(exist_ok=True)
             print(run(args.action, root, global_home=home))
+            print("Global kurulum ortak belgeleri ve hook ayarlarını kapsar; proje yaşam döngüsü ayrı etkinleştirilir.")
+            print("Her yazılım projesinin kökünde, README'deki önkoşulları sağladıktan sonra:")
+            print(f'  python "{root / "engineering" / "lifecycle.py"}" enable --approve-checks')
+            print(f'  python "{root / "engineering" / "lifecycle.py"}" status')
         else:
             if args.project is None:
                 raise ValueError("Specify a project path or --global")
