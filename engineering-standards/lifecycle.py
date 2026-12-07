@@ -676,6 +676,7 @@ def diagnostic_record(root, repo, value, sample):
             "checks": value.get("check_diagnostics", [])[-64:],
             "check_attempt_count": value.get("check_attempt_count", 0),
             "tool_failures": observed.get("failure_details", []),
+            "failure_sequence": observed.get("failure_sequence"),
             "process_reviews": value.get("process_review_history", [])[-16:],
             "process_review_count": value.get("process_review_count",0),
             "observation_coverage": observed.get("coverage", "unknown"),

@@ -233,11 +233,12 @@ def observe(root, state, harness, event, payload):
               "status": status, "exit_code": exit_code, "time_ns": time.time_ns(),
               "input_sha256": digest(nonce.encode() + canonical(args)),
               "output_sha256": None if event == "PreToolUse" else digest(nonce.encode() + canonical(response))}
+    tool_identity = digest(canonical([harness, group(name), name if isinstance(name, str) else None]))
+    record["tool_identity"] = tool_identity
     if status == "failed":
         diagnostic = tool_failure_projection(response, payload, state.get("project"))
         record["diagnostic"] = diagnostic
         # Distinguish different native tools without keeping their raw names.
-        tool_identity = digest(canonical([harness, group(name), name if isinstance(name, str) else None]))
         record["failure_signature"] = failure_signature(tool_identity, diagnostic)
     dest = folder / (call_id + "-" + event + ".json")
     if dest.exists() or dest.is_symlink():
@@ -377,6 +378,70 @@ def usage_delta(before, after):
     return delta
 
 
+def failure_windows(calls):
+    """Bounded chronological context for failed calls, not causal attribution.
+
+    Reuse the projected hook events; never read or retain raw transcripts.
+    Distinguish overlapping operations and missing/ambiguous pairs explicitly.
+    """
+    rows = []
+    for key, events in calls.items():
+        pre = [e for e in events if e["event"] == "PreToolUse"]
+        post = [e for e in events if e["event"] != "PreToolUse"]
+        start = pre[0] if len(pre) == 1 else None
+        end = post[0] if len(post) == 1 else None
+        paired = (start is not None and end is not None
+                  and end["time_ns"] >= start["time_ns"]
+                  and start.get("input_sha256") == end.get("input_sha256")
+                  and start.get("group") == end.get("group")
+                  and start.get("tool_identity") == end.get("tool_identity"))
+        failed = any(e["status"] == "failed" for e in post)
+        row = {"call": key, "group": events[0]["group"],
+               "status": end["status"] if paired else "unknown",
+               "observed_failure": failed,
+               "start_ns": start["time_ns"] if paired else None,
+               "end_ns": end["time_ns"] if paired else None,
+               "observed_at": min(e["time_ns"] for e in events),
+               "exit_code": end.get("exit_code") if paired else None,
+               "signature": end.get("failure_signature") if paired else None,
+               "tool_identity": start.get("tool_identity") if paired else None,
+               "input_sha256": start.get("input_sha256") if paired else None}
+        rows.append(row)
+    rows.sort(key=lambda r: (r["observed_at"], r["call"]))
+    failures = [i for i, row in enumerate(rows) if row["observed_failure"]]
+    windows = []
+    for index in failures[-6:]:
+        anchor = rows[index]
+        lo, hi = max(0,index-4), min(len(rows),index+5)
+        neighbors = []
+        for pos in range(lo,hi):
+            row = rows[pos]
+            if pos == index:
+                relation = "failure_anchor"
+            elif None in (anchor["start_ns"], anchor["end_ns"], row["start_ns"], row["end_ns"]):
+                relation = "timing_unknown"
+            elif row["end_ns"] < anchor["start_ns"]:
+                relation = "completed_before"
+            elif row["start_ns"] > anchor["end_ns"]:
+                relation = "started_after"
+            else:
+                relation = "overlapping_or_same_timestamp"
+            same = None
+            if (anchor["tool_identity"] and row["tool_identity"]
+                    and anchor["input_sha256"] and row["input_sha256"]):
+                same = (anchor["tool_identity"] == row["tool_identity"]
+                        and anchor["input_sha256"] == row["input_sha256"])
+            neighbors.append({k:row[k] for k in ("call","group","status","observed_failure",
+                                                  "exit_code","signature")}
+                             | {"relation":relation,"same_observed_input":same})
+        windows.append({"failure_call":anchor["call"],"neighbors":neighbors,
+                        "earlier_calls_omitted":lo,"later_calls_omitted":len(rows)-hi})
+    return {"windows":windows,"failure_calls_omitted":max(0,len(failures)-6),
+            "limits":["Observed hook chronology only; missing calls and model decisions are unknown.",
+                      "Same input and later exit zero do not prove task recovery or causal responsibility.",
+                      "Concurrent or equal timestamps do not establish sequential dependence."]}
+
+
 def summary(root, state):
     from lifecycle import load
     folder = area(root, state["nonce"], "observations")
@@ -417,6 +482,7 @@ def summary(root, state):
             "observed_failures": failures, "failed_call_ids": failed_ids[:20],
             "groups": groups, "sha256": digest(canonical(items)),
             "failure_details": failure_details,
+            "failure_sequence": failure_windows(calls) if failures else None,
             "duration_samples": len(durations), "observed_call_duration_ms": sum(durations)}
     
 

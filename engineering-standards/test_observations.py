@@ -80,6 +80,48 @@ class ObservationTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_SENTINEL",json.dumps(result))
         self.assertNotIn("SECRET_COMMAND",json.dumps(result))
 
+    def test_failure_sequence_reconstructs_order_overlap_and_retry_without_raw_input(self):
+        def event(call, kind, tick, command, exit_code=None):
+            p = {"tool_name":"Bash","tool_use_id":call,"tool_input":{"command":command}}
+            if kind != "PreToolUse":
+                p["tool_response"] = {"exit_code":exit_code,"output":"PRIVATE_OUTPUT"}
+            with patch.object(obs.time,"time_ns",return_value=tick):
+                obs.observe(self.root,self.state,"claude",kind,p)
+        event("before","PreToolUse",1,"before")
+        event("before","PostToolUse",2,"before",0)
+        event("failed","PreToolUse",3,"PRIVATE_COMMAND")
+        event("parallel","PreToolUse",4,"parallel")
+        event("failed","PostToolUse",5,"PRIVATE_COMMAND",1)
+        event("parallel","PostToolUse",6,"parallel",0)
+        event("retry","PreToolUse",7,"PRIVATE_COMMAND")
+        event("retry","PostToolUse",8,"PRIVATE_COMMAND",0)
+        event("missing","PreToolUse",9,"missing")
+        result = obs.summary(self.root,self.state)
+        rows = result["failure_sequence"]["windows"][0]["neighbors"]
+        self.assertEqual([r["relation"] for r in rows],
+                         ["completed_before","failure_anchor","overlapping_or_same_timestamp",
+                          "started_after","timing_unknown"])
+        self.assertTrue(rows[3]["same_observed_input"])
+        self.assertEqual(rows[3]["status"],"exit_zero")
+        self.assertEqual(rows[4]["status"],"unknown")
+        self.assertEqual(result["coverage"],"incomplete")
+        self.assertNotIn("PRIVATE_COMMAND",json.dumps(result))
+        self.assertNotIn("PRIVATE_OUTPUT",json.dumps(result))
+
+    def test_failure_sequence_is_bounded_and_legacy_identity_unknown(self):
+        calls = {}
+        for i in range(20):
+            calls[str(i)] = [{"event":"PreToolUse","group":"shell","status":"started",
+                             "time_ns":i*3,"input_sha256":"same"},
+                            {"event":"PostToolUse","group":"shell","status":"failed",
+                             "time_ns":i*3+1,"input_sha256":"same"}]
+        result = obs.failure_windows(calls)
+        self.assertEqual(len(result["windows"]),6)
+        self.assertEqual(result["failure_calls_omitted"],14)
+        self.assertTrue(all(len(w["neighbors"]) <= 9 for w in result["windows"]))
+        self.assertTrue(all(row["same_observed_input"] is None for w in result["windows"]
+                            for row in w["neighbors"]))
+
     def test_duplicate_observation_cannot_overwrite_original(self):
         payload = {"tool_use_id": "same-call", "tool_name": "Read", "tool_input": {"path": "first"}}
         obs.observe(self.root, self.state, "claude", "PreToolUse", payload)
