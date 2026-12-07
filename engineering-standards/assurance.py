@@ -58,6 +58,55 @@ def relative_file(repo, name):
     return p
 
 
+def acceptance_criteria(value):
+    """Only explicit criteria in the existing hash-approved project policy."""
+    if not isinstance(value, dict) or len(value) > 24:
+        raise ValueError("Expected at most 24 acceptance criteria")
+    for key, description in value.items():
+        if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", key)
+                or not isinstance(description, str) or not description.strip()
+                or len(description) > 1000):
+            raise ValueError("Invalid acceptance criterion")
+    return value
+
+
+def bind_acceptance(request, config):
+    """Bind criteria before calculating the existing review request hash."""
+    criteria = acceptance_criteria(config.get("acceptance_criteria", {}))
+    if criteria and "independent" in request["required"]:
+        request["acceptance_criteria"] = dict(criteria)
+    return request
+
+
+def acceptance_schema(criteria):
+    item = {"type": "object", "properties": {
+        "status": {"type": "string", "enum": ["pass", "fail", "insufficient"]},
+        "evidence": {"type": "string"}},
+        "required": ["status", "evidence"], "additionalProperties": False}
+    return {"type": "object", "properties": {key: item for key in criteria},
+            "required": list(criteria), "additionalProperties": False}
+
+
+def acceptance_results(criteria, results):
+    if not isinstance(results, dict) or set(results) != set(criteria):
+        raise ValueError("Incomplete acceptance criterion coverage")
+    for key, row in results.items():
+        if (not isinstance(row, dict) or set(row) != {"status", "evidence"}
+                or row["status"] not in ("pass", "fail", "insufficient")
+                or not isinstance(row["evidence"], str) or not row["evidence"].strip()
+                or len(row["evidence"]) > 2000):
+            raise ValueError("Invalid acceptance criterion evidence: " + key)
+    return results
+
+
+def require_acceptance_pass(criteria, results):
+    checked = acceptance_results(criteria, results)
+    unmet = sorted(key for key, row in checked.items() if row["status"] != "pass")
+    if unmet:
+        raise ValueError("Acceptance criteria not verified: " + ", ".join(unmet))
+    return checked
+
+
 def settings(repo, approved):
     """Reuse the existing approved checks.json hash. No second approval registry."""
     from hook_runtime import configured_checks, read_text
@@ -66,7 +115,7 @@ def settings(repo, approved):
     if not p.exists():
         return {"decision_records": [], "reviewer": None}
     cfg = json.loads(read_text(p)).get("assurance", {})
-    if not isinstance(cfg, dict) or set(cfg) - {"decision_records", "reviewer"}:
+    if not isinstance(cfg, dict) or set(cfg) - {"decision_records", "reviewer", "acceptance_criteria"}:
         raise ValueError("Invalid assurance configuration")
     records = cfg.get("decision_records", [])
     if not isinstance(records, list) or len(records) > 32 or any(not isinstance(n, str) for n in records) or len(set(records)) != len(records):
@@ -76,7 +125,11 @@ def settings(repo, approved):
     reviewer = cfg.get("reviewer")
     if reviewer is not None:
         reviewer_path(repo, reviewer)
-    return {"decision_records": records, "reviewer": reviewer}
+    result = {"decision_records": records, "reviewer": reviewer}
+    criteria = acceptance_criteria(cfg.get("acceptance_criteria", {}))
+    if criteria:
+        result["acceptance_criteria"] = criteria
+    return result
 
 
 def reviewer_path(repo, config):
@@ -227,6 +280,16 @@ def codex_review(executable, request, key):
             "absence of errors. Do not include raw secrets or transcripts. No overall score. "
             "A binding rule violation or unresolved critical issue still requires fail or insufficient; "
             "a good process dimension cannot compensate for it.")
+    criteria = acceptance_criteria(request.get("acceptance_criteria", {}))
+    if criteria:
+        schema["properties"]["acceptance_results"] = acceptance_schema(criteria)
+        schema["required"].append("acceptance_results")
+        expected.add("acceptance_results")
+        prompt += ("\nEvaluate every explicitly configured acceptance criterion separately. "
+                   "Use exact criterion IDs and cite inspectable evidence for each. "
+                   "A general test exit code or producer statement does not prove every criterion. "
+                   "If a criterion is not met report fail; if it cannot be established report insufficient. "
+                   "Do not add, remove or reinterpret binding criteria. Overall pass requires all criteria to pass.")
     data = codex_call(executable, prompt, schema)
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
@@ -235,10 +298,14 @@ def codex_review(executable, request, key):
         raise ReviewRejected("Independent Codex review did not pass: " + str(data.get("findings", ""))[:1000],
                              quality, data["verdict"], key,
                              digest(json.dumps(data,sort_keys=True,ensure_ascii=True).encode()))
+    if criteria:
+        require_acceptance_pass(criteria, data.get("acceptance_results"))
     result = {"request_sha256": key, "verdict": data["verdict"], "evidence": data["evidence"],
               "blind_reconstruction": blind}
     if request.get("process_evaluation") is True:
         result["process_quality"] = process_quality(data["process_quality"])
+    if criteria:
+        result["acceptance_results"] = data["acceptance_results"]
     return result
 
 
@@ -251,6 +318,9 @@ def review(repo, config, request):
     if not config["reviewer"]:
         raise ValueError("Independent reviewer is not configured")
     p = reviewer_path(repo, config["reviewer"])
+    criteria = acceptance_criteria(config.get("acceptance_criteria", {})) if "independent" in request["required"] else {}
+    if request.get("acceptance_criteria", {}) != criteria:
+        raise ValueError("Review acceptance criteria do not match approved policy")
     raw = json.dumps(request, sort_keys=True, ensure_ascii=True).encode()
     key = digest(raw)
     if config["reviewer"].get("kind", "python") == "codex":
@@ -287,6 +357,8 @@ def review(repo, config, request):
     result = {"request_sha256": key, "response_sha256": digest(response),
               "evidence": {name: proofs[name] for name in request["required"]},
               "blind_reconstruction": data.get("blind_reconstruction")}
+    if criteria:
+        result["acceptance_results"] = require_acceptance_pass(criteria, data.get("acceptance_results"))
     if request.get("process_evaluation") is True:
         quality = process_quality(data.get("process_quality"))
         # Existing external adapters are supported. Missing optional process

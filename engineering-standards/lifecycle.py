@@ -1344,6 +1344,7 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
                            "evaluation": result["evaluation"],
                            "objective": plan["objective"], "hypothesis": plan["hypothesis"]},
                        "observations": {}, "experience": "Independent release review of exact candidate"}
+            assurance.bind_acceptance(request, cfg)
             proof = assurance.review(work, cfg, request)
             engine.clean(work, candidate)
             if assurance.decisions(work, cfg) != decisions:
@@ -1958,6 +1959,7 @@ def dispatch(root, harness, event, payload, vault=None):
                        "reflection": value.get("reflection"), "observations": value["observations"],
                        "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:],
                        "process_evaluation": True}
+            assurance.bind_acceptance(request, cfg)
             value.pop("rejected_process_review", None)
             try:
                 value["independent_evidence"] = assurance.review(repo, cfg, request)
