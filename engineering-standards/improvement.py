@@ -297,6 +297,14 @@ def run(repo, plan, state_root):
             raise ValueError("Invalid holdout digest")
         if plan.get("evaluation_kind") != "deterministic":
             (reservations / hold_id).mkdir()
+        if plan.get("evaluation_kind") == "harbor":
+            import harbor_eval
+            spec, _, _, _ = harbor_eval.suite(plan["holdout_suite"])
+            identity = spec["dataset"]["sha256"]
+            if not re.fullmatch(r"[0-9a-f]{64}", identity):
+                raise ValueError("Invalid Harbor holdout content identity")
+            # Also prevent reuse through a renamed/re-pinned manifest.
+            (reservations / ("harbor-" + identity)).mkdir()
         with tempfile.TemporaryDirectory(prefix="engineering-improvement-") as tmp:
             scratch = Path(tmp).resolve()
             candidate, baseline, hooks = scratch / "candidate", scratch / "baseline", scratch / "hooks"

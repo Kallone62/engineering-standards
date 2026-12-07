@@ -245,6 +245,92 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(group["process_review_verdicts"]["fail"],1)
         self.assertEqual(group["process_quality"]["verification_quality"]["deficient"],1)
 
+    def test_process_deficiencies_trigger_signals_after_distinct_turns(self):
+        quality={name:{"status":"insufficient","evidence":"unknown"} for name in life.assurance.PROCESS_DIMENSIONS}
+        quality["tool_use"]={"status":"deficient","evidence":"fixture"}
+        for _ in range(2):
+            token=self.start()
+            life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                         decision_review="reviewed",experience="fixture process")
+            with patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture"},
+                             "process_quality":quality}):
+                self.assertEqual(self.event("Stop"),{})
+        active=life.policy(self.root,self.repo)
+        signals=life.improvement_signals(self.root,self.repo,active)["signals"]
+        dimensions={s["process_dimension"] for s in signals if s["category"]=="process_deficiency"}
+        self.assertEqual(dimensions,{"tool_use"})
+
+    def test_cross_project_signal_requires_two_enabled_projects(self):
+        from hook_runtime import read_text
+        revision=life.sha(read_text(self.root/"engineering/manifest.json").encode())
+        self.start()
+        other=self.repo.parent/"other"
+        other.mkdir()
+        subprocess.run(["git","-C",str(other),"init"],check=True,capture_output=True)
+        # Enable uses Git exclude; an initialized repo is enough for this fixture.
+        life.enable(self.root,other)
+        sample={"schema":1,"revision":revision,"policy":None,"harness":"claude",
+                "status":"unverified","configuration_changed":False,
+                "first_failure_categories":["memory_sync"],"failure_categories":["memory_sync"],
+                "process_deficiencies":["harness_reliability"]}
+        for i in range(2):
+            life.save(life.evaluation_folder(self.root,self.repo)/((str(i+1)*64)+".json"),sample)
+        self.assertEqual(life.cross_project_signals(self.root)["signals"],[])
+        life.save(life.evaluation_folder(self.root,other)/("3"*64+".json"),sample)
+        signals=life.cross_project_signals(self.root)["signals"]
+        self.assertEqual({s["detail"] for s in signals},{"memory_sync","harness_reliability"})
+        self.assertTrue(all(s["projects"]==2 and s["samples"]==3 for s in signals))
+        self.assertNotIn(str(self.repo),json.dumps(signals))
+        self.assertNotIn(str(other),json.dumps(signals))
+        life.policy_path(self.root,other).unlink()
+        self.assertEqual(life.cross_project_signals(self.root)["signals"],[])
+
+    def test_deployment_observation_matches_groups_and_reopens_learning(self):
+        from hook_runtime import read_text
+        self.start()
+        revision=life.sha(read_text(self.root/"engineering/manifest.json").encode())
+        cid,path,pub=self.publication_fixture()
+        cut=10000000.0
+        pub.update(status="published_and_installed",installed=True,
+                   previous_manifest_sha256="d"*64,installed_manifest_sha256=revision,
+                   install_started_at=cut,installed_at=cut+2)
+        life.save(path,pub)
+        initial=life.campaign_receipts(self.root,self.repo)[0]
+        life.acknowledge_campaigns(self.root,self.repo,[initial])
+        folder=life.evaluation_folder(self.root,self.repo)
+        for i in range(5):
+            for side in ("before","after"):
+                sample={"schema":1,"revision":"d"*64 if side=="before" else revision,
+                        "policy":None,"harness":"claude","status":"verified" if side=="before" else "unverified",
+                        "first_close":"verified" if side=="before" else "unverified",
+                        "configuration_changed":False,"changed":True,
+                        "started_at":cut-100+i if side=="before" else cut+100+i,
+                        "elapsed_seconds":1,"model_start":"fixture-model","model_end":"fixture-model"}
+                tid=life.sha((side+str(i)).encode())
+                life.save(folder/(tid+".json"),sample)
+        # Unknown model must not increase a matched group's denominator.
+        bad=dict(sample,model_end=None)
+        life.save(folder/("e"*64+".json"),bad)
+        early=life.deployment_observations(self.root,self.repo,now=cut+1000)["reports"][0]
+        self.assertEqual(early["status"],"descriptive_comparison")
+        self.assertFalse(early["window_complete"])
+        self.assertEqual(len(early["groups"]),1)
+        group=early["groups"][0]
+        self.assertEqual(group["before"]["turns"],5)
+        self.assertEqual(group["after"]["turns"],5)
+        self.assertEqual(group["deltas"]["verified_rate"],-1)
+        self.assertIsNone(group["after"]["process_deficiency_rates"]["tool_use"])
+        self.assertEqual(life.campaign_receipts(self.root,self.repo),[])
+        final=life.deployment_observations(self.root,self.repo,now=cut+life.DEPLOYMENT_WINDOW+10,
+                                           finalize=True)["reports"][0]
+        self.assertTrue(final["window_complete"])
+        receipt=life.campaign_receipts(self.root,self.repo)[0]
+        self.assertEqual(receipt["deployment_observation"],"descriptive_comparison")
+        self.assertEqual(receipt["deployment_comparable_groups"],1)
+        self.assertEqual(len(life.deployment_signals(self.root,self.repo,revision)),1)
+        life.acknowledge_campaigns(self.root,self.repo,[receipt])
+        self.assertEqual(life.campaign_receipts(self.root,self.repo),[])
+
     def test_evaluation_retains_turns_and_first_close(self):
         token = self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")

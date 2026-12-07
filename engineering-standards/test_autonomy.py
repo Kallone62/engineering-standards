@@ -49,3 +49,28 @@ class AutonomyTests(unittest.TestCase):
                         with autonomy.release_lock(None,None):
                             self.fail("Concurrent execution was allowed")
                 self.assertFalse((folder/"standing-run.lock").exists())
+
+
+    def test_standing_harbor_selection_is_explicit_and_does_not_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"hold"
+            pair={"development_suite":{"path":"dev","sha256":"a"*64},
+                  "holdout_suite":{"path":"hold","sha256":"b"*64}}
+            envelope={"policy":{"allowed_paths":["engineering-standards/observations.py"],
+                                "proposer":{},"max_seconds":60,"harbor_suites":[pair]},
+                      "oracle":{"kind":"python","path":"deterministic"},
+                      "harbor_evaluator":{"kind":"python","path":"harbor"},"suites":pair}
+            req={"origin":"research","objective":"fixture","hypothesis":"fixture",
+                 "evidence":["fixture"],"signal":None}
+            with patch.object(autonomy.improvement,"head",return_value="f"*40), \
+                 patch.object(autonomy.improvement,"validate"), \
+                 patch.object(autonomy,"harbor_holdout",return_value=path):
+                self.assertEqual(autonomy.plan_for(None,None,envelope,req)["evaluation_kind"],"deterministic")
+                plan=autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"harbor"})
+                self.assertEqual(plan["evaluation_kind"],"harbor")
+                self.assertEqual(plan["evaluator"],envelope["harbor_evaluator"])
+                path.mkdir()
+                with self.assertRaisesRegex(ValueError,"No authorized unused Harbor holdout"):
+                    autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"harbor"})
+                with self.assertRaisesRegex(ValueError,"Signal scope is not authorized"):
+                    autonomy.plan_for(None,None,envelope,{**req,"origin":"reactive","signal_scope":"cross_project"})

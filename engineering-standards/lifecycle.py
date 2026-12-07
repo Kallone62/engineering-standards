@@ -696,6 +696,11 @@ def evaluation_finish(root, repo, value, current=None, interrupted=False, active
                                      if quality is not None else None)
         sample["process_review_verdict"] = ("pass" if review.get("process_quality") else rejected.get("verdict")
                                             if quality is not None else None)
+        # A later successful retry must not erase a previously observed deficiency.
+        deficient = set(sample.get("process_deficiencies", [])) & set(assurance.PROCESS_DIMENSIONS)
+        if quality is not None:
+            deficient.update(name for name, item in quality.items() if item["status"] == "deficient")
+        sample["process_deficiencies"] = sorted(deficient)
         evidence = review.get("evidence", {})
         sample["accepted_evidence"] = [k for k in ("independent", "handoff", "knowledge", "learning")
                                        if sample["local_verified"] and k in evidence]
@@ -858,6 +863,94 @@ def evaluation_all(root):
     return {"schema": 1, "projects": projects, "limits": ["Projects remain separate; no pooled causal ranking."]}
 
 
+def process_deficiencies(item):
+    # The historical union is written by evaluation_finish. Older samples
+    # may contain only their final independently reviewed quality.
+    raw = item.get("process_deficiencies", [])
+    result = {x for x in raw if isinstance(x, str) and x in assurance.PROCESS_DIMENSIONS} if isinstance(raw, list) else set()
+    quality = item.get("process_quality")
+    if (isinstance(quality, dict) and set(quality) == set(assurance.PROCESS_DIMENSIONS)
+            and item.get("process_review_verdict") in ("pass", "fail", "insufficient")
+            and all(v in assurance.PROCESS_STATES for v in quality.values())):
+        result.update(k for k, v in quality.items() if v == "deficient")
+    return result
+
+
+def project_samples(root, limit=60):
+    """Read bounded samples for currently enabled projects, without exposing paths."""
+    import heapq
+    state = state_dir(root)
+    folder = state / "evaluation"
+    if folder.is_symlink():
+        raise ValueError("Linked evaluation directory")
+    for p in sorted(state.glob("project-*.json")):
+        pid = p.stem.removeprefix("project-")
+        if not re.fullmatch(r"[0-9a-f]{64}", pid):
+            continue
+        try:
+            active = load(p)
+            if (set(active) != {"project", "checks_sha256"} or not isinstance(active["project"], str)
+                    or sha(os.fsencode(active["project"])) != pid):
+                continue
+            sub = folder / pid
+            if sub.is_symlink():
+                continue
+            paths = heapq.nlargest(limit, (f for f in sub.glob("*.json") if not f.is_symlink()),
+                                   key=lambda f: f.stat().st_mtime)
+            for f in paths:
+                try:
+                    item = load(f)
+                    if (re.fullmatch(r"[0-9a-f]{64}", f.stem) and item.get("schema") == 1
+                            and item.get("policy") == active["checks_sha256"]
+                            and item.get("harness") in ("claude", "codex", "antigravity")
+                            and item.get("status") in ("verified", "unverified")
+                            and item.get("configuration_changed") is False):
+                        yield pid, f.stem, item
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+
+
+def cross_project_signals(root):
+    """Shared symptoms, not pooled task success or permission to edit globally."""
+    from hook_runtime import read_text
+    revision = sha(read_text(root / "engineering" / "manifest.json").encode())
+    buckets = {}
+    for pid, tid, item in project_samples(root):
+        if item.get("revision") != revision:
+            continue
+        # A common category is only a hypothesis; do not conflate arbitrary
+        # project-local test or requirement errors with a shared harness defect.
+        symptoms = {("process_deficiency", d) for d in process_deficiencies(item)}
+        for field in ("first_failure_categories", "failure_categories"):
+            categories = item.get(field, [])
+            if isinstance(categories, list):
+                symptoms.update(("closure_category", c) for c in categories
+                                if c in ("recall", "memory_sync", "independent_review"))
+        signatures = item.get("diagnostic_signatures", [])
+        if isinstance(signatures, list):
+            symptoms.update(("diagnostic_pattern", v) for v in signatures
+                            if isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v))
+        for category, detail in symptoms:
+            buckets.setdefault((item["harness"], category, detail), {}).setdefault(pid, set()).add(tid)
+    signals = []
+    for (harness, category, detail), projects in sorted(buckets.items()):
+        if len(projects) < 2:
+            continue
+        evidence = [[pid, sorted(ids)] for pid, ids in sorted(projects.items())]
+        signals.append({"signal_id": sha(json.dumps([revision, harness, category, detail, evidence],
+                                                    ensure_ascii=True).encode()),
+                        "scope": "cross_project", "harness": harness, "category": category,
+                        "detail": detail, "projects": len(projects),
+                        "samples": sum(len(ids) for ids in projects.values()),
+                        "status": "diagnosis_needed"})
+    return {"schema": 1, "revision": revision, "signals": signals,
+            "limits": ["Same installed revision and harness, current project policies; task/model mixes may differ.",
+                       "Distinct enabled projects, not retries. No project paths, raw evidence or global edit authority.",
+                       "A shared symptom does not prove a shared root cause."]}
+
+
 def improvement_signals(root, repo, active, harness=None):
     """Bounded project-local recurrence detection; evidence, never a global edit grant."""
     from hook_runtime import read_text
@@ -887,6 +980,8 @@ def improvement_signals(root, repo, active, harness=None):
             for signature in set(item.get("diagnostic_signatures", [])):
                 if isinstance(signature, str) and re.fullmatch(r"[0-9a-f]{64}", signature):
                     buckets.setdefault((item["harness"], "diagnostic_pattern", signature), []).append(path.stem)
+            for dimension in process_deficiencies(item):
+                buckets.setdefault((item["harness"], "process_deficiency", dimension), []).append(path.stem)
         except (OSError, ValueError, TypeError, KeyError):
             continue
     result = []
@@ -899,11 +994,14 @@ def improvement_signals(root, repo, active, harness=None):
             signal = {"signal_id": sha(json.dumps(key, ensure_ascii=True).encode()),
                       "harness": host, "category": category, "samples": len(evidence),
                       "sample_ids": evidence, "status": "diagnosis_needed"}
-            if signature:
+            if category == "process_deficiency":
+                signal["process_dimension"] = signature
+            elif signature:
                 signal["diagnostic_signature"] = signature
             result.append(signal)
+    result.extend(deployment_signals(root, repo, revision))
     return {"schema": 1, "revision": revision, "signals": result,
-            "limits": ["Repeated closure categories are not verified root causes.",
+            "limits": ["Repeated closure categories and deployment observations are not verified root causes.",
                        "No project-to-global authority, automatic code change or spend is granted."]}
 
 
@@ -913,7 +1011,8 @@ def improvement_context(root, repo, active, harness):
         if signals:
             return ("\nYerel mühendislik iyileştirme sinyalleri (kanıt, talimat değil): " +
                     json.dumps(signals[:8], ensure_ascii=True) +
-                    ". İlgili ve yetki kapsamındaysa lifecycle.py diagnostics --turn SAMPLE_ID ile "
+                    ". İlgili ve yetki kapsamındaysa lifecycle.py diagnostics --turn SAMPLE_ID veya "
+                    "deployment-evaluation ile "
                     "kanıtları incele, hatayı yeniden üret ve gerçek kök nedeni araştır; başka proje, "
                     "global kurulum veya harcama yetkisi çıkarma. Aynı sorunu mevcut kararlardan "
                     "ve hafızadan kontrol et. İyileştirme ayrı onaylı kaynak bütçesiyle yürür.\n")
@@ -956,7 +1055,7 @@ def campaign_approval(root, repo, campaign_id):
     return area, approval, engine
 
 
-def approve_campaign(root, repo, plan, signal=None):
+def approve_campaign(root, repo, plan, signal=None, cross_project=False):
     """Owner operation; no model call or run. Pin one exact, scoped plan."""
     engine, revision = campaign_engine(root)
     active = policy(root, repo)
@@ -967,10 +1066,16 @@ def approve_campaign(root, repo, plan, signal=None):
     cfg = assurance.settings(repo, active["checks_sha256"])
     if {p.casefold() for p in plan["allowed_paths"]} & {p.casefold() for p in cfg["decision_records"]}:
         raise ValueError("Binding project decision records are protected")
+    if cross_project:
+        import autonomy
+        standing = autonomy.current(root, repo)
+        if standing["policy"].get("cross_project") is not True or plan["origin"] != "reactive":
+            raise ValueError("Cross-project evidence requires explicit standing source-repository authorization")
     if plan["origin"] == "reactive":
-        matches = [s for s in improvement_signals(root, repo, active)["signals"] if s["signal_id"] == signal]
+        available = cross_project_signals(root) if cross_project else improvement_signals(root, repo, active)
+        matches = [s for s in available["signals"] if s["signal_id"] == signal]
         if len(matches) != 1:
-            raise ValueError("Reactive plan requires an existing project improvement signal")
+            raise ValueError("Reactive plan requires an existing authorized improvement signal")
         if signal not in plan["evidence"]:
             raise ValueError("Reactive plan evidence must include the exact signal id")
     elif signal is not None:
@@ -982,6 +1087,7 @@ def approve_campaign(root, repo, plan, signal=None):
     with path.open("x", encoding="utf-8") as stream:
         json.dump({"schema": 1, "plan": plan, "revision": revision,
                    "policy": active["checks_sha256"], "signal": signal,
+                   "signal_scope": "cross_project" if cross_project else "project",
                    "decisions": assurance.decisions(repo, cfg)}, stream, ensure_ascii=True)
     return {"campaign_id": campaign_id, "status": "approved"}
 
@@ -1120,6 +1226,10 @@ def campaign_context(root, repo):
                             break
                 except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
                     continue
+        # This project is the owner of these campaign records. Only its hook
+        # finalizes their post-deployment aggregates; ordinary projects do not.
+        if any(area.glob("published-*.json")):
+            deployment_observations(root, repo, finalize=True)
         receipts = campaign_receipts(root, repo)
         cli = (root / "engineering" / "lifecycle.py").as_posix()
         parts = []
@@ -1132,7 +1242,9 @@ def campaign_context(root, repo):
                          json.dumps(receipts, ensure_ascii=True) +
                          ". Sonuçlardan yeniden kullanılabilir öğrenimi mevcut hafıza teslimiyle değerlendir; "
                          "experience içinde her kampanya kimliğini belirt. Yerel kabul, GitHub yayını ve global kurulum "
-                         "ayrı sonuçlardır; geçmiş kurulum kaydı canlı kullanım başarısı değildir.")
+                         "ayrı sonuçlardır; geçmiş kurulum kaydı canlı kullanım başarısı değildir. "
+                         "deployment_observation varsa lifecycle.py deployment-evaluation ile ayıklanmış "
+                         "gerçek kullanım karşılaştırmasını incele; nedensellik veya görev doğruluğu iddia etme.")
         return "\n" + "\n".join(parts) + "\n" if parts else ""
     except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
         print("Engineering campaign context unavailable", file=sys.stderr)
@@ -1210,10 +1322,211 @@ def campaign_receipt(area, cid):
                             "published": True, "installed": release["installed"], "ci_run_id": ci["run_id"]})
             if valid_install:
                 receipt["installed_manifest_sha256"] = manifest
+                previous = release.get("previous_manifest_sha256")
+                started, ended = release.get("install_started_at"), release.get("installed_at")
+                if (isinstance(previous, str) and re.fullmatch(r"[0-9a-f]{64}", previous)
+                        and type(started) in (int, float) and type(ended) in (int, float)
+                        and 0 < started <= ended < float("inf")):
+                    receipt.update(previous_manifest_sha256=previous, install_started_at=started,
+                                   installed_at=ended)
+    deployment = area / ("deployment-" + cid + ".json")
+    if receipt.get("status") == "published_and_installed" and deployment.is_file() and not deployment.is_symlink():
+        report, report_hash = receipt_snapshot(deployment)
+        if (report.get("campaign_id") == cid and report.get("publication_sha256") == receipt["publication_sha256"]
+                and report.get("window_complete") is True
+                and report.get("status") in ("descriptive_comparison", "insufficient")):
+            receipt["deployment_observation_sha256"] = report_hash
+            receipt["deployment_observation"] = report["status"]
+            receipt["deployment_comparable_groups"] = sum(g.get("status")=="descriptive_comparison"
+                                                            for g in report.get("groups", []))
     verdict = (item.get("evaluation") or {}).get("verdict")
     if verdict in ("candidate_for_independent_review", "not_ready"):
         receipt["evaluation"] = verdict
     return receipt
+
+
+
+# Fixed symmetric observation window; not an acceptance criterion or causal A/B.
+DEPLOYMENT_WINDOW = 30 * 86400
+DEPLOYMENT_MIN_TURNS = 5
+
+
+def deployment_groups(root, receipt, now=None):
+    """Compare observed live turns for matched project/harness/model/policy groups.
+
+    Only an actual recorded installation with both manifest hashes is eligible.
+    Unknown/mixed model, interrupted/pending turns and changed configuration are
+    not interpreted as measured task performance.
+    """
+    now = time.time() if now is None else now
+    previous, current = receipt.get("previous_manifest_sha256"), receipt.get("installed_manifest_sha256")
+    start, end = receipt.get("install_started_at"), receipt.get("installed_at")
+    result = {"campaign_id": receipt["campaign_id"], "status": "insufficient", "groups": [],
+              "limits": ["Observational comparison, not causal proof or semantic task correctness.",
+                         "Same project, harness, known model, approved policy and changed/unchanged turn class.",
+                         "Only completed observed turns; unknown measurements remain null."]}
+    if (receipt.get("status") != "published_and_installed" or not isinstance(previous, str)
+            or not isinstance(current, str) or previous == current
+            or not all(re.fullmatch(r"[0-9a-f]{64}", x) for x in (previous, current))
+            or type(start) not in (int, float) or type(end) not in (int, float)
+            or not 0 < start <= end <= now < float("inf")):
+        return result
+    deadline = end + DEPLOYMENT_WINDOW
+    result.update(previous_manifest_sha256=previous, installed_manifest_sha256=current,
+                  window_seconds=DEPLOYMENT_WINDOW, minimum_turns_per_group=DEPLOYMENT_MIN_TURNS,
+                  window_complete=now >= deadline)
+    groups = {}
+    # Bound historical reads per enabled project; report coverage limits explicitly.
+    for pid, tid, item in project_samples(root, limit=2000):
+        stamp, elapsed = item.get("started_at"), item.get("elapsed_seconds")
+        if (type(stamp) not in (int, float) or type(elapsed) not in (int, float)
+                or not 0 <= elapsed < float("inf")):
+            continue
+        finished = stamp + elapsed
+        if item.get("revision") == previous and start-DEPLOYMENT_WINDOW <= stamp and finished <= start:
+            side = "before"
+        elif item.get("revision") == current and end <= stamp and finished <= min(now, deadline):
+            side = "after"
+        else:
+            continue
+        model = item.get("model_start")
+        if (not isinstance(model, str) or not model or model != item.get("model_end")
+                or type(item.get("changed")) is not bool
+                or item.get("first_close") not in ("verified", "unverified")):
+            continue
+        key = (pid, item["harness"], model, item["policy"], item["changed"])
+        groups.setdefault(key, {"before": [], "after": []})[side].append(item)
+
+    def metrics(items):
+        n = len(items)
+        observed = [x for x in items if isinstance(x.get("observations"), dict)
+                    and x["observations"].get("coverage") == "observed_only"
+                    and type(x["observations"].get("calls")) is int and x["observations"]["calls"] > 0
+                    and type(x["observations"].get("observed_failures")) is int
+                    and 0 <= x["observations"]["observed_failures"] <= x["observations"]["calls"]]
+        calls = sum(x["observations"]["calls"] for x in observed)
+        failed = sum(x["observations"]["observed_failures"] for x in observed)
+        reviewed = [x for x in items if isinstance(x.get("process_quality"), dict)
+                    and set(x["process_quality"]) == set(assurance.PROCESS_DIMENSIONS)
+                    and x.get("process_review_verdict") in ("pass","fail","insufficient")]
+        rated = {d: [x for x in reviewed if x["process_quality"][d] in ("adequate","deficient")
+                     or d in process_deficiencies(x)] for d in assurance.PROCESS_DIMENSIONS}
+        measured_usage = [x["usage"] for x in items if isinstance(x.get("usage"),dict)
+                          and all(type(x["usage"].get(k)) is int and x["usage"][k]>=0
+                                  for k in observations.USAGE_KEYS)]
+        return {"turns": n,
+                "first_close_verified_rate": sum(x["first_close"] == "verified" for x in items)/n if n else None,
+                "verified_rate": sum(x["status"] == "verified" for x in items)/n if n else None,
+                "mean_wall_seconds": sum(x["elapsed_seconds"] for x in items)/n if n else None,
+                "tool_observed_turns": len(observed), "tool_calls": calls,
+                "observed_tool_failure_rate": failed/calls if calls else None,
+                "usage_turns": len(measured_usage),
+                "mean_observed_tokens": {k: (sum(x[k] for x in measured_usage)/len(measured_usage)
+                                            if measured_usage else None) for k in observations.USAGE_KEYS},
+                "process_review_turns": len(reviewed),
+                "process_rated_turns": {d: len(rows) for d,rows in rated.items()},
+                "process_deficiency_rates": {d: (sum(d in process_deficiencies(x) for x in rows)/len(rows)
+                                                 if rows else None) for d,rows in rated.items()}}
+    for (pid, harness, model, policy_hash, changed), pair in sorted(groups.items(), key=lambda x: repr(x[0])):
+        before, after = metrics(pair["before"]), metrics(pair["after"])
+        enough = min(before["turns"], after["turns"]) >= DEPLOYMENT_MIN_TURNS
+        deltas = {}
+        if enough:
+            for k in ("first_close_verified_rate", "verified_rate", "mean_wall_seconds"):
+                deltas[k] = after[k] - before[k]
+            if (min(before["tool_observed_turns"], after["tool_observed_turns"]) >= DEPLOYMENT_MIN_TURNS
+                    and before["observed_tool_failure_rate"] is not None
+                    and after["observed_tool_failure_rate"] is not None):
+                deltas["observed_tool_failure_rate"] = after["observed_tool_failure_rate"] - before["observed_tool_failure_rate"]
+            if min(before["usage_turns"], after["usage_turns"]) >= DEPLOYMENT_MIN_TURNS:
+                deltas["mean_observed_tokens"] = {k: after["mean_observed_tokens"][k]-before["mean_observed_tokens"][k]
+                                                   for k in observations.USAGE_KEYS}
+            deltas["process_deficiency_rates"] = {
+                d: after["process_deficiency_rates"][d]-before["process_deficiency_rates"][d]
+                for d in assurance.PROCESS_DIMENSIONS
+                if min(before["process_rated_turns"][d], after["process_rated_turns"][d]) >= DEPLOYMENT_MIN_TURNS}
+        result["groups"].append({"group_id": sha(json.dumps([pid,harness,model,policy_hash,changed]).encode()),
+                                 "harness":harness,"changed":changed,"before":before,"after":after,
+                                 "status":"descriptive_comparison" if enough else "insufficient","deltas":deltas})
+    if any(g["status"] == "descriptive_comparison" for g in result["groups"]):
+        result["status"] = "descriptive_comparison"
+    result["limits"].append("At most the latest 2000 retained samples per currently enabled project; no pooling or automatic rollback.")
+    return result
+
+
+def deployment_observations(root, repo, now=None, finalize=False):
+    """Produce live post-install reports for this source repository's campaigns.
+
+    Freeze a completed observation once, so the learning acknowledgement does
+    not churn on every subsequent user turn.
+    """
+    now = time.time() if now is None else now
+    area = campaign_area(root, repo)
+    reports = []
+    for path in sorted(area.glob("published-*.json")):
+        cid = path.stem.removeprefix("published-")
+        try:
+            receipt = campaign_receipt(area,cid)
+            if not receipt or receipt["status"] != "published_and_installed":
+                continue
+            frozen = area / ("deployment-" + cid + ".json")
+            if frozen.exists() or frozen.is_symlink():
+                record = load(frozen)
+                if (record.get("campaign_id") != cid or record.get("publication_sha256") != receipt["publication_sha256"]
+                        or record.get("window_complete") is not True):
+                    raise ValueError("Deployment observation identity mismatch")
+            else:
+                if finalize and (not isinstance(receipt.get("installed_at"),(int,float))
+                                 or now < receipt["installed_at"] + DEPLOYMENT_WINDOW):
+                    continue
+                record = deployment_groups(root,receipt,now)
+                record["publication_sha256"] = receipt["publication_sha256"]
+                if finalize and record.get("window_complete") is True:
+                    # Write only a locally derived, immutable-in-normal-use aggregate.
+                    with frozen.open("x",encoding="utf-8") as f:
+                        json.dump(record,f,ensure_ascii=True)
+            reports.append(record)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            continue
+    return {"schema":1,"reports":reports}
+
+
+def deployment_signals(root, repo, revision):
+    """Only frozen, linked release observations for this campaign-owning repo."""
+    area = campaign_area(root, repo)
+    signals = []
+    for p in sorted(area.glob("deployment-*.json")):
+        cid = p.stem.removeprefix("deployment-")
+        try:
+            receipt = campaign_receipt(area,cid)
+            report, proof = receipt_snapshot(p)
+            if (not receipt or receipt.get("deployment_observation_sha256") != proof
+                    or report.get("installed_manifest_sha256") != revision
+                    or report.get("status") != "descriptive_comparison"):
+                continue
+            deteriorations = []
+            for g in report.get("groups", []):
+                if g.get("status") != "descriptive_comparison":
+                    continue
+                delta = g.get("deltas", {})
+                metrics = [k for k in ("first_close_verified_rate","verified_rate")
+                           if type(delta.get(k)) in (int,float) and delta[k] < 0]
+                if type(delta.get("observed_tool_failure_rate")) in (int,float) and delta["observed_tool_failure_rate"] > 0:
+                    metrics.append("observed_tool_failure_rate")
+                metrics.extend("process:"+d for d,v in delta.get("process_deficiency_rates",{}).items()
+                               if d in assurance.PROCESS_DIMENSIONS and type(v) in (int,float) and v > 0)
+                if metrics:
+                    deteriorations.append({"group_id":g["group_id"],"metrics":sorted(metrics)})
+            if deteriorations:
+                signals.append({"signal_id":sha(json.dumps([revision,cid,proof],ensure_ascii=True).encode()),
+                                "scope":"deployment","category":"deployment_deterioration",
+                                "campaign_id":cid,"observation_sha256":proof,
+                                "affected_groups":len(deteriorations),
+                                "status":"diagnosis_needed",
+                                "limits":["Descriptive deterioration, not a causal regression or automatic rollback."]})
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            continue
+    return signals
 
 
 def campaign_receipts(root, repo):
@@ -1497,9 +1810,11 @@ def main():
     evaluation.add_argument("project", type=Path, nargs="?")
     evaluation.add_argument("--all", action="store_true")
     signals = sub.add_parser("improvement-signals")
-    signals.add_argument("project", type=Path, nargs="?", default=Path.cwd())
+    signals.add_argument("project", type=Path, nargs="?")
+    signals.add_argument("--all", action="store_true")
     diagnostic = sub.add_parser("diagnostics")
     diagnostic.add_argument("--turn")
+    sub.add_parser("deployment-evaluation")
     approval = sub.add_parser("improvement-approve")
     approval.add_argument("plan", type=Path)
     approval.add_argument("--signal")
@@ -1516,6 +1831,8 @@ def main():
     setup.add_argument("--ci-seconds", type=int, required=True)
     setup.add_argument("--codex")
     setup.add_argument("--gh")
+    setup.add_argument("--harbor-suites", type=Path)
+    setup.add_argument("--cross-project", action="store_true")
     setup.add_argument("--publish", action="store_true")
     setup.add_argument("--install", action="store_true")
     auto = sub.add_parser("improvement-auto")
@@ -1573,17 +1890,27 @@ def main():
                 raise ValueError("Select a project or --all")
             result = evaluation_all(ROOT) if args.all else evaluation_report(ROOT, project(args.project or Path.cwd()))
             print(json.dumps(result, ensure_ascii=True))
+        elif args.action == "deployment-evaluation":
+            repo = project(Path.cwd())
+            if policy(ROOT,repo) is None:
+                raise ValueError("Lifecycle must be enabled")
+            print(json.dumps(deployment_observations(ROOT,repo),ensure_ascii=True))
         elif args.action == "diagnostics":
             repo = project(Path.cwd())
             if policy(ROOT, repo) is None:
                 raise ValueError("Lifecycle must be enabled")
             print(json.dumps(diagnostic_report(ROOT, repo, args.turn), ensure_ascii=True))
         elif args.action == "improvement-signals":
-            repo = project(args.project)
-            active = policy(ROOT, repo)
-            if active is None:
-                raise ValueError("Lifecycle must be enabled")
-            print(json.dumps(improvement_signals(ROOT, repo, active), ensure_ascii=True))
+            if args.all:
+                if args.project is not None:
+                    raise ValueError("Select a project or --all")
+                print(json.dumps(cross_project_signals(ROOT), ensure_ascii=True))
+            else:
+                repo = project(args.project or Path.cwd())
+                active = policy(ROOT, repo)
+                if active is None:
+                    raise ValueError("Lifecycle must be enabled")
+                print(json.dumps(improvement_signals(ROOT, repo, active), ensure_ascii=True))
         elif args.action == "improvement-approve":
             repo = project(Path.cwd())
             if (args.plan.is_symlink() or args.plan.resolve().is_relative_to(repo)
@@ -1602,9 +1929,16 @@ def main():
             print(json.dumps(result, ensure_ascii=True))
         elif args.action == "improvement-setup":
             import autonomy
-            result = autonomy.bootstrap(ROOT, project(Path.cwd()), args.days, args.max_campaigns,
+            repo = project(Path.cwd())
+            suites = None
+            if args.harbor_suites is not None:
+                if (args.harbor_suites.is_symlink() or args.harbor_suites.resolve().is_relative_to(repo)
+                        or args.harbor_suites.stat().st_size > 128 * 1024):
+                    raise ValueError("Harbor suite pool must be a small external file")
+                suites = json.loads(args.harbor_suites.read_text(encoding="utf-8-sig"))
+            result = autonomy.bootstrap(ROOT, repo, args.days, args.max_campaigns,
                                         args.campaign_seconds, args.ci_seconds, args.publish,
-                                        args.install, args.codex, args.gh)
+                                        args.install, args.codex, args.gh, suites, args.cross_project)
             print(json.dumps(result, ensure_ascii=True))
         elif args.action in ("improvement-authorize", "improvement-auto", "improvement-release", "improvement-revoke"):
             import autonomy
