@@ -458,6 +458,133 @@ def usage_snapshot(harness, payload, nonce, home=None):
         return None
 
 
+def native_failure_evidence(root, state, harness, payload, home=None):
+    """Corroborate known failed/incomplete Claude calls from the native log.
+
+    Only exact session, project, tool identity and input matches qualify.
+    No native raw content, message text, log path or raw IDs leave this reader.
+    """
+    if harness != "claude":
+        return None
+    session, log = payload.get("session_id"), payload.get("transcript_path")
+    if (not isinstance(session,str) or not session or not isinstance(log,str)
+            or not isinstance(state.get("project"),str)):
+        return None
+    try:
+        from lifecycle import load
+        repo = Path(state["project"]).resolve(strict=True)
+        native = (Path.home() if home is None else Path(home)) / ".claude" / "projects"
+        p = Path(log)
+        if (not p.is_absolute() or p.name != session+".jsonl" or p.is_symlink()
+                or native.is_symlink() or p.parent.is_symlink()
+                or p.resolve(strict=True).parent.parent != native.resolve(strict=True)
+                or not p.is_file() or p.stat().st_size > USAGE_MAX_BYTES):
+            return None
+        folder = area(root,state["nonce"],"observations")
+        calls = {}
+        for path in folder.glob("*.json"):
+            if path.name == "coverage-error.json":
+                continue
+            item = load(path)
+            if item.get("schema") != 1 or item.get("event") not in TOOL_EVENTS:
+                return None
+            calls.setdefault(item["call"],[]).append(item)
+        targets = {}
+        for key, rows in calls.items():
+            pre = [x for x in rows if x["event"] == "PreToolUse"]
+            post = [x for x in rows if x["event"] != "PreToolUse"]
+            if len(pre) != 1 or len(post) > 1:
+                continue
+            a = pre[0]
+            if post and post[0]["status"] != "failed":
+                continue
+            if (not a.get("tool_identity") or not a.get("input_sha256")
+                    or (post and (a["input_sha256"] != post[0].get("input_sha256")
+                                  or a["tool_identity"] != post[0].get("tool_identity")))):
+                continue
+            targets[key] = a
+        if not targets:
+            return None
+        with p.open("rb") as stream:
+            raw = stream.read(USAGE_MAX_BYTES+1)
+        if len(raw) > USAGE_MAX_BYTES or not raw.endswith(b"\n"):
+            return None
+        starts, ends = {}, {}
+        for line in raw.splitlines():
+            if len(line) > USAGE_MAX_LINE:
+                return None
+            if not line.strip():
+                continue
+            event = json.loads(line)
+            if not isinstance(event,dict):
+                return None
+            if event.get("type") not in ("assistant","user"):
+                continue
+            if event.get("sessionId") != session:
+                # Main log must not mix other sessions.
+                return None
+            if event.get("isSidechain") is True or not isinstance(event.get("cwd"),str):
+                continue
+            cwd = Path(event["cwd"])
+            if not cwd.is_absolute() or not cwd.resolve().is_relative_to(repo):
+                continue
+            msg = event.get("message")
+            blocks = msg.get("content") if isinstance(msg,dict) else None
+            if not isinstance(blocks,list):
+                continue
+            for block in blocks:
+                if not isinstance(block,dict):
+                    continue
+                kind = block.get("type")
+                if event["type"] == "assistant" and kind == "tool_use":
+                    identity = block.get("id")
+                    dest = starts
+                elif event["type"] == "user" and kind == "tool_result":
+                    identity = block.get("tool_use_id")
+                    dest = ends
+                else:
+                    continue
+                if not isinstance(identity,str) or len(identity)>1024:
+                    continue
+                key = digest((state["nonce"]+"\0"+identity).encode())
+                if key not in targets:
+                    continue
+                if key in dest:
+                    dest[key] = None  # Ambiguous repeated native evidence.
+                    continue
+                if dest is starts:
+                    name = block.get("name")
+                    tool_identity = digest(canonical([harness,group(name),name if isinstance(name,str) else None]))
+                    args_hash = digest(state["nonce"].encode()+canonical(block.get("input")))
+                    dest[key] = (tool_identity,args_hash)
+                else:
+                    flag = block.get("is_error")
+                    if flag is not None and type(flag) is not bool:
+                        dest[key] = None
+                        continue
+                    text = block.get("content")
+                    if isinstance(text,list):
+                        text = "\n".join(x["text"][:DIAGNOSTIC_BYTES] for x in text[:8]
+                                         if isinstance(x,dict) and x.get("type")=="text"
+                                         and isinstance(x.get("text"),str))
+                    dest[key] = {"status":"native_error" if flag is True else "native_returned",
+                                 "diagnostic":diagnostic_projection(text,repo) if flag is True else None}
+        rows = []
+        for key, original in sorted(targets.items()):
+            expected = (original["tool_identity"],original["input_sha256"])
+            result = ends.get(key)
+            if starts.get(key) != expected or result is None:
+                continue
+            rows.append({"call":key,"group":original["group"],**result})
+        return {"schema":1,"source":"claude_native_tool_result","matched":len(rows),
+                "eligible":len(targets),"records":rows[:20],"omitted":max(0,len(rows)-20),
+                "limits":["Only hook-known failed or incomplete calls; not all session activity.",
+                          "Native returned does not prove success; missing evidence is unknown.",
+                          "No raw transcript or externalized output read into persistent evidence."]}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return None
+
+
 def usage_delta(before, after):
     if not before or not after or before["source"] != after["source"]:
         return None

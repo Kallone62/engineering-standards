@@ -692,6 +692,7 @@ def diagnostic_record(root, repo, value, sample):
             "tool_failures": observed.get("failure_details", []),
             "source_read_coverage": observed.get("source_read_coverage"),
             "failure_sequence": observed.get("failure_sequence"),
+            "native_failure_evidence": observed.get("native_failure_evidence"),
             "process_reviews": value.get("process_review_history", [])[-16:],
             "process_review_count": value.get("process_review_count",0),
             "observation_coverage": observed.get("coverage", "unknown"),
@@ -1955,6 +1956,11 @@ def dispatch(root, harness, event, payload, vault=None):
                 failures.append("Project changed during checks; evidence is stale")
         try:
             value["observations"] = observations.summary(root, value)
+            if (value["observations"].get("observed_failures")
+                    or value["observations"].get("coverage") == "incomplete"):
+                native = observations.native_failure_evidence(root,value,harness,payload)
+                if native is not None:
+                    value["observations"]["native_failure_evidence"] = native
         except (OSError, ValueError, TypeError, KeyError):
             value["observations"] = {"coverage": "incomplete"}
         receipts = campaign_receipts(root, repo)

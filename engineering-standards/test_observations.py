@@ -165,6 +165,43 @@ class ObservationTests(unittest.TestCase):
         self.assertTrue(all(row["same_observed_input"] is None for w in result["windows"]
                             for row in w["neighbors"]))
 
+    def test_native_failure_evidence_correlates_missing_post_without_raw_data(self):
+        self.state["project"] = str(self.base)
+        p = {"tool_name":"Bash","tool_use_id":"known-call","tool_input":{"command":"SECRET_CMD"}}
+        obs.observe(self.root,self.state,"claude","PreToolUse",p)
+        log = self.base / ".claude" / "projects" / "project" / "session.jsonl"
+        log.parent.mkdir(parents=True)
+        def event(kind, blocks, session="session", cwd=None):
+            return {"type":kind,"sessionId":session,"cwd":cwd or str(self.base),
+                    "message":{"content":blocks}}
+        begin = event("assistant",[{"type":"tool_use","id":"known-call","name":"Bash",
+                                  "input":{"command":"SECRET_CMD"}}])
+        end = event("user",[{"type":"tool_result","tool_use_id":"known-call","is_error":True,
+                             "content":"PermissionError: SECRET_ERROR"},
+                            {"type":"tool_result","tool_use_id":"foreign","is_error":True,
+                             "content":"ValueError: FOREIGN_SECRET"}])
+        def write(*events):
+            log.write_text("".join(json.dumps(e)+"\n" for e in events),encoding="utf-8")
+        payload={"transcript_path":str(log),"session_id":"session"}
+        write(begin,end)
+        report=obs.native_failure_evidence(self.root,self.state,"claude",payload,self.base)
+        self.assertEqual(report["matched"],1)
+        self.assertEqual(report["records"][0]["status"],"native_error")
+        self.assertEqual(report["records"][0]["diagnostic"]["error_types"],["PermissionError"])
+        self.assertNotIn("SECRET",json.dumps(report))
+        self.assertNotIn("known-call",json.dumps(report))
+        self.assertEqual(obs.summary(self.root,self.state)["pending"],1)
+        # Same ID with different input or a duplicate result is not proof.
+        changed=event("assistant",[{"type":"tool_use","id":"known-call","name":"Bash",
+                                   "input":{"command":"different"}}])
+        write(changed,end)
+        self.assertEqual(obs.native_failure_evidence(self.root,self.state,"claude",payload,self.base)["matched"],0)
+        write(begin,end,end)
+        self.assertEqual(obs.native_failure_evidence(self.root,self.state,"claude",payload,self.base)["matched"],0)
+        write(begin,{**end,"sessionId":"foreign-session"})
+        self.assertIsNone(obs.native_failure_evidence(self.root,self.state,"claude",payload,self.base))
+        self.assertIsNone(obs.native_failure_evidence(self.root,self.state,"codex",payload,self.base))
+
     def test_duplicate_observation_cannot_overwrite_original(self):
         payload = {"tool_use_id": "same-call", "tool_name": "Read", "tool_input": {"path": "first"}}
         obs.observe(self.root, self.state, "claude", "PreToolUse", payload)

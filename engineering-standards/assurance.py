@@ -250,6 +250,8 @@ def codex_review(executable, request, key):
               "investigate observed failures, do not infer that unobserved or returned calls succeeded. "
               "When failure_sequence is available, inspect preceding, overlapping and following calls; "
               "a repeated input or a later exit zero is not proof of recovery or causal dependence. "
+              "If native_failure_evidence is present, use its exact matched structural results separately "
+              "from hook status. Missing native evidence or a native return is not success. "
               "For handoff compare blind reconstruction "
               "with actual requirements, decision dependencies and superseded decisions. "
               "For learning compare available successful and failed attempts and user corrections "
