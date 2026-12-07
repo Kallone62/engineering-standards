@@ -689,7 +689,14 @@ def evaluation_finish(root, repo, value, current=None, interrupted=False, active
                                                   and re.fullmatch(r"[0-9a-f]{64}", s))[:64]
         sample["check_attempts_retained"] = len(value.get("check_diagnostics", []))
         sample["check_failures_retained"] = sum(e["status"] != "passed" for e in value.get("check_diagnostics", []))
-        evidence = (value.get("independent_evidence") or {}).get("evidence", {})
+        review = value.get("independent_evidence") or {}
+        rejected = value.get("rejected_process_review") or {}
+        quality = assurance.process_quality(review.get("process_quality") or rejected.get("quality"))
+        sample["process_quality"] = ({name: item["status"] for name, item in quality.items()}
+                                     if quality is not None else None)
+        sample["process_review_verdict"] = ("pass" if review.get("process_quality") else rejected.get("verdict")
+                                            if quality is not None else None)
+        evidence = review.get("evidence", {})
         sample["accepted_evidence"] = [k for k in ("independent", "handoff", "knowledge", "learning")
                                        if sample["local_verified"] and k in evidence]
         try:
@@ -766,6 +773,9 @@ def evaluation_report(root, repo, folder=None):
                 "observed_samples": 0, "incomplete_observations": 0,
                 "observed_calls": 0, "observed_failures": 0, "zero_event_samples": 0,
                 "diagnostic_samples": 0, "check_attempts_retained": 0, "check_failures_retained": 0,
+                "process_review_samples": 0, "process_review_verdicts": dict.fromkeys(("pass", "fail", "insufficient"), 0),
+                "process_quality": {name: dict.fromkeys(assurance.PROCESS_STATES, 0)
+                                    for name in assurance.PROCESS_DIMENSIONS},
                 "observed_call_duration_samples": 0, "observed_call_duration_ms": 0,
                 "usage_samples": 0, "observed_token_totals": dict.fromkeys(observations.USAGE_KEYS, 0),
                 "verified_duration_samples": 0, "verified_duration_seconds": 0})
@@ -794,6 +804,15 @@ def evaluation_report(root, repo, folder=None):
                 group["observed_failures"] += obs["observed_failures"]
             if obs.get("calls") == 0:
                 group["zero_event_samples"] += 1
+            quality = s.get("process_quality")
+            if (isinstance(quality, dict) and set(quality) == set(assurance.PROCESS_DIMENSIONS)
+                    and all(v in assurance.PROCESS_STATES for v in quality.values())):
+                group["process_review_samples"] += 1
+                review_verdict = s.get("process_review_verdict")
+                if review_verdict in group["process_review_verdicts"]:
+                    group["process_review_verdicts"][review_verdict] += 1
+                for name, quality_status in quality.items():
+                    group["process_quality"][name][quality_status] += 1
             if s.get("diagnostic_recorded") is True:
                 group["diagnostic_samples"] += 1
                 for key in ("check_attempts_retained", "check_failures_retained"):
@@ -912,7 +931,7 @@ def campaign_engine(root):
     documents(root)
     folder = root / "engineering"
     manifest = json.loads(read_text(folder / "manifest.json"))
-    for name in ("experiments", "improvement", "independent_eval", "autonomy"):
+    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval"):
         if sha(read_text(folder / (name + ".py")).encode()) != manifest.get(name + "_sha256"):
             raise ValueError("Improvement runtime missing or changed: " + name)
     import improvement
@@ -1411,8 +1430,15 @@ def dispatch(root, harness, event, payload, vault=None):
                        "vault": str(vault), "notes": note_evidence, "required": required,
                        "experience": value.get("experience"), "decision_review": value.get("decision_review"),
                        "reflection": value.get("reflection"), "observations": value["observations"],
-                       "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:]}
-            value["independent_evidence"] = assurance.review(repo, cfg, request)
+                       "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:],
+                       "process_evaluation": True}
+            value.pop("rejected_process_review", None)
+            try:
+                value["independent_evidence"] = assurance.review(repo, cfg, request)
+            except assurance.ReviewRejected as exc:
+                if exc.quality is not None:
+                    value["rejected_process_review"] = {"quality": exc.quality, "verdict": exc.verdict}
+                raise
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during independent review")
             for name, digest in note_evidence.items():

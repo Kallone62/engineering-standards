@@ -211,6 +211,40 @@ class LifecycleTests(unittest.TestCase):
         life.save(path, legacy)
         self.assertEqual(life.campaign_receipts(self.root, self.repo)[0]["status"],"published")
 
+    def test_process_evidence_reaches_evaluation_without_averaging(self):
+        token=self.start()
+        life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                     decision_review="reviewed",experience="fixture process")
+        quality={name:{"status":"insufficient","evidence":"fixture unknown"}
+                 for name in life.assurance.PROCESS_DIMENSIONS}
+        quality["tool_use"]={"status":"deficient","evidence":"fixture observed failure"}
+        with patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture"},
+                         "process_quality":quality}) as review:
+            self.assertEqual(self.event("Stop"),{})
+            self.assertTrue(review.call_args.args[2]["process_evaluation"])
+        group=life.evaluation_report(self.root,self.repo)["groups"][0]
+        self.assertEqual(group["process_review_samples"],1)
+        self.assertEqual(group["process_quality"]["tool_use"]["deficient"],1)
+        self.assertEqual(group["process_quality"]["harness_reliability"]["insufficient"],1)
+        self.assertEqual(group["verified_duration_samples"],1)
+        self.assertEqual(group["process_review_verdicts"]["pass"],1)
+
+    def test_rejected_process_review_remains_evidence_not_acceptance(self):
+        token=self.start()
+        life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                     decision_review="reviewed",experience="fixture process")
+        quality={name:{"status":"insufficient","evidence":"fixture unknown"}
+                 for name in life.assurance.PROCESS_DIMENSIONS}
+        quality["verification_quality"]={"status":"deficient","evidence":"fixture failed review"}
+        with patch.object(life.assurance,"review",side_effect=life.assurance.ReviewRejected(
+                         "Independent reviewer did not pass",quality,"fail")):
+            self.assertEqual(self.event("Stop")["decision"],"block")
+        group=life.evaluation_report(self.root,self.repo)["groups"][0]
+        self.assertEqual(group["unverified"],1)
+        self.assertEqual(group["accepted_learning"],0)
+        self.assertEqual(group["process_review_verdicts"]["fail"],1)
+        self.assertEqual(group["process_quality"]["verification_quality"]["deficient"],1)
+
     def test_evaluation_retains_turns_and_first_close(self):
         token = self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")

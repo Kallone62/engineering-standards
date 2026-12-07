@@ -24,7 +24,8 @@ PROTECTED = {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md",
              "docs/ai-muhendislik-ilkeleri.md", "docs/kod-muhendisligi-ilkeleri.md",
              "docs/gorev-ajani-ilkeleri.md", "sources/global-CLAUDE.md",
              "engineering-standards/experiments.py", "engineering-standards/improvement.py",
-             "engineering-standards/independent_eval.py", "engineering-standards/autonomy.py"}
+             "engineering-standards/independent_eval.py", "engineering-standards/autonomy.py",
+             "engineering-standards/harbor_eval.py"}
 
 
 def digest(raw):
@@ -78,7 +79,7 @@ def validate(plan, repo):
                 "minimum_repeats", "minimum_gain", "alpha"}
     if (not isinstance(plan, dict) or not required <= set(plan)
             or set(plan) - required - {"evaluation_kind"} or plan["schema"] != 1
-            or plan.get("evaluation_kind", "caliper") not in ("caliper", "deterministic")):
+            or plan.get("evaluation_kind", "caliper") not in ("caliper", "deterministic", "harbor")):
         raise ValueError("Invalid campaign plan schema")
     if plan["origin"] not in ("reactive", "research"):
         raise ValueError("Invalid improvement origin")
@@ -237,6 +238,13 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
         if digest(Path(independent_eval.__file__).read_bytes()) != plan["evaluator"]["sha256"]:
             raise ValueError("Deterministic evaluator must be the trusted fixed oracle")
         result = independent_eval.assess(records, plan["minimum_repeats"])
+    elif plan.get("evaluation_kind") == "harbor":
+        import harbor_eval
+        if digest(Path(harbor_eval.__file__).read_bytes()) != plan["evaluator"]["sha256"]:
+            raise ValueError("Harbor evaluator must be the trusted native adapter")
+        result = experiments.assess_harbor(records, plan["baseline"], revision,
+                    plan["development_suite"]["sha256"], plan["holdout_suite"]["sha256"],
+                    plan["minimum_repeats"], plan["minimum_gain"], plan["alpha"])
     else:
         if len(set(hashes)) != 4:
             raise ValueError("Distinct independent evaluation artifacts required")

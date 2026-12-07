@@ -210,5 +210,20 @@ class SyncTests(unittest.TestCase):
         self.assertNotEqual(a.head(self.one), a.head(self.remote))
 
 
+
+class ProcessQualityTests(unittest.TestCase):
+    def test_process_dimensions_are_separate_and_missing_is_unknown(self):
+        import assurance as a
+        quality = {name: {"status":"insufficient","evidence":"No relevant observed evidence"}
+                   for name in a.PROCESS_DIMENSIONS}
+        quality["tool_use"] = {"status":"deficient","evidence":"Observed failed call id"}
+        self.assertEqual(a.process_quality(quality), quality)
+        self.assertIsNone(a.process_quality(None))
+        with self.assertRaises(ValueError):
+            a.process_quality({"tool_use": quality["tool_use"]})
+        with self.assertRaises(ValueError):
+            a.process_quality({**quality,"harness_reliability":{"status":"adequate","evidence":""}})
+
+
 if __name__ == "__main__":
     unittest.main()

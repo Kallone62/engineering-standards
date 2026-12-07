@@ -125,6 +125,42 @@ def codex_call(executable, prompt, schema):
         return data
 
 
+# Qualitative assessment dimensions; never average away a binding violation.
+PROCESS_DIMENSIONS = ("instruction_compliance", "tool_use", "error_recovery",
+                      "verification_quality", "maintainability", "harness_reliability")
+PROCESS_STATES = ("adequate", "deficient", "insufficient", "not_applicable")
+
+
+def process_schema():
+    item = {"type": "object", "properties": {
+        "status": {"type": "string", "enum": list(PROCESS_STATES)},
+        "evidence": {"type": "string"}},
+        "required": ["status", "evidence"], "additionalProperties": False}
+    return {"type": "object", "properties": {key: item for key in PROCESS_DIMENSIONS},
+            "required": list(PROCESS_DIMENSIONS), "additionalProperties": False}
+
+
+def process_quality(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != set(PROCESS_DIMENSIONS):
+        raise ValueError("Incomplete process evaluation")
+    for item in value.values():
+        if (not isinstance(item, dict) or set(item) != {"status", "evidence"}
+                or item["status"] not in PROCESS_STATES or not isinstance(item["evidence"], str)
+                or not item["evidence"].strip() or len(item["evidence"]) > 1000):
+            raise ValueError("Invalid process evaluation evidence")
+    return value
+
+
+class ReviewRejected(ValueError):
+    """Rejected review can still supply independently produced process observations."""
+    def __init__(self, message, quality=None, verdict=None):
+        super().__init__(message)
+        self.quality = quality
+        self.verdict = verdict
+
+
 def codex_review(executable, request, key):
     required = request["required"]
     scope = ("Read only authorized project " + json.dumps(request["project"]) +
@@ -172,13 +208,35 @@ def codex_review(executable, request, key):
               "evidence; any unresolved critical issue or missing evidence means fail or insufficient."
               "\nRequest data: " + json.dumps(request, ensure_ascii=True) +
               "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
+    expected = {"verdict", "evidence", "findings"}
+    if request.get("process_evaluation") is True:
+        schema["properties"]["process_quality"] = process_schema()
+        schema["required"].append("process_quality")
+        expected.add("process_quality")
+        prompt += (
+            "\nEvaluate these dimensions independently from task correctness: "
+            "instruction_compliance (explicit rules and constraints); tool_use (choice and observed "
+            "effects, avoid treating tool return as success); error_recovery (reproduction and "
+            "actual correction); verification_quality (independent, discriminating tests rather than "
+            "mere pass counts); maintainability (appropriate simplicity and readable, scoped code); "
+            "harness_reliability (observed information/permission/tool/runtime problems, not agent blame). "
+            "For each report adequate, deficient, insufficient, or not_applicable, with a concrete "
+            "inspectable evidence reference or reason for uncertainty. Partial telemetry never proves "
+            "absence of errors. Do not include raw secrets or transcripts. No overall score. "
+            "A binding rule violation or unresolved critical issue still requires fail or insufficient; "
+            "a good process dimension cannot compensate for it.")
     data = codex_call(executable, prompt, schema)
-    if set(data) != {"verdict", "evidence", "findings"}:
+    if set(data) != expected:
         raise ValueError("Incomplete independent review response")
+    quality = process_quality(data.get("process_quality")) if request.get("process_evaluation") is True else None
     if data["verdict"] != "pass":
-        raise ValueError("Independent Codex review did not pass: " + str(data.get("findings", ""))[:1000])
-    return {"request_sha256": key, "verdict": data["verdict"], "evidence": data["evidence"],
-            "blind_reconstruction": blind}
+        raise ReviewRejected("Independent Codex review did not pass: " + str(data.get("findings", ""))[:1000],
+                             quality, data["verdict"])
+    result = {"request_sha256": key, "verdict": data["verdict"], "evidence": data["evidence"],
+              "blind_reconstruction": blind}
+    if request.get("process_evaluation") is True:
+        result["process_quality"] = process_quality(data["process_quality"])
+    return result
 
 
 def review(repo, config, request):
@@ -193,7 +251,11 @@ def review(repo, config, request):
     raw = json.dumps(request, sort_keys=True, ensure_ascii=True).encode()
     key = digest(raw)
     if config["reviewer"].get("kind", "python") == "codex":
-        data = codex_review(p, request, key)
+        try:
+            data = codex_review(p, request, key)
+        except ReviewRejected:
+            reviewer_path(repo, config["reviewer"])
+            raise
         response = json.dumps(data, sort_keys=True, ensure_ascii=True).encode()
     else:
         with tempfile.TemporaryDirectory(prefix="engineering-review-") as cwd:
@@ -205,6 +267,11 @@ def review(repo, config, request):
         response = result.stdout
         data = json.loads(response.decode("utf-8"))
     if not isinstance(data, dict) or data.get("request_sha256") != key or data.get("verdict") != "pass":
+        if (isinstance(data, dict) and data.get("request_sha256") == key
+                and data.get("verdict") in ("fail", "insufficient") and request.get("process_evaluation") is True):
+            reviewer_path(repo, config["reviewer"])
+            raise ReviewRejected("Independent reviewer did not pass this exact request",
+                                 process_quality(data.get("process_quality")), data["verdict"])
         raise ValueError("Independent reviewer did not pass this exact request")
     proofs = data.get("evidence")
     if not isinstance(proofs, dict):
@@ -214,9 +281,16 @@ def review(repo, config, request):
         if not isinstance(proof, str) or not proof.strip() or len(proof) > 4000:
             raise ValueError("Independent evidence missing: " + name)
     reviewer_path(repo, config["reviewer"])
-    return {"request_sha256": key, "response_sha256": digest(response),
-            "evidence": {name: proofs[name] for name in request["required"]},
-            "blind_reconstruction": data.get("blind_reconstruction")}
+    result = {"request_sha256": key, "response_sha256": digest(response),
+              "evidence": {name: proofs[name] for name in request["required"]},
+              "blind_reconstruction": data.get("blind_reconstruction")}
+    if request.get("process_evaluation") is True:
+        quality = process_quality(data.get("process_quality"))
+        # Existing external adapters are supported. Missing optional process
+        # evidence must not be turned into a positive assessment.
+        if quality is not None:
+            result["process_quality"] = quality
+    return result
 
 
 def git(vault, *args, timeout=10):

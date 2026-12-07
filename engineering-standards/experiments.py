@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 import sys
 
@@ -184,6 +185,110 @@ def assess(dev_before, dev_after, hold_before, hold_after, minimum_repeats=3,
                        "The sign test assumes independent tasks and one predeclared candidate per holdout; it is not a guarantee.",
                        "Bind source revisions, suite digests, budget, protections and CI evidence before release.",
                        "This command never edits code, acceptance criteria or Git refs."]}
+
+
+
+def harbor_view(run):
+    """Normalize native Harbor evidence for the existing conservative acceptance gate."""
+    if (not isinstance(run, dict) or run.get("schema") != 1 or run.get("kind") != "harbor"
+            or not isinstance(run.get("tasks"), dict) or not run["tasks"]
+            or not isinstance(run.get("task_digests"), dict)
+            or set(run["tasks"]) != set(run["task_digests"])):
+        raise ValueError("Invalid Harbor evidence")
+    for key in ("lock_sha256", "suite_sha256"):
+        if not isinstance(run.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", run[key]):
+            raise ValueError("Missing Harbor evidence hash")
+    agent = run.get("agent")
+    if not isinstance(agent, list) or len(agent) != 4 or not all(isinstance(x, str) and x for x in agent[:3]):
+        raise ValueError("Missing actual agent identity")
+    if not isinstance(run.get("harbor_version"), str) or not run["harbor_version"]:
+        raise ValueError("Missing Harbor version")
+    k = run["k"]
+    from harbor_eval import fault_domain
+    tasks, resource, faults, domains, seen = [], {}, {}, {}, set()
+    reward_samples, reward_successes = 0, 0
+    for name, rows in sorted(run["tasks"].items()):
+        if not isinstance(name, str) or not isinstance(rows, list) or len(rows) != k:
+            raise ValueError("Incomplete Harbor trials")
+        locked = run["task_digests"][name]
+        if not isinstance(locked, str) or not locked:
+            raise ValueError("Missing locked task digest")
+        checksums = {r["task_checksum"] for r in rows}
+        if len(checksums) != 1 or not all(isinstance(x, str) and x for x in checksums):
+            raise ValueError("Inconsistent native task content")
+        # Include content hashes in the comparison identity; a changed task
+        # cannot silently match by name alone.
+        tid = hashlib.sha256(json.dumps([name, locked, next(iter(checksums))], ensure_ascii=True).encode()).hexdigest()
+        attempts = []
+        for i, row in enumerate(rows):
+            trial_id = row.get("trial_id_sha256")
+            if not isinstance(trial_id, str) or not re.fullmatch(r"[0-9a-f]{64}", trial_id) or trial_id in seen:
+                raise ValueError("Duplicate or missing Harbor trial")
+            seen.add(trial_id)
+            outcome = row["outcome"]
+            if (row.get("execution") != "complete" or row.get("reward_valid") is not True
+                    or row.get("duration_known") is not True or row.get("error_types")):
+                known_domains = {fault_domain(typ) for typ in row.get("error_types", [])}
+                outcome = "infra_error" if known_domains & {"environment", "provider", "verifier"} else "not_checked"
+            if outcome in ("pass", "task_fail") and row.get("assert_passed") is not (outcome == "pass"):
+                raise ValueError("Inconsistent native verifier outcome")
+            attempts.append({"attempt": i, "outcome": outcome,
+                             "assert_passed": row["assert_passed"] if outcome in ("pass", "task_fail") else None,
+                             "duration_seconds": row["duration_seconds"]})
+            types = set(row.get("error_types", []))
+            for typ in types:
+                if isinstance(typ, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,100}", typ):
+                    faults[typ] = faults.get(typ, 0) + 1
+            for domain in {fault_domain(typ) for typ in types}:
+                domains[domain] = domains.get(domain, 0) + 1
+            if row.get("reward_valid") is True and type(row.get("native_reward")) in (int, float) and row["native_reward"] in (0, 1):
+                reward_samples += 1
+                reward_successes += int(row["native_reward"] == 1)
+            for key in ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"):
+                val = row.get("usage", {}).get(key)
+                if type(val) in (int, float) and math.isfinite(val) and val >= 0:
+                    r = resource.setdefault(key, {"samples": 0, "total": 0})
+                    r["samples"] += 1
+                    r["total"] += val
+        tasks.append({"task_id": tid, "attempts": attempts})
+    view = {"run": {"spec": run["suite_sha256"] + ":" + run["lock_sha256"], "k": k,
+                    "backend": "harbor:" + agent[0], "model": json.dumps(agent[2:]),
+                    "cli_version": run["harbor_version"] + ":" + agent[1],
+                    "user_customizations": False, "interrupted": False}, "task_results": tasks}
+    return view, {"trials": len(seen), "execution_errors": faults, "fault_domains": domains,
+                  "native_valid_reward_samples": reward_samples, "native_positive_rewards": reward_successes,
+                  "observed_usage": {k: resource.get(k, {"samples": 0, "total": None})
+                                     for k in ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd")}}
+
+
+def assess_harbor(records, baseline, candidate, dev_hash, hold_hash, minimum_repeats=3,
+                  minimum_gain=0.01, alpha=0.05):
+    if len(records) != 4:
+        raise ValueError("Four native Harbor results required")
+    views, metrics, seen = [], [], set()
+    for r, rev, suite in zip(records, (baseline, candidate, baseline, candidate),
+                             (dev_hash, dev_hash, hold_hash, hold_hash)):
+        if r.get("source_revision") != rev or r.get("suite_sha256") != suite:
+            raise ValueError("Harbor source or suite mismatch")
+        view, info = harbor_view(r)
+        ids = {row["trial_id_sha256"] for rows in r["tasks"].values() for row in rows}
+        if seen & ids:
+            raise ValueError("Reused native trial evidence")
+        seen.update(ids)
+        views.append(view)
+        metrics.append(info)
+    if set(records[0]["tasks"]) & set(records[2]["tasks"]):
+        raise ValueError("Development and holdout overlap")
+    if set(records[0]["task_digests"].values()) & set(records[2]["task_digests"].values()):
+        raise ValueError("Development and holdout task content overlap")
+    # The lock digest equality is enforced within each pair by the existing
+    # comparison. Across splits, common backend/model/version must also match.
+    result = assess(*views, minimum_repeats, minimum_gain, alpha)
+    result["kind"] = "harbor"
+    result["native_metrics"] = dict(zip(("dev_before", "dev_after", "hold_before", "hold_after"), metrics))
+    result["limits"].append("Native binary rewards and separate verifiers required; the approved task suite must actually exercise the mounted source.")
+    result["limits"].append("Execution faults are reported independently of task rewards; unknown costs are not zero.")
+    return result
 
 
 def main():
