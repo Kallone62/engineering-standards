@@ -41,6 +41,9 @@ class LifecycleTests(unittest.TestCase):
         self.note = self.vault / "knowledge/concepts/lesson.md"
         self.note.parent.mkdir(parents=True)
         self.note.write_text("initial")
+        sync = patch.object(life.assurance, "synchronize", return_value={"status": "synced", "head": "synthetic"})
+        sync.start()
+        self.addCleanup(sync.stop)
         self.payload = {"cwd": str(self.repo), "session_id": "session", "prompt": "test"}
         self.p = life.session_path(self.root, self.repo, life.sha(b"claude\0session"))
 
@@ -66,7 +69,7 @@ class LifecycleTests(unittest.TestCase):
     def test_recall_and_reflection_required(self):
         token = self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")
-        life.reflect(self.root, token, none="routine check", vault=self.vault, cwd=self.repo)
+        life.reflect(self.root, token, none="routine check", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         self.assertEqual(self.event("Stop"), {})
         self.assertEqual(life.load(self.p)["status"], "verified")
 
@@ -74,10 +77,10 @@ class LifecycleTests(unittest.TestCase):
         token = self.start()
         source = "knowledge/concepts/lesson.md"
         with self.assertRaises(ValueError):
-            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo)
-        self.note.write_text("new learning")
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
+        self.note.write_text("Status: hypothesis\nOrigin: both\nEvidence: synthetic experiment\nScope: test fixture\nLimits: not verified\n")
         with patch.object(life, "memory", return_value={"source": source}):
-            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo)
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         self.assertEqual(self.event("Stop"), {})
         self.file.write_text("v2")
         self.assertEqual(self.event("Stop")["decision"], "block")
@@ -87,7 +90,7 @@ class LifecycleTests(unittest.TestCase):
         old = self.start()
         self.start()
         with self.assertRaises(ValueError):
-            life.reflect(self.root, old, none="old", vault=self.vault, cwd=self.repo)
+            life.reflect(self.root, old, none="old", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
 
     def test_approved_checks_and_deleted_config(self):
         cfg = self.repo / "engineering" / "checks.json"
@@ -96,7 +99,7 @@ class LifecycleTests(unittest.TestCase):
         life.enable(self.root, self.repo, approve=True)
         token = self.start()
         self.file.write_text("v2")
-        life.reflect(self.root, token, none="no reusable learning", vault=self.vault, cwd=self.repo)
+        life.reflect(self.root, token, none="no reusable learning", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         self.assertIn("exit 7", self.event("Stop")["reason"])
         cfg.unlink()
         with self.assertRaises(ValueError):
@@ -104,7 +107,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_removed_engine_cannot_verify(self):
         token = self.start()
-        life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo)
+        life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         (self.vault / "beyin.py").unlink()
         self.assertEqual(self.event("Stop")["decision"], "block")
 
@@ -115,7 +118,7 @@ class LifecycleTests(unittest.TestCase):
         value = life.load(self.p)
         token = self.p.stem.removeprefix("turn-") + "." + value["nonce"]
         with self.assertRaises(ValueError):
-            life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo)
+            life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         self.assertEqual(self.event("Stop")["decision"], "block")
 
     def test_memory_identity_rejected(self):

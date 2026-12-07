@@ -22,6 +22,8 @@ def read_text(path):
 
 def documents(root):
     folder = root / "engineering"
+    if folder.is_symlink():
+        raise ValueError("Linked engineering folder")
     manifest = json.loads(read_text(folder / "manifest.json"))
     if manifest.get("schema") != 1 or set(manifest.get("documents", {})) != set(NAMES):
         raise ValueError("Invalid standards manifest")
@@ -82,8 +84,8 @@ def configured_checks(root, approved_sha256=None):
     if not approved_sha256 or hashlib.sha256(text.encode("utf-8")).hexdigest() != approved_sha256:
         raise ValueError("Project checks are not approved or have changed; owner approval required")
     config = json.loads(text)
-    if not isinstance(config, dict) or set(config) != {"checks"}:
-        raise ValueError("checks.json must contain only a checks array")
+    if not isinstance(config, dict) or "checks" not in config or set(config) - {"checks", "assurance"}:
+        raise ValueError("checks.json must contain checks and optionally assurance")
     checks = config["checks"]
     if not isinstance(checks, list) or len(checks) > 8:
         raise ValueError("Expected at most 8 checks")

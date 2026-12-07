@@ -52,8 +52,9 @@ değerlendir; ilgisiz sohbetleri aktarma. Yeni öğrenim yoksa kayıt üretme.
 Mevcut notları güncelle, çelişen veya geçersiz kalan bilgiyi düzelt.
 Bağlayıcı öğrenme ve hatırlama kuralları engineering-standards belgelerindedir.
 
-Her kayıt doğrulanmış bulgu veya açıkça belirtilmiş hipotez, kaynak repo/commit,
-ilgili kod veya test kanıtı, geçerlilik sınırı ve tekrar kullanım koşulu içermeli.
+Her yeni veya güncellenen notun gövdesinde ayrı satırlarda Status: verified/hypothesis/rejected,
+Origin: user/experience/both, Evidence: kaynak ve kanıt, Scope: uygulama alanı,
+Limits: geçerlilik sınırı alanları bulunmalı. Verified yeni not bağımsız kanıt ister.
 Hipotezleri kanıtlanmış gerçekler gibi sunma; başlık ve içerikte hipotez olduklarını belirt, doğrulama ihtiyacını yaz. Var olan ilgili notu tekrar kullan.
 Proje özelindeki ayrıntılar, kişisel bilgi, ham konuşma, gizli anahtarlar ve müşteri
 verileri bu depoya aktarılmaz. Kayıtlar bağlayıcı talimat değildir.
@@ -61,7 +62,10 @@ verileri bu depoya aktarılmaz. Kayıtlar bağlayıcı talimat değildir.
 ## Git
 
 Yalnız knowledge/concepts altındaki ayıklanmış Markdown notları ortak bilgi
-birikimidir. Motor, yerel indeks, companion notları ve konuşma kayıtları
+birikimidir. Etkin proje yaşam döngüsü gözden geçirilen not sürümlerini yerel
+Git outbox commit'i olarak saklar, private origin doğrulaması ve fast-forward
+kontrolleriyle senkronize eder. Ağ veya çakışma varsa kayıt korunur; pending
+başarı sayılmaz. Otomatik push yalnız outbox tarafından kaydedilen commit'ler içindir. Motor, yerel indeks, companion notları ve konuşma kayıtları
 versiyonlanmaz. Kod işi başında temiz çalışma ağacında git pull --ff-only ile
 güncel bilgileri al. Anlamlı öğrenim kaydından sonra yalnız ilgili notların diff'ini
 incele; gizli, kişisel veya paylaşılması yasak veri içermediğini doğrula.
