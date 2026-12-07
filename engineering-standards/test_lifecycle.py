@@ -201,6 +201,68 @@ class LifecycleTests(unittest.TestCase):
         for path in (self.root / "engineering-state" / "observations").rglob("*.json"):
             self.assertNotIn("SECRET", path.read_text())
 
+    def test_workspace_submission_no_external_writes_until_stop(self):
+        token = self.start()
+        before = self.p.read_bytes()
+        proposal = {"decision_review": "reviewed", "none": "no new lesson"}
+        result = life.submit(self.root, token, proposal, self.repo)
+        self.assertEqual(result["status"], "submitted")
+        self.assertEqual(self.p.read_bytes(), before)
+        self.assertEqual(result["version"], life.fingerprint(self.repo))
+        self.assertEqual(self.event("Stop"), {})
+        self.assertTrue(life.load(self.p)["submission_sha256"])
+        self.assertEqual(life.load(self.p)["status"], "verified")
+
+    def test_submission_rejects_stale_version_before_memory_write(self):
+        token = self.start()
+        life.submit(self.root, token, {"decision_review": "reviewed", "none": "routine"}, self.repo)
+        self.file.write_text("new version")
+        with patch.object(life, "memory") as motor:
+            self.assertIn("Stale or invalid learning submission", self.event("Stop")["reason"])
+            motor.assert_not_called()
+
+    def test_submission_rejects_traversal_and_invalid_note(self):
+        token = self.start()
+        for entry in ({"source": "knowledge/concepts/../bad.md", "text": "bad"},
+                      {"source": "knowledge/concepts/bad.md", "text": "no status"},
+                      {"source": "knowledge/concepts/CON.md", "text": "bad"},
+                      {"source": "knowledge/concepts/bad.md", "command": "arbitrary"}):
+            with self.assertRaises(ValueError):
+                life.submit(self.root, token, {"decision_review": "reviewed", "experience": "fixture",
+                                               "notes": [entry]}, self.repo)
+        self.assertFalse(life.submission_path(self.repo, token.split(".")[1]).exists())
+
+    def test_submission_uses_motor_and_retries_without_duplicate_note(self):
+        token = self.start()
+        source = "knowledge/concepts/new-lesson.md"
+        text = "Status: hypothesis\nOrigin: both\nEvidence: fixture\nScope: fixture\nLimits: unverified\n"
+        proposal = {"decision_review": "reviewed", "experience": "observed fixture",
+                    "notes": [{"source": source, "text": text}]}
+        life.submit(self.root, token, proposal, self.repo)
+        calls = []
+        def motor(vault, action, *args):
+            calls.append(action)
+            if action == "note-create":
+                request = json.loads(Path(args[1]).read_text())
+                (vault / request["source"]).write_text(request["text"], encoding="utf-8")
+            return {"source": source}
+        with patch.object(life, "memory", side_effect=motor):
+            self.assertIn("Independent reviewer is not configured", self.event("Stop")["reason"])
+            self.assertEqual(calls.count("note-create"), 1)
+            with patch.object(life.assurance, "review", return_value={"evidence": {"learning": "fixture"}}):
+                self.assertEqual(self.event("Stop"), {})
+            self.assertEqual(calls.count("note-create"), 1)
+        self.assertIn(source, life.load(self.p)["reflection"]["notes"])
+
+    def test_tracked_submission_directory_is_rejected(self):
+        self.start()
+        path = self.repo / life.SUBMISSIONS / "tracked.txt"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("source")
+        self.git("add", "-f", str(path))
+        with self.assertRaises(ValueError):
+            life.enable(self.root, self.repo)
+
     def test_memory_identity_rejected(self):
         (self.vault / ".engineering-memory.json").unlink()
         with self.assertRaises(ValueError):

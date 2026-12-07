@@ -23,7 +23,11 @@ def digest(data):
 
 def knowledge(path):
     """Classify a note body, without interpreting its prose as instructions."""
-    text = path.read_text(encoding="utf-8")
+    return knowledge_text(path.read_text(encoding="utf-8"))
+
+
+def knowledge_text(text):
+    """Validate a proposed body before it is written to the shared vault."""
     # Ignore engine-owned YAML/JSON front matter.
     if text.startswith("---\n"):
         parts = text.split("\n---\n", 1)
