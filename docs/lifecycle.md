@@ -168,3 +168,38 @@ Kampanya sonucunun ayıklanmış kimliği, durumu ve kanıt hash'i aynı projede
 `improvement-adopt` ayrı, açıkça yetkilendirilmiş yerel kabul işlemidir. Aday commit, temel sürüm, diff hash'i, onaylı kapsam, karar kayıtları ve mevcut politika yeniden doğrulanır; onaylı proje kontrolleri temiz aday worktree'sinde çalışır. Mevcut bağımsız reviewer tam aday sürümü ve değerlendirme kanıtı için ayrıca çalıştırılır; deney evaluator'ı ile aynı Python adaptörü kabul edilmez. Sonrasında temel dal hâlâ değişmemiş ve temiz ise yerel kabul niyeti kaydedilir ve yalnız fast-forward yapılır. Git değişikliği ile son durum kaydı arasında kesinti olursa release_pending kaydı ve Git HEAD birlikte incelenir; otomatik geri alma yapılmaz. Üretim dağıtımı, uzak push ve global kurulum güncellemesi kendiliğinden yapılmaz. Mevcut Git CI ve yayınlama koşulları ayrıca geçerlidir. Global standardın kurulumu normal `install.py update --global` üzerinden sürdürülür.
 
 Bu bağlantılar yeni bir sürekli model veya zamanlayıcı kurmaz. Yerel örnekler ve bağımsız adapter sözleşmesi üzerinden sınanır. Gerçek kullanıcı ortamındaki üç harness'in hook izinleri, gerçek sağlayıcı/evaluator ve bağımsız benchmark kümeleri hâlâ ortamda doğrulanmalıdır.
+
+
+### Kalıcı yetki, gerçek oracle ve CI kontrollü otomatik yayınlama
+
+Bu sürüm `independent_eval.py` ve `autonomy.py` bileşenlerini de merkezi kurulum ve manifest kapsamına alır. Bağımsız oracle, adaydan ayrı sabit kodla gerçek baseline ve candidate Python runtime'larını ayrı geçici süreçlerde çalıştırır. Başlangıçta 5 geliştirme ve 5 ayrı doğrulama vakası vardır: not sınıflandırması, izinli dosya kapsamı, native token sayaçları, sayaç farkları ve onaylı kontrol şeması. Aynı vaka üç kez çalıştırılır; kararsız sonuç, yeni regresyon veya iki kümede de tekrarlanabilir fail→pass olmaması adayı engeller. Bunlar sabit, açık regresyon oracle'larıdır, saklı model performans benchmark'ı veya istatistiksel anlamlılık kanıtı değildir. Deterministik regresyon kümeleri yeniden kullanılabilir; Caliper'ın istatistiksel saklı küme tüketim kuralı değişmez. Oracle'ın içeriği hash ile dondurulur. Kapsam dışı hata/performans için yeni bağımsız oracle veya gerçek Caliper/Harbor deneyi gerekir. `-I` ve worktree OS güvenlik sandbox'ı değildir.
+
+Yetkili sahibin bir kez hazırladığı dış JSON politika ile `lifecycle.py improvement-authorize POLICY.json` kullanılır. Kaynak repo yaşam döngüsü önce etkinleştirilmeli, mevcut bağımsız reviewer, karar kayıtları ve onaylı kontroller bulunmalıdır. Politika alanları:
+
+```json
+{
+  "schema": 1,
+  "expires_at": 0,
+  "max_campaigns": 5,
+  "max_seconds": 1800,
+  "ci_seconds": 1800,
+  "allowed_paths": ["engineering-standards/observations.py"],
+  "proposer": {"kind":"codex","path":"<native Codex mutlak yolu>","sha256":"<SHA256>"},
+  "gh": {"path":"<native gh mutlak yolu>","sha256":"<SHA256>"},
+  "github_repository":"OWNER/engineering-standards",
+  "remote_url":"https://github.com/OWNER/engineering-standards.git",
+  "branch":"main",
+  "publish":true,
+  "install":true
+}
+```
+
+Elle JSON hazırlamak yerine kaynak repo kökünden bir kez `lifecycle.py improvement-setup --days N --max-campaigns N --campaign-seconds N --ci-seconds N --publish --install` kullanılabilir. Native Codex ve gh PATH üzerinden bulunur veya `--codex` / `--gh` ile mutlak yol verilir. Bu komut yalnız yoksa özel olarak ignore edilen yerel checks.json, derleme kontrolü, mevcut bağlayıcı karar dosyaları ve fresh read-only Codex reviewer yapılandırmasını oluşturur; mevcut onaysız config'i ezmez. Gerçek model erişimini garanti etmez. Elle politika için yer tutucuları ve expires_at Unix saniyesini gerçek, yetkilendirilmiş değerlerle değiştir. Rakamlar örnektir, sahibin bütçe kararı değildir. Her kampanya bir geri alınamaz yerel bütçe slotu tüketir; aynı politika yeniden oluşturulamaz, `improvement-revoke` ile açıkça sona erdirilir. Süre/deneme sayısı sınırı vardır; sağlayıcı token/ücret sınırı ayrıca sağlayıcıda uygulanmalıdır. İlk otomatik yayın kapsamı yalnız observations.py ile sınırlıdır; bağlayıcı belgeler, güvence, test, kurulum ve yayınlama kodları ayrı denetimli geliştirmedir. Kaynak repo dışındaki projeler global değiştirme yetkisi kazanmaz.
+
+Onaydan sonra hook yalnız bu kaynak repodaki yetkili çalışma oturumuna kalan bütçeyi ve `improvement-auto REQUEST.json` arayüzünü aktarır. Request yalnız `origin, objective, hypothesis, evidence, signal` alanlarını içerir; reaktif signal tam mevcut sinyal kimliği, araştırma için null'dır. Her kampanya için yeni kullanıcı onayı gerekmez; kapsam, kaynaklar, oracle, Git hedefi ve bütçe mevcut politika ile belirlenir. Uzun deneyler hook içinde çalıştırılmaz. Kullanıcı tarafından yetkilendirilmiş ajan/runner işi yürütür. Dış ortam yazma yetkisi yoksa başarısızlık bildirilir; sandbox yetkisi genişletilmez.
+
+Olumlu aday önce mevcut bağımsız adoption incelemesi ve yerel onaylı kontrollerden geçer. Daha sonra, yerel kabul henüz yapılmadan, tam commit SHA ile ayrı `engineering-validation-<SHA>` uzak dalına gönderilir. GitHub CLI yalnız yetkilendirilmiş repo ve test.yml workflow'undan aynı SHA ve dal için push çalışmasını okur. Windows ve Ubuntu job'larının başarıları bulunmadan ana dal ilerletilmez. Ardından onay, kaynak sürümü ve karar kanıtları yeniden kontrol edilir; yerel adoption kapısı ancak bu durumda tamamlanır. Temel uzak dalın SHA'sı tekrar kontrol edilir ve yalnız doğrulanmış aday ilerletilir. Doğrulama dalı yalnız kendi SHA'sına eşleşen lease ile temizlenir. CI süre içinde tamamlanmazsa `improvement-release CAMPAIGN_ID` ile aynı aday devam ettirilebilir; yeni model kampanyası başlatılmaz. Yerel ve uzak sürüm ayrımı kaydedilir. Başarısız yayın ayrı release-error kaydı alır; hook bunu otomatik tekrar kuyruğuna koymaz. Hata giderildikten sonra aynı adayın açık release çağrısıyla devam edilebilir; kalan doğrulama dalı yalnız kendi SHA'sı doğrulanarak temizlenir. GitHub erişimi ve gerçek sağlayıcı yetkileri kullanıcı ortamında gereklidir.
+
+Yayın başarıyla doğrulanırsa ve politika global kuruluma izin veriyorsa mevcut `install.py update --global` çağrılır. Kurucu normal işlem sırasında yalnız değiştirdiği ve hâlâ kendi yazdığı içeriğe sahip dosyaları hata halinde önceki haline döndürür; eşzamanlı dış değişikliği ezmez. Ani süreç/power kaybı tam çok-dosyalı atomiklik sağlamaz; verify ve önceki Git sürümünden update ile kurtarma mümkündür. Yayınlandı ancak kurulum başarısız durumları açıkça ayrılır; otomatik force reset veya uzak geri alma yapılmaz.
+
+Yeni kod gerçek GitHub, Codex ve yerel Windows uygulaması entegrasyonu için yetkili çalışma ortamına ihtiyaç duyar; birim testleri canlı uzak yayınlama yerine sınır, bütçe ve CI sonucu ayrımını doğrular. Kaynak ve yöntem: önceki SkillOpt-Sleep bütçe/aday hazırlama, A-Evolve worktree, Ouroboros tetikleme, bağımsız doğrulama ve Karpathy autoresearch sabit oracle yaklaşımı. Yeni üçüncü taraf runtime bağımlılığı eklenmedi.

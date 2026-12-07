@@ -23,7 +23,8 @@ LIMIT = 64 * 1024 * 1024
 PROTECTED = {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md",
              "docs/ai-muhendislik-ilkeleri.md", "docs/kod-muhendisligi-ilkeleri.md",
              "docs/gorev-ajani-ilkeleri.md", "sources/global-CLAUDE.md",
-             "engineering-standards/experiments.py", "engineering-standards/improvement.py"}
+             "engineering-standards/experiments.py", "engineering-standards/improvement.py",
+             "engineering-standards/independent_eval.py", "engineering-standards/autonomy.py"}
 
 
 def digest(raw):
@@ -75,7 +76,9 @@ def validate(plan, repo):
                 "allowed_paths", "baseline", "proposer", "evaluator",
                 "development_suite", "holdout_suite", "max_seconds",
                 "minimum_repeats", "minimum_gain", "alpha"}
-    if not isinstance(plan, dict) or set(plan) != required or plan["schema"] != 1:
+    if (not isinstance(plan, dict) or not required <= set(plan)
+            or set(plan) - required - {"evaluation_kind"} or plan["schema"] != 1
+            or plan.get("evaluation_kind", "caliper") not in ("caliper", "deterministic")):
         raise ValueError("Invalid campaign plan schema")
     if plan["origin"] not in ("reactive", "research"):
         raise ValueError("Invalid improvement origin")
@@ -227,11 +230,17 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
         raise ValueError("Evaluator did not bind evidence to the exact request")
     records = [reply["results"][k] for k in keys]
     hashes = [digest(canonical(r)) for r in records]
-    if len(set(hashes)) != 4:
-        raise ValueError("Distinct independent evaluation artifacts required")
     clean(base, plan["baseline"], deadline)
     clean(candidate, revision, deadline)
-    result = experiments.assess(*records, plan["minimum_repeats"], plan["minimum_gain"], plan["alpha"])
+    if plan.get("evaluation_kind") == "deterministic":
+        import independent_eval
+        if digest(Path(independent_eval.__file__).read_bytes()) != plan["evaluator"]["sha256"]:
+            raise ValueError("Deterministic evaluator must be the trusted fixed oracle")
+        result = independent_eval.assess(records, plan["minimum_repeats"])
+    else:
+        if len(set(hashes)) != 4:
+            raise ValueError("Distinct independent evaluation artifacts required")
+        result = experiments.assess(*records, plan["minimum_repeats"], plan["minimum_gain"], plan["alpha"])
     return {"request_sha256": digest(raw), "artifact_sha256": hashes, **result}
 
 
@@ -278,9 +287,10 @@ def run(repo, plan, state_root):
         hold_id = plan["holdout_suite"]["sha256"]
         if not re.fullmatch(r"[0-9a-f]{64}", hold_id):
             raise ValueError("Invalid holdout digest")
-        (reservations / hold_id).mkdir()
+        if plan.get("evaluation_kind") != "deterministic":
+            (reservations / hold_id).mkdir()
         with tempfile.TemporaryDirectory(prefix="engineering-improvement-") as tmp:
-            scratch = Path(tmp)
+            scratch = Path(tmp).resolve()
             candidate, baseline, hooks = scratch / "candidate", scratch / "baseline", scratch / "hooks"
             hooks.mkdir()
             worktrees = []

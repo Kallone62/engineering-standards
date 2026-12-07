@@ -828,7 +828,7 @@ def campaign_engine(root):
     documents(root)
     folder = root / "engineering"
     manifest = json.loads(read_text(folder / "manifest.json"))
-    for name in ("experiments", "improvement"):
+    for name in ("experiments", "improvement", "independent_eval", "autonomy"):
         if sha(read_text(folder / (name + ".py")).encode()) != manifest.get(name + "_sha256"):
             raise ValueError("Improvement runtime missing or changed: " + name)
     import improvement
@@ -894,7 +894,7 @@ def run_approved_campaign(root, repo, campaign_id):
     return engine.run(repo, approved["plan"], area / "runs")
 
 
-def adopt_campaign(root, repo, campaign_id):
+def adopt_campaign(root, repo, campaign_id, before_merge=None):
     """Explicit local release, never push or update installed runtime."""
     from hook_runtime import configured_checks
     area, approved, engine = campaign_approval(root, repo, campaign_id)
@@ -941,8 +941,8 @@ def adopt_campaign(root, repo, campaign_id):
         raise ValueError("Candidate patch no longer matches evaluation evidence")
     decisions = assurance.decisions(repo, cfg)
     with tempfile.TemporaryDirectory(prefix="engineering-adoption-") as tmp:
-        work = Path(tmp) / "candidate"
-        hooks = Path(tmp) / "empty-hooks"
+        work = Path(tmp).resolve() / "candidate"
+        hooks = Path(tmp).resolve() / "empty-hooks"
         hooks.mkdir()
         engine.git(repo, "-c", "core.hooksPath=" + str(hooks), "worktree", "add", "--detach", str(work), candidate)
         try:
@@ -968,6 +968,10 @@ def adopt_campaign(root, repo, campaign_id):
                 raise ValueError("Decision evidence changed during review")
         finally:
             engine.git(repo, "worktree", "remove", "--force", str(work))
+    # Only the trusted caller can supply the optional publication CI gate.
+    if before_merge is not None and not before_merge(baseline, candidate):
+        return {"campaign_id": campaign_id, "status": "validation_pending",
+                "baseline": baseline, "candidate": candidate, "pushed": False, "installed": False}
     # Recheck every version/approval after the independent process, before touching HEAD.
     campaign_approval(root, repo, campaign_id)
     engine.validate(plan, repo)
@@ -1094,6 +1098,19 @@ def acknowledge_campaigns(root, repo, receipts):
             save(area / ("learned-" + cid + ".json"), receipt)
 
 
+def standing_context(root, repo):
+    # The ordinary hook never launches a long model call or remote publication.
+    # Only the authorized engineering source repository receives a standing job.
+    try:
+        if not (campaign_area(root, repo) / "standing-policy.json").exists():
+            return ""
+        import autonomy
+        return autonomy.context(root, repo)
+    except (OSError, ValueError, TypeError, KeyError, ImportError):
+        print("Standing improvement context unavailable", file=sys.stderr)
+        return ""
+
+
 def dispatch(root, harness, event, payload, vault=None):
     selected = scope(harness, payload)
     if selected is None:
@@ -1168,6 +1185,7 @@ def dispatch(root, harness, event, payload, vault=None):
             "gözlem sonuçlarını görev doğruluğu veya nedensel iyileşme sayma. "
             + improvement_context(root, repo, active, harness)
             + campaign_context(root, repo)
+            + standing_context(root, repo)
             + submission_instructions(root, token)
         )
         return output(harness, event, text)
@@ -1318,6 +1336,22 @@ def main():
     execute.add_argument("id")
     adoption = sub.add_parser("improvement-adopt")
     adoption.add_argument("id")
+    standing = sub.add_parser("improvement-authorize")
+    standing.add_argument("policy_file", type=Path)
+    setup = sub.add_parser("improvement-setup")
+    setup.add_argument("--days", type=int, required=True)
+    setup.add_argument("--max-campaigns", type=int, required=True)
+    setup.add_argument("--campaign-seconds", type=int, required=True)
+    setup.add_argument("--ci-seconds", type=int, required=True)
+    setup.add_argument("--codex")
+    setup.add_argument("--gh")
+    setup.add_argument("--publish", action="store_true")
+    setup.add_argument("--install", action="store_true")
+    auto = sub.add_parser("improvement-auto")
+    auto.add_argument("request_file", type=Path)
+    release = sub.add_parser("improvement-release")
+    release.add_argument("id")
+    sub.add_parser("improvement-revoke")
     sub.add_parser("sync-memory")
     recovery = sub.add_parser("recover-checkpoint")
     recovery.add_argument("id")
@@ -1388,6 +1422,29 @@ def main():
                 raise SystemExit(1)
         elif args.action == "improvement-adopt":
             result = adopt_campaign(ROOT, project(Path.cwd()), args.id)
+            print(json.dumps(result, ensure_ascii=True))
+        elif args.action == "improvement-setup":
+            import autonomy
+            result = autonomy.bootstrap(ROOT, project(Path.cwd()), args.days, args.max_campaigns,
+                                        args.campaign_seconds, args.ci_seconds, args.publish,
+                                        args.install, args.codex, args.gh)
+            print(json.dumps(result, ensure_ascii=True))
+        elif args.action in ("improvement-authorize", "improvement-auto", "improvement-release", "improvement-revoke"):
+            import autonomy
+            repo = project(Path.cwd())
+            if args.action in ("improvement-authorize", "improvement-auto"):
+                path = args.policy_file if args.action == "improvement-authorize" else args.request_file
+                if path.is_symlink() or path.stat().st_size > 128 * 1024:
+                    raise ValueError("Invalid standing campaign input")
+                if args.action == "improvement-authorize" and path.resolve().is_relative_to(repo):
+                    raise ValueError("Owner authorization must be an external file")
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                result = (autonomy.authorize(ROOT, repo, data) if args.action == "improvement-authorize"
+                          else autonomy.run(ROOT, repo, data))
+            elif args.action == "improvement-release":
+                result = autonomy.release(ROOT, repo, args.id)
+            else:
+                result = autonomy.revoke(ROOT, repo)
             print(json.dumps(result, ensure_ascii=True))
         elif args.action == "sync-memory":
             result = assurance.synchronize(vault_path())

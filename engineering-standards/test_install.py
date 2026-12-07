@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from install import NAMES, MANIFEST, run
 
@@ -53,6 +54,22 @@ class InstallerTests(unittest.TestCase):
             self.act("verify")
         with self.assertRaises(ValueError):
             self.act("update")
+
+    def test_failed_install_restores_written_files(self):
+        import install
+        self.act("install")
+        before=self.snapshot()
+        (self.source / NAMES[0]).write_text("# changed\n",encoding="utf-8")
+        (self.source / NAMES[1]).write_text("# changed too\n",encoding="utf-8")
+        original=install.atomic_write
+        def write(path,text):
+            if path.name==NAMES[1] and text=="# changed too\n":
+                raise OSError("fixture failed write")
+            return original(path,text)
+        with patch.object(install,"atomic_write",side_effect=write):
+            with self.assertRaises(OSError):
+                self.act("update")
+        self.assertEqual(self.snapshot(),before)
 
     def test_preserve_existing_instructions(self):
         for name in ("AGENTS.md", "CLAUDE.md", "AGENTS.override.md", "GEMINI.md"):

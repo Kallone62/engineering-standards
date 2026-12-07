@@ -171,7 +171,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     elif installed_observation is not None and digest(installed_observation) != observation_hash:
         raise ValueError("Unmanaged observation runtime preserved")
     improvement_modules = {}
-    for name in ("experiments", "improvement"):
+    for name in ("experiments", "improvement", "independent_eval", "autonomy"):
         dest = root / "engineering" / (name + ".py")
         content = read(Path(__file__).resolve().parent / (name + ".py"))
         if not content:
@@ -253,10 +253,33 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError(f"Sahipsiz mevcut standart bloğu korunuyor: {dest}")
         changes[dest] = merged(existing, replacement)
     changes[manifest_path] = json.dumps(desired, indent=2, ensure_ascii=False) + "\n"
-    for path, content in changes.items():
-        if read(path) != content:
-            atomic_write(path, content)
-    return run("verify", root, source, global_home=global_home)
+    # Restore only files this transaction changed and which still contain the
+    # attempted update. Never overwrite concurrent edits during rollback.
+    before = {path: read(path) for path in changes}
+    applied = []
+    try:
+        for path, content in changes.items():
+            if read(path) != before[path]:
+                raise ValueError("Installation target changed concurrently")
+            if before[path] != content:
+                atomic_write(path, content)
+                applied.append(path)
+        return run("verify", root, source, global_home=global_home)
+    except BaseException:
+        conflicts = []
+        for path in reversed(applied):
+            try:
+                if read(path) != changes[path]:
+                    conflicts.append(str(path))
+                elif before[path] is None:
+                    path.unlink()
+                else:
+                    atomic_write(path, before[path])
+            except (OSError, ValueError):
+                conflicts.append(str(path))
+        if conflicts:
+            raise ValueError("Installation rollback incomplete: inspect " + ", ".join(conflicts))
+        raise
 
 
 def main():
