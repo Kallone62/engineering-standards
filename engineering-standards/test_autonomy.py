@@ -109,3 +109,22 @@ class AutonomyTests(unittest.TestCase):
                 # A corrupted result must not become reusable history.
                 (area / "runs" / first / "result.json").write_text("{}",encoding="utf-8")
                 self.assertEqual(autonomy.campaign_history(None,None,"Improve diagnostics")["records"],[])
+
+    def test_history_visible_in_standing_context_without_pending_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy = root / "standing-policy.json"
+            policy.touch()
+            folder = root / "budget"
+            folder.mkdir()
+            envelope = {"policy":{"max_campaigns":2,"publish":False}}
+            history = {"records":[{"objective":"old failed campaign","status":"blocked"}]}
+            with patch.object(autonomy,"state_path",return_value=policy), \
+                 patch.object(autonomy,"current",return_value=envelope), \
+                 patch.object(autonomy,"budget_folder",return_value=folder), \
+                 patch.object(autonomy,"campaign_history",return_value=history):
+                context = autonomy.context(root,root)
+                self.assertIn("old failed campaign",context)
+                self.assertIn("improvement-history",context)
+                self.assertIn("2 campaigns remain",context)
+                self.assertNotIn("Pending approved release candidates",context)

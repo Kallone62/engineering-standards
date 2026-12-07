@@ -663,8 +663,10 @@ def context(root,repo):
                  f'. Inspect other recent attempts using python -B "{cli}" improvement-history '
                  '--objective "OBJECTIVE". Compare previous hypotheses and outcomes before proposing '
                  'another attempt; do not treat wording similarity or failure alone as a retry ban.\n')
-        prefix = cross + prior + ("\nPending approved release candidates: "+json.dumps(pending[:3])+
-                  f'. Resume without a new campaign: python -B "{cli}" improvement-release ID.\n') if pending else ""
+        prefix = cross + prior
+        if pending:
+            prefix += ("\nPending approved release candidates: "+json.dumps(pending[:3])+
+                       f'. Resume without a new campaign: python -B "{cli}" improvement-release ID.\n')
         if remaining<=0:
             return prefix+"\nEngineering Improvement standing campaign budget exhausted.\n"
         return prefix+(f'\nStanding Engineering Improvement authorization: {remaining} campaigns remain. '
