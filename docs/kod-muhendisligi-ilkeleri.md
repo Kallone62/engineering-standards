@@ -1,6 +1,6 @@
 # Kod Mühendisliği İlkeleri — Açık Kaynak İnceleme, Karşılaştırma ve Birleştirme
 
-7 Aralık 2026 · v0.4 — Ajansın tüm yazılım modüllerinde kullanılacak kalıcı geliştirme metodolojisi. [AI mühendislik ilkelerini](ai-muhendislik-ilkeleri.md) tamamlar; orkestratör ve yazılım mühendisliği görevlerini üstlenen ajanlar için ortak ilkeleri tanımlar.
+7 Aralık 2026 · v0.5 — Ajansın tüm yazılım modüllerinde kullanılacak kalıcı geliştirme metodolojisi. [AI mühendislik ilkelerini](ai-muhendislik-ilkeleri.md) tamamlar; orkestratör ve yazılım mühendisliği görevlerini üstlenen ajanlar için ortak ilkeleri tanımlar.
 
 ## 1. Temel amaç
 
@@ -69,9 +69,23 @@ Gerekli özellikler arasında ortaya çıkan uyumsuzluklar ve gerçek ödünleş
 
 Seçilen parçaları mevcut sistemde çalışır hâle getir. Gerekli arayüz, bağlam, veri, bağımlılık ve çalışma mekanizmalarını tamamla. Bir bileşenin repoya eklenmiş olması, ilgili işlevin çalıştığını göstermez.
 
-Amacımız, mevcut sistemin gerekli özelliklerinin korunması, seçilen gerçekleştirmelerin üstünlüklerinin birleşik sistemde kaybolmaması ve entegrasyon sonucunda yeni sorunlar oluşmamasıdır. Sistemin bütün gereksinimleri karşıladığı gerçek kanıtlarla doğrulanmalıdır. Entegrasyon, uç durumlar, hata davranışı, güvenlik, performans ve işlev kapsamına ilişkin geçerli kabul koşulları da bu beklentiye dahildir. Doğrulama yöntemini AI belirler.
+Amacımız, mevcut sistemin gerekli özelliklerinin korunması, seçilen gerçekleştirmelerin üstünlüklerinin birleşik sistemde kaybolmaması ve entegrasyon sonucunda yeni sorunlar oluşmamasıdır. Sistemin bütün gereksinimleri karşıladığı ve gerçek çalışma davranışının amaç ve tasarımla uyumlu olduğu gerçek kanıtlarla doğrulanmalıdır. Bileşen düzeyindeki başarı sistem düzeyindeki başarının yerine geçmez; desteklenen çalışma ortamlarında yeniden kurulabilirlik ve ilgili bütünsel davranış doğrulanmalıdır. Entegrasyon, uç durumlar, hata davranışı, güvenlik, performans ve işlev kapsamına ilişkin geçerli kabul koşulları da bu beklentiye dahildir. Doğrulama yöntemini AI belirler.
 
 Amacımız karşılaşılan sorunların kök nedenlerinin giderilmesi, mevcut sistemin gerekli özelliklerinin korunması ve çözümün yeterliliğinin doğrulanmasıdır. Gereksiz değişiklikler ve yalnızca geçici başarı sağlayan çözümlerden kaçınılmalıdır.
+
+### Güvenli başarısızlık (fail closed)
+
+Amacımız, sistemin başarısız, eksik veya doğrulanamayan koşullarda yanlış başarı üretmemesi ve güvenliğini, veri bütünlüğünü ve bağlayıcı sınırlarını korumasıdır. Kritik bir önkoşulun sağlandığı doğrulanamıyorsa sağlanmış varsayılmamalı; riskli veya geri döndürülemez işlemler güvenli olmayan koşullarda gerçekleşmemelidir. Kritik bir güvence açığını yalnızca bilinen sınırlama olarak kaydetmek, kabul koşulunu karşılamaz. Yetki ve kaynak sınırları içinde giderilemeyen, kullanıcı kararı gerektiren engeller açıkça bildirilir; onaysız biçimde kabul edilmiş sayılmaz. Uygun hata davranışını ve güvence mekanizmalarını AI belirler.
+
+### Doğrulamanın doğrulanması
+
+Amacımız yalnızca testlerin geçmesi değil, doğrulama mekanizmalarının gerçekten doğru ve yanlış sonuçları ayırt edebilmesidir. İlgili hata ve sınır koşulları, yanlış başarı ihtimalleri ve kritik korumaların çalışmadığı durumlar da değerlendirilmelidir. Beklenen sonuçların doğruluğu, test edilen uygulamadan bağımsız dayanaklarla belirlenebilmelidir; uygulama ve testlerin aynı hatalı varsayımı paylaşması önlenmelidir. Kritik kontrollerin korudukları koşul ihlal edildiğinde bunu tespit ettiği kanıtlanmalıdır.
+
+Doğrulama kanıtları teslim edilecek gerçek sürüme ve ilgili çalışma koşullarına ait olmalıdır. Sonradan yapılan değişikliklerden etkilenen kanıtlar yeniden doğrulanır. Çalıştırılmamış, boş, atlanmış veya sonuçları doğrulanamayan kontroller başarı sayılmaz. Kabul kriterleri, beklenen sonuçlar ve kalite kontrolleri sırf uygulamanın başarılı görünmesi için değiştirilemez veya gevşetilemez. Meşru değişiklik ihtiyaçları mevcut karar ve yetki sınırları içinde ele alınır. Doğrulama kapsamını ve yöntemini orkestratör belirler.
+
+### Birikimli mühendislik
+
+Amacımız, karşılaşılan hatalardan yalnızca mevcut düzeltmeyi değil, gelecekte benzer hataları önleyecek kalıcı mühendislik bilgisi elde etmektir. Doğrulanan hataların kök nedenleri ve ilgili hata sınıfları yeniden kullanılabilir biçimde kaydedilmeli; aynı hata sınıfının bağlantılı bileşenlerde bulunma ihtimali değerlendirilmelidir. Mümkün olan hatalar, tekrar ortaya çıktığında bunu tespit edebilen kalıcı regresyon kontrolleriyle güvenceye alınmalıdır. Düzeltmenin gerçek hatayı giderdiği ve kontrolün ilgili hatayı ayırt edebildiği kanıtlanmalıdır. Uygun hata bilgisinin gelecekteki görevlerde ve diğer projelerde kullanılabilmesi sağlanmalı; gereksiz kayıt veya test tekrarından kaçınılmalıdır. Bu birikimin nasıl tutulacağını, aktarılacağını ve uygulanacağını orkestratör belirler.
 
 ### Modülerlik ve yeniden kullanılabilirlik
 

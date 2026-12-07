@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-7 Aralık 2026 · v0.16 — Ajans modüllerinde yeniden kullanılabilir tasarım ilkeleri.
+7 Aralık 2026 · v0.17 — Ajans modüllerinde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
@@ -90,6 +90,10 @@ Bağımsız işler kendilerine özgü bağlamı alan alt ajanlara verilebilir. A
 
 Örneğin birden fazla bağımsız çıktı üretilecekse orkestratör her bir üretim görevini ayrı bir alt ajan bağlamına atayabilir. Her üretim ajanına yalnızca kendi çıktısını eksiksiz gerçekleştirmek için gereken amaç, kurallar, girdiler, araçlar ve erişim yolları sağlanır. Ajanın bütün projeyi veya diğer bağımsız görevlerin çalışma geçmişini bilmesi gerekmez.
 
+### Bütünsel uyum ve çalışma bütünlüğü
+
+Orkestratör, amaç, tasarım, gerçekleştirilen sistem ve gerçek çalışma davranışı arasındaki uyumdan sorumludur. Ayrı görevlerin veya bileşenlerin başarılı olması bütün sistemin başarılı olduğunu göstermez; ortak sonucun kullanıcının amacını ve geçerli gereksinimleri karşıladığı doğrulanmalıdır. Eşzamanlı çalışmaların birbirinin geçerli değişikliklerini, verilerini ve doğrulama koşullarını bozmaması; kesintiye uğrayan çalışmaların kaybolmadan ve doğrulanmış işlerle karıştırılmadan devralınabilmesi sağlanmalıdır. Bu koşulların nasıl karşılanacağını orkestratör belirler.
+
 ### Güvenlik doğrulaması
 
 Orkestratör, sistemin güvenlik açısından değerlendirilmesinden ve güvenlik açıklarının tespit edilip giderilmesinden sorumludur. Amaç, güvenlik risklerinin gözden kaçmaması ve sistemin güvenliğinin gerçek kanıtlarla doğrulanmasıdır. Doğrulanamayan güvenlik koşulları ve kalan riskler açıkça belirtilir. Bu amaca nasıl ulaşılacağını orkestratör belirler.
@@ -100,11 +104,15 @@ Bu ilkeler, somut üretim kurallarını, deterministik olarak çözülebilen iş
 
 Model kapasitesine güvenmek ile kontrolsüz çalıştırmak farklıdır. Gereksiz yönlendirmeyi ve bağlamı azaltırken gerekli kuralı, kanıtı, erişimi ve doğrulamayı koru. Kullanılacak AI modeli, orkestrasyon altyapısı, bağlam aktarım yöntemi ve izolasyon mekanizması teknik mühendislikte seçilecektir.
 
+### Teknik güvence
+
+Amacımız, kritik mühendislik ve üretim kurallarının uygulanmasını yalnızca AI'nın talimatlara uyma kabiliyetine bağlı bırakmamaktır. Otomatik olarak güvenceye alınabilen kritik koşullar mümkün olduğunca teknik mekanizmalarla korunmalı, bu mekanizmaların gerçekten çalıştığı doğrulanmalıdır. Otomatik güvence sağlanamayan koşullar, bunun gerekçesi ve alternatif doğrulama yolu açıkça belirtilmelidir. Teknik mekanizmalar amacı ve bağlayıcı sınırları korumalı, AI'nın yöntem seçme özgürlüğünü gereksiz yere kısıtlamamalıdır. Kullanılacak mekanizmaları orkestratör belirler.
+
 ## 6. İlkelerin uygulamadaki karşılıkları
 
 Aşağıdaki ihtiyaçlar, önceki ilkelerin somut karşılıklarıdır; yeni ajanlar veya zorunlu altyapılar gerektirmez.
 
-- **Bağımsız doğrulama — kanıta dayalı denetim:** [Farklı bakış açıları](#uzmanlaşmanın-gerekçesi-farklı-bakış-açıları) ve [üç soru](#2-üç-soru) ilkeleri doğrulama için de geçerlidir. Denetleyene gerçek çıktı, kaynak, çalışma sonuçları ve uygulanabilir testlere erişim sağla. Üreticinin beyanını tek başına kabul kanıtı sayma; kabul kriterlerine göre doğrula.
+- **Bağımsız doğrulama — kanıta dayalı denetim:** [Farklı bakış açıları](#uzmanlaşmanın-gerekçesi-farklı-bakış-açıları) ve [üç soru](#2-üç-soru) ilkeleri doğrulama için de geçerlidir. Denetleyene gerçek çıktı, kaynak, çalışma sonuçları ve uygulanabilir testlere erişim sağla. Üreticinin beyanını tek başına kabul kanıtı sayma; kabul kriterlerine göre doğrula. Kanıtların teslim edilen son çıktıya ve geçerli çalışma koşullarına ait olması gerekir. Eksik, atlanmış veya doğrulanamayan kontroller başarılı sayılmaz. Başarı elde etmek için bağlayıcı kabul koşulları veya denetimler gevşetilemez.
 - **Oturumlar arası ilerleme — kalıcı bağlam:** [Göreve özgü bağlam ve izolasyon](#3-göreve-özgü-bağlam-ve-izolasyon) ilkesi oturumlar arasında da geçerlidir. Amaçları, geçerli kararları ve gerekçelerini, tamamlanan işleri, doğrulama sonuçlarını, açık sorunları ve devam noktasını kalıcı, erişilebilir kayıtlarda tut. Yeni oturumda gerekli kayıtları ve gerçek sistem durumunu kullan. Yazılım projelerinde [araştırma ve karar kayıtları](kod-muhendisligi-ilkeleri.md#3-araştırma-ve-karar-kayıtları) bu ihtiyacı da karşılar.
 
   **Oturum, ajan ve harness bağımsızlığı:** Projenin takip dosyasını ve ilişkili kayıtlarını çalışma boyunca güncel tut. Herhangi bir anda, önceki oturuma veya sohbet geçmişine erişimi olmayan başka bir model, ajan ya da harness, yalnızca proje dosyalarını ve bu dosyalarda belirtilen erişim yollarını kullanarak çalışmayı eksiksiz devralabilmelidir. Kullanıcının ayrıca bağlam aktarmasına, özet hazırlamasına veya bir devam promptu yazmasına ihtiyaç duyulmamalıdır. Bu koşulu takip kayıtlarının yeterliliğini değerlendirirken kabul kriteri olarak kullan.
