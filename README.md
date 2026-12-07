@@ -38,4 +38,23 @@ git pull --ff-only
 python engineering-standards/install.py update --global
 ```
 
-Kurulumdan sonra kullandığın uygulamaları yeniden başlat.
+Kurulumdan veya güncellemeden sonra kullandığın uygulamaları yeniden başlat.
+
+## Kurulumdan sonra
+
+Codex'te Settings > Hooks bölümünden kurduğum hook'ların komutlarını kontrol edip güven onayı veriyorum ve etkin olduklarından emin oluyorum. Güncellemeden sonra tekrar onay gerekebiliyor. Onay verilmeden hook'lar çalışmıyor. Hook'lar sandbox dışında çalıştığı için yalnızca güvendiğin komutları onayla.
+
+Her uygulamada çalışacağım projenin klasörünü doğrudan açıyorum. Sadece prompt içerisinde klasör yolunu belirtmek yeterli olmayabilir.
+
+Mühendislik yaşam döngüsünü kullanacağım projelerde önce [hafıza ve proje yapılandırmasını](docs/lifecycle.md) hazırlıyorum. Daha sonra proje kökünde:
+
+```powershell
+python "$HOME/.engineering-standards/engineering/lifecycle.py" enable --approve-checks
+python "$HOME/.engineering-standards/engineering/lifecycle.py" status
+```
+
+`enabled: true` tek başına hook'ların çalıştığı anlamına gelmiyor. Bir görevden sonra `recent` boşsa doğru proje klasörünün açıldığını ve hook'ların etkin olduğunu kontrol ediyorum.
+
+Testlerin oluşturduğu geçici dosyaları da proje kaynaklarından ayırıyorum. Örneğin Python projelerinde `__pycache__/` ve `*.pyc` dosyalarının Git tarafından yok sayılması gerekiyor. Aksi halde test sırasında bu dosyaların değişmesi kapanış doğrulamasını geçersiz kılabilir.
+
+Ayrıntılar: [Mühendislik yaşam döngüsü](docs/lifecycle.md).
