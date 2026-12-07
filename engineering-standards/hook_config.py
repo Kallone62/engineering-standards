@@ -13,6 +13,13 @@ CONFIGS = {"antigravity": ".agents/hooks.json",
            "claude": ".claude/settings.json"}
 
 
+def global_dirs(home):
+    home = Path(home)
+    return {"claude": home / ".claude",
+            "codex": home / ".codex",
+            "antigravity": home / ".gemini" / "config"}
+
+
 def owned(handler):
     return isinstance(handler, dict) and isinstance(handler.get("command"), str) and MANAGED in handler["command"].split() and "hook_runtime.py" in handler["command"]
 
@@ -86,16 +93,20 @@ def render(root, harness, existing, approved_sha256=None):
     return json.dumps(current, indent=2, ensure_ascii=False) + "\n"
 
 
-def plan(root, approved_sha256=None):
+def plan(root, approved_sha256=None, global_home=None):
     changes = {}
+    dirs = global_dirs(global_home) if global_home is not None else None
     for harness, relative in CONFIGS.items():
-        path = checked_path(root, relative)
+        if dirs is None:
+            path = checked_path(root, relative)
+        else:
+            path = checked_path(global_home, (dirs[harness] / Path(relative).name).relative_to(global_home))
         existing = path.read_bytes().decode("utf-8") if path.exists() else None
         changes[path] = render(root, harness, existing, approved_sha256)
     return changes
 
 
-def verify(root, approved_sha256=None):
-    for path, expected in plan(root, approved_sha256).items():
+def verify(root, approved_sha256=None, global_home=None):
+    for path, expected in plan(root, approved_sha256, global_home).items():
         if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != json.loads(expected):
             raise ValueError(f"Missing or outdated hook configuration: {path.name}; run update")

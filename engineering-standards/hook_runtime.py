@@ -41,8 +41,8 @@ def context(harness, event, payload, root):
         names = NAMES[-1:]
         intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula."
     elif harness == "antigravity":
-        # Avenox observed that native SessionStart with empty lastUserInput
-        # belongs to a nested conversation. Unknown role: do not inject master context.
+        # Empty user input can indicate a nested conversation.
+        # Unknown role: do not inject master context.
         user_input = payload.get("lastUserInput")
         if not isinstance(user_input, str) or not user_input.strip():
             names = NAMES[-1:]

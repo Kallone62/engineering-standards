@@ -44,8 +44,6 @@ Hook'ları harness içinde güvenilir proje olarak inceleyip etkinleştir. Ayarl
 
 Dosyayı inceledikten sonra kullanıcı olarak `python engineering-standards/install.py update "C:/Projeler/ornek-proje" --approve-checks` çalıştır. Onaylanan içerik hash'i Stop hook komutuna sabitlenir; dosya değişirse yeniden onay gerekir. Ajan kendi başına onay vermemelidir. Bu, sandbox veya kötü niyetli dosya değişikliklerine karşı tam güvenlik sınırı değildir. Her kontrolün 10 saniye sınırı vardır. Başarılı süreç çıkışı dışında anlamsal kalite garantisi yoktur. Canlı harness davranışı henüz doğrulanmadı.
 
-[Avenox kaynakları ve teknik kararlar](docs/hook-kaynaklari.md)
-
 ## Test
 
 ```sh

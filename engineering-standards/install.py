@@ -64,12 +64,26 @@ def merged(text, replacement):
     return text + separator + replacement + newline
 
 
-def entrypoints(root):
-    names = ["AGENTS.md", "CLAUDE.md"]
-    override = root / "AGENTS.override.md"
+def entrypoints(root, global_home=None):
+    if global_home is None:
+        paths = [root / "AGENTS.md", root / "CLAUDE.md"]
+        override = root / "AGENTS.override.md"
+    else:
+        dirs = hook_config.global_dirs(global_home)
+        gemini = dirs["antigravity"].parent
+        # Use the existing AGENTS.md when present; otherwise use GEMINI.md.
+        antigravity = gemini / "AGENTS.md"
+        if not antigravity.exists() and not antigravity.is_symlink():
+            antigravity = gemini / "GEMINI.md"
+        paths = [dirs["claude"] / "CLAUDE.md", dirs["codex"] / "AGENTS.md", antigravity]
+        override = dirs["codex"] / "AGENTS.override.md"
     if override.exists() or override.is_symlink():
-        names.append(override.name)
-    return names
+        paths.append(override)
+    for path in paths:
+        for p in (path, *path.parents):
+            if p.is_symlink():
+                raise ValueError(f"Linked instruction path: {p}")
+    return paths
 
 
 def atomic_write(path, text):
@@ -85,9 +99,16 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
-def run(action, root, source=SOURCE, approve_checks=False):
-    root = Path(root).resolve(strict=True)
+def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
+    root = Path(root).absolute()
+    if root.is_symlink():
+        raise ValueError("Linked installation directory")
+    root = root.resolve(strict=True)
     source = Path(source).resolve(strict=True)
+    if global_home is not None:
+        global_home = Path(global_home).resolve(strict=True)
+        if approve_checks:
+            raise ValueError("Project command approvals are not supported globally")
     if not root.is_dir() or (root / "engineering").is_symlink():
         raise ValueError("Geçerli proje dizini veya engineering klasörü gerekli.")
     manifest_path = root / MANIFEST
@@ -101,7 +122,7 @@ def run(action, root, source=SOURCE, approve_checks=False):
             content = read(root / "engineering" / name)
             if content is None or digest(content) != previous["documents"][name]:
                 raise ValueError(f"Yerel değişiklik/eksik dosya: engineering/{name}; önce incele.")
-        for name in entrypoints(root):
+        for name in entrypoints(root, global_home):
             existing = block(read(root / name))
             if existing is not None and digest(existing) != previous["startup_sha256"]:
                 raise ValueError(f"Standart bloğu değiştirilmiş: {name}; önce incele.")
@@ -129,13 +150,13 @@ def run(action, root, source=SOURCE, approve_checks=False):
     if action == "verify":
         if previous is None:
             raise ValueError("Standart henüz kurulu değil.")
-        for name in entrypoints(root):
+        for name in entrypoints(root, global_home):
             existing = block(read(root / name))
             if existing is None or digest(existing) != previous["startup_sha256"]:
                 raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
         if "hook_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install hooks")
-        hook_config.verify(root, approved)
+        hook_config.verify(root, approved, global_home)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
         return "Belgeler, başlangıç blokları ve hook ayarları doğrulandı."
@@ -147,14 +168,16 @@ def run(action, root, source=SOURCE, approve_checks=False):
     if any(not text or not text.startswith("# ") for text in docs.values()):
         raise ValueError("Kaynak belgeler eksik veya geçersiz.")
     hashes = {name: digest(text) for name, text in docs.items()}
-    replacement = startup()
+    replacement = startup((root / 'engineering').as_posix() if global_home is not None else 'engineering')
+    if global_home is not None:
+        replacement = replacement.replace('proje köküne göre aşağıdaki', 'aşağıdaki mutlak yollardaki')
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
                "hook_sha256": runtime_hash, "checks_sha256": approved}
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
     from hook_runtime import configured_checks
     configured_checks(root, approved)
-    changes = hook_config.plan(root, approved)
+    changes = hook_config.plan(root, approved, global_home)
     changes[runtime_path] = runtime
     for name, content in docs.items():
         dest = root / "engineering" / name
@@ -162,7 +185,7 @@ def run(action, root, source=SOURCE, approve_checks=False):
         if previous is None and existing is not None and digest(existing) != hashes[name]:
             raise ValueError(f"Sahipsiz mevcut dosya korunuyor: {dest}")
         changes[dest] = content
-    for name in entrypoints(root):
+    for name in entrypoints(root, global_home):
         dest = root / name
         existing = read(dest)
         old_block = block(existing)
@@ -173,17 +196,31 @@ def run(action, root, source=SOURCE, approve_checks=False):
     for path, content in changes.items():
         if read(path) != content:
             atomic_write(path, content)
-    return run("verify", root, source)
+    return run("verify", root, source, global_home=global_home)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("install", "update", "verify"))
-    parser.add_argument("project", type=Path, help="Mevcut proje kök dizini")
+    parser.add_argument("project", type=Path, nargs="?", help="Mevcut proje kök dizini")
+    parser.add_argument("--global", dest="global_install", action="store_true", help="Install in the current user profile for all projects")
     parser.add_argument("--approve-checks", action="store_true", help="Explicitly approve the current checks.json; review its commands first")
     args = parser.parse_args()
     try:
-        print(run(args.action, args.project, approve_checks=args.approve_checks))
+        if args.global_install:
+            if args.project is not None or args.approve_checks:
+                raise ValueError("--global does not take a project or --approve-checks")
+            home = Path.home().resolve(strict=True)
+            root = home / ".engineering-standards"
+            if root.is_symlink():
+                raise ValueError("Linked global installation directory")
+            if args.action == "install":
+                root.mkdir(exist_ok=True)
+            print(run(args.action, root, global_home=home))
+        else:
+            if args.project is None:
+                raise ValueError("Specify a project path or --global")
+            print(run(args.action, args.project, approve_checks=args.approve_checks))
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         parser.exit(1, f"HATA: {exc}\n")
 

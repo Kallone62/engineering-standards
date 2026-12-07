@@ -76,6 +76,25 @@ class HookTests(unittest.TestCase):
         manifest = json.loads((self.root / "engineering" / "manifest.json").read_text())
         self.assertEqual(dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"]), {})
 
+    def test_global_install(self):
+        home = self.root
+        root = home / ".engineering-standards"
+        root.mkdir()
+        existing = home / ".claude" / "CLAUDE.md"
+        existing.parent.mkdir()
+        existing.write_text("Existing user rules\n", encoding="utf-8")
+        run("install", root, self.source, global_home=home)
+        run("verify", root, self.source, global_home=home)
+        self.assertIn("Existing user rules", existing.read_text(encoding="utf-8"))
+        for relative in (".claude/settings.json", ".codex/hooks.json", ".gemini/config/hooks.json"):
+            self.assertTrue((home / relative).is_file())
+        for relative in (".claude/CLAUDE.md", ".codex/AGENTS.md", ".gemini/GEMINI.md"):
+            self.assertIn((root / "engineering").as_posix(), (home / relative).read_text(encoding="utf-8"))
+        self.assertFalse((root / "AGENTS.md").exists())
+        before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+        run("install", root, self.source, global_home=home)
+        self.assertEqual(before, {p: p.read_bytes() for p in home.rglob("*") if p.is_file()})
+
     def test_hook_config_missing_detected(self):
         self.install()
         (self.root / CONFIGS["codex"]).unlink()
