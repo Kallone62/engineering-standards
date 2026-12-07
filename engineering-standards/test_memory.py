@@ -66,7 +66,7 @@ class MemoryTests(unittest.TestCase):
             self.assertFalse((vault / "beyin.py").exists())
 
     def test_scope_is_separate(self):
-        self.assertIn("Kişisel hafızamdan ayrıdır", memory.README)
+        self.assertIn("Kişisel hafızadan ayrıdır", memory.README)
         self.assertIn("!/knowledge/concepts/*.md", memory.IGNORE)
         self.assertNotIn("!/.claude/", memory.IGNORE)
 

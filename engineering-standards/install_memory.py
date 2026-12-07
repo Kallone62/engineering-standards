@@ -20,13 +20,13 @@ SHA256 = "2ba4b9ddcc8516778f56a3f49ef2ae3d5111005b5851f4460bb35ec2404b1b18"
 MARKER = ".engineering-memory.json"
 README = """# Engineering Memory
 
-Kod geliştirirken edindiğim, başka projelerde de kullanabileceğim mühendislik bilgileri.
-Kişisel hafızamdan ayrıdır. Proje dosyaları kendi repolarında kalır.
+Kod geliştirme sırasında edinilen, farklı projelerde yeniden kullanılabilecek mühendislik bilgileri.
+Kişisel hafızadan ayrıdır. Proje dosyaları kendi repolarında kalır.
 
 ## Kullanım
 
 Yalnız ilgili kod mühendisliği işlerinde, bu dizindeki beyin.py dosyasının mutlak
-yolunu kullan. Kişisel Beyin komutunu veya global hafıza köprüsünü kullanma.
+yolunu kullan. Kişisel hafıza sisteminin komutlarını veya global hafıza köprüsünü kullanma.
 
 - Arama: python beyin.py context "<konu>" --compact-json
 - Okuma: python beyin.py note-read "knowledge/concepts/<not>.md"
@@ -75,7 +75,7 @@ güncel bilgiyi al ve mevcut notları koru. Ağ yoksa yerel kayıtla devam edile
 senkronizasyonun tamamlanmadığını bildir.
 
 Motorun note-create/note-edit ve context komutları yerel indeksi günceller.
-Otomatik global bridge veya kapi kur çalıştırma; kişisel Beyin ile çakışabilir.
+Otomatik global bridge veya kapi kur çalıştırma; mevcut kişisel hafıza sistemiyle çakışabilir.
 """
 IGNORE = """# Only reviewed engineering notes and repository metadata are tracked.
 *

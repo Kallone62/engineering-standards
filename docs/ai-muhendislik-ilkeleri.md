@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-7 Aralık 2026 · v0.18 — Ajans modüllerinde yeniden kullanılabilir tasarım ilkeleri.
+7 Aralık 2026 · v0.18 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
