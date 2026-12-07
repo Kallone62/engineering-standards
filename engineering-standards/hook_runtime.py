@@ -75,6 +75,8 @@ def configured_checks(root, approved_sha256=None):
     """Only explicitly configured, trusted project commands; never run shell strings."""
     path = root / "engineering" / "checks.json"
     if not path.exists() and not path.is_symlink():
+        if approved_sha256:
+            raise ValueError("Approved checks.json missing")
         return []
     text = read_text(path)
     if not approved_sha256 or hashlib.sha256(text.encode("utf-8")).hexdigest() != approved_sha256:
@@ -111,10 +113,15 @@ def gate(root, approved_sha256=None):
     return failures
 
 
-def dispatch(harness, event, payload, root=ROOT, approved_sha256=None):
+def dispatch(harness, event, payload, root=ROOT, approved_sha256=None, global_lifecycle=False):
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("SessionStart", "SubagentStart"):
         return context(harness, event, payload, root)
+    if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation", "Stop"):
+        import lifecycle
+        result = lifecycle.dispatch(root, harness, event, payload)
+        if result is not None:
+            return result
     if event != "Stop" or not normal_stop(harness, payload):
         return quiet
     try:
@@ -134,7 +141,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engineering-standards", action="store_true", required=True)
     parser.add_argument("harness", choices=("antigravity", "codex", "claude"))
-    parser.add_argument("event", choices=("SessionStart", "SubagentStart", "Stop"))
+    parser.add_argument("event", choices=("SessionStart", "SubagentStart", "Stop", "UserPromptSubmit", "PreInvocation"))
+    parser.add_argument("--global-lifecycle", action="store_true")
     parser.add_argument("--checks-sha256")
     args = parser.parse_args()
     try:
@@ -144,7 +152,7 @@ def main():
         payload = json.loads(raw.decode("utf-8-sig") or "{}")
         if not isinstance(payload, dict):
             raise ValueError("Invalid hook input")
-        output = dispatch(args.harness, args.event, payload, approved_sha256=args.checks_sha256)
+        output = dispatch(args.harness, args.event, payload, approved_sha256=args.checks_sha256, global_lifecycle=args.global_lifecycle)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         # Do not pretend context was delivered; leave static entrypoint available.
         warning = "Engineering hook: " + str(exc)

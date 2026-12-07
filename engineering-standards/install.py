@@ -137,6 +137,17 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Local hook runtime changed or missing; inspect before updating")
     elif installed_runtime is not None and digest(installed_runtime) != runtime_hash:
         raise ValueError("Unmanaged hook runtime preserved")
+    lifecycle_path = root / "engineering" / "lifecycle.py"
+    lifecycle = read(Path(__file__).resolve().parent / "lifecycle.py")
+    if not lifecycle:
+        raise ValueError("Lifecycle runtime missing from source")
+    lifecycle_hash = digest(lifecycle)
+    installed_lifecycle = read(lifecycle_path)
+    if previous is not None and "lifecycle_sha256" in previous:
+        if installed_lifecycle is None or digest(installed_lifecycle) != previous["lifecycle_sha256"]:
+            raise ValueError("Local lifecycle runtime changed or missing")
+    elif installed_lifecycle is not None and digest(installed_lifecycle) != lifecycle_hash:
+        raise ValueError("Unmanaged lifecycle runtime preserved")
     approved = previous.get("checks_sha256") if previous else None
     if approve_checks:
         if action == "verify":
@@ -156,6 +167,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
                 raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
         if "hook_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install hooks")
+        if "lifecycle_sha256" not in previous:
+            raise ValueError("Legacy installation; run update to install lifecycle runtime")
         hook_config.verify(root, approved, global_home)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
@@ -172,13 +185,14 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     if global_home is not None:
         replacement = replacement.replace('proje köküne göre aşağıdaki', 'aşağıdaki mutlak yollardaki')
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
-               "hook_sha256": runtime_hash, "checks_sha256": approved}
+               "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "checks_sha256": approved}
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
     from hook_runtime import configured_checks
     configured_checks(root, approved)
     changes = hook_config.plan(root, approved, global_home)
     changes[runtime_path] = runtime
+    changes[lifecycle_path] = lifecycle
     for name, content in docs.items():
         dest = root / "engineering" / name
         existing = read(dest)

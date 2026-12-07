@@ -24,8 +24,10 @@ def owned(handler):
     return isinstance(handler, dict) and isinstance(handler.get("command"), str) and MANAGED in handler["command"].split() and "hook_runtime.py" in handler["command"]
 
 
-def command(root, harness, event, approved_sha256=None):
+def command(root, harness, event, approved_sha256=None, global_lifecycle=False):
     args = [sys.executable, str(root / RUNTIME), MANAGED, harness, event]
+    if global_lifecycle:
+        args.append("--global-lifecycle")
     if event == "Stop" and approved_sha256:
         args.extend(["--checks-sha256", approved_sha256])
     # Windows hook hosts use their command shell; reject expansion metacharacters.
@@ -46,17 +48,19 @@ def checked_path(root, relative):
     return path
 
 
-def render(root, harness, existing, approved_sha256=None):
+def render(root, harness, existing, approved_sha256=None, global_lifecycle=False):
     current = json.loads(existing) if existing is not None else {}
     if not isinstance(current, dict):
         raise ValueError("Hook config must be an object")
     events = ["SessionStart", "Stop"]
     if harness != "antigravity":
         events.append("SubagentStart")
+    if global_lifecycle:
+        events.append("PreInvocation" if harness == "antigravity" else "UserPromptSubmit")
     handlers = {}
     for event in events:
-        handler = {"type": "command", "command": command(root, harness, event, approved_sha256),
-                   "timeout": 95 if event == "Stop" else 15}
+        handler = {"type": "command", "command": command(root, harness, event, approved_sha256, global_lifecycle),
+                   "timeout": 110 if event == "Stop" else 45}
         if harness == "codex" and event != "Stop":
             handler["additionalContextLimit"] = 20000
         handlers[event] = handler
@@ -102,7 +106,7 @@ def plan(root, approved_sha256=None, global_home=None):
         else:
             path = checked_path(global_home, (dirs[harness] / Path(relative).name).relative_to(global_home))
         existing = path.read_bytes().decode("utf-8") if path.exists() else None
-        changes[path] = render(root, harness, existing, approved_sha256)
+        changes[path] = render(root, harness, existing, approved_sha256, global_home is not None)
     return changes
 
 

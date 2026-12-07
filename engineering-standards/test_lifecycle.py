@@ -1,0 +1,112 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import lifecycle as life
+from install import run, NAMES
+from hook_runtime import configured_checks
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name).resolve()
+        self.root = base / "installed"
+        self.root.mkdir()
+        docs = base / "source" / "docs"
+        docs.mkdir(parents=True)
+        for name in NAMES:
+            (docs / name).write_text("# " + name, encoding="utf-8")
+        run("install", self.root, docs)
+        self.repo = base / "project"
+        self.repo.mkdir()
+        for args in (("init",), ("config", "user.email", "test@example.invalid"),
+                     ("config", "user.name", "Test")):
+            self.git(*args)
+        self.file = self.repo / "app.txt"
+        self.file.write_text("v1")
+        self.git("add", "app.txt")
+        self.git("commit", "-m", "base")
+        self.repo = self.repo.resolve()
+        self.vault = base / "engineering-memory"
+        self.vault.mkdir()
+        (self.vault / ".engineering-memory.json").write_text('{"schema":1,"repository":"owner/engineering-memory"}')
+        (self.vault / ".beyin-exclusions.json").write_text('{"excluded_components":["agents_block"]}')
+        (self.vault / "beyin.py").write_text("# test double")
+        self.note = self.vault / "knowledge/concepts/lesson.md"
+        self.note.parent.mkdir(parents=True)
+        self.note.write_text("initial")
+        self.payload = {"cwd": str(self.repo), "session_id": "session", "prompt": "test"}
+        self.p = life.session_path(self.root, self.repo, life.sha(b"claude\0session"))
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True)
+
+    def event(self, event, **extra):
+        return life.dispatch(self.root, "claude", event, dict(self.payload, **extra), self.vault)
+
+    def start(self):
+        life.enable(self.root, self.repo)
+        with patch.object(life, "memory", return_value={"records": [{"source": "knowledge/concepts/lesson.md", "title": "lesson", "text": "prior result"}]}):
+            out = self.event("UserPromptSubmit")
+        self.assertIn("prior result", json.dumps(out))
+        value = life.load(self.p)
+        return self.p.stem.removeprefix("turn-") + "." + value["nonce"]
+
+    def test_unregistered_project_does_not_read_memory(self):
+        with patch.object(life, "memory") as m:
+            self.assertIsNone(self.event("UserPromptSubmit"))
+            m.assert_not_called()
+
+    def test_recall_and_reflection_required(self):
+        token = self.start()
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        life.reflect(self.root, token, none="routine check", vault=self.vault, cwd=self.repo)
+        self.assertEqual(self.event("Stop"), {})
+        self.assertEqual(life.load(self.p)["status"], "verified")
+
+    def test_changed_note_and_version(self):
+        token = self.start()
+        source = "knowledge/concepts/lesson.md"
+        with self.assertRaises(ValueError):
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo)
+        self.note.write_text("new learning")
+        with patch.object(life, "memory", return_value={"source": source}):
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo)
+        self.assertEqual(self.event("Stop"), {})
+        self.file.write_text("v2")
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.assertEqual(life.load(self.p)["status"], "unverified")
+
+    def test_stale_token(self):
+        old = self.start()
+        self.start()
+        with self.assertRaises(ValueError):
+            life.reflect(self.root, old, none="old", vault=self.vault, cwd=self.repo)
+
+    def test_approved_checks_and_deleted_config(self):
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks": [{"name": "test", "argv": [sys.executable, "-c", "raise SystemExit(7)"]}]}), encoding="utf-8")
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        self.file.write_text("v2")
+        life.reflect(self.root, token, none="no reusable learning", vault=self.vault, cwd=self.repo)
+        self.assertIn("exit 7", self.event("Stop")["reason"])
+        cfg.unlink()
+        with self.assertRaises(ValueError):
+            configured_checks(self.repo, life.policy(self.root, self.repo)["checks_sha256"])
+
+    def test_memory_identity_rejected(self):
+        (self.vault / ".engineering-memory.json").unlink()
+        with self.assertRaises(ValueError):
+            life.memory_engine(self.vault)
+
+
+if __name__ == "__main__":
+    unittest.main()
