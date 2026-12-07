@@ -132,6 +132,53 @@ def compare(before, after, minimum_repeats=3):
                        "Assertion results must originate in a genuinely independent oracle."]}
 
 
+def prediction_spec(value):
+    """Predeclared directions for known development task identities only."""
+    if (not isinstance(value, dict) or len(value) > 24
+            or any(not isinstance(k, str) or not re.fullmatch(r"[0-9a-f]{64}", k)
+                   or not isinstance(v, str) or v not in ("improve", "unchanged", "regress")
+                   for k, v in value.items())):
+        raise ValueError("Invalid development predictions")
+    return value
+
+
+def development_feedback(predictions, evaluation, deterministic_records=None):
+    """Compare predictions with observed development outcomes, never holdout.
+
+    Descriptive feedback only. Does not infer causal attribution to individual
+    changes or modify any acceptance threshold.
+    """
+    prediction_spec(predictions)
+    observed = {}
+    if deterministic_records is not None:
+        left, right = deterministic_records
+        for case in left.keys() & right.keys():
+            a, b = left[case], right[case]
+            if len(set(a)) == len(set(b)) == 1:
+                direction = "improve" if b[0] > a[0] else "regress" if b[0] < a[0] else "unchanged"
+                observed[hashlib.sha256(case.encode()).hexdigest()] = direction
+    else:
+        dev = evaluation.get("development", {})
+        if dev.get("verdict") in ("positive_signal", "no_proven_improvement", "regression"):
+            for row in dev["rows"]:
+                a, b = row["baseline"]["passed"], row["candidate"]["passed"]
+                observed[row["task_id_sha256"]] = ("improve" if b > a else "regress" if b < a else "unchanged")
+    rows = []
+    for key, expected in sorted(predictions.items()):
+        actual = observed.get(key)
+        rows.append({"task_id_sha256": key, "expected": expected, "observed": actual,
+                     "assessment": "unknown" if actual is None else "matched" if actual == expected else "contradicted"})
+    return {"schema": 1, "scope": "development_only", "rows": rows,
+            "matched": sum(r["assessment"] == "matched" for r in rows),
+            "contradicted": sum(r["assessment"] == "contradicted" for r in rows),
+            "unknown": sum(r["assessment"] == "unknown" for r in rows),
+            "unpredicted_improvements": sum(v == "improve" for k,v in observed.items() if k not in predictions),
+            "unpredicted_regressions": sum(v == "regress" for k,v in observed.items() if k not in predictions),
+            "limits": ["Descriptive prediction feedback; not causal attribution or acceptance authority.",
+                       "Missing or incomparable development observations remain unknown.",
+                       "No holdout task identities or predictions are used."]}
+
+
 def holdout_statistics(comparison):
     """One-sided exact sign test over task-level gains, not arbitrary rollout pairs.
 

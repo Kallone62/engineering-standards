@@ -1,6 +1,7 @@
 import unittest
 
-from experiments import compare, assess
+from experiments import compare, assess, development_feedback, prediction_spec
+import hashlib
 
 
 def fixture(spec="dev", task="t1", wins=2):
@@ -63,3 +64,30 @@ class ExperimentTests(unittest.TestCase):
         a["task_results"] += fixture(task="t2", wins=3)["task_results"]
         b["task_results"] += fixture(task="t2", wins=2)["task_results"]
         self.assertEqual(compare(a, b)["verdict"], "regression")
+
+
+    def test_development_prediction_feedback_is_independent_of_acceptance(self):
+        key = hashlib.sha256(b"t1").hexdigest()
+        missing = "f"*64
+        base, candidate = fixture(), fixture(wins=3)
+        evaluation = {"development":compare(base,candidate),
+                      "holdout":{"rows":[{"task_id_sha256":missing}]},"verdict":"not_ready"}
+        result = development_feedback({key:"unchanged",missing:"improve"},evaluation)
+        self.assertEqual(result["contradicted"],1)
+        self.assertEqual(result["unknown"],1)
+        self.assertEqual(result["matched"],0)
+        self.assertEqual(evaluation["verdict"],"not_ready")
+        candidate["run"]["model"] = "other"
+        self.assertEqual(development_feedback({key:"improve"},
+                         {"development":compare(base,candidate)})["unknown"],1)
+        with self.assertRaises(ValueError):
+            prediction_spec({"not-a-hash":"improve"})
+
+    def test_deterministic_prediction_requires_stable_repeats(self):
+        key = hashlib.sha256(b"dev-one").hexdigest()
+        report = development_feedback({key:"improve"},{},
+            [{"dev-one":[False]*3},{"dev-one":[True]*3}])
+        self.assertEqual(report["matched"],1)
+        report = development_feedback({key:"improve"},{},
+            [{"dev-one":[False]*3},{"dev-one":[True,False,True]}])
+        self.assertEqual(report["unknown"],1)

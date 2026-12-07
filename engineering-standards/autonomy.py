@@ -296,7 +296,7 @@ def reserve(root, repo, envelope, cid):
 
 def plan_for(root, repo, envelope, request):
     required = {"origin","objective","hypothesis","evidence","signal"}
-    if not isinstance(request,dict) or not required <= set(request) or set(request)-required-{"evaluation_kind","signal_scope"}:
+    if not isinstance(request,dict) or not required <= set(request) or set(request)-required-{"evaluation_kind","signal_scope","development_predictions"}:
         raise ValueError("Only sanitized objective and evidence data are accepted")
     p = envelope["policy"]
     kind = request.get("evaluation_kind","deterministic")
@@ -320,6 +320,8 @@ def plan_for(root, repo, envelope, request):
             "proposer":p["proposer"],"evaluator":evaluator,**suites,
             "max_seconds":p["max_seconds"],"minimum_repeats":3,"minimum_gain":0.01,
             "alpha":0.05,"evaluation_kind":kind}
+    if "development_predictions" in request:
+        plan["development_predictions"] = request["development_predictions"]
     improvement.validate(plan,repo)
     return plan
 
@@ -600,7 +602,7 @@ def campaign_history(root, repo, objective=None, limit=8):
             if result_hash != receipt["result_sha256"]:
                 raise ValueError("Campaign result changed during read")
             record = {k: receipt[k] for k in ("campaign_id", "status", "result_sha256",
-                      "baseline", "candidate", "evaluation") if k in receipt}
+                      "baseline", "candidate", "evaluation", "development_prediction_feedback") if k in receipt}
             record.update(objective_key=key, objective=name[:300], hypothesis=hypothesis[:300],
                           evaluation_kind=plan.get("evaluation_kind", "caliper"))
             failure = result.get("failure_type")
@@ -672,7 +674,7 @@ def context(root,repo):
         return prefix+(f'\nStanding Engineering Improvement authorization: {remaining} campaigns remain. '
                 'On a relevant verified problem or research opportunity, prepare only a sanitized '
                 'request with origin, objective, hypothesis, evidence and signal (null for research), '
-                'optional evaluation_kind and signal_scope. Available evaluation kinds: '+json.dumps(available)+'. '
+                'optional evaluation_kind, signal_scope and development_predictions (known development task hashes and expected directions). Available evaluation kinds: '+json.dumps(available)+'. '
                 'Choose Harbor for real agent-performance hypotheses; never silently substitute a deterministic oracle. '
                 'For authorized cross-project signals use origin reactive and signal_scope cross_project. '
                 f'Run python -B "{cli}" improvement-auto REQUEST.json in this authorized source repo. '

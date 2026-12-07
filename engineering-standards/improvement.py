@@ -78,9 +78,10 @@ def validate(plan, repo):
                 "development_suite", "holdout_suite", "max_seconds",
                 "minimum_repeats", "minimum_gain", "alpha"}
     if (not isinstance(plan, dict) or not required <= set(plan)
-            or set(plan) - required - {"evaluation_kind"} or plan["schema"] != 1
+            or set(plan) - required - {"evaluation_kind", "development_predictions"} or plan["schema"] != 1
             or plan.get("evaluation_kind", "caliper") not in ("caliper", "deterministic", "harbor")):
         raise ValueError("Invalid campaign plan schema")
+    experiments.prediction_spec(plan.get("development_predictions", {}))
     if plan["origin"] not in ("reactive", "research"):
         raise ValueError("Invalid improvement origin")
     for field in ("objective", "hypothesis"):
@@ -249,6 +250,10 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
         if len(set(hashes)) != 4:
             raise ValueError("Distinct independent evaluation artifacts required")
         result = experiments.assess(*records, plan["minimum_repeats"], plan["minimum_gain"], plan["alpha"])
+    predictions = plan.get("development_predictions")
+    if predictions:
+        result["development_prediction_feedback"] = experiments.development_feedback(
+            predictions, result, records[:2] if plan.get("evaluation_kind") == "deterministic" else None)
     return {"request_sha256": digest(raw), "artifact_sha256": hashes, **result}
 
 

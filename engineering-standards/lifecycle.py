@@ -1515,9 +1515,15 @@ def campaign_receipt(area, cid):
             receipt["deployment_observation"] = report["status"]
             receipt["deployment_comparable_groups"] = sum(g.get("status")=="descriptive_comparison"
                                                             for g in report.get("groups", []))
-    verdict = (item.get("evaluation") or {}).get("verdict")
+    evaluation = item.get("evaluation") or {}
+    verdict = evaluation.get("verdict")
     if verdict in ("candidate_for_independent_review", "not_ready"):
         receipt["evaluation"] = verdict
+    prediction = evaluation.get("development_prediction_feedback")
+    if isinstance(prediction, dict) and prediction.get("scope") == "development_only":
+        fields = ("matched","contradicted","unknown","unpredicted_improvements","unpredicted_regressions")
+        if all(type(prediction.get(k)) is int and prediction[k] >= 0 for k in fields):
+            receipt["development_prediction_feedback"] = {k:prediction[k] for k in fields}
     return receipt
 
 

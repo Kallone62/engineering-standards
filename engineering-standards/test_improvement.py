@@ -74,6 +74,16 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
         other = dict(self.plan, objective="another candidate")
         self.assertEqual(improvement.run(self.repo, other, self.state)["status"],"blocked")
 
+    def test_predeclared_development_prediction_is_persisted(self):
+        key = hashlib.sha256(b"dev0").hexdigest()
+        plan = dict(self.plan, development_predictions={key:"improve"})
+        result = improvement.run(self.repo, plan, self.state)
+        feedback = result["evaluation"]["development_prediction_feedback"]
+        self.assertEqual(feedback["matched"],1)
+        self.assertEqual(feedback["unpredicted_improvements"],4)
+        self.assertEqual(feedback["scope"],"development_only")
+        self.assertEqual(result["status"],"ready_for_independent_review")
+
     def test_installed_lifecycle_campaign_adoption(self):
         import lifecycle as life
         from install import run as install, NAMES
