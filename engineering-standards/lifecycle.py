@@ -2039,6 +2039,9 @@ def main():
     diagnostic = sub.add_parser("diagnostics")
     diagnostic.add_argument("--turn")
     sub.add_parser("deployment-evaluation")
+    history = sub.add_parser("improvement-history")
+    history.add_argument("--objective")
+    history.add_argument("--limit", type=int, default=8)
     approval = sub.add_parser("improvement-approve")
     approval.add_argument("plan", type=Path)
     approval.add_argument("--signal")
@@ -2122,6 +2125,13 @@ def main():
             print(json.dumps(result, ensure_ascii=True))
         elif args.action == "cross-project-evidence":
             print(json.dumps(cross_project_evidence(ROOT,project(Path.cwd()),args.signal),ensure_ascii=True))
+        elif args.action == "improvement-history":
+            import autonomy
+            repo = project(Path.cwd())
+            if policy(ROOT, repo) is None:
+                raise ValueError("Lifecycle must be enabled")
+            print(json.dumps(autonomy.campaign_history(ROOT, repo, args.objective, args.limit),
+                             ensure_ascii=True))
         elif args.action == "deployment-evaluation":
             repo = project(Path.cwd())
             if policy(ROOT,repo) is None:

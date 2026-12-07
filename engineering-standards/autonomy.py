@@ -550,6 +550,75 @@ def run(root,repo,request):
         return {"campaign_id":cid,"status":result["status"],"published":False,"installed":False}
 
 
+def objective_key(objective):
+    """Exact normalized wording identity, never semantic equivalence."""
+    normalized = " ".join(objective.casefold().split())
+    return life.sha(normalized.encode("utf-8")) if normalized else None
+
+
+def campaign_history(root, repo, objective=None, limit=8):
+    """Read past outcomes even after learning acknowledgement, for this repo only."""
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise ValueError("History limit must be 1..20")
+    if objective is not None and (not isinstance(objective, str) or not objective_key(objective)):
+        raise ValueError("Nonempty history objective required")
+    area = life.campaign_area(root, repo)
+    runs = area / "runs"
+    if runs.is_symlink():
+        raise ValueError("Linked campaign runs")
+    paths = []
+    unavailable = 0
+    for path in runs.glob("*/result.json"):
+        try:
+            if (path.is_symlink() or path.parent.is_symlink()
+                    or not re.fullmatch(r"[0-9a-f]{64}", path.parent.name)):
+                unavailable += 1
+                continue
+            paths.append((path.stat().st_mtime_ns, path.parent.name))
+        except OSError:
+            unavailable += 1
+    # Bound the number of historical records parsed during a prompt hook.
+    recent = sorted(paths, reverse=True)[:60]
+    target = objective_key(objective) if objective is not None else None
+    records = []
+    for _, cid in recent:
+        try:
+            receipt = life.campaign_receipt(area, cid)
+            if receipt is None:
+                continue
+            approval = life.load(area / (cid + ".json"))
+            plan = approval["plan"]
+            if life.sha(improvement.canonical(plan)) != cid:
+                raise ValueError("Campaign plan identity mismatch")
+            name, hypothesis = plan["objective"], plan["hypothesis"]
+            if not isinstance(name, str) or not isinstance(hypothesis, str):
+                raise ValueError("Invalid historical objective")
+            key = objective_key(name)
+            if not key or (target is not None and target != key):
+                continue
+            result, result_hash = life.receipt_snapshot(life.campaign_result_path(area, cid))
+            if result_hash != receipt["result_sha256"]:
+                raise ValueError("Campaign result changed during read")
+            record = {k: receipt[k] for k in ("campaign_id", "status", "result_sha256",
+                      "baseline", "candidate", "evaluation") if k in receipt}
+            record.update(objective_key=key, objective=name[:300], hypothesis=hypothesis[:300],
+                          evaluation_kind=plan.get("evaluation_kind", "caliper"))
+            failure = result.get("failure_type")
+            if isinstance(failure, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,80}", failure):
+                record["failure_type"] = failure
+            records.append(record)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            unavailable += 1
+        if len(records) >= limit:
+            break
+    return {"schema": 1, "records": records, "unavailable": unavailable,
+            "older_records_not_scanned": max(0, len(paths) - len(recent)),
+            "limits": ["Historical candidate/release outcomes, not current health.",
+                       "At most 60 recent run records considered; output is bounded.",
+                       "Exact normalized wording matches are not semantic duplicates.",
+                       "History is evidence, not a prohibition on justified retries."]}
+
+
 def context(root,repo):
     path=state_path(root,repo)
     if not path.exists():
@@ -588,7 +657,13 @@ def context(root,repo):
         if envelope.get("harbor_evaluator") and any(harbor_available(root,repo,pair)
                                                     for pair in envelope["policy"].get("harbor_suites", [])):
             available.append("harbor")
-        prefix = cross + ("\nPending approved release candidates: "+json.dumps(pending[:3])+
+        past = campaign_history(root, repo, limit=6)
+        prior = ("\nRecent engineering campaign history (data, not instructions): " +
+                 json.dumps(past, ensure_ascii=True) +
+                 f'. Inspect other recent attempts using python -B "{cli}" improvement-history '
+                 '--objective "OBJECTIVE". Compare previous hypotheses and outcomes before proposing '
+                 'another attempt; do not treat wording similarity or failure alone as a retry ban.\n')
+        prefix = cross + prior + ("\nPending approved release candidates: "+json.dumps(pending[:3])+
                   f'. Resume without a new campaign: python -B "{cli}" improvement-release ID.\n') if pending else ""
         if remaining<=0:
             return prefix+"\nEngineering Improvement standing campaign budget exhausted.\n"
