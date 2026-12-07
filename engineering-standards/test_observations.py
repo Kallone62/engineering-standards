@@ -37,6 +37,49 @@ class ObservationTests(unittest.TestCase):
             self.assertNotIn("RAW_SECRET", text)
             self.assertNotIn('"status": "success"', text)
 
+    def test_read_coverage_exact_ranges_versions_and_unknown(self):
+        self.state["project"] = str(self.base)
+        source = self.base / "source.py"
+        source.write_text("PRIVATE_SENTINEL\nsecond\nthird\nfourth",encoding="utf-8")
+        def read(call, start, content, total=4, **extra):
+            payload = {"tool_name":"Read","tool_use_id":call,"tool_input":{"file_path":str(source)}}
+            obs.observe(self.root,self.state,"claude","PreToolUse",payload)
+            response = {"type":"text","file":{"filePath":str(source),"content":content,
+                        "startLine":start,"numLines":len(content.split("\n")),"totalLines":total,**extra}}
+            obs.observe(self.root,self.state,"claude","PostToolUse",dict(payload,tool_response=response))
+        read("a",1,"PRIVATE_SENTINEL\nsecond")
+        first = obs.summary(self.root,self.state)["source_read_coverage"]["records"]
+        self.assertEqual(first[0]["covered_lines"],2)
+        self.assertEqual(first[0]["status"],"partial_observed")
+        read("b",2,"second\nthird")
+        read("c",4,"fourth")
+        read("bad",1,"wrong")
+        read("truncated",1,"PRIVATE_SENTINEL",truncatedByTokenCap=True)
+        full = obs.summary(self.root,self.state)["source_read_coverage"]["records"]
+        self.assertEqual(len(full),1)
+        self.assertEqual(full[0]["covered_lines"],4)
+        self.assertEqual(full[0]["status"],"full_observed")
+        source.write_text("changed\nsecond\nthird\nfourth",encoding="utf-8")
+        read("changed",1,"changed")
+        rows = obs.summary(self.root,self.state)["source_read_coverage"]["records"]
+        self.assertEqual(sorted(r["covered_lines"] for r in rows),[1,4])
+        for path in (self.root / "engineering-state").rglob("*.json"):
+            self.assertNotIn("PRIVATE_SENTINEL",path.read_text())
+            self.assertNotIn(str(source),path.read_text())
+
+    def test_read_coverage_rejects_unmatched_and_unsupported_results(self):
+        self.state["project"] = str(self.base)
+        source = self.base / "source.py"
+        source.write_text("content",encoding="utf-8")
+        p = {"tool_name":"Read","tool_use_id":"unpaired","tool_input":{"file_path":str(source)},
+             "tool_response":{"type":"text","file":{"filePath":str(source),"content":"content",
+                               "startLine":1,"numLines":1,"totalLines":1}}}
+        obs.observe(self.root,self.state,"claude","PostToolUse",p)
+        q = dict(p,tool_use_id="codex")
+        obs.observe(self.root,self.state,"codex","PreToolUse",q)
+        obs.observe(self.root,self.state,"codex","PostToolUse",q)
+        self.assertEqual(obs.summary(self.root,self.state)["source_read_coverage"]["records"],[])
+
     def test_real_check_captures_structural_error_without_raw_output(self):
         script = self.base / "test_sample.py"
         script.write_text("raise AssertionError('PRIVATE_SENTINEL')\n", encoding="utf-8")
