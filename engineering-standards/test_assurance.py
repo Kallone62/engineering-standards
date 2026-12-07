@@ -178,6 +178,7 @@ class SyncTests(unittest.TestCase):
         self.git(self.one, "add", "--", next(iter(notes)))
         self.git(self.one, "commit", "-m", "not reviewed by outbox")
         result = a.synchronize(self.one)
+        self.assertEqual(result["status"], "pending", result)
         self.assertIn("Unreviewed local commits", result["reason"])
         self.assertNotEqual(a.head(self.one), a.head(self.remote))
 
