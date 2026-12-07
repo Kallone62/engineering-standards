@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Install, update or verify the shared engineering standards in a project."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+
+SOURCE = Path(__file__).resolve().parent.parent / "docs"
+NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
+         "gorev-ajani-ilkeleri.md")
+BEGIN = "<!-- engineering-standards:begin -->"
+END = "<!-- engineering-standards:end -->"
+MANIFEST = "engineering/manifest.json"
+
+
+def startup(folder="engineering"):
+    paths = "\n".join(f"- `{folder}/{name}`" for name in NAMES)
+    return f"""{BEGIN}
+## Ortak mühendislik standardı
+
+Ana ajan/orkestratör: Her yeni oturumda, çalışmaya başlamadan önce proje köküne göre aşağıdaki üç dosyanın tamamını oku:
+{paths}
+
+Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
+
+Alt görev için atanmış ajan: Yalnızca kendi görevine ilişkin kuralları, bağlamı ve Görev Ajanı İlkelerini uygula. Orkestratörün tüm bağlamını veya yukarıdaki üç dosyanın tamamını kendiliğinden yükleme. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır.
+
+Ajanların başlangıç bağlamının doğru yüklendiğini doğrulamak orkestratörün sorumluluğudur. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
+{END}"""
+
+
+def digest(text):
+    return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+
+
+def read(path):
+    if path.is_symlink():
+        raise ValueError(f"Sembolik bağlantı kullanılmaz: {path}")
+    return path.read_bytes().decode("utf-8") if path.exists() else None
+
+
+def block(text):
+    if text is None:
+        return None
+    if BEGIN not in text and END not in text:
+        return None
+    if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(BEGIN) > text.index(END):
+        raise ValueError("Başlangıç dosyasında bozuk standart bloğu var.")
+    return text[text.index(BEGIN):text.index(END) + len(END)]
+
+
+def merged(text, replacement):
+    old = block(text)
+    newline = "\r\n" if text and "\r\n" in text else "\n"
+    replacement = replacement.replace("\n", newline)
+    if old is not None:
+        return text.replace(old, replacement, 1)
+    if not text:
+        return replacement + newline
+    separator = newline if text.endswith(newline) else newline * 2
+    return text + separator + replacement + newline
+
+
+def entrypoints(root):
+    names = ["AGENTS.md", "CLAUDE.md"]
+    override = root / "AGENTS.override.md"
+    if override.exists() or override.is_symlink():
+        names.append(override.name)
+    return names
+
+
+def atomic_write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        f.write(text.encode("utf-8"))
+    try:
+        if path.exists():
+            temp.chmod(path.stat().st_mode & 0o777)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def run(action, root, source=SOURCE):
+    root = Path(root).resolve(strict=True)
+    source = Path(source).resolve(strict=True)
+    if not root.is_dir() or (root / "engineering").is_symlink():
+        raise ValueError("Geçerli proje dizini veya engineering klasörü gerekli.")
+    manifest_path = root / MANIFEST
+    raw = read(manifest_path)
+    previous = json.loads(raw) if raw is not None else None
+    if previous is not None:
+        if (previous.get("schema") != 1 or set(previous.get("documents", {})) != set(NAMES)
+                or not isinstance(previous.get("startup_sha256"), str)):
+            raise ValueError("Geçersiz standart manifesti.")
+        for name in NAMES:
+            content = read(root / "engineering" / name)
+            if content is None or digest(content) != previous["documents"][name]:
+                raise ValueError(f"Yerel değişiklik/eksik dosya: engineering/{name}; önce incele.")
+        for name in entrypoints(root):
+            existing = block(read(root / name))
+            if existing is not None and digest(existing) != previous["startup_sha256"]:
+                raise ValueError(f"Standart bloğu değiştirilmiş: {name}; önce incele.")
+    if action == "verify":
+        if previous is None:
+            raise ValueError("Standart henüz kurulu değil.")
+        for name in entrypoints(root):
+            existing = block(read(root / name))
+            if existing is None or digest(existing) != previous["startup_sha256"]:
+                raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
+        return "Kurulu belgeler ve başlangıç blokları doğrulandı. (Canlı ajan testi değildir.)"
+    if root == source.parent:
+        raise ValueError("Ana kaynak reposunda kopya oluşturma; başka bir proje seç.")
+    if action == "update" and previous is None:
+        raise ValueError("Önce install çalıştır.")
+    docs = {name: read(source / name) for name in NAMES}
+    if any(not text or not text.startswith("# ") for text in docs.values()):
+        raise ValueError("Kaynak belgeler eksik veya geçersiz.")
+    hashes = {name: digest(text) for name, text in docs.items()}
+    replacement = startup()
+    desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement)}
+    if action == "install" and previous is not None and previous != desired:
+        raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
+    changes = {}
+    for name, content in docs.items():
+        dest = root / "engineering" / name
+        existing = read(dest)
+        if previous is None and existing is not None and digest(existing) != hashes[name]:
+            raise ValueError(f"Sahipsiz mevcut dosya korunuyor: {dest}")
+        changes[dest] = content
+    for name in entrypoints(root):
+        dest = root / name
+        existing = read(dest)
+        old_block = block(existing)
+        if previous is None and old_block is not None and digest(old_block) != desired["startup_sha256"]:
+            raise ValueError(f"Sahipsiz mevcut standart bloğu korunuyor: {dest}")
+        changes[dest] = merged(existing, replacement)
+    changes[manifest_path] = json.dumps(desired, indent=2, ensure_ascii=False) + "\n"
+    for path, content in changes.items():
+        if read(path) != content:
+            atomic_write(path, content)
+    return run("verify", root, source)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("install", "update", "verify"))
+    parser.add_argument("project", type=Path, help="Mevcut proje kök dizini")
+    args = parser.parse_args()
+    try:
+        print(run(args.action, args.project))
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        parser.exit(1, f"HATA: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

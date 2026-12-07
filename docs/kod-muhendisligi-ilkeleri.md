@@ -1,0 +1,106 @@
+# Kod Mühendisliği İlkeleri — Açık Kaynak İnceleme, Karşılaştırma ve Birleştirme
+
+7 Aralık 2026 · v0.4 — Ajansın tüm yazılım modüllerinde kullanılacak kalıcı geliştirme metodolojisi. [AI mühendislik ilkelerini](ai-muhendislik-ilkeleri.md) tamamlar; orkestratör ve yazılım mühendisliği görevlerini üstlenen ajanlar için ortak ilkeleri tanımlar.
+
+## 1. Temel amaç
+
+Kendi amaçlarımız doğrultusunda tam işlevli, nitelikli, güvenilir ve yeniden kurulabilir yazılım sistemleri oluşturmak. Her şeyi sıfırdan geliştirmek veya mevcut projeleri olduğu gibi üst üste kurmak yerine, açık kaynak kodun incelenebilir, değiştirilebilir ve lisansı kapsamında yeniden kullanılabilir olmasından yararlan.
+
+Açık kaynak projeleri yalnızca seçilecek hazır araçlar değil, **incelenebilecek ve birbirini tamamlayabilecek yazılım çözümleri** olarak ele al. Bir proje bütün ihtiyaçlarımızı karşılamıyorsa, diğer projelerdeki üstün veya tamamlayıcı gerçekleştirmeleri değerlendirmeden onu olduğu gibi kabul etme ya da eksik kısmı sıfırdan yazmaya başlama.
+
+Başarı ölçütü kullanılan proje, araç veya kod miktarı değil; kendi gereksinimlerimizin en iyi, eksiksiz ve tutarlı biçimde gerçekleştirilmesidir.
+
+## 2. Metodoloji
+
+Bu metodoloji bütün geliştirme sürecine aittir. A–E başlıkları karşılanması gereken mühendislik ihtiyaçlarını tanımlar; zorunlu işlem sırası veya sabit görev dağılımı değildir. Bu ihtiyaçların ne zaman, nasıl ve kim tarafından karşılanacağını orkestratör belirler. Her görev ajanı ilgili ilkeleri yalnızca kendisine atanan sorumluluk kapsamında uygular. Geçerli önceki sonuçlar yeniden kullanılabilir olmalı; eksik veya çelişkili bağımlılıklar görev sorumlusuna bildirilmelidir. Görev kapsamı dışında gereksiz iş tekrarı istenmez.
+
+### A — Kendi ihtiyacımızı belirle
+
+Amacımız, geliştirme kararlarının mevcut sistemin gerçek durumuna, bağlayıcı kararlara ve gereksinimlere dayanmasıdır. Hangi işlevin neyi, neden ve hangi koşullarda gerçekleştirmesi gerektiği açık olmalıdır. Mevcut sistemde karşılığı bulunan işlevlerin gereksiz yere yeniden geliştirilmesi istenmez.
+
+AI kullanılan işlerde üç soruyu da temel al: Bilebilir mi? Söyle. Bulabilir mi? Yolunu göster. Görebilir mi? Göster. Gerekli kod, tool, hook, API/MCP, bağlam, hafıza, validator veya diğer bileşenleri gerçek ihtiyaçlardan çıkar; teknolojiyi baştan amaç hâline getirme.
+
+### B — Uygun açık kaynakları keşfet ve kaynak kodunu incele
+
+Aynı ihtiyacı tamamen veya kısmen karşılayan, alternatif veya tamamlayıcı projeleri araştır. README, özellik listesi, popülerlik, benchmark iddiası veya hazır ürün tanıtımı araştırmanın sonu değildir.
+
+Amacımız, açık kaynak çözümlerin yalnızca sunduğu özellikleri değil, bu özellikleri nasıl ve neden gerçekleştirdiklerini anlamaktır. İlgili gerçekleştirmelerin üstünlükleri, eksiklikleri, birbirleriyle ilişkileri ve ihtiyaçlarımızı karşılama kapasiteleri kaynak koduna ve yeterli kanıta dayanarak belirlenmelidir. Araştırmanın kapsamı ve yöntemi ihtiyaca göre şekillenir. Her ilgili gerçekleştirme hakkında öğrenmek istediğimiz bilgiler:
+
+- Ne yapıyor?
+- Nasıl yapıyor?
+- Neden bu yöntem kullanılmış? Tasarım gerekçesi belgelenmemişse çıkarımı açıkça belirt.
+- Bizim hangi ihtiyacımızı karşılıyor? Hangi koşullarda yetersiz kalıyor?
+- Başka projedeki hangi parça aynı işlevi daha iyi yapıyor veya bunu tamamlıyor?
+
+Projeler arasındaki ilgili ilişkilerin (örneğin upstream/fork, ortak bağımlılık, yeniden paketleme, alternatif veya tamamlayıcı gerçekleştirme) kanıta dayalı olarak anlaşılması önemlidir. Aynı çözümün farklı sunumları bağımsız üstünlükler gibi değerlendirilmemelidir.
+
+Araştırma sonucunda sisteme uygun, koşullu olarak yararlı veya uyumsuz gerçekleştirmeler ayırt edilebilmeli; ilgili bağımlılıklar ve önemli yan etkiler anlaşılmalıdır. Görevle ilgisiz inceleme istenmez.
+
+### C — İşlev ve gerçekleştirme düzeyinde karşılaştır
+
+Projeleri yalnızca bir bütün olarak sıralama. Aynı işlevi karşılayan kod parçalarını ve yöntemleri eşdeğer girdiler ve başarı koşulları altında karşılaştır.
+
+| Karşılaştırma boyutu | İncelenecek husus |
+|---|---|
+| İşlevsel kapsam | Karşılanan, kısmen karşılanan ve karşılanmayan gereksinimler |
+| Yöntem | Algoritma, mimari, veri işleme, kontrol ve hata davranışı |
+| Kalite | Doğruluk, güvenilirlik, gerçek çıktı ve sınır durumları |
+| Performans | Gereken hız, kaynak kullanımı ve ölçeklenebilirlik |
+| Entegrasyon | Mevcut kod, dil, bağımlılıklar, veri sözleşmeleri ve çalışma ortamıyla uyum |
+| Güvenlik | Yetki, veri izolasyonu, güvenli hata davranışı, dış girdiler |
+| Bakım | Kod kalitesi, testler, güncelleme ve yeniden kurulabilirlik |
+| Lisans ve maliyet | Yeniden kullanım koşulları, bağımlılık/model/veri lisansı ve işletim maliyeti |
+
+Mevcut sistemin ve aday çözümlerin birbirlerine göre üstünlükleri, eksiklikleri ve tamamlayıcı özellikleri karşılaştırılabilir kanıtlarla ortaya konmalıdır. Her önemli üstünlüğün, dezavantajın ve tamamlayıcı özelliğin somut gerekçesi olmalıdır. Kaynak kodu ve uygulanabilir testler gibi kanıtlarla desteklenmeyen üstünlük iddiaları kesin sonuç olarak sunulmamalı; karşılaştırmanın kanıt ve ölçüm sınırları belirtilmelidir.
+
+Amacımız yalnızca en iyi projeyi bulmak değil, her ihtiyaç için en nitelikli gerçekleştirmeyi tespit etmektir. Bir projenin genel üstünlüğü, diğer projelerde bulunan daha üstün veya tamamlayıcı gerçekleştirmelerin gözden kaçmasına neden olmamalıdır.
+
+### D — Üstün ve tamamlayıcı parçaları seçerek birleştir
+
+Karşılaştırma sonucunda her işlev için en uygun gerçekleştirmeyi seç. Bir projeyi temel almak faydalıysa al; diğer projelerin sisteme uygun üstün veya eksik tamamlayan parçalarını ekle. Temel seçimin kullanılabilir özelliklerini gereksiz yere kaybetme; gerekli özelliklerin birleşimini koru.
+
+**Birleştirme (merge) ilkesi:** Projelerin bütün kodunu körlemesine birleştirme. İhtiyaçlarımızla uyumlu işlevleri, algoritmaları ve gerçekleştirmeleri tek tutarlı sistemde birleştir. Aynı sorumluluğu üstlenen bileşenler birbirini gereksiz yere tekrar etmesin; birbirini tamamlayan bileşenlerin veri ve iş arayüzleri açık olsun.
+
+Bir parçayı kullanmanın uygun yolları arasında mevcut kütüphaneyi bağımlılık olarak almak, ince adaptörle bağlamak, ilgili lisanslı kodu taşımak, gerekli bir patch/fork uygulamak veya incelenmiş yöntemi mevcut mimaride gerçekleştirmek vardır. Bunlar zorunlu bir sıralama değildir. İlgili işlevi, lisansı, bakım yükünü, güvenilirliği ve entegrasyon maliyetini değerlendirerek en sade uygun yolu seç.
+
+Gerekli özellikler arasında ortaya çıkan uyumsuzluklar ve gerçek ödünleşimler görünür olmalıdır. Teknik veya lisans kaynaklı sınırlamalar gizlenmemelidir. Önceliğimiz mevcut yazılım birikiminden mümkün olduğunca yararlanmak ve gereksiz özgün geliştirmeden kaçınmaktır. Bununla birlikte mevcut çözümlerden yararlanmak sistemin toplam kalitesini, sadeliğini veya sürdürülebilirliğini olumsuz etkilememelidir.
+
+### E — Gerçekleştir, doğrula ve yeniden karşılaştır
+
+Seçilen parçaları mevcut sistemde çalışır hâle getir. Gerekli arayüz, bağlam, veri, bağımlılık ve çalışma mekanizmalarını tamamla. Bir bileşenin repoya eklenmiş olması, ilgili işlevin çalıştığını göstermez.
+
+Amacımız, mevcut sistemin gerekli özelliklerinin korunması, seçilen gerçekleştirmelerin üstünlüklerinin birleşik sistemde kaybolmaması ve entegrasyon sonucunda yeni sorunlar oluşmamasıdır. Sistemin bütün gereksinimleri karşıladığı gerçek kanıtlarla doğrulanmalıdır. Entegrasyon, uç durumlar, hata davranışı, güvenlik, performans ve işlev kapsamına ilişkin geçerli kabul koşulları da bu beklentiye dahildir. Doğrulama yöntemini AI belirler.
+
+Amacımız karşılaşılan sorunların kök nedenlerinin giderilmesi, mevcut sistemin gerekli özelliklerinin korunması ve çözümün yeterliliğinin doğrulanmasıdır. Gereksiz değişiklikler ve yalnızca geçici başarı sağlayan çözümlerden kaçınılmalıdır.
+
+### Modülerlik ve yeniden kullanılabilirlik
+
+Amacımız, geliştirdiğimiz yazılım bileşenlerinin yalnızca mevcut projede değil, aynı işlevin gerektiği gelecekteki projelerde de kullanılabilmesidir. Bileşenlerin sorumlulukları ve arayüzleri açık, birbirlerine bağımlılıkları mümkün olduğunca düşük olmalıdır. Bileşenler mümkün olduğunca bağımsız geliştirilebilir, değiştirilebilir ve doğrulanabilir olmalıdır. Yeniden kullanılabilirlik uğruna gereksiz soyutlama ve mimari karmaşıklık oluşturulmamalıdır. Bu amaca ulaşmak için kullanılacak mimariyi AI belirler.
+
+### Kod bütünlüğü ve sadeliği
+
+Amacımız, sistemde bulunan her kod parçasının geçerli ve gerekçelendirilebilir bir işleve sahip olmasıdır. İşlevsiz, kullanılmayan, gereksiz, geçerliliğini kaybetmiş veya aynı sorumluluğu gereksiz yere tekrarlayan kodların ve bağımlılıkların sistemde kalması istenmez. Sistem bu açıdan değerlendirilmeli ve gerekli işlevlerin korunduğu doğrulanmalıdır. Bunun nasıl sağlanacağını AI belirler.
+
+## 3. Araştırma ve karar kayıtları
+
+Her geliştirme dilimi için, yeniden incelemeye yeterli kısa bir kayıt tut:
+
+| Kayıt | İçerik |
+|---|---|
+| İhtiyaç | Gereksinim kimliği, amaç, kabul koşulu |
+| Kaynak | Repo URL'si, commit/tag, ilgili kod dosyası/fonksiyonu ve lisans |
+| İlişki | Alternatif, tamamlayıcı, upstream/fork, ortak bağımlılık vb. |
+| Gerçekleştirme | Ne, nasıl, neden; geçerli koşullar ve eksikler |
+| Karşılaştırma | Rakip gerçekleştirmelerin somut üstünlükleri ve dezavantajları; test veya kanıt sınırı |
+| Seçim ve birleştirme | Alınacak/alınmayacak parçalar, gerekçe, entegrasyon yolu ve açık kalan ihtiyaç |
+| Doğrulama | İlgili kod değişikliği, test/ölçüm sonucu, kalan risk |
+
+Her iş için ayrı bir rapor altyapısı kurma; mevcut araştırma ve geliştirme kayıtlarını kullan. Kaynak, sürüm ve karar izlenebilir olsun. Kullanılan dış kodun lisansını ve gerekli telif bildirimlerini koru. Kaynak kodunun kamuya açık olması tek başına yeniden kullanım izni değildir; lisansı olmayan veya uyumsuz kodu izinsiz taşıma. Gizli anahtarları ve müşteri verilerini depoya koyma.
+
+## 4. Agentic engineering için uygulama ilkesi
+
+Yazılım mühendisliği sürecinden beklentimiz yalnızca en iyi açık kaynak aracının bulunması veya bir reponun entegre edilmesi değildir. Amaç, mevcut gereksinimler ve sınırlar doğrultusunda alternatiflerin gerçek kaynak kodu düzeyinde anlaşılması, işlev bazında değerlendirilmesi ve uygun üstün veya tamamlayıcı gerçekleştirmelerin tutarlı, doğrulanabilir bir sistemde bir araya gelmesidir. Bu beklenti bütün geliştirme sistemine aittir; görev dağılımını, ajan sayısını ve uygulama yöntemini [AI Mühendislik İlkeleri](ai-muhendislik-ilkeleri.md#4-orkestrasyon) doğrultusunda orkestratör belirler.
+
+Araştırma, seçim ve gerçekleştirme birbirinden kopuk veya zorunlu sırayla yürütülen aşamalar değildir; birinden elde edilen sonuç diğerlerine ilişkin kararları etkileyebilir. Aynı problem için zaten güvenilir bir çözüm varsa yeni teknoloji eklemek zorunlu değildir. Kanıtlanmış eksikliklerin giderilmesinde mevcut yazılım birikiminden yararlanılması önceliklidir. Başarı ölçütü izlenen işlem dizisi değil, eksikliğin en nitelikli şekilde giderilmesi ve sonucun doğrulanmasıdır.
+
+**Nihai koşul:** Kendi amaçlarımız doğrultusunda gereken bütün işlevler çalışmalı; karşılaştırmada belirlenen gerekli üstün özellikler birleşimde korunmalı; gereksiz veya çakışan mekanizmalar eklenmemeli; sonuç gerçek testlerle doğrulanmalı ve Git üzerinden yeniden kurulabilir olmalıdır. Karşılanamayan gereksinim veya doğrulanmamış özellik açıkça belirtilir. Bir araç listesi, araştırma raporu veya kurulmuş bağımlılık listesi tek başına tamamlanmış sistem değildir.
