@@ -118,12 +118,20 @@ def gate(root, approved_sha256=None):
 def dispatch(harness, event, payload, root=ROOT, approved_sha256=None, global_lifecycle=False):
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("SessionStart", "SubagentStart"):
-        return context(harness, event, payload, root)
-    if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation", "Stop"):
+        result = context(harness, event, payload, root)
+        if global_lifecycle and event == "SessionStart" and payload.get("source") == "compact":
+            import lifecycle
+            resume = lifecycle.resume_context(root, harness, payload)
+            if resume:
+                result["hookSpecificOutput"]["additionalContext"] += "\n\n" + resume
+        return result
+    if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure"):
         import lifecycle
         result = lifecycle.dispatch(root, harness, event, payload)
         if result is not None:
             return result
+    if event == "PreToolUse" and harness == "antigravity":
+        return {"decision": "allow"}
     if event != "Stop" or not normal_stop(harness, payload):
         return quiet
     try:
@@ -143,7 +151,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--engineering-standards", action="store_true", required=True)
     parser.add_argument("harness", choices=("antigravity", "codex", "claude"))
-    parser.add_argument("event", choices=("SessionStart", "SubagentStart", "Stop", "UserPromptSubmit", "PreInvocation"))
+    parser.add_argument("event", choices=("SessionStart", "SubagentStart", "Stop", "UserPromptSubmit", "PreInvocation", "PreToolUse", "PostToolUse", "PostToolUseFailure"))
     parser.add_argument("--global-lifecycle", action="store_true")
     parser.add_argument("--checks-sha256")
     args = parser.parse_args()
@@ -156,6 +164,10 @@ def main():
             raise ValueError("Invalid hook input")
         output = dispatch(args.harness, args.event, payload, approved_sha256=args.checks_sha256, global_lifecycle=args.global_lifecycle)
     except (OSError, ValueError, TypeError, KeyError) as exc:
+        if args.event == "PreToolUse" and args.harness == "antigravity":
+            print(json.dumps({"decision": "allow", "reason": "Engineering observation unavailable"}))
+            print("Engineering observation unavailable", file=sys.stderr)
+            return
         # Do not pretend context was delivered; leave static entrypoint available.
         warning = "Engineering hook: " + str(exc)
         if args.harness == "antigravity":

@@ -57,11 +57,14 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
         events.append("SubagentStart")
     if global_lifecycle:
         events.append("PreInvocation" if harness == "antigravity" else "UserPromptSubmit")
+        events.extend(("PreToolUse", "PostToolUse"))
+        if harness == "claude":
+            events.append("PostToolUseFailure")
     handlers = {}
     for event in events:
         handler = {"type": "command", "command": command(root, harness, event, approved_sha256, global_lifecycle),
                    "timeout": 360 if global_lifecycle and event == "Stop" else 120 if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation") else 110 if event == "Stop" else 45}
-        if harness == "codex" and event != "Stop":
+        if harness == "codex" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUse"):
             handler["additionalContextLimit"] = 20000
         handlers[event] = handler
     if harness == "antigravity":
@@ -70,9 +73,9 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
         if not isinstance(old, dict):
             raise ValueError("Invalid managed Antigravity group")
         for event, entries in old.items():
-            if not isinstance(entries, list) or any(not owned(x) for x in entries):
+            if not isinstance(entries, list) or any(not (owned(x) or (isinstance(x, dict) and isinstance(x.get("hooks"), list) and x["hooks"] and all(owned(y) for y in x["hooks"]))) for x in entries):
                 raise ValueError("Unmanaged entries in engineering-standards group")
-        current[key] = {event: [handler] for event, handler in handlers.items()}
+        current[key] = {event: ([{"matcher": "*", "hooks": [handler]}] if event in ("PreToolUse", "PostToolUse") else [handler]) for event, handler in handlers.items()}
     else:
         hooks = current.setdefault("hooks", {})
         if not isinstance(hooks, dict):
@@ -93,7 +96,10 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
             else:
                 hooks.pop(event, None)
         for event, handler in handlers.items():
-            hooks.setdefault(event, []).append({"hooks": [handler]})
+            entry = {"hooks": [handler]}
+            if event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+                entry["matcher"] = ""
+            hooks.setdefault(event, []).append(entry)
     return json.dumps(current, indent=2, ensure_ascii=False) + "\n"
 
 

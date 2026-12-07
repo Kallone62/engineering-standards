@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import assurance
+import observations
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BYTES = 256 * 1024 * 1024
@@ -295,6 +296,29 @@ def output(harness, event, text):
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
+def resume_context(root, harness, payload):
+    """Rebind current turn after host compaction without resetting it or reading transcripts."""
+    selected = scope(harness, payload)
+    if selected is None:
+        return ""
+    repo, sid = selected
+    if policy(root, repo) is None:
+        return ""
+    p = session_path(root, repo, sid)
+    if not p.exists():
+        return ""
+    state = load(p)
+    if state.get("status") not in ("pending", "unverified") or not state.get("recall_ok"):
+        return ""
+    token = p.stem.removeprefix("turn-") + "." + state["nonce"]
+    return ("Current engineering turn remains active after compaction. Read current project purpose, "
+            "requirements, constraints, decisions and tracking records; preserve actual error and test "
+            "evidence, open issues and next action. Do not infer completed work from the summary. "
+            "Decision files: " + json.dumps(list(state.get("decisions_before", {}))) +
+            ". Current turn token: " + token + ". Use the existing lifecycle reflect contract; "
+            "do not start a new turn or change the binding standards.")
+
+
 def dispatch(root, harness, event, payload, vault=None):
     selected = scope(harness, payload)
     if selected is None:
@@ -304,6 +328,23 @@ def dispatch(root, harness, event, payload, vault=None):
     if active is None:
         return None
     p = session_path(root, repo, sid)
+    if event in observations.TOOL_EVENTS:
+        if p.exists():
+            try:
+                state = load(p)
+                # Codex exposes a stable turn_id. Never attach a late event to a newer turn.
+                if state.get("host_turn") and payload.get("turn_id") != state["host_turn"]:
+                    raise ValueError("Tool event belongs to a different host turn")
+                observations.observe(root, state, harness, event, payload)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                print("Engineering observation unavailable: " + type(exc).__name__, file=sys.stderr)
+                # Record incomplete coverage separately, not in the shared turn JSON.
+                try:
+                    folder = observations.area(root, state["nonce"], "observations")
+                    save(folder / "coverage-error.json", {"error": type(exc).__name__})
+                except (OSError, ValueError, KeyError, UnboundLocalError):
+                    pass
+        return {"decision": "allow"} if harness == "antigravity" and event == "PreToolUse" else {}
     vault = vault or vault_path()
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("UserPromptSubmit", "PreInvocation"):
@@ -313,9 +354,15 @@ def dispatch(root, harness, event, payload, vault=None):
         if not isinstance(prompt, str) or not prompt.strip():
             return {}
         nonce = secrets.token_hex(32)
-        value = {"project": str(repo), "nonce": nonce, "status": "pending", "reflection": None}
+        value = {"project": str(repo), "nonce": nonce, "status": "pending", "reflection": None,
+                 "host_turn": payload.get("turn_id") if harness == "codex" else None}
         try:
             value["before"] = fingerprint(repo)
+            # Checkpoint is best-effort; never force methods or invent a backup.
+            try:
+                value["checkpoint"] = observations.checkpoint(root, repo, nonce)
+            except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
+                value["checkpoint"] = {"status": "unavailable", "reason": type(exc).__name__}
             cfg = assurance.settings(repo, active["checks_sha256"])
             value["decisions_before"] = assurance.decisions(repo, cfg)
             value["sync"] = assurance.synchronize(vault)
@@ -335,6 +382,9 @@ def dispatch(root, harness, event, payload, vault=None):
             + json.dumps(hits, ensure_ascii=True) + "\n"
             "Hafıza senkronizasyonu: " + json.dumps(value["sync"], ensure_ascii=True) + "\n"
             "Proje karar kayıtları (mevcut dosyalar): " + json.dumps(list(value["decisions_before"]), ensure_ascii=True) + "\n"
+            "Yerel Git checkpoint (yalnız izlenen dosyalar): " + json.dumps(value["checkpoint"], ensure_ascii=True) + "\n"
+            "Araç çağrılarının mevcut hook kapsamındaki sonuçları yerel metadata olarak kaydedilir; ham içerik saklanmaz. "
+            "Checkpoint geri dönüşü yalnız yeni dış dizine export eder; çalışan projeyi ezmez. "
             "Teslimden önce hem kullanıcının teknik açıklamalarından hem kendi deneyimlerinden elde edilen "
             "genel öğrenimleri değerlendir. Yeni notları ayrı engineering-memory vault'una motorla kaydet. "
             "Sonra proje dizininde şu komutla öğrenim değerlendirmesini kayda geçir:\n"
@@ -398,6 +448,10 @@ def dispatch(root, harness, event, payload, vault=None):
                     failures.append(check["name"] + ": exit " + str(result.returncode))
             if fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
+        try:
+            value["observations"] = observations.summary(root, value)
+        except (OSError, ValueError, TypeError, KeyError):
+            value["observations"] = {"coverage": "incomplete"}
         note_evidence = (value.get("reflection") or {}).get("notes", {})
         required = []
         if changed:
@@ -406,7 +460,7 @@ def dispatch(root, harness, event, payload, vault=None):
             required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
-        if changed or note_evidence or value.get("experience"):
+        if changed or note_evidence or value.get("experience") or value["observations"].get("observed_failures"):
             required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
@@ -415,7 +469,7 @@ def dispatch(root, harness, event, payload, vault=None):
                        "version": current, "decisions": decision_snapshot,
                        "vault": str(vault), "notes": note_evidence, "required": required,
                        "experience": value.get("experience"), "decision_review": value.get("decision_review"),
-                       "reflection": value.get("reflection")}
+                       "reflection": value.get("reflection"), "observations": value["observations"]}
             value["independent_evidence"] = assurance.review(repo, cfg, request)
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during independent review")
@@ -462,6 +516,10 @@ def main():
     status = sub.add_parser("status")
     status.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     sub.add_parser("sync-memory")
+    recovery = sub.add_parser("recover-checkpoint")
+    recovery.add_argument("id")
+    recovery.add_argument("--to", type=Path, required=True)
+    checkpoint = sub.add_parser("checkpoint")
     off = sub.add_parser("disable")
     off.add_argument("project", type=Path, nargs="?", default=Path.cwd())
     report = sub.add_parser("reflect")
@@ -486,9 +544,17 @@ def main():
                         turns.append({"updated": path.stat().st_mtime, "status": item.get("status"),
                                       "recall_ok": item.get("recall_ok"), "failures": item.get("failures", []),
                                       "verified_version": item.get("verified_version"), "local_verified_version": item.get("local_verified_version"),
-                                      "sync": item.get("sync"), "independent_evidence": item.get("independent_evidence")})
+                                      "sync": item.get("sync"), "independent_evidence": item.get("independent_evidence"),
+                                      "checkpoint": item.get("checkpoint"), "observations": item.get("observations")})
             print(json.dumps({"enabled": active is not None, "checks_approved": bool(active and active["checks_sha256"]),
                               "recent": sorted(turns, key=lambda x: x["updated"], reverse=True)[:5]}, ensure_ascii=True))
+        elif args.action in ("checkpoint", "recover-checkpoint"):
+            repo = project(Path.cwd())
+            if policy(ROOT, repo) is None:
+                raise ValueError("Lifecycle must be enabled for checkpoint operations")
+            result = (observations.checkpoint(ROOT, repo, secrets.token_hex(32)) if args.action == "checkpoint"
+                      else observations.recover(ROOT, repo, args.id, args.to))
+            print(json.dumps(result, ensure_ascii=True))
         elif args.action == "sync-memory":
             result = assurance.synchronize(vault_path())
             print(json.dumps(result, ensure_ascii=True))
