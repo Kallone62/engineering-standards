@@ -77,11 +77,13 @@ class LifecycleTests(unittest.TestCase):
         token = self.start()
         source = "knowledge/concepts/lesson.md"
         with self.assertRaises(ValueError):
-            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions", experience="fixture attempt evidence")
         self.note.write_text("Status: hypothesis\nOrigin: both\nEvidence: synthetic experiment\nScope: test fixture\nLimits: not verified\n")
         with patch.object(life, "memory", return_value={"source": source}):
-            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
-        self.assertEqual(self.event("Stop"), {})
+            life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions", experience="fixture attempt evidence")
+        self.assertIn("Independent reviewer is not configured", self.event("Stop")["reason"])
+        with patch.object(life.assurance, "review", return_value={"evidence": {"learning": "fixture oracle"}}):
+            self.assertEqual(self.event("Stop"), {})
         self.file.write_text("v2")
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertEqual(life.load(self.p)["status"], "unverified")
@@ -99,7 +101,7 @@ class LifecycleTests(unittest.TestCase):
         life.enable(self.root, self.repo, approve=True)
         token = self.start()
         self.file.write_text("v2")
-        life.reflect(self.root, token, none="no reusable learning", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
+        life.reflect(self.root, token, none="no reusable learning", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions", experience="fixture check failed")
         self.assertIn("exit 7", self.event("Stop")["reason"])
         cfg.unlink()
         with self.assertRaises(ValueError):
@@ -127,7 +129,7 @@ class LifecycleTests(unittest.TestCase):
         self.note.write_text("Status: verified\nOrigin: user\nEvidence: claim\nScope: fixture\nLimits: unknown\n")
         with patch.object(life, "memory", return_value={"source": source}):
             life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo,
-                         decision_review="no change")
+                         decision_review="no change", experience="user fixture claim")
         self.assertIn("Independent reviewer is not configured", self.event("Stop")["reason"])
 
     def test_decision_and_independent_review_bound_to_version(self):
@@ -142,10 +144,10 @@ class LifecycleTests(unittest.TestCase):
             "project=pathlib.Path(req['project'])\n"
             "assert (project/'app.txt').read_text() == 'v2'\n"
             "assert (project/'decisions.md').read_text() == 'Decision: updated'\n"
-            "assert set(req['required']) == {'independent','handoff'}\n"
+            "assert set(req['required']) == {'independent','handoff','learning'}\n"
             "assert hashlib.sha256((project/'decisions.md').read_bytes()).hexdigest() == req['decisions']['decisions.md']\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
-            "'evidence':{'independent':'external fixture oracle','handoff':'external fixture decision check'}}))\n",
+            "'evidence':{'independent':'external fixture oracle','handoff':'external fixture decision check','learning':'external fixture learning check'}}))\n",
             encoding="utf-8")
         cfg.write_text(json.dumps({"checks": [{"name": "fixture", "argv": [sys.executable, "-c", "pass"]}],
                                    "assurance": {"decision_records": ["decisions.md"], "reviewer": {
@@ -155,7 +157,7 @@ class LifecycleTests(unittest.TestCase):
         self.file.write_text("v2")
         record.write_text("Decision: updated")
         life.reflect(self.root, token, none="no new learning", vault=self.vault, cwd=self.repo,
-                     decision_review="updated decision record")
+                     decision_review="updated decision record", experience="fixture outcome v2")
         self.assertEqual(self.event("Stop"), {})
         self.assertIn("handoff", life.load(self.p)["independent_evidence"]["evidence"])
         reviewer.write_text("print('tampered')")

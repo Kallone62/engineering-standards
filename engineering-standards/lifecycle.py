@@ -239,7 +239,7 @@ def session_path(root, repo, sid):
     return state_dir(root) / ("turn-" + sha(os.fsencode(str(repo)) + sid.encode()) + ".json")
 
 
-def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_review=None):
+def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_review=None, experience=None):
     if len(token) != 129 or token[64] != "." or any(c not in "0123456789abcdef." for c in token):
         raise ValueError("Invalid turn token")
     key, nonce = token.split(".")
@@ -261,6 +261,9 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
     value["decision_snapshot"] = assurance.decisions(repo, cfg)
     value["decision_review_sha256"] = sha(decision_review.encode())
     value["decision_review"] = decision_review
+    if experience is not None and (not isinstance(experience, str) or not experience.strip() or len(experience) > 4000):
+        raise ValueError("Experience evidence must be a concise sanitized summary")
+    value["experience"] = experience
     value["policy_sha256"] = active["checks_sha256"]
     if sources:
         evidence = {}
@@ -281,6 +284,8 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
         reflection = {"none": True, "reason_sha256": sha(none.encode()), "reason": none}
     value["reflection"] = reflection
     value["reflection_version"] = fingerprint(repo)
+    if (sources or value["reflection_version"] != value["before"]) and not experience:
+        raise ValueError("Summarize actual attempts, outcomes and user corrections with evidence references")
     save(p, value)
 
 
@@ -334,7 +339,9 @@ def dispatch(root, harness, event, payload, vault=None):
             "genel öğrenimleri değerlendir. Yeni notları ayrı engineering-memory vault'una motorla kaydet. "
             "Sonra proje dizininde şu komutla öğrenim değerlendirmesini kayda geçir:\n"
             f'python "{cli}" reflect {token} --note "knowledge/concepts/NOT.md" --decision-review "karar kayıtlarını nasıl değerlendirdin"\n'
-            "Birden fazla not için --note tekrarlanabilir. Yeni öğrenim yoksa --note yerine "
+            "Birden fazla not için --note tekrarlanabilir. Kod değiştiyse, not yazdıysan veya anlamlı teknik konuşma olduysa "
+            "--experience ile gerçek başarılı/başarısız denemeler, kullanıcı düzeltmeleri ve kanıt referanslarını ayıklanmış olarak özetle; ham sohbet ve gizli veri aktarma. "
+            "Yeni öğrenim yoksa --note yerine "
             '--none "kısa gerekçe" kullan. Projeye özgü kararları önce kendi repo kayıtlarına işle. '
             "Her yeni/güncellenen notta ayrı satırlarda Status: verified/hypothesis/rejected, "
             "Origin: user/experience/both, Evidence: kaynak ve kanıt, Scope: uygulama alanı, Limits: sınırlar bulunmalı. "
@@ -399,12 +406,16 @@ def dispatch(root, harness, event, payload, vault=None):
             required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
+        if changed or note_evidence or value.get("experience"):
+            required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
         if not failures and required:
             request = {"schema": 1, "nonce": value["nonce"], "project": str(repo),
                        "version": current, "decisions": decision_snapshot,
-                       "vault": str(vault), "notes": note_evidence, "required": required}
+                       "vault": str(vault), "notes": note_evidence, "required": required,
+                       "experience": value.get("experience"), "decision_review": value.get("decision_review"),
+                       "reflection": value.get("reflection")}
             value["independent_evidence"] = assurance.review(repo, cfg, request)
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during independent review")
@@ -456,6 +467,7 @@ def main():
     report = sub.add_parser("reflect")
     report.add_argument("token")
     report.add_argument("--decision-review", required=True)
+    report.add_argument("--experience", help="Sanitized attempts, results, user corrections and evidence")
     group = report.add_mutually_exclusive_group(required=True)
     group.add_argument("--none")
     group.add_argument("--note", action="append")
@@ -486,7 +498,7 @@ def main():
             policy_path(ROOT, project(args.project)).unlink(missing_ok=True)
             print("Disabled")
         else:
-            reflect(ROOT, args.token, args.none, args.note or [], decision_review=args.decision_review)
+            reflect(ROOT, args.token, args.none, args.note or [], decision_review=args.decision_review, experience=args.experience)
             print("Reflection recorded for current project version.")
     except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, "ERROR: " + str(exc) + "\n")
