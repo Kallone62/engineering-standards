@@ -295,7 +295,12 @@ class MethodReviewTests(unittest.TestCase):
         import experiments
         request = {"required":["independent","method_independence"],"project":"/fixture",
                    "decisions":{},"observations":{},
-                   "campaign":{"method_target":"verification"}}
+                   "campaign":{"method_target":"verification",
+                       "evaluation_artifacts":[str(i)*64 for i in range(4)],
+                       "method_suites":{name:{"manifest":"/fixture/"+name+".json",
+                           "manifest_sha256":"a"*64,"dataset":"/fixture/"+name,
+                           "dataset_sha256":"b"*64,"task_count":1}
+                           for name in ("development","holdout")}}}
         answer = {"verdict":"pass","evidence":{"independent":"independent tests",
                   "method_independence":"frozen coverage and protected controller checked"},"findings":""}
         with patch.object(experiments,"call_method",side_effect=AssertionError("mutable strategy called")), \
@@ -303,6 +308,12 @@ class MethodReviewTests(unittest.TestCase):
             result = a.codex_review(None,request,"key")
             self.assertEqual(result["evidence"]["method_independence"],answer["evidence"]["method_independence"])
             self.assertIn("no acceptance rule, authority, or evidence was weakened",call.call_args.args[1])
+            self.assertIn("frozen task verifiers",call.call_args.args[1])
+        request["campaign"].pop("method_suites")
+        with patch.object(a,"codex_call") as call:
+            with self.assertRaisesRegex(ValueError,"lacks frozen benchmark evidence"):
+                a.codex_review(None,request,"key")
+            call.assert_not_called()
 
 
 if __name__ == "__main__":

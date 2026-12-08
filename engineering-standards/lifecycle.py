@@ -1340,6 +1340,7 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
     if sha(patch) != result.get("patch_sha256") or sha(patch_path.read_bytes()) != sha(patch):
         raise ValueError("Candidate patch no longer matches evaluation evidence")
     decisions = assurance.decisions(repo, cfg)
+    method_suites = engine.method_suite_evidence(plan,repo) if "method_target" in plan else None
     with tempfile.TemporaryDirectory(prefix="engineering-adoption-") as tmp:
         work = Path(tmp).resolve() / "candidate"
         hooks = Path(tmp).resolve() / "empty-hooks"
@@ -1367,6 +1368,7 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
                 request["campaign"]["method_target"] = plan["method_target"]
                 request["campaign"]["method_functions"] = sorted(engine.METHOD_TARGETS[plan["method_target"]])
                 request["campaign"]["evaluation_artifacts"] = result["evaluation"].get("artifact_sha256")
+                request["campaign"]["method_suites"] = method_suites
             assurance.bind_acceptance(request, cfg)
             proof = assurance.review(work, cfg, request)
             engine.clean(work, candidate)
@@ -1381,6 +1383,8 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
     # Recheck every version/approval after the independent process, before touching HEAD.
     campaign_approval(root, repo, campaign_id)
     engine.validate(plan, repo)
+    if method_suites is not None and engine.method_suite_evidence(plan,repo) != method_suites:
+        raise ValueError("Method benchmark evidence changed during review")
     if (sha(result_path.read_bytes()) != result_hash
             or assurance.settings(repo, active["checks_sha256"]) != cfg
             or assurance.decisions(repo, cfg) != decisions

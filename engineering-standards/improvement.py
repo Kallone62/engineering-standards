@@ -220,6 +220,25 @@ def changed_paths(candidate, baseline, deadline):
     return {os.fsdecode(p) for p in (tracked + staged + extra).split(b"\0") if p}
 
 
+def method_suite_evidence(plan, repo):
+    """Revalidate exact external datasets for independent method admission."""
+    import harbor_eval
+    suites = {}
+    task_sets = []
+    for name, label in (("development_suite","development"),("holdout_suite","holdout")):
+        entry = plan[name]
+        spec, exe, dataset, tasks = harbor_eval.suite(entry)
+        if dataset.resolve().is_relative_to(repo.resolve()) or exe.resolve().is_relative_to(repo.resolve()):
+            raise ValueError("Method evaluation inputs must be external to candidate source")
+        suites[label] = {"manifest":entry["path"],"manifest_sha256":entry["sha256"],
+                         "dataset":str(dataset),"dataset_sha256":spec["dataset"]["sha256"],
+                         "task_count":len(tasks)}
+        task_sets.append(set(tasks))
+    if task_sets[0] & task_sets[1] or suites["development"]["dataset_sha256"] == suites["holdout"]["dataset_sha256"]:
+        raise ValueError("Method evaluation requires disjoint frozen suites")
+    return suites
+
+
 def method_shape(raw, target):
     """Mask only selected function bodies; all signatures and other code stay fixed.
 
@@ -227,7 +246,10 @@ def method_shape(raw, target):
     """
     if len(raw) > experiments.METHOD_LIMIT or target not in METHOD_TARGETS:
         raise ValueError("Invalid method source")
-    tree = ast.parse(raw, type_comments=True)
+    try:
+        tree = ast.parse(raw, type_comments=True)
+    except SyntaxError as exc:
+        raise ValueError("Invalid technical method syntax") from exc
     expected = set().union(*METHOD_TARGETS.values())
     seen = set()
     for node in tree.body:

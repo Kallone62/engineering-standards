@@ -191,6 +191,30 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
             with self.assertRaises(ValueError):
                 improvement.safe_path("engineering-standards/"+name)
 
+    def test_method_review_evidence_rechecks_frozen_external_suites(self):
+        import harbor_eval
+        exe=self.root/"harbor"
+        exe.write_bytes(b"fixture executable")
+        plan={}
+        for label in ("development","holdout"):
+            dataset=self.root/label
+            task=dataset/(label+"-task")
+            task.mkdir(parents=True)
+            (task/"task.toml").write_text("fixture",encoding="utf-8")
+            identity,_=harbor_eval.dataset_identity(dataset)
+            manifest=self.root/(label+".json")
+            manifest.write_text(json.dumps({"schema":1,
+                "harbor":{"path":str(exe),"sha256":hashlib.sha256(exe.read_bytes()).hexdigest()},
+                "dataset":{"path":str(dataset),"sha256":identity},
+                "agent":"codex","model":"fixture","harbor_version":"fixture"}),encoding="utf-8")
+            plan[label+"_suite"]=self.pin(manifest)
+        sources=improvement.method_suite_evidence(plan,self.repo)
+        self.assertEqual(set(sources),{"development","holdout"})
+        self.assertEqual(sources["holdout"]["task_count"],1)
+        (self.root/"holdout"/"holdout-task"/"task.toml").write_text("changed",encoding="utf-8")
+        with self.assertRaisesRegex(ValueError,"Frozen tasks changed"):
+            improvement.method_suite_evidence(plan,self.repo)
+
     def test_method_scope_guard_on_real_git_commit(self):
         path=improvement.METHOD_PATH
         source=Path(__file__).with_name("methods.py").read_bytes()
