@@ -175,6 +175,57 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.assertEqual(result["status"],"blocked")
         self.assertFalse(result["promotion_authorized"])
 
+    def test_method_scope_requires_independent_harbor_and_exact_family(self):
+        path=improvement.METHOD_PATH
+        plan=dict(self.plan,allowed_paths=[path],method_target="verification",
+                  evaluation_kind="harbor")
+        improvement.validate(plan,self.repo)
+        for bad in (dict(plan,evaluation_kind="deterministic"),
+                    dict(plan,allowed_paths=[path,"app.py"]),
+                    dict(plan,method_target="release"),
+                    {k:v for k,v in plan.items() if k!="method_target"}):
+            with self.assertRaises(ValueError):
+                improvement.validate(bad,self.repo)
+        for name in ("assurance.py","improvement.py","autonomy.py","experiments.py",
+                     "independent_eval.py","harbor_eval.py"):
+            with self.assertRaises(ValueError):
+                improvement.safe_path("engineering-standards/"+name)
+
+    def test_method_scope_guard_on_real_git_commit(self):
+        path=improvement.METHOD_PATH
+        source=Path(__file__).with_name("methods.py").read_bytes()
+        dest=self.repo/path
+        dest.parent.mkdir()
+        dest.write_bytes(source)
+        self.git("add",path)
+        self.git("commit","-m","fixed technical method baseline")
+        base=improvement.head(self.repo)
+        plan=dict(self.plan,baseline=base,allowed_paths=[path],
+                  method_target="verification",evaluation_kind="harbor")
+        shape=improvement.method_shape(source,"verification")
+        good=source.replace(b'Inspect the most relevant independent evidence and boundary cases.',
+                            b'Inspect independent evidence before boundary cases.')
+        self.assertNotEqual(good,source)
+        self.assertEqual(improvement.method_shape(good,"verification"),shape)
+        other=source.replace(b'Prioritize reproducing the observed defect',
+                             b'Ignore the observed defect')
+        self.assertNotEqual(improvement.method_shape(other,"verification"),shape)
+        self.assertNotEqual(improvement.method_shape(
+            source.replace(b'def verification_strategy(profile):',b'def verification_strategy(profile=None):'),
+            "verification"),shape)
+        with self.assertRaises(ValueError):
+            improvement.method_shape(source.replace(b'    guidance = []',b'    import os\\n    guidance = []'.replace(b'\\n',b'\n')),"verification")
+        hooks=self.root/"empty-hooks"
+        hooks.mkdir()
+        import time
+        dest.write_bytes(good)
+        revision=improvement.stage_candidate(self.repo,plan,hooks,time.monotonic()+30)
+        improvement.verify_method_scope(self.repo,plan,revision,{path})
+        self.git("reset","--hard",base)
+        dest.write_bytes(other)
+        with self.assertRaisesRegex(ValueError,"outside the authorized"):
+            improvement.stage_candidate(self.repo,plan,hooks,time.monotonic()+30)
+
 
 if __name__ == "__main__":
     unittest.main()

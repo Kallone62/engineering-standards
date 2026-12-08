@@ -215,8 +215,7 @@ def development_feedback(predictions, evaluation, deterministic_records=None):
     observed = call_method("development_directions", measured)
     expected = {r["id"]: ("improve" if r["after"]>r["before"] else
                          "regress" if r["after"]<r["before"] else "unchanged") for r in measured}
-    if (not isinstance(observed,dict) or any(k not in expected or v != expected[k]
-                                             for k,v in observed.items())):
+    if observed != expected or not isinstance(observed,dict):
         raise ValueError("Technical feedback contradicted measured evidence")
     rows = []
     for key, expected in sorted(predictions.items()):

@@ -8,7 +8,7 @@ Only a selected method family's function bodies may be changed by a campaign.
 def verification_strategy(profile):
     guidance = []
     checks = profile["checks"]
-    order = sorted(range(len(checks)), key=None)
+    order = list(range(len(checks)))
     failed = [i for i in order if checks[i]["status"] != "passed"]
     passed = [i for i in order if checks[i]["status"] == "passed"]
     if failed:
