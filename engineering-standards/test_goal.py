@@ -184,8 +184,13 @@ class ReviewBudgetTests(unittest.TestCase):
             self.assertEqual(assurance.codex_call(Path("codex"), "x", assurance.string_schema(["new"])),
                              {"new": "evidence"})
             self.assertEqual([call.kwargs["timeout"] for call in child.call_args_list], [180, 600])
-            self.assertEqual(child.call_args_list[0].args[0], child.call_args_list[1].args[0])
-            self.assertIn("read-only", child.call_args.args[0])
+            first, second = [call.args[0] for call in child.call_args_list]
+            for flag in ("--output-schema", "--output-last-message"):
+                self.assertNotEqual(first[first.index(flag)+1], second[second.index(flag)+1])
+                first[first.index(flag)+1] = "<isolated>"
+                second[second.index(flag)+1] = "<isolated>"
+            self.assertEqual(first, second)
+            self.assertIn("read-only", second)
 
     def test_timeout_exhaustion_cannot_return_success(self):
         with patch.object(assurance.subprocess, "run", side_effect=subprocess.TimeoutExpired("codex", 600)) as child:
