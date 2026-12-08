@@ -151,6 +151,40 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 a.review(repo, cfg, {"required": ["independent"]})
 
+    def test_external_rejection_reaches_next_goal_turn_without_accepting_it(self):
+        import goal
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "repo"
+            repo.mkdir()
+            reviewer = root / "reviewer.py"
+            reviewer.write_text(
+                "import hashlib, json, sys\n"
+                "key = hashlib.sha256(sys.stdin.buffer.read()).hexdigest()\n"
+                "print(json.dumps({'request_sha256': key, 'verdict': 'fail',\n"
+                "  'blocking_reason': 'CSV export omits the final row',\n"
+                "  'findings': 'See export.csv',\n"
+                "  'evidence': {'independent': 'Expected 10 rows, found 9',\n"
+                "               'unrequested': 'irrelevant evidence'}}))\n", encoding="utf-8")
+            config = {"reviewer": {"path": str(reviewer), "sha256": a.digest(reviewer.read_bytes())}}
+            request = {"required": ["independent"], "process_evaluation": True}
+            with self.assertRaises(a.ReviewRejected) as rejected:
+                a.review(repo, config, request)
+            diagnostic = rejected.exception.diagnostic()
+            self.assertEqual(diagnostic["blocking_reason"], "CSV export omits the final row")
+            self.assertEqual(diagnostic["evidence"], {"independent": "Expected 10 rows, found 9"})
+            state = {"spec": {}, "attempt": "fixture", "history": []}
+            receipt = {"status": "unverified", "rejected_review": diagnostic,
+                       "failures": [str(rejected.exception)]}
+            row = goal.evaluate_receipt(state, receipt, "version")
+            self.assertEqual(row["status"], "unverified")
+            self.assertEqual(row["results"], {})
+            goal.record(state, row)
+            prompt = goal.prompt_for(state)
+            for text in ("CSV export omits the final row", "Expected 10 rows, found 9", "See export.csv"):
+                self.assertIn(text, prompt)
+            self.assertNotIn("irrelevant evidence", prompt)
+
 
     def test_independent_review_requires_nonempty_bounded_proof(self):
         with tempfile.TemporaryDirectory() as tmp:

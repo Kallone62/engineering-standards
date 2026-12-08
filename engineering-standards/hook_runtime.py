@@ -14,6 +14,16 @@ NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
 MAX_CONTEXT_BYTES = 65536
 
 
+def harness_config_dir(harness, home=None):
+    """An explicit alternate home is isolated from the current user's profiles."""
+    base = Path.home() if home is None else Path(home)
+    if harness == "antigravity":
+        return base / ".gemini" / "config"
+    variable = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}[harness]
+    configured = os.environ.get(variable) if home is None else None
+    return Path(configured).absolute() if configured else base / ("." + harness)
+
+
 def read_text(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Missing or linked file: {path.name}")

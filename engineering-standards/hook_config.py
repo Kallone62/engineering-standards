@@ -6,6 +6,8 @@ import shlex
 import subprocess
 import sys
 
+from hook_runtime import harness_config_dir
+
 MANAGED = "--engineering-standards"
 RUNTIME = "engineering/hook_runtime.py"
 CONFIGS = {"antigravity": ".agents/hooks.json",
@@ -14,10 +16,8 @@ CONFIGS = {"antigravity": ".agents/hooks.json",
 
 
 def global_dirs(home):
-    home = Path(home)
-    return {"claude": home / ".claude",
-            "codex": home / ".codex",
-            "antigravity": home / ".gemini" / "config"}
+    profile_home = None if Path(home) == Path.home().resolve() else home
+    return {harness: harness_config_dir(harness, profile_home) for harness in CONFIGS}
 
 
 def owned(handler):
@@ -45,10 +45,12 @@ def command(root, harness, event, approved_sha256=None, global_lifecycle=False):
     return shlex.join(args)
 
 
-def checked_path(root, relative):
-    path = root / relative
+def checked_path(path, root):
+    # Paths outside home live in an explicitly selected external profile.
+    # Check the profile directory and its file, preserving normal OS aliases above it.
+    boundary = root if path.is_relative_to(root) else path.parent.parent
     for p in (path, *path.parents):
-        if p == root:
+        if p == boundary:
             break
         if p.is_symlink():
             raise ValueError(f"Linked hook path: {p}")
@@ -116,10 +118,10 @@ def plan(root, approved_sha256=None, global_home=None):
     changes = {}
     dirs = global_dirs(global_home) if global_home is not None else None
     for harness, relative in CONFIGS.items():
-        if dirs is None:
-            path = checked_path(root, relative)
-        else:
-            path = checked_path(global_home, (dirs[harness] / Path(relative).name).relative_to(global_home))
+        path = root / relative if dirs is None else dirs[harness] / Path(relative).name
+        path = checked_path(path, global_home if dirs is not None else root)
+        if path in changes:
+            raise ValueError(f"Conflicting harness hook configurations: {path}")
         existing = path.read_bytes().decode("utf-8") if path.exists() else None
         changes[path] = render(root, harness, existing, approved_sha256, global_home is not None)
     return changes

@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -646,6 +647,82 @@ class LifecycleTests(unittest.TestCase):
         reviewer.write_text("print('tampered')")
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertIsNone(life.load(self.p)["verified_version"])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX executable permissions")
+    def test_fingerprint_tracks_worktree_executable_mode_when_git_does(self):
+        self.git("config", "core.filemode", "true")
+        self.file.chmod(0o755)
+        self.git("add", "app.txt")
+        self.git("commit", "-m", "executable fixture")
+        reviewed = life.fingerprint(self.repo)
+        self.file.chmod(0o644)
+        changed = life.fingerprint(self.repo)
+        self.assertNotEqual(reviewed, changed)
+        self.file.chmod(0o755)
+        self.assertEqual(reviewed, life.fingerprint(self.repo))
+        self.git("config", "core.filemode", "false")
+        unchanged = life.fingerprint(self.repo)
+        self.file.chmod(0o644)
+        self.assertEqual(unchanged, life.fingerprint(self.repo))
+
+    def test_managed_receipt_lookup_is_local_and_checks_exact_nonce(self):
+        import goal
+        state = {"goal_id": "a" * 64, "attempt": "b" * 64, "spec_sha256": "c" * 64}
+        row = {"project": str(self.repo), "goal_binding": state, "nonce": "d" * 64,
+               "status": "verified"}
+        life.save(self.p, row)
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            goal.matching_receipt(self.root, self.repo, state)
+        other = life.session_path(self.root, self.repo.parent / "other", "test")
+        other.write_text("{", encoding="utf-8")
+        goal.register_receipt(self.root, self.repo, state, self.p, row["nonce"])
+        self.assertEqual(goal.matching_receipt(self.root, self.repo, state), row)
+        life.save(self.p, dict(row, nonce="e" * 64))
+        with self.assertRaisesRegex(ValueError, "no longer matches"):
+            goal.matching_receipt(self.root, self.repo, state)
+        # Duplicate start in the very same host session still counts as ambiguity.
+        goal.register_receipt(self.root, self.repo, state, self.p, "e" * 64)
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            goal.matching_receipt(self.root, self.repo, state)
+
+    def test_cancelled_managed_turn_cannot_be_retried_from_a_prior_rejection(self):
+        import goal
+        life.enable(self.root, self.repo)
+        for harness, cancellation in (("codex", {"interrupted": True}), ("claude", {"cancelled": True}),
+                                      ("antigravity", {"terminationReason": "CANCELLED"})):
+            with self.subTest(harness=harness):
+                sid = "cancel-test"
+                state = {"goal_id": "a" * 64, "attempt": life.sha(harness.encode()), "spec_sha256": "c" * 64}
+                path = life.session_path(self.root, self.repo, life.sha((harness + "\0" + sid).encode()))
+                payload = ({"workspacePaths": [str(self.repo)], "conversationId": sid, "fullyIdle": True}
+                           if harness == "antigravity" else
+                           {"cwd": str(self.repo), "session_id": sid, "turn_id": "current"})
+                if harness == "antigravity":
+                    payload.update(lastUserInput="goal task", invocationNum=0)
+                    start_event = "PreInvocation"
+                else:
+                    payload["prompt"] = "goal task"
+                    start_event = "UserPromptSubmit"
+                with patch.dict(os.environ, {goal.ENV: state["attempt"]}), \
+                     patch.object(goal, "binding", return_value=state), \
+                     patch.object(life, "memory", return_value={"records": []}):
+                    life.dispatch(self.root, harness, start_event, payload, self.vault)
+                # A real rejected closure precedes the host's cancellation during repair.
+                life.dispatch(self.root, harness, "Stop", payload, self.vault)
+                row = life.load(path)
+                self.assertEqual(row["status"], "unverified")
+                if harness == "codex":
+                    life.dispatch(self.root, harness, "Stop", dict(payload, turn_id="earlier", **cancellation),
+                                  self.vault)
+                    self.assertEqual(goal.matching_receipt(self.root, self.repo, state), row)
+                life.dispatch(self.root, harness, "Stop", dict(payload, **cancellation), self.vault)
+                self.assertEqual(life.load(path)["status"], "interrupted")
+                life.dispatch(self.root, harness, "Stop", payload, self.vault)
+                self.assertEqual(life.load(path)["status"], "interrupted")
+                # Even a late write from a Stop already in flight cannot revive the attempt.
+                life.save(path, row)
+                with self.assertRaisesRegex(ValueError, "interrupted"):
+                    goal.matching_receipt(self.root, self.repo, state)
 
     def test_managed_goal_independently_checks_whole_goal_without_replacing_turn_gate(self):
         import goal

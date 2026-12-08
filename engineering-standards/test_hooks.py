@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from install import NAMES, run
 from hook_runtime import dispatch
 from hook_config import CONFIGS
@@ -152,6 +153,9 @@ class HookTests(unittest.TestCase):
         self.assertEqual(dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"]), {})
 
     def test_global_install(self):
+        outside = self.source / "ambient profiles"
+        self.enterContext(patch.dict("os.environ", {"CODEX_HOME": str(outside / "codex"),
+                                                     "CLAUDE_CONFIG_DIR": str(outside / "claude")}))
         home = self.root
         root = home / ".engineering-standards"
         root.mkdir()
@@ -176,6 +180,35 @@ class HookTests(unittest.TestCase):
         before = {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
         run("install", root, self.source, global_home=home)
         self.assertEqual(before, {p: p.read_bytes() for p in home.rglob("*") if p.is_file()})
+        self.assertFalse(outside.exists())
+
+    def test_custom_profile_paths_install_verify_and_update(self):
+        home = self.root
+        root = home / ".engineering-standards"
+        root.mkdir()
+        codex = home.parent / "external codex"
+        claude = home.parent / "external claude"
+        codex.mkdir()
+        (codex / "AGENTS.override.md").write_text("Personal rules", encoding="utf-8")
+        claude.mkdir()
+        settings = claude / "settings.json"
+        settings.write_text('{"model":"sonnet"}', encoding="utf-8")
+        with patch.object(Path, "home", return_value=home), patch.dict(
+                "os.environ", {"CODEX_HOME": str(codex), "CLAUDE_CONFIG_DIR": str(claude)}):
+            run("install", root, self.source, global_home=home)
+            self.assertFalse((home / ".codex").exists())
+            self.assertFalse((home / ".claude").exists())
+            for directory, name in ((codex, "AGENTS.md"), (claude, "CLAUDE.md"),
+                                    (codex, "AGENTS.override.md")):
+                self.assertIn("Ortak mühendislik standardı", (directory / name).read_text(encoding="utf-8"))
+            self.assertIn("Personal rules", (codex / "AGENTS.override.md").read_text(encoding="utf-8"))
+            self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["model"], "sonnet")
+            (codex / "hooks.json").unlink()
+            with self.assertRaisesRegex(ValueError, "Missing or outdated hook"):
+                run("verify", root, self.source, global_home=home)
+            run("update", root, self.source, global_home=home)
+            self.assertIn("Stop", json.loads((codex / "hooks.json").read_text(encoding="utf-8"))["hooks"])
+            run("verify", root, self.source, global_home=home)
 
     def test_hook_config_missing_detected(self):
         self.install()

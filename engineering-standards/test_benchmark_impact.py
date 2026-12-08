@@ -1,4 +1,8 @@
 import copy
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -6,6 +10,33 @@ import benchmark_impact as b
 
 
 class ImpactTests(unittest.TestCase):
+    def test_frozen_runtime_installs_and_supports_pre_goal_revisions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            repo = base / "repo"
+            engine = repo / "engineering-standards"
+            shutil.copytree(b.HERE, engine, ignore=shutil.ignore_patterns("test_*", "__pycache__"))
+            shutil.copytree(b.HERE.parent / "docs", repo / "docs")
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(repo), *args]).decode().strip()
+            git("init", "-q")
+            git("add", ".")
+            candidate = git("write-tree")
+            git("rm", "--cached", "-q", "engineering-standards/goal.py")
+            baseline = git("write-tree")
+            b.export_runtime(repo, baseline, base / "old")
+            self.assertFalse((base / "old" / "engineering-standards" / "goal.py").exists())
+            exported = base / "new"
+            b.export_runtime(repo, candidate, exported)
+            installer = exported / "engineering-standards" / "install.py"
+            project = base / "project"
+            project.mkdir()
+            for action in ("install", "verify"):
+                subprocess.run([sys.executable, "-B", str(installer), action, str(project)],
+                               check=True, capture_output=True)
+            self.assertEqual((project / "engineering" / "goal.py").read_text(encoding="utf-8"),
+                             (engine / "goal.py").read_text(encoding="utf-8"))
+
     def test_intervention_is_the_only_lock_difference(self):
         plan={"repeats":2,"harbor_version":"fixture","model":"model","codex_version":"cli","effort":"high"}
         def fixture(arm):

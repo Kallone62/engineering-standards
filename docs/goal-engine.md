@@ -4,7 +4,9 @@ Bu özellik normal sohbetleri ve mevcut mühendislik iyileştirme kampanyaların
 
 ## Kullanım
 
-Önce ortak standartları güncelle ve doğrula; ilgili harness'ın hook güven onaylarını ve CLI kimlik doğrulamasını tamamla. Proje kökünde lifecycle etkin ve onaylı olmalı:
+Özel bir Codex veya Claude Code profili kullanıyorsan, kurulum, doğrulama ve hedefi yürütme sırasında aynı `CODEX_HOME` veya `CLAUDE_CONFIG_DIR` değerini kullan. Mutlak dizin yolu, farklı proje dizinlerinde de aynı profili seçer. Ortak standartları güncelle, doğrula ve kullanacağın CLI'ın kimlik doğrulamasıyla hook güven onaylarını tamamla. [Codex hook konumları](https://learn.chatgpt.com/docs/hooks) · [Claude Code ayar dizini](https://code.claude.com/docs/en/settings)
+
+Proje kökünde yaşam döngüsünü etkinleştir ve teknik kontrolleri onayla.
 
 ~~~powershell
 $engine = "$HOME/.engineering-standards/engineering"
@@ -26,7 +28,9 @@ Projede onaylı teknik kontroller, karar kayıtları ve bağımsız reviewer bul
 }
 ~~~
 
-Proje kökünde (aşağıdaki 180 dakika sadece örnektir; kaynak bütçesini kullanıcı seçer):
+Örnekteki geliştirme görevi proje dosyalarına ve teslim kaydına yazma izni gerektirir. `codex exec` varsayılan olarak salt okunur çalışır. Bu değişikliklere izin verdiğin güvenilir projede Codex yapılandırmasını `sandbox_mode = "workspace-write"` olarak ayarla. Goal Engine mevcut izin politikasını kullanır. [Codex otomasyon izinleri](https://learn.chatgpt.com/docs/non-interactive-mode) · [Yapılandırma referansı](https://learn.chatgpt.com/docs/config-file/config-reference)
+
+Proje kökünde hedefi seçtiğin süre bütçesiyle başlat. Örnekte bütçe 180 dakikadır.
 
 ~~~powershell
 python "$engine/goal.py" start --harness codex --goal-file "$HOME/goal.json" --minutes 180
@@ -48,7 +52,9 @@ python "$engine/goal.py" resume
 python "$engine/goal.py" resume --harness claude
 ~~~
 
-İlk komut mevcut bütçeyle sürdürür; ikincisi sonraki oturumu farklı harness ile açar. Gerektiğinde kullanıcı --minutes ile ek çalışma süresi yetkilendirir. Ctrl+C, CLI zaman aşımı veya parent sürecinin beklenmedik biçimde durması halinde, önce ilgili CLI ve hook süreçlerinin gerçekten durduğunu kontrol et; ardından resume --confirm-idle kullan. Kesinti sonrası önceki çalışma kopyası korunur, yeni doğrulama gerekir. Abandon tamamlanmamış hedefi kapatır, çalışma kopyasını geri almaz; kesinti halinde süreçleri kontrol ettikten sonra abandon --confirm-idle kullanılabilir.
+İlk komut mevcut bütçeyle sürdürür. İkincisi sonraki oturumu Claude Code ile açar. `resume --minutes` ile ek süre verilebilir. CLI iptali (çıkış kodu 130 dahil), kesinti veya kapanış kaydının eksik ya da belirsiz olması durumunda önce önceki CLI ve hook süreçlerinin durduğunu kontrol et. Ardından `resume --confirm-idle` ile yeni bir tur başlat veya `abandon --confirm-idle` ile hedefi kapat. Her iki işlem de çalışma dosyalarını korur.
+
+Güncelleme öncesinde kapanış kaydı belirsiz kalmış bir hedefi sürdürürken aynı süreç kontrolü gerekir. Yeni tur, mevcut dosya içerikleri ve Git'in izlediği çalıştırma izinleri için güncel doğrulama üretir. Süre bütçesi başlangıç kontrollerini ve son doğrulamayı kapsar. Doğrulama süre içinde bitmediyse hedef açık kalır.
 
 ## Yürütme sözleşmesi
 

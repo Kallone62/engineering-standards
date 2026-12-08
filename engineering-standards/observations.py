@@ -14,6 +14,8 @@ import subprocess
 import tempfile
 import time
 
+from hook_runtime import harness_config_dir
+
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
 MAX_EVENTS = 2000
 MAX_FILES = 2000
@@ -429,8 +431,7 @@ def usage_snapshot(harness, payload, nonce, home=None):
     if not isinstance(path, str) or not isinstance(session, str) or not session:
         return None
     try:
-        home = Path.home() if home is None else home
-        native = home / (".claude" if harness == "claude" else ".codex") / ("projects" if harness == "claude" else "sessions")
+        native = harness_config_dir(harness, home) / ("projects" if harness == "claude" else "sessions")
         p = Path(path)
         if not p.is_absolute() or p.suffix.lower() != ".jsonl" or p.is_symlink():
             return None
@@ -473,7 +474,7 @@ def native_failure_evidence(root, state, harness, payload, home=None):
     try:
         from lifecycle import load
         repo = Path(state["project"]).resolve(strict=True)
-        native = (Path.home() if home is None else Path(home)) / ".claude" / "projects"
+        native = harness_config_dir("claude", home) / "projects"
         p = Path(log)
         if (not p.is_absolute() or p.name != session+".jsonl" or p.is_symlink()
                 or native.is_symlink() or p.parent.is_symlink()

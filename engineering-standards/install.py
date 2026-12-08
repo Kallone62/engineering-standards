@@ -79,11 +79,7 @@ def entrypoints(root, global_home=None):
         override = dirs["codex"] / "AGENTS.override.md"
     if override.exists() or override.is_symlink():
         paths.append(override)
-    for path in paths:
-        for p in (path, *path.parents):
-            if p.is_symlink():
-                raise ValueError(f"Linked instruction path: {p}")
-    return paths
+    return [hook_config.checked_path(path, global_home or root) for path in paths]
 
 
 def atomic_write(path, text):

@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
 import subprocess
 import sys
 import tempfile
@@ -52,13 +54,18 @@ class GoalTests(unittest.TestCase):
                 goal.spec(invalid)
 
     def test_native_adapters_do_not_change_permissions(self):
-        prompt = goal.marker(self.state["attempt"]) + "test"
+        prompt = goal.marker(self.state["attempt"]) + 'line 1\n"quoted" \u0131 \n--continue'
         for harness in goal.HARNESSES:
-            argv, data = goal.native_argv(harness, Path("native"), prompt)
-            self.assertEqual(argv, ["native", "exec", "-"] if harness == "codex" else ["native", "-p", prompt])
-            self.assertEqual(data, prompt.encode() if harness == "codex" else None)
-            self.assertNotIn("--dangerously-skip-permissions", argv)
-            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
+            argv = goal.native_argv(harness, Path("native"))
+            data = goal.native_input(harness, prompt)
+            self.assertNotIn(prompt, argv)
+            if harness == "antigravity":
+                self.assertEqual(argv, ["native", "--input-format", "stream-json", "--output-format", "stream-json"])
+                self.assertEqual(len(data.splitlines()), 1)
+                self.assertEqual(json.loads(data), {"event": "user", "message": {"content": prompt}})
+            else:
+                self.assertEqual(argv, ["native", "exec", "-"] if harness == "codex" else ["native", "-p"])
+                self.assertEqual(data, prompt.encode())
 
     def test_binding_requires_exact_owner_attempt_project_and_harness(self):
         goal.store(self.root, self.repo, self.state)
@@ -76,17 +83,23 @@ class GoalTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 goal.review_request(self.root, self.repo, binding)
 
+    def save_receipt(self, row, session):
+        path = life.session_path(self.root, self.repo, session)
+        row["nonce"] = life.sha(session.encode())
+        goal.register_receipt(self.root, self.repo, row["goal_binding"], path, row["nonce"])
+        life.save(path, row)
+        return path
+
     def test_only_current_exact_receipt_counts(self):
-        directory = life.state_dir(self.root)
-        path = directory / "turn-fixture.json"
         stale = self.receipt(complete=True)
         stale["goal_binding"]["attempt"] = "0" * 64
-        life.save(path, stale)
-        with self.assertRaises(ValueError):
+        self.save_receipt(stale, "stale")
+        with self.assertRaises((ValueError, OSError)):
             goal.matching_receipt(self.root, self.repo, self.state)
-        life.save(path, self.receipt())
+        self.save_receipt(self.receipt(), "current")
+        (life.state_dir(self.root) / "turn-unrelated.json").write_text("{", encoding="utf-8")
         self.assertEqual(goal.matching_receipt(self.root, self.repo, self.state)["status"], "verified")
-        life.save(directory / "turn-duplicate.json", self.receipt())
+        self.save_receipt(self.receipt(), "duplicate")
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             goal.matching_receipt(self.root, self.repo, self.state)
 
@@ -128,7 +141,7 @@ class GoalTests(unittest.TestCase):
             self.assertEqual(kwargs["env"][goal.ENV], self.state["attempt"])
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
-                life.save(life.state_dir(self.root) / ("turn-" + str(count) + ".json"), row)
+                self.save_receipt(row, str(count))
             return subprocess.CompletedProcess(argv, 0)
         self.state["status"] = "paused"
         with patch.object(goal, "approval", return_value=self.state["approved_sha256"]), \
@@ -151,8 +164,7 @@ class GoalTests(unittest.TestCase):
         def launch(argv, **kwargs):
             calls.append(self.state["attempt"])
             first = len(calls) == 1
-            life.save(life.state_dir(self.root) / ("turn-" + str(len(calls)) + ".json"),
-                      self.receipt("unverified" if first else "verified", complete=not first))
+            self.save_receipt(self.receipt("unverified" if first else "verified", complete=not first), str(len(calls)))
             return subprocess.CompletedProcess(argv, 1 if first else 0)
         with patch.object(goal, "approval", return_value=self.state["approved_sha256"]), \
              patch.object(goal, "native_path", return_value=Path(sys.executable)), \
@@ -164,10 +176,111 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
         self.assertEqual([row["status"] for row in result["history"]], ["unverified", "completed"])
 
-    def test_zero_exit_without_hook_receipt_blocks(self):
+    def test_zero_exit_without_hook_receipt_requires_idle_confirmation(self):
         result, count = self.execute([True], missing_hook=True)
         self.assertEqual(count, 1)
-        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["status"], "interrupted")
+
+    def test_uncertain_or_cancelled_start_cannot_relaunch_without_confirming_idle(self):
+        definition = self.root / "definition.json"
+        definition.write_text(json.dumps(self.spec), encoding="utf-8")
+        for i, (status, code) in enumerate((("pending", 0), ("interrupted", 0), ("unverified", 130),
+                                            ("unverified", -15), ("unverified", 0xC000013A))):
+            with self.subTest(status=status, exit=code), ExitStack() as stack:
+                stack.enter_context(patch.object(life, "ROOT", self.root))
+                stack.enter_context(patch.object(life, "project", return_value=self.repo))
+                stack.enter_context(patch.object(goal, "approval", return_value="b" * 64))
+                stack.enter_context(patch.object(life, "fingerprint", return_value=self.version))
+                stack.enter_context(redirect_stderr(StringIO()))
+                stack.enter_context(redirect_stdout(StringIO()))
+                def launch(argv, **kwargs):
+                    self.state = goal.load(self.root, self.repo)
+                    first = child.call_count == 1
+                    self.save_receipt(self.receipt(status if first else "verified", complete=not first),
+                                      "session-%s-%s" % (i, child.call_count))
+                    return subprocess.CompletedProcess(argv, code if first else 0)
+                child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
+                def cli(*args):
+                    with patch.object(sys, "argv", ["goal.py", *args]):
+                        goal.main()
+                with self.assertRaises(SystemExit):
+                    cli("start", "--goal-file", str(definition), "--minutes", "1",
+                        "--harness", "codex", "--executable", sys.executable)
+                self.assertEqual(goal.load(self.root, self.repo)["status"], "interrupted")
+                for command in ("resume", "abandon"):
+                    with self.assertRaises(SystemExit):
+                        cli(command)
+                child.assert_called_once()
+                cli("resume", "--confirm-idle", "--harness", "claude", "--executable", sys.executable)
+                self.assertEqual(child.call_count, 2)
+                resumed = goal.load(self.root, self.repo)
+                self.assertEqual((resumed["harness"], resumed["status"]), ("claude", "completed"))
+
+    def test_late_interruption_or_duplicate_during_final_check_requires_idle_confirmation(self):
+        for event, failed_check in (("interrupted", False), ("duplicate", False), ("interrupted", True)):
+            with self.subTest(event=event, failed_check=failed_check), ExitStack() as stack:
+                self.state.update(status="paused", history=[], remaining_seconds=60)
+                stack.enter_context(patch.object(goal, "approval", return_value=self.state["approved_sha256"]))
+                def launch(argv, **kwargs):
+                    self.save_receipt(self.receipt(complete=True), "first")
+                    return subprocess.CompletedProcess(argv, 0)
+                def fingerprint(*args):
+                    if event == "interrupted":
+                        bound = self.receipt()["goal_binding"]
+                        goal.receipt_locator(self.root, self.repo, bound).with_suffix(".interrupted").touch()
+                    else:
+                        self.save_receipt(self.receipt(complete=True), "late")
+                    if failed_check:
+                        raise ValueError("Version unavailable")
+                    return self.version
+                child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
+                stack.enter_context(patch.object(life, "fingerprint", side_effect=fingerprint))
+                result = goal.run(self.root, self.repo, self.state)
+                child.assert_called_once()
+                self.assertEqual((result["status"], result["history"]), ("interrupted", []))
+                with self.assertRaisesRegex(ValueError, "confirm-idle"):
+                    goal.recover(result, False)
+
+    def test_expired_budget_during_preflight_or_final_check_never_completes(self):
+        for phase in ("preflight", "verification"):
+            with self.subTest(phase=phase), ExitStack() as stack:
+                now = [0]
+                self.state.update(remaining_seconds=1, history=[], status="paused")
+                stack.enter_context(patch.object(goal.time, "monotonic", side_effect=lambda: now[0]))
+                def approval(*args):
+                    if phase == "preflight":
+                        now[0] = 2
+                    return self.state["approved_sha256"]
+                def fingerprint(*args):
+                    now[0] = 2
+                    return self.version
+                def launch(argv, **kwargs):
+                    self.save_receipt(self.receipt(complete=True), "budget-" + phase)
+                    return subprocess.CompletedProcess(argv, 0)
+                stack.enter_context(patch.object(goal, "approval", side_effect=approval))
+                stack.enter_context(patch.object(life, "fingerprint", side_effect=fingerprint))
+                child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
+                state = goal.run(self.root, self.repo, self.state)
+                self.assertEqual(child.call_count, int(phase == "verification"))
+                self.assertEqual((state["status"], state["remaining_seconds"], state["history"]),
+                                 ("budget_exhausted", 0, []))
+
+    def test_goal_file_is_a_bounded_regular_file_outside_the_project(self):
+        file = self.root / "owner.json"
+        file.write_text(json.dumps(self.spec), encoding="utf-8-sig")
+        self.assertEqual(goal.read_definition(file, self.repo), self.spec)
+        for invalid in (self.repo / "owner.json", self.root / "large.json"):
+            invalid.write_text(" " * (goal.MAX_SPEC + 1) if invalid.name == "large.json"
+                               else json.dumps(self.spec), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                goal.read_definition(invalid, self.repo)
+        with self.assertRaises(ValueError):
+            goal.read_definition(self.root, self.repo)
+        if hasattr(os, "mkfifo"):
+            fifo = self.root / "pipe"
+            os.mkfifo(fifo)
+            with self.assertRaises(ValueError):
+                goal.read_definition(fifo, self.repo)
 
     def test_unchanged_goal_stalls(self):
         result, count = self.execute([False])
@@ -180,11 +293,12 @@ class GoalTests(unittest.TestCase):
         with patch.object(goal.subprocess, "run") as child:
             self.assertEqual(goal.run(self.root, self.repo, self.state)["status"], "paused")
             child.assert_not_called()
-        self.state["status"] = "interrupted"
-        with self.assertRaises(ValueError):
-            goal.recover(self.state, False)
-        goal.recover(self.state, True)
-        self.assertEqual(self.state["status"], "paused")
+        for status in ("interrupted", "blocked"):
+            self.state["status"] = status
+            with self.assertRaises(ValueError):
+                goal.recover(self.state, False)
+            goal.recover(self.state, True)
+            self.assertEqual(self.state["status"], "paused")
 
 
 class ReviewBudgetTests(unittest.TestCase):

@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -49,6 +50,24 @@ def spec(value):
     if len(json.dumps(value, ensure_ascii=False).encode()) > MAX_SPEC:
         raise ValueError("Goal definition too large")
     return value
+
+
+def read_definition(path, repo):
+    """Read the exact owner-selected external regular file, with a hard byte bound."""
+    canonical = path.resolve(strict=True)
+    if path.is_symlink() or canonical.is_relative_to(repo):
+        raise ValueError("Goal definition must be an external regular file")
+    expected = canonical.lstat()
+    if not stat.S_ISREG(expected.st_mode) or expected.st_size > MAX_SPEC:
+        raise ValueError("Goal definition must be a small regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(canonical, flags), "rb") as handle:
+        if not os.path.samestat(expected, os.fstat(handle.fileno())):
+            raise ValueError("Goal definition changed while opening")
+        data = handle.read(MAX_SPEC + 1)
+    if len(data) > MAX_SPEC:
+        raise ValueError("Goal definition too large")
+    return spec(json.loads(data.decode("utf-8-sig")))
 
 
 def load(root, repo):
@@ -139,15 +158,18 @@ def review_request(root, repo, binding_value):
     return {**binding_value, **state["spec"]}
 
 
-def native_argv(harness, executable, prompt):
-    """Keep the user's configured permissions. No shell or bypass flags."""
-    if harness == "codex":
-        return [str(executable), "exec", "-"], prompt.encode("utf-8")
-    if harness == "claude":
-        return [str(executable), "-p", prompt], None
+def native_argv(harness, executable):
+    """Provider commands contain only the executable and fixed options."""
+    options = {"codex": ["exec", "-"], "claude": ["-p"],
+               "antigravity": ["--input-format", "stream-json", "--output-format", "stream-json"]}
+    return [str(executable), *options[harness]]
+
+
+def native_input(harness, prompt):
     if harness == "antigravity":
-        return [str(executable), "-p", prompt], None
-    raise ValueError("Unsupported harness")
+        message = {"event": "user", "message": {"content": prompt}}
+        return (json.dumps(message) + "\n").encode("utf-8")
+    return prompt.encode("utf-8")
 
 
 def native_path(harness, executable=None):
@@ -165,7 +187,8 @@ def prompt_for(state):
                "unmet_evidence": {k: h.get("goal_evidence", {}).get(k, "")[:350]
                                   for k in [key for key, status in h.get("results", {}).items()
                                             if status != "pass"][:4]},
-               "failures": [x[:500] for x in h.get("failures", [])[:4]]}
+               "failures": [x[:500] for x in h.get("failures", [])[:4]],
+               "review_feedback": h.get("review_feedback", {})}
               for h in state["history"][-2:]]
     return (marker(state["attempt"])
             + "Owner-authorized goal (immutable for this run):\n"
@@ -183,17 +206,42 @@ def prompt_for(state):
               "A verified increment may still leave the goal unfinished.")
 
 
+def receipt_locator(root, repo, binding_value):
+    identity = [str(repo), binding_value["goal_id"], binding_value["attempt"]]
+    return life.state_dir(root) / ("goal-attempt-" + json_hash(identity) + ".json")
+
+
+def register_receipt(root, repo, binding_value, path, nonce):
+    """Claim the attempt exactly once, even if duplicate start hooks run concurrently."""
+    locator = receipt_locator(root, repo, binding_value)
+    try:
+        fd = os.open(locator, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        # Keep the first claim and permanent evidence of ambiguous delivery.
+        locator.with_suffix(".ambiguous").touch()
+        return
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump({"turn": path.name, "nonce": nonce}, handle)
+
+
 def matching_receipt(root, repo, state):
     expected = {"goal_id": state["goal_id"], "attempt": state["attempt"],
                 "spec_sha256": state["spec_sha256"]}
-    matches = []
-    for path in life.state_dir(root).glob("turn-*.json"):
-        row = life.load(path)
-        if row.get("project") == str(repo) and row.get("goal_binding") == expected:
-            matches.append(row)
-    if len(matches) != 1:
-        raise ValueError("Missing or ambiguous managed lifecycle receipt; inspect native hooks and trust settings")
-    row = matches[0]
+    locator = receipt_locator(root, repo, expected)
+    if not locator.exists():
+        raise ValueError("Missing managed lifecycle receipt; inspect native hooks and trust settings")
+    claim = life.load(locator)
+    if (not re.fullmatch(r"turn-[0-9a-f]{64}\.json", claim.get("turn", ""))
+            or not re.fullmatch(r"[0-9a-f]{64}", claim.get("nonce", ""))):
+        raise ValueError("Invalid managed lifecycle receipt locator")
+    row = life.load(locator.with_name(claim["turn"]))
+    if locator.with_suffix(".ambiguous").exists():
+        raise ValueError("Missing or ambiguous managed lifecycle receipt; inspect duplicate native hooks")
+    if locator.with_suffix(".interrupted").exists() or row.get("status") == "interrupted":
+        raise ValueError("Managed lifecycle was interrupted")
+    if (row.get("nonce") != claim["nonce"] or row.get("project") != str(repo)
+            or row.get("goal_binding") != expected):
+        raise ValueError("Managed lifecycle receipt no longer matches this turn")
     if row.get("status") not in ("verified", "unverified"):
         raise ValueError("Managed lifecycle did not close; inspect interruption or hook failure")
     return row
@@ -204,6 +252,13 @@ def evaluate_receipt(state, receipt, version):
     result = {"status": receipt["status"], "version": version,
               "failures": receipt.get("failures", []), "results": {}}
     if receipt["status"] != "verified":
+        rejected = receipt.get("rejected_review")
+        if rejected:
+            result["review_feedback"] = {
+                "blocking_reason": (rejected.get("blocking_reason") or "")[:1000],
+                "findings": (rejected.get("findings") or "")[:500],
+                "evidence": {key: value[:350] for key, value in
+                             (rejected.get("evidence") or {}).items()}}
         return result
     if (receipt.get("verified_version") != version
             or receipt.get("local_verified_version") != version
@@ -274,7 +329,9 @@ def create(root, repo, definition, minutes, harness, executable):
 def recover(state, confirm_idle):
     # An interrupted parent may have left a child or hook alive. Never start a
     # competing writer based merely on an expired lock.
-    if state["status"] in ("running", "interrupted"):
+    # Older controllers stored unclosed attempts as blocked.
+    legacy_blocked_attempt = state["status"] == "blocked" and state.get("attempt") is not None
+    if state["status"] in ("running", "interrupted") or legacy_blocked_attempt:
         if not confirm_idle:
             raise ValueError("Confirm all previous CLI/hook processes have stopped with --confirm-idle")
         if state.get("started_at") is not None:
@@ -284,58 +341,121 @@ def recover(state, confirm_idle):
         state["status"] = "paused"
 
 
-def run(root, repo, state):
-    while state["remaining_seconds"] > 0:
-        if pause_requested(root, repo, state):
-            state["status"] = "paused"
-            break
-        try:
-            if approval(root, repo) != state["approved_sha256"]:
-                raise ValueError("Approved project policy changed")
-            executable = native_path(state["harness"], state["executable"])
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            state["status"], state["reason"] = "blocked", str(exc)[:1000]
-            break
-        state["attempt"] = secrets.token_hex(32)
-        state["status"], state["started_at"] = "running", time.time()
-        store(root, repo, state)
-        argv, data = native_argv(state["harness"], executable, prompt_for(state))
-        env = {**os.environ, ENV: state["attempt"]}
-        print("Goal attempt", state["attempt"][:12], "using", state["harness"], flush=True)
-        start = time.monotonic()
-        try:
-            process = subprocess.run(argv, cwd=repo, input=data,
-                                     stdin=subprocess.DEVNULL if data is None else None,
-                                     env=env, timeout=state["remaining_seconds"], check=False)
-            receipt = matching_receipt(root, repo, state)
-            if approval(root, repo) != state["approved_sha256"]:
-                raise ValueError("Project policy changed after managed turn")
-            row = evaluate_receipt(state, receipt, life.fingerprint(repo))
-            if process.returncode:
-                if row["status"] != "unverified":
-                    raise ValueError("Native CLI failed despite a verified receipt; inspect before resuming")
-                row["failures"] = [*row["failures"], "Native CLI exit %d" % process.returncode]
+class TurnInterrupted(ValueError):
+    """The host was interrupted or an actual closed turn could not be established."""
+
+
+class BudgetExhausted(ValueError):
+    """The owner-approved deadline expired before launch or acceptance."""
+
+
+def time_left(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise BudgetExhausted("Owner-approved runtime budget exhausted")
+    return remaining
+
+
+def closed_receipt(root, repo, state):
+    try:
+        return matching_receipt(root, repo, state)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # The host may exit before its hook or background worker.
+        raise TurnInterrupted(str(exc)) from exc
+
+
+def run_attempt(root, repo, state, deadline):
+    if approval(root, repo) != state["approved_sha256"]:
+        raise ValueError("Approved project policy changed")
+    executable = native_path(state["harness"], state["executable"])
+    state["attempt"] = secrets.token_hex(32)
+    argv = native_argv(state["harness"], executable)
+    data = native_input(state["harness"], prompt_for(state))
+    env = {**os.environ, ENV: state["attempt"]}
+    state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
+    store(root, repo, state)
+    print("Goal attempt", state["attempt"][:12], "using", state["harness"], flush=True)
+    try:
+        process = subprocess.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), check=False)
+    except (FileNotFoundError, PermissionError):
+        raise  # The native process could not start.
+    except OSError as exc:
+        raise TurnInterrupted("CLI process state unknown; confirm child processes stopped") from exc
+    # POSIX signals, shell 128+signal, and Windows STATUS_CONTROL_C_EXIT.
+    code = process.returncode
+    if code < 0 or 129 <= code <= 192 or code == 0xC000013A:
+        raise TurnInterrupted("Native CLI interrupted (exit %d); confirm child processes stopped" % code)
+    closed_receipt(root, repo, state)
+    try:
+        time_left(deadline)
+        if approval(root, repo) != state["approved_sha256"]:
+            raise ValueError("Project policy changed after managed turn")
+        version = life.fingerprint(repo)
+    finally:
+        # A late cancellation or duplicate from the host supersedes even a
+        # failing expensive check. Use the latest closed evidence to decide.
+        receipt = closed_receipt(root, repo, state)
+    row = evaluate_receipt(state, receipt, version)
+    if code and row["status"] != "unverified":
+        raise ValueError("Native CLI failed despite a verified receipt; inspect before resuming")
+    if code:
+        row["failures"] = [*row["failures"], "Native CLI exit %d" % code]
+    return row
+
+
+def run(root, repo, state, *, started=None):
+    # One deadline includes preparation, all attempts, checks and backoff.
+    deadline = (time.monotonic() if started is None else started) + state["remaining_seconds"]
+    try:
+        while True:
+            time_left(deadline)
+            if pause_requested(root, repo, state):
+                state.update(status="paused", reason="")
+                break
+            row = run_attempt(root, repo, state, deadline)
+            time_left(deadline)
             state["status"] = record(state, row)
             print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)
             state["reason"] = ("Repeated unchanged evidence; inspect the blocker"
                                if state["status"] == "stalled" else "")
-        except (KeyboardInterrupt, subprocess.TimeoutExpired):
-            state["status"], state["reason"] = "interrupted", "CLI interrupted or budget exhausted; confirm child processes stopped"
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            state["status"], state["reason"] = "blocked", str(exc)[:1000]
-        finally:
-            state["remaining_seconds"] = max(0, state["remaining_seconds"] - (time.monotonic() - start))
-            state["started_at"] = None
+            if state["status"] != "running":
+                break
+            state.update(started_at=None, remaining_seconds=max(0, deadline - time.monotonic()))
             store(root, repo, state)
-        if state["status"] != "running":
-            return state
-        # Back off on rejected evidence rather than hammering the same service.
-        if row["status"] == "unverified":
-            time.sleep(min(5, state["remaining_seconds"]))
-            state["remaining_seconds"] = max(0, state["remaining_seconds"] - 5)
-            store(root, repo, state)
-    if state["status"] not in (TERMINAL | {"paused", "blocked", "stalled", "interrupted"}):
-        state["status"], state["reason"] = "budget_exhausted", "Owner-approved runtime budget exhausted"
+            if row["status"] == "unverified":
+                time.sleep(min(5, time_left(deadline)))
+    except BudgetExhausted as exc:
+        state.update(status="budget_exhausted", reason=str(exc))
+    except TurnInterrupted as exc:
+        state.update(status="interrupted", reason=str(exc)[:1000])
+    except (KeyboardInterrupt, subprocess.TimeoutExpired):
+        state.update(status="interrupted", reason="CLI interrupted or timed out; confirm child processes stopped")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # No child was started, or a closed receipt has already been found.
+        state.update(status="blocked", reason=str(exc)[:1000], attempt=None)
+    state.update(started_at=None, remaining_seconds=max(0, deadline - time.monotonic()))
+    store(root, repo, state)
+    return state
+
+
+def resume_goal(root, repo, args):
+    state = load(root, repo)
+    if state["status"] in TERMINAL:
+        raise ValueError("Goal already closed")
+    recover(state, args.confirm_idle)
+    if args.minutes < 0:
+        raise ValueError("Additional budget cannot be negative")
+    if args.harness or args.executable:
+        harness = args.harness or state["harness"]
+        state["executable"] = str(native_path(harness, args.executable))
+        state["harness"] = harness
+    if approval(root, repo) != state["approved_sha256"]:
+        raise ValueError("Approved policy changed; abandon and authorize a new goal")
+    state["remaining_seconds"] += args.minutes * 60
+    if state["remaining_seconds"] <= 0:
+        raise ValueError("Additional owner-approved runtime budget required")
+    pause_path(root, repo).unlink(missing_ok=True)
+    state.update(status="paused", reason="")
     store(root, repo, state)
     return state
 
@@ -359,6 +479,7 @@ def main():
     abandon.add_argument("--confirm-idle", action="store_true")
     args = parser.parse_args()
     root = life.ROOT
+    started = time.monotonic()
     try:
         repo = life.project(Path.cwd())
         if args.action == "status":
@@ -372,39 +493,22 @@ def main():
             print("Pause requested; the current turn may finish.")
             return
         with lock(root, repo):
-            if args.action == "start":
-                file = args.goal_file
-                if file.is_symlink() or file.resolve().is_relative_to(repo) or file.stat().st_size > MAX_SPEC:
-                    raise ValueError("Goal definition must be a small owner-supplied external file")
-                definition = spec(json.loads(file.read_text(encoding="utf-8-sig")))
-                state = create(root, repo, definition, args.minutes, args.harness,
-                               native_path(args.harness, args.executable))
-            else:
+            if args.action == "abandon":
                 state = load(root, repo)
                 if state["status"] in TERMINAL:
                     raise ValueError("Goal already closed")
-                if args.action == "abandon":
-                    recover(state, args.confirm_idle)
-                    state["status"] = "abandoned"
-                    store(root, repo, state)
-                    print("Goal abandoned without reverting project files")
-                    return
                 recover(state, args.confirm_idle)
-                if args.minutes < 0:
-                    raise ValueError("Additional budget cannot be negative")
-                if args.harness or args.executable:
-                    harness = args.harness or state["harness"]
-                    state["executable"] = str(native_path(harness, args.executable))
-                    state["harness"] = harness
-                if approval(root, repo) != state["approved_sha256"]:
-                    raise ValueError("Approved policy changed; abandon and authorize a new goal")
-                state["remaining_seconds"] += args.minutes * 60
-                if state["remaining_seconds"] <= 0:
-                    raise ValueError("Additional owner-approved runtime budget required")
-                pause_path(root, repo).unlink(missing_ok=True)
-                state["status"], state["reason"] = "paused", ""
+                state["status"] = "abandoned"
                 store(root, repo, state)
-            state = run(root, repo, state)
+                print("Goal abandoned without reverting project files")
+                return
+            if args.action == "start":
+                definition = read_definition(args.goal_file, repo)
+                state = create(root, repo, definition, args.minutes, args.harness,
+                               native_path(args.harness, args.executable))
+            else:
+                state = resume_goal(root, repo, args)
+            state = run(root, repo, state, started=started)
             print(json.dumps({"goal_id": state["goal_id"], "status": state["status"],
                               "reason": state.get("reason", ""), "remaining_seconds": state["remaining_seconds"]},
                              ensure_ascii=True))

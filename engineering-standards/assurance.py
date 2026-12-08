@@ -242,6 +242,23 @@ class ReviewRejected(ValueError):
         return result
 
 
+def rejection(data, request, key, response_hash):
+    """Keep the exact review's diagnostics available for a later repair."""
+    findings = data.get("findings")
+    findings = findings[:4000] if isinstance(findings, str) else ""
+    blocker = data.get("blocking_reason")
+    if not isinstance(blocker, str) or not blocker.strip():
+        blocker = ("Reviewer did not identify a concrete blocking requirement; review remains unverified"
+                   if request.get("process_evaluation") else findings)
+    blocker = blocker[:1000]
+    proofs = data.get("evidence")
+    evidence = ({name: proofs[name][:4000] for name in request["required"]
+                 if isinstance(proofs.get(name), str)} if isinstance(proofs, dict) else {})
+    return ReviewRejected("Independent reviewer did not pass (" + data["verdict"] + "): " + blocker,
+                          process_quality(data.get("process_quality")), data["verdict"], key,
+                          response_hash, blocking_reason=blocker, findings=findings, evidence=evidence)
+
+
 def codex_review(executable, request, key):
     required = request["required"]
     scope = ("Read only authorized project " + json.dumps(request["project"]) +
@@ -397,22 +414,8 @@ def codex_review(executable, request, key):
     data = codex_call(executable, prompt, schema)
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
-    quality = process_quality(data.get("process_quality")) if request.get("process_evaluation") is True else None
     if data["verdict"] != "pass":
-        blocker = data.get("blocking_reason")
-        if request.get("process_evaluation") is True:
-            if not isinstance(blocker, str) or not blocker.strip() or len(blocker) > 1000:
-                blocker = "Reviewer did not identify a concrete blocking requirement; review remains unverified"
-        else:
-            blocker = str(data.get("findings", ""))[:1000]
-        proofs = data.get("evidence")
-        evidence = ({name: proofs[name][:4000] for name in required
-                     if isinstance(proofs.get(name), str)} if isinstance(proofs, dict) else {})
-        raise ReviewRejected("Independent Codex review did not pass (" + str(data["verdict"]) + "): " + blocker,
-                             quality, data["verdict"], key,
-                             digest(json.dumps(data,sort_keys=True,ensure_ascii=True).encode()),
-                             blocking_reason=blocker, findings=str(data.get("findings", ""))[:4000],
-                             evidence=evidence)
+        raise rejection(data, request, key, digest(json.dumps(data, sort_keys=True, ensure_ascii=True).encode()))
     if request.get("process_evaluation") is True and data["blocking_reason"] != "":
         raise ValueError("Independent review contradicts its pass verdict with a blocking reason")
     if criteria:
@@ -464,8 +467,7 @@ def review(repo, config, request):
         if (isinstance(data, dict) and data.get("request_sha256") == key
                 and data.get("verdict") in ("fail", "insufficient") and request.get("process_evaluation") is True):
             reviewer_path(repo, config["reviewer"])
-            raise ReviewRejected("Independent reviewer did not pass this exact request",
-                                 process_quality(data.get("process_quality")), data["verdict"], key, digest(response))
+            raise rejection(data, request, key, digest(response))
         raise ValueError("Independent reviewer did not pass this exact request")
     proofs = data.get("evidence")
     if not isinstance(proofs, dict):
