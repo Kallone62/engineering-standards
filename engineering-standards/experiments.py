@@ -308,8 +308,69 @@ def harbor_view(run):
                                      for k in ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd")}}
 
 
+def wall_efficiency(comparison):
+    """Task-level time savings with a strict all-pass quality prerequisite.
+
+    Existing compare() establishes matched conditions, complete independent
+    rewards and repetitions. Time totals are comparable only for equal counts.
+    """
+    rows = comparison["rows"]
+    clean = comparison["verdict"] == "no_proven_improvement" and bool(rows)
+    all_pass = clean and all(
+        r["baseline"]["attempts"] == r["candidate"]["attempts"] > 0
+        and all(r[arm]["passed"] == r[arm]["attempts"] for arm in ("baseline","candidate"))
+        for r in rows)
+    measured = []
+    if all_pass:
+        for row in rows:
+            a, b = (row[arm]["wall_seconds"] for arm in ("baseline","candidate"))
+            if not all(type(x) in (int,float) and math.isfinite(x) and x > 0 for x in (a,b)):
+                continue
+            measured.append({"task_id_sha256":row["task_id_sha256"],
+                             "baseline_seconds":a,"candidate_seconds":b,
+                             "relative_reduction":(a-b)/a})
+    complete = all_pass and len(measured) == len(rows)
+    gains = [r["relative_reduction"] for r in measured]
+    wins, losses = sum(g>0 for g in gains), sum(g<0 for g in gains)
+    return {"quality_all_pass":all_pass,"complete":complete,
+            "rows":measured,"improved_tasks":wins,"regressed_tasks":losses,
+            "mean_relative_reduction":math.fsum(gains)/len(gains) if complete else None,
+            "one_sided_sign_p":2.0**(-wins) if complete and wins and not losses else None}
+
+
+def assess_wall_efficiency(result, minimum_gain, alpha):
+    """Replace only success-gain requirements for this explicitly chosen goal."""
+    # Preserve every other blocker from the existing assessment. Independently
+    # require clean, entirely successful runs on BOTH suites before timing.
+    replaced = {"no_clean_holdout_improvement","insufficient_holdout_signal","below_minimum_practical_gain"}
+    blockers = [b for b in result["blockers"] if b not in replaced]
+    dev, hold = (wall_efficiency(result[split]) for split in ("development","holdout"))
+    for name, report in (("development",dev),("holdout",hold)):
+        if not report["quality_all_pass"]:
+            blockers.append("efficiency_quality_not_all_pass:"+name)
+        elif not report["complete"]:
+            blockers.append("efficiency_timing_incomplete:"+name)
+        if report["regressed_tasks"]:
+            blockers.append("efficiency_task_time_regression:"+name)
+    if hold["one_sided_sign_p"] is None or hold["one_sided_sign_p"] > alpha:
+        blockers.append("insufficient_efficiency_holdout_signal")
+    if hold["mean_relative_reduction"] is None or hold["mean_relative_reduction"] < minimum_gain:
+        blockers.append("below_minimum_efficiency_gain")
+    result["optimization_metric"] = "wall_seconds"
+    result["resource_efficiency"] = {"development":dev,"holdout":hold}
+    result["blockers"] = blockers
+    result["verdict"] = "candidate_for_independent_review" if not blockers else "not_ready"
+    result["limits"].extend([
+        "Explicit time-optimization experiment: all assigned trials in both arms must pass independent binary verification.",
+        "No task mean-time increase allowed; minimum_gain is mean relative task-level time reduction.",
+        "Sign test on distinct independent task directions is conditional on its assumptions; native scheduling and setup noise may affect duration.",
+        "Success statistics are descriptive in this mode. Reported token/cost counters may omit nested work; no total-cost or semantic-quality guarantee."
+    ])
+    return result
+
+
 def assess_harbor(records, baseline, candidate, dev_hash, hold_hash, minimum_repeats=3,
-                  minimum_gain=0.01, alpha=0.05):
+                  minimum_gain=0.01, alpha=0.05, optimization_metric="success_rate"):
     if len(records) != 4:
         raise ValueError("Four native Harbor results required")
     views, metrics, seen = [], [], set()
@@ -331,6 +392,10 @@ def assess_harbor(records, baseline, candidate, dev_hash, hold_hash, minimum_rep
     # The lock digest equality is enforced within each pair by the existing
     # comparison. Across splits, common backend/model/version must also match.
     result = assess(*views, minimum_repeats, minimum_gain, alpha)
+    if optimization_metric not in ("success_rate","wall_seconds"):
+        raise ValueError("Unknown Harbor optimization metric")
+    if optimization_metric == "wall_seconds":
+        assess_wall_efficiency(result,minimum_gain,alpha)
     result["kind"] = "harbor"
     result["native_metrics"] = dict(zip(("dev_before", "dev_after", "hold_before", "hold_after"), metrics))
     result["limits"].append("Native binary rewards and separate verifiers required; the approved task suite must actually exercise the mounted source.")

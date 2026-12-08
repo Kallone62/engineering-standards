@@ -74,6 +74,13 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
         other = dict(self.plan, objective="another candidate")
         self.assertEqual(improvement.run(self.repo, other, self.state)["status"],"blocked")
 
+    def test_time_optimization_requires_explicit_harbor_plan(self):
+        with self.assertRaisesRegex(ValueError,"Time optimization"):
+            improvement.validate(dict(self.plan,optimization_metric="wall_seconds"),self.repo)
+        with self.assertRaisesRegex(ValueError,"Time optimization"):
+            improvement.validate(dict(self.plan,evaluation_kind="harbor",optimization_metric="reported_tokens"),self.repo)
+        improvement.validate(dict(self.plan,evaluation_kind="harbor",optimization_metric="wall_seconds"),self.repo)
+
     def test_predeclared_development_prediction_is_persisted(self):
         key = hashlib.sha256(b"dev0").hexdigest()
         plan = dict(self.plan, development_predictions={key:"improve"})

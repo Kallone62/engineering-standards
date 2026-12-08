@@ -78,9 +78,12 @@ def validate(plan, repo):
                 "development_suite", "holdout_suite", "max_seconds",
                 "minimum_repeats", "minimum_gain", "alpha"}
     if (not isinstance(plan, dict) or not required <= set(plan)
-            or set(plan) - required - {"evaluation_kind", "development_predictions"} or plan["schema"] != 1
+            or set(plan) - required - {"evaluation_kind", "development_predictions", "optimization_metric"} or plan["schema"] != 1
             or plan.get("evaluation_kind", "caliper") not in ("caliper", "deterministic", "harbor")):
         raise ValueError("Invalid campaign plan schema")
+    if "optimization_metric" in plan and (plan["optimization_metric"] != "wall_seconds"
+                                           or plan.get("evaluation_kind") != "harbor"):
+        raise ValueError("Time optimization requires an explicit Harbor plan")
     experiments.prediction_spec(plan.get("development_predictions", {}))
     if plan["origin"] not in ("reactive", "research"):
         raise ValueError("Invalid improvement origin")
@@ -158,6 +161,8 @@ def propose(plan, proposer, candidate, deadline):
     request = {"schema": 1, "objective": plan["objective"], "hypothesis": plan["hypothesis"],
                "origin": plan["origin"], "evidence": plan["evidence"],
                "allowed_paths": plan["allowed_paths"], "baseline": plan["baseline"]}
+    if "optimization_metric" in plan:
+        request["optimization_metric"] = plan["optimization_metric"]
     # No held-out path, results, evaluator or full campaign configuration.
     if plan["proposer"]["kind"] == "codex":
         prompt = ("Read the binding AGENTS.md and engineering principles before work. "
@@ -223,6 +228,8 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
                "minimum_repeats": plan["minimum_repeats"],
                "minimum_gain": plan["minimum_gain"], "alpha": plan["alpha"],
                "max_seconds": remaining(deadline)}
+    if "optimization_metric" in plan:
+        request["optimization_metric"] = plan["optimization_metric"]
     raw = canonical(request)
     reply = invoke([sys.executable, "-I", str(evaluator)], scratch, raw, deadline, need_output=True)
     keys = ("dev_before", "dev_after", "hold_before", "hold_after")
@@ -245,7 +252,8 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
             raise ValueError("Harbor evaluator must be the trusted native adapter")
         result = experiments.assess_harbor(records, plan["baseline"], revision,
                     plan["development_suite"]["sha256"], plan["holdout_suite"]["sha256"],
-                    plan["minimum_repeats"], plan["minimum_gain"], plan["alpha"])
+                    plan["minimum_repeats"], plan["minimum_gain"], plan["alpha"],
+                    plan.get("optimization_metric","success_rate"))
     else:
         if len(set(hashes)) != 4:
             raise ValueError("Distinct independent evaluation artifacts required")

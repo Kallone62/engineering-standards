@@ -82,6 +82,40 @@ class HarborTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             assess(bad)
 
+    def test_quality_preserving_time_optimization_is_explicit_and_conservative(self):
+        records=[fixture("dev","1"*40,3),fixture("dev","2"*40,3),
+                 fixture("hold","1"*40,3),fixture("hold","2"*40,3)]
+        for idx in (0,2):
+            for rows in records[idx]["tasks"].values():
+                for row in rows:
+                    row["duration_seconds"]=2.0
+        def assess(rows,metric="wall_seconds",gain=0.1):
+            return experiments.assess_harbor(rows,"1"*40,"2"*40,"d"*64,"e"*64,
+                                             minimum_gain=gain,optimization_metric=metric)
+        self.assertEqual(assess(records,"success_rate")["verdict"],"not_ready")
+        result=assess(records)
+        self.assertEqual(result["verdict"],"candidate_for_independent_review")
+        self.assertEqual(result["resource_efficiency"]["holdout"]["mean_relative_reduction"],0.5)
+        self.assertFalse(result["promotion_authorized"])
+        self.assertEqual(assess(records,gain=0.6)["verdict"],"not_ready")
+        bad=copy.deepcopy(records)
+        bad[3]["tasks"]["hold0"][0].update(outcome="task_fail",assert_passed=False,native_reward=0)
+        self.assertIn("efficiency_quality_not_all_pass:holdout",assess(bad)["blockers"])
+        bad=copy.deepcopy(records)
+        bad[3]["tasks"]["hold0"][0]["duration_known"]=False
+        self.assertEqual(assess(bad)["verdict"],"not_ready")
+        bad=copy.deepcopy(records)
+        for row in bad[3]["tasks"]["hold0"]:
+            row["duration_seconds"]=3.0
+        self.assertIn("efficiency_task_time_regression:holdout",assess(bad)["blockers"])
+        bad=copy.deepcopy(records)
+        for row in bad[3]["tasks"]["hold0"]:
+            row["duration_seconds"]=2.0
+        self.assertIn("insufficient_efficiency_holdout_signal",assess(bad)["blockers"])
+        bad=copy.deepcopy(records)
+        bad[3]["lock_sha256"]="c"*64
+        self.assertEqual(assess(bad)["verdict"],"not_ready")
+
     def test_native_lock_normalizes_only_source_mount(self):
         with tempfile.TemporaryDirectory() as tmp:
             one, two=Path(tmp)/"a",Path(tmp)/"b"
