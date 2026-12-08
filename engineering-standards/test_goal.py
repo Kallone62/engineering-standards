@@ -146,6 +146,24 @@ class GoalTests(unittest.TestCase):
         self.assertEqual([r["status"] for r in result["history"]],
                          ["verified_increment", "verified_increment", "completed"])
 
+    def test_rejected_turn_retries_automatically_without_counting_exit_zero_as_proof(self):
+        calls = []
+        def launch(argv, **kwargs):
+            calls.append(self.state["attempt"])
+            first = len(calls) == 1
+            life.save(life.state_dir(self.root) / ("turn-" + str(len(calls)) + ".json"),
+                      self.receipt("unverified" if first else "verified", complete=not first))
+            return subprocess.CompletedProcess(argv, 1 if first else 0)
+        with patch.object(goal, "approval", return_value=self.state["approved_sha256"]), \
+             patch.object(goal, "native_path", return_value=Path(sys.executable)), \
+             patch.object(goal.life, "fingerprint", return_value=self.version), \
+             patch.object(goal.time, "sleep"), \
+             patch.object(goal.subprocess, "run", side_effect=launch):
+            result = goal.run(self.root, self.repo, self.state)
+        self.assertEqual(len(set(calls)), 2)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual([row["status"] for row in result["history"]], ["unverified", "completed"])
+
     def test_zero_exit_without_hook_receipt_blocks(self):
         result, count = self.execute([True], missing_hook=True)
         self.assertEqual(count, 1)
