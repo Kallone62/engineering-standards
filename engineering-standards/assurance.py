@@ -173,8 +173,18 @@ def codex_call(executable, prompt, schema):
             argv.extend(["-c", 'windows.sandbox="elevated"'])
         argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
                      "--output-schema", str(spec), "--output-last-message", str(result), "-"])
-        proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=90, check=False)
+        # Size the initial budget by structured review complexity; retry only
+        # a timeout, never a semantic rejection or a permission failure.
+        complex_review = len(prompt.encode("utf-8")) > 16000 or len(json.dumps(schema)) > 3000
+        for budget in (360 if complex_review else 180, 600):
+            result.unlink(missing_ok=True)
+            try:
+                proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=budget, check=False)
+                break
+            except subprocess.TimeoutExpired:
+                if budget == 600:
+                    raise ValueError("Independent Codex review timed out after expanded budget") from None
         if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
             raise ValueError("Independent Codex session failed or returned no evidence")
         data = json.loads(result.read_text(encoding="utf-8"))
@@ -368,6 +378,23 @@ def codex_review(executable, request, key):
                    "A general test exit code or producer statement does not prove every criterion. "
                    "If a criterion is not met report fail; if it cannot be established report insufficient. "
                    "Do not add, remove or reinterpret binding criteria. Overall pass requires all criteria to pass.")
+    goal_review = request.get("goal_review")
+    if goal_review is not None:
+        goal_criteria = acceptance_criteria(goal_review["acceptance_criteria"])
+        if not goal_criteria:
+            raise ValueError("Goal requires explicit acceptance criteria")
+        schema["properties"]["goal_results"] = acceptance_schema(goal_criteria)
+        schema["required"].append("goal_results")
+        expected.add("goal_results")
+        prompt += (
+            "\nManaged goal: the ordinary verdict concerns this turn and all binding constraints, "
+            "including the owner's immutable goal scope and constraints. Independently inspect the "
+            "whole goal against each explicit goal criterion, even if no files changed. "
+            "Return exact criterion IDs, status and inspectable evidence in goal_results. "
+            "An unfinished goal criterion alone is not grounds to reject a correct increment; "
+            "a real scope/constraint violation is grounds to reject. Do not infer completion from "
+            "the producer's claims or test exit codes. Goal criteria do not replace the approved "
+            "project acceptance criteria.")
     data = codex_call(executable, prompt, schema)
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
@@ -399,6 +426,8 @@ def codex_review(executable, request, key):
         result["process_quality"] = process_quality(data["process_quality"])
     if criteria:
         result["acceptance_results"] = data["acceptance_results"]
+    if goal_review is not None:
+        result["goal_results"] = acceptance_results(goal_criteria, data.get("goal_results"))
     return result
 
 
@@ -454,6 +483,11 @@ def review(repo, config, request):
         result["findings"] = data["findings"][:1000]
     if criteria:
         result["acceptance_results"] = require_acceptance_pass(criteria, data.get("acceptance_results"))
+    if request.get("goal_review") is not None:
+        goal_criteria = acceptance_criteria(request["goal_review"]["acceptance_criteria"])
+        if not goal_criteria:
+            raise ValueError("Goal requires explicit acceptance criteria")
+        result["goal_results"] = acceptance_results(goal_criteria, data.get("goal_results"))
     if request.get("process_evaluation") is True:
         quality = process_quality(data.get("process_quality"))
         # Existing external adapters are supported. Missing optional process
