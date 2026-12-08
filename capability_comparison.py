@@ -14,6 +14,9 @@ import assurance
 import improvement
 import experiments
 from test_experiments import fixture
+from test_harbor_eval import fixture as harbor_fixture
+import inspect
+import copy
 
 with tempfile.TemporaryDirectory(prefix="engineering-comparison-") as tmp:
     home=Path(tmp)
@@ -89,6 +92,30 @@ with tempfile.TemporaryDirectory(prefix="engineering-comparison-") as tmp:
     key=hashlib.sha256(b"t1").hexdigest()
     feedback=experiments.development_feedback({key:"unchanged"},{"development":comparison}) if hasattr(experiments,"development_feedback") else None
     prediction_feedback=bool(feedback and feedback["contradicted"]==1)
-    print(json.dumps({"campaign_history":history,"read_coverage":read_coverage,
+    # Both versions see the same independently verified binary reward fixtures.
+    # Every task is successful in both arms, but the candidate is twice as fast.
+    runs=[harbor_fixture("dev","1"*40,3),harbor_fixture("dev","2"*40,3),
+          harbor_fixture("hold","1"*40,3),harbor_fixture("hold","2"*40,3)]
+    for index in (0,2):
+        for rows in runs[index]["tasks"].values():
+            for row in rows:
+                row["duration_seconds"]=2.0
+    def assess(rows, **kwargs):
+        return experiments.assess_harbor(rows,"1"*40,"2"*40,"d"*64,"e"*64,
+                                         minimum_gain=0.1,**kwargs)
+    assert assess(runs)["verdict"]=="not_ready"
+    efficiency=False
+    if "optimization_metric" in inspect.signature(experiments.assess_harbor).parameters:
+        result=assess(runs,optimization_metric="wall_seconds")
+        efficiency=(result["verdict"]=="candidate_for_independent_review"
+                    and result["resource_efficiency"]["holdout"]["mean_relative_reduction"]==0.5
+                    and result["promotion_authorized"] is False)
+        negative=copy.deepcopy(runs)
+        negative[3]["tasks"]["hold0"][0].update(outcome="task_fail",assert_passed=False,native_reward=0)
+        assert assess(negative,optimization_metric="wall_seconds")["verdict"]=="not_ready"
+        missing=copy.deepcopy(runs)
+        missing[3]["tasks"]["hold0"][0]["duration_known"]=False
+        assert assess(missing,optimization_metric="wall_seconds")["verdict"]=="not_ready"
+    print(json.dumps({"quality_preserving_efficiency":efficiency,"campaign_history":history,"read_coverage":read_coverage,
                       "criterion_failure_blocks_general_pass":rejected,"failure_sequence":failure_sequence,
                       "prediction_feedback":prediction_feedback,"native_diagnosis":native_diagnosis},sort_keys=True))

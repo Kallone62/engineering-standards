@@ -17,7 +17,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: e4a2af1730e7225d0e639aeae42e6ac87df4b949
+          ref: cf6524da773f959ed19ca9c3e3ac87efced41952
           path: candidate
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -34,7 +34,7 @@ jobs:
           candidate = json.loads(Path("candidate.json").read_text())
           print("BASELINE", json.dumps(baseline, sort_keys=True))
           print("CANDIDATE", json.dumps(candidate, sort_keys=True))
-          assert baseline.keys() == candidate.keys() and len(candidate) == 6
+          assert baseline.keys() == candidate.keys() and len(candidate) == 7
           assert all(v is False for v in baseline.values()), "Baseline already provides a claimed new capability"
           assert all(v is True for v in candidate.values()), "Candidate does not establish a claimed new capability"
           PY
