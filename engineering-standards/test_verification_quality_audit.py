@@ -42,6 +42,27 @@ CASES.extend([
     ]
 ])
 
+# Goal-specific negative controls: prove the new completion and receipt gates
+# are discriminating, not merely exercised on their happy path.
+CASES.extend([
+    ["G01", "goal.py",
+     'if (receipt.get("verified_version") != version',
+     'if (False',
+     "test_goal", "Eski goal doğrulama sürümünün kabulü"],
+    ["G02", "goal.py",
+     'if all(v == "pass" for v in result["results"].values())',
+     'if any(v == "pass" for v in result["results"].values())',
+     "test_goal", "Kısmi hedefin tamamlanmış sayılması"],
+    ["G03", "goal.py",
+     'if len(matches) != 1:',
+     'if not matches:',
+     "test_goal", "Belirsiz goal receipt kabulü"],
+    ["G04", "goal.py",
+     'if receipt["status"] != "verified":',
+     'if False:',
+     "test_goal", "Doğrulanmamış goal kapanışının kabulü"]
+])
+
 def run(root, modules):
     try:
         p = subprocess.run([sys.executable, "-B", "-m", "unittest", *modules.split()],
