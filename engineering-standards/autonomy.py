@@ -21,10 +21,9 @@ import improvement
 import independent_eval
 import lifecycle as life
 
-# Release and validation machinery cannot be modified by an unattended campaign.
-# Initial scope can cover observations only; changes to enforcement or deployment
-# machinery remain separately reviewed engineering work.
-AUTONOMOUS_PATHS = {"engineering-standards/observations.py"}
+# Admission, authority and release machinery remain immutable in campaigns.
+# A standing policy may grant the separated, independently evaluated methods.
+AUTONOMOUS_PATHS = {"engineering-standards/observations.py", improvement.METHOD_PATH}
 REQUIRED_JOBS = {"tests (ubuntu-latest)", "tests (windows-latest)"}
 BRANCH_PREFIX = "engineering-validation-"
 
@@ -296,10 +295,20 @@ def reserve(root, repo, envelope, cid):
 
 def plan_for(root, repo, envelope, request):
     required = {"origin","objective","hypothesis","evidence","signal"}
-    if not isinstance(request,dict) or not required <= set(request) or set(request)-required-{"evaluation_kind","signal_scope","development_predictions"}:
+    if not isinstance(request,dict) or not required <= set(request) or set(request)-required-{"evaluation_kind","signal_scope","development_predictions","method_target"}:
         raise ValueError("Only sanitized objective and evidence data are accepted")
     p = envelope["policy"]
     kind = request.get("evaluation_kind","deterministic")
+    target = request.get("method_target")
+    if "method_target" in request:
+        if (target not in improvement.METHOD_TARGETS or improvement.METHOD_PATH not in p["allowed_paths"]
+                or kind != "harbor"):
+            raise ValueError("Method evolution is not authorized or lacks independent Harbor evaluation")
+        paths = [improvement.METHOD_PATH]
+    else:
+        paths = ["engineering-standards/observations.py"]
+        if not set(paths) <= set(p["allowed_paths"]):
+            raise ValueError("Observations scope is not authorized")
     scope = request.get("signal_scope","project")
     if scope not in ("project","cross_project") or (scope == "cross_project" and
             (p.get("cross_project") is not True or request["origin"] != "reactive")):
@@ -316,10 +325,12 @@ def plan_for(root, repo, envelope, request):
         raise ValueError("Evaluation kind is not authorized")
     plan = {"schema":1,"origin":request["origin"],"objective":request["objective"],
             "hypothesis":request["hypothesis"],"evidence":request["evidence"],
-            "allowed_paths":p["allowed_paths"],"baseline":improvement.head(repo),
+            "allowed_paths":paths,"baseline":improvement.head(repo),
             "proposer":p["proposer"],"evaluator":evaluator,**suites,
             "max_seconds":p["max_seconds"],"minimum_repeats":3,"minimum_gain":0.01,
             "alpha":0.05,"evaluation_kind":kind}
+    if "method_target" in request:
+        plan["method_target"] = target
     if "development_predictions" in request:
         plan["development_predictions"] = request["development_predictions"]
     improvement.validate(plan,repo)
@@ -674,7 +685,7 @@ def context(root,repo):
         return prefix+(f'\nStanding Engineering Improvement authorization: {remaining} campaigns remain. '
                 'On a relevant verified problem or research opportunity, prepare only a sanitized '
                 'request with origin, objective, hypothesis, evidence and signal (null for research), '
-                'optional evaluation_kind, signal_scope and development_predictions (known development task hashes and expected directions). Available evaluation kinds: '+json.dumps(available)+'. '
+                'optional evaluation_kind, signal_scope, development_predictions and method_target. For authorized technical method evolution choose verification or improvement and Harbor; only that method family can change. Available evaluation kinds: '+json.dumps(available)+'. '
                 'Choose Harbor for real agent-performance hypotheses; never silently substitute a deterministic oracle. '
                 'For authorized cross-project signals use origin reactive and signal_scope cross_project. '
                 f'Run python -B "{cli}" improvement-auto REQUEST.json in this authorized source repo. '

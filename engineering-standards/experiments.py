@@ -12,6 +12,53 @@ import math
 import re
 from pathlib import Path
 import sys
+import subprocess
+import tempfile
+import os
+
+METHOD_NAMES = {"verification_strategy", "improvement_strategy", "development_directions"}
+METHOD_LIMIT = 256 * 1024
+
+
+def call_method(name, payload):
+    """Execute technical methods outside the protected controller's process.
+
+    This is not an OS sandbox. Campaign scope checks and independent evidence
+    govern trusted candidate code; never pass secrets or holdout data here.
+    """
+    if name not in METHOD_NAMES:
+        raise ValueError("Unknown technical method")
+    path = Path(__file__).resolve().parent / "methods.py"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > METHOD_LIMIT:
+        raise ValueError("Technical methods unavailable")
+    manifest_path = path.parent / "manifest.json"
+    if manifest_path.exists() or manifest_path.is_symlink():
+        from hook_runtime import read_text
+        manifest = json.loads(read_text(manifest_path))
+        if hashlib.sha256(read_text(path).encode()).hexdigest() != manifest.get("methods_sha256"):
+            raise ValueError("Installed technical method integrity failure")
+    raw = json.dumps(payload, ensure_ascii=True, allow_nan=False).encode()
+    if len(raw) > METHOD_LIMIT:
+        raise ValueError("Technical method input too large")
+    code = ("import json,runpy,sys\n"
+            "methods=runpy.run_path(sys.argv[1]); data=json.load(sys.stdin)\n"
+            "print(json.dumps(methods[sys.argv[2]](data),allow_nan=False))\n")
+    env = {k:v for k,v in os.environ.items() if k.upper() in ("SYSTEMROOT","WINDIR")}
+    with tempfile.TemporaryDirectory(prefix="engineering-method-") as tmp, tempfile.TemporaryFile() as out:
+        proc = subprocess.run([sys.executable,"-I","-B","-c",code,str(path),name],
+                              cwd=tmp,input=raw,stdout=out,stderr=subprocess.DEVNULL,
+                              timeout=10,check=False,env=env)
+        if proc.returncode or out.tell() > METHOD_LIMIT:
+            raise ValueError("Technical method returned invalid output")
+        out.seek(0)
+        return json.loads(out.read(METHOD_LIMIT+1))
+
+
+def method_guidance(value):
+    if not isinstance(value,str) or not value.strip() or len(value)>2000:
+        raise ValueError("Invalid technical guidance")
+    return value
+
 
 MAX_BYTES = 64 * 1024 * 1024
 USABLE = {"pass", "task_fail", "cheat"}
@@ -149,20 +196,28 @@ def development_feedback(predictions, evaluation, deterministic_records=None):
     changes or modify any acceptance threshold.
     """
     prediction_spec(predictions)
-    observed = {}
+    measured = []
     if deterministic_records is not None:
         left, right = deterministic_records
-        for case in left.keys() & right.keys():
+        for case in sorted(left.keys() & right.keys()):
             a, b = left[case], right[case]
             if len(set(a)) == len(set(b)) == 1:
-                direction = "improve" if b[0] > a[0] else "regress" if b[0] < a[0] else "unchanged"
-                observed[hashlib.sha256(case.encode()).hexdigest()] = direction
+                measured.append({"id":hashlib.sha256(case.encode()).hexdigest(),
+                                 "before":int(a[0]),"after":int(b[0])})
     else:
         dev = evaluation.get("development", {})
         if dev.get("verdict") in ("positive_signal", "no_proven_improvement", "regression"):
             for row in dev["rows"]:
-                a, b = row["baseline"]["passed"], row["candidate"]["passed"]
-                observed[row["task_id_sha256"]] = ("improve" if b > a else "regress" if b < a else "unchanged")
+                measured.append({"id":row["task_id_sha256"],"before":row["baseline"]["passed"],
+                                 "after":row["candidate"]["passed"]})
+    # Feedback is optional/advisory, never an input to the acceptance gate.
+    # Do not expose the holdout, source workspaces or mutable evaluation object.
+    observed = call_method("development_directions", measured)
+    expected = {r["id"]: ("improve" if r["after"]>r["before"] else
+                         "regress" if r["after"]<r["before"] else "unchanged") for r in measured}
+    if (not isinstance(observed,dict) or any(k not in expected or v != expected[k]
+                                             for k,v in observed.items())):
+        raise ValueError("Technical feedback contradicted measured evidence")
     rows = []
     for key, expected in sorted(predictions.items()):
         actual = observed.get(key)

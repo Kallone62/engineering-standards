@@ -294,6 +294,27 @@ def codex_review(executable, request, key):
                    "A general test exit code or producer statement does not prove every criterion. "
                    "If a criterion is not met report fail; if it cannot be established report insufficient. "
                    "Do not add, remove or reinterpret binding criteria. Overall pass requires all criteria to pass.")
+    from experiments import call_method, method_guidance
+    checks = request.get("check_diagnostics", [])
+    profile = {"checks":[{"status":row.get("status")} for row in checks],
+               "criteria_count":len(criteria),
+               "native_errors":bool((request.get("observations") or {}).get("native_failure_evidence"))}
+    strategy = call_method("verification_strategy",profile)
+    if not isinstance(strategy,dict) or set(strategy)!={"guidance","check_order"}:
+        raise ValueError("Invalid verification strategy")
+    order = strategy["check_order"]
+    if (not isinstance(order,list) or any(type(x) is not int for x in order)
+            or sorted(order)!=list(range(len(checks)))):
+        raise ValueError("Verification strategy omitted or invented check evidence")
+    prompt += ("\nAdvisory evidence inspection strategy: " + method_guidance(strategy["guidance"]) +
+               "\nCheck diagnostic indices in suggested order: " + json.dumps(order) +
+               ". All supplied evidence and all binding criteria still apply; the strategy cannot waive them.")
+    if "method_independence" in required:
+        prompt += ("\nFor method_independence, inspect the exact changed function bodies, protected "
+                   "controller and independently frozen benchmark coverage. Verify that the changed "
+                   "method was actually exercised, that acceptance evidence is produced independently, "
+                   "and that no acceptance rule, authority, or evidence was weakened. If any cannot "
+                   "be established, return insufficient or fail.")
     data = codex_call(executable, prompt, schema)
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")

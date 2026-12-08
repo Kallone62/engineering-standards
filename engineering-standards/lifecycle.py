@@ -1220,7 +1220,7 @@ def campaign_engine(root):
     documents(root)
     folder = root / "engineering"
     manifest = json.loads(read_text(folder / "manifest.json"))
-    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval"):
+    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "methods"):
         if sha(read_text(folder / (name + ".py")).encode()) != manifest.get(name + "_sha256"):
             raise ValueError("Improvement runtime missing or changed: " + name)
     import improvement
@@ -1332,6 +1332,7 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
         raise ValueError("Candidate changed protected decision records")
     for name in changed:
         engine.safe_path(name)
+    engine.verify_method_scope(repo,plan,candidate,changed)
     patch_path = result_path.parent / "candidate.patch"
     if patch_path.is_symlink() or not patch_path.is_file() or patch_path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError("Missing or linked candidate patch")
@@ -1361,6 +1362,11 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
                            "evaluation": result["evaluation"],
                            "objective": plan["objective"], "hypothesis": plan["hypothesis"]},
                        "observations": {}, "experience": "Independent release review of exact candidate"}
+            if "method_target" in plan:
+                request["required"].append("method_independence")
+                request["campaign"]["method_target"] = plan["method_target"]
+                request["campaign"]["method_functions"] = sorted(engine.METHOD_TARGETS[plan["method_target"]])
+                request["campaign"]["evaluation_artifacts"] = result["evaluation"].get("artifact_sha256")
             assurance.bind_acceptance(request, cfg)
             proof = assurance.review(work, cfg, request)
             engine.clean(work, candidate)
