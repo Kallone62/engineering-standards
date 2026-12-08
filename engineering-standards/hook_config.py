@@ -70,7 +70,7 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
     handlers = {}
     for event in events:
         handler = {"type": "command", "command": command(root, harness, event, approved_sha256, global_lifecycle),
-                   "timeout": 360 if global_lifecycle and event == "Stop" else 120 if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation") else 110 if event == "Stop" else 45}
+                   "timeout": 2400 if global_lifecycle and event == "Stop" else 120 if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation") else 110 if event == "Stop" else 45}
         if harness == "claude" and os.name == "nt":
             handler["shell"] = "powershell"
         if harness == "codex" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUse"):
