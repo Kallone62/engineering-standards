@@ -60,6 +60,28 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
             v["kind"]=kind
         return v
 
+    def test_native_proposer_preserves_windows_sandbox_and_scope(self):
+        from unittest.mock import patch
+        plan = dict(self.plan, proposer={"kind":"codex"})
+        for platform in ("win32", "linux"):
+            with self.subTest(platform=platform), \
+                 patch.object(improvement.sys, "platform", platform), \
+                 patch.object(improvement, "invoke") as invoke:
+                improvement.propose(plan,self.proposer,self.repo,123)
+                invoke.assert_called_once()
+                argv,cwd,prompt,deadline = invoke.call_args.args
+                self.assertEqual(cwd,self.repo)
+                self.assertEqual(deadline,123)
+                self.assertIn("--ignore-user-config",argv)
+                self.assertIn("--ephemeral",argv)
+                self.assertIn('approval_policy="never"',argv)
+                self.assertEqual(argv[argv.index("--sandbox")+1],"workspace-write")
+                self.assertIn("features.hooks=false",argv)
+                self.assertNotIn("--dangerously-bypass-approvals-and-sandbox",argv)
+                self.assertEqual('windows.sandbox="elevated"' in argv,platform=="win32")
+                self.assertNotIn(str(self.hold).encode(),prompt)
+                self.assertNotIn(str(self.evaluator).encode(),prompt)
+
     def test_real_worktrees_stage_candidate_without_promotion(self):
         result = improvement.run(self.repo, self.plan, self.state)
         self.assertEqual(result["status"], "ready_for_independent_review")
