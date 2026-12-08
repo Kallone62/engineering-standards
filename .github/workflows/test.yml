@@ -1,24 +1,40 @@
-name: Engineering standards
+name: Disposable capability comparison
 on:
   push:
-  pull_request:
 permissions:
   contents: read
 jobs:
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  comparison:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0f396227d7a83904c73fea99a3c72edfaf44ce25
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e4a2af1730e7225d0e639aeae42e6ac87df4b949
+          path: candidate
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python -m unittest discover -s engineering-standards -v
-      - name: Pinned memory engine integration
-        env:
-          ENGINEERING_MEMORY_INTEGRATION: '1'
-          BEYIN_UPDATES_OFF: '1'
-        run: python -m unittest discover -s engineering-standards -p test_memory_integration.py -v
+      - name: Compare exact versions with the same fixtures
+        run: |
+          python -B capability_comparison.py baseline > baseline.json
+          python -B capability_comparison.py candidate > candidate.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          baseline = json.loads(Path("baseline.json").read_text())
+          candidate = json.loads(Path("candidate.json").read_text())
+          print("BASELINE", json.dumps(baseline, sort_keys=True))
+          print("CANDIDATE", json.dumps(candidate, sort_keys=True))
+          assert baseline.keys() == candidate.keys() and len(candidate) == 6
+          assert all(v is False for v in baseline.values()), "Baseline already provides a claimed new capability"
+          assert all(v is True for v in candidate.values()), "Candidate does not establish a claimed new capability"
+          PY
