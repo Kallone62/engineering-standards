@@ -647,6 +647,61 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertIsNone(life.load(self.p)["verified_version"])
 
+    def test_managed_goal_independently_checks_whole_goal_without_replacing_turn_gate(self):
+        import goal
+        import os
+        record = self.repo / "decisions.md"
+        record.write_text("Fixture requirements", encoding="utf-8")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        reviewer = self.root / "reviewer.py"
+        # Independent fixture oracle reads actual project content rather than
+        # trusting the producer's reflection or requested completion status.
+        reviewer.write_text(
+            "import sys,json,hashlib,pathlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            "assert {'independent','learning'} <= set(req['required'])\n"
+            "assert req['goal_review']['acceptance_criteria']=={'whole':'app.txt contains v2'}\n"
+            "assert req['acceptance_criteria']=={'scope':'Fixture scope preserved'}\n"
+            "passed=(pathlib.Path(req['project'])/'app.txt').read_text()=='v2'\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{name:'fixture oracle' for name in req['required']},"
+            "'acceptance_results':{'scope':{'status':'pass','evidence':'fixture scope'}},"
+            "'goal_results':{'whole':{'status':'pass' if passed else 'fail','evidence':'actual app.txt'}}}))\n",
+            encoding="utf-8")
+        cfg.write_text(json.dumps({"checks":[{"name":"smoke","argv":[sys.executable,"-c","pass"]}],
+            "assurance":{"decision_records":["decisions.md"],"reviewer":{
+                "path":str(reviewer),"sha256":life.sha(reviewer.read_bytes())},
+                "acceptance_criteria":{"scope":"Fixture scope preserved"}}}), encoding="utf-8")
+        self.git("add",".")
+        self.git("commit","-m","goal fixture")
+        life.enable(self.root,self.repo,approve=True)
+        state = goal.create(self.root,self.repo,{"objective":"Implement v2","constraints":[],
+                            "acceptance_criteria":{"whole":"app.txt contains v2"}},5,"claude",sys.executable)
+        for i, expected in enumerate(("verified_increment", "completed")):
+            state["attempt"] = str(i+1) * 64
+            state["status"] = "running"
+            goal.store(self.root,self.repo,state)
+            self.payload["prompt"] = goal.prompt_for(state)
+            self.payload["session_id"] = "goal-" + str(i)
+            self.p = life.session_path(self.root,self.repo,life.sha(("claude\0"+self.payload["session_id"]).encode()))
+            with patch.dict(os.environ,{goal.ENV:state["attempt"]}):
+                token = self.start()
+                if i:
+                    self.file.write_text("v2",encoding="utf-8")
+                life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
+                             decision_review="reviewed",experience="fixture attempt")
+                self.assertEqual(self.event("Stop"),{})
+            receipt = goal.matching_receipt(self.root,self.repo,state)
+            self.assertEqual(receipt["status"],"verified")
+            self.assertEqual(goal.evaluate_receipt(state,receipt,life.fingerprint(self.repo))["status"],expected)
+            self.assertEqual(receipt["independent_evidence"]["acceptance_results"]["scope"]["status"],"pass")
+        # Revoking the approved policy cannot leave a previously passed goal
+        # usable as a receipt for a new attempt.
+        cfg.write_text("{}",encoding="utf-8")
+        with self.assertRaises(ValueError):
+            goal.review_request(self.root,self.repo,receipt["goal_binding"])
+
     def test_acceptance_contract_visible_and_enforced_through_lifecycle(self):
         record = self.repo / "decisions.md"
         record.write_text("Explicit requirements", encoding="utf-8")
