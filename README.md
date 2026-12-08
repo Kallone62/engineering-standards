@@ -46,7 +46,7 @@ Codex'te Settings > Hooks bölümünden kurduğum hook'ların komutlarını kont
 
 Her uygulamada çalışacağım projenin klasörünü doğrudan açıyorum. Sadece prompt içerisinde klasör yolunu belirtmek yeterli olmayabilir.
 
-Mühendislik yaşam döngüsünü kullanacağım projelerde önce [hafıza ve proje yapılandırmasını](docs/lifecycle.md) hazırlıyorum. Daha sonra proje kökünde:
+Mühendislik yaşam döngüsünü kullanmak istediğim projelerde [gerekli yapılandırmayı](docs/lifecycle.md) hazırlayıp proje kökünde şu komutları çalıştırıyorum:
 
 ```powershell
 python "$HOME/.engineering-standards/engineering/lifecycle.py" enable --approve-checks
@@ -54,8 +54,6 @@ python "$HOME/.engineering-standards/engineering/lifecycle.py" status
 ```
 
 Hafıza ve kapanış için uygulamalara bütün bilgisayara yazma izni vermiyorum. AI öğrenim değerlendirmesini kendi proje klasöründe hazırlıyor; onayladığım kapanış hook'u mevcut hafıza motoruyla işliyor. Bu nedenle Codex'te her öğrenim kaydı için çalışma alanı dışına yazma izni vermek gerekmiyor. Güncellemeden sonra mevcut projelerde yukarıdaki enable komutunu bir kez tekrar çalıştırıyorum.
-
-Hedefim her yeni Git projesinde mühendislik yaşam döngüsünün otomatik başlaması ve gerektiğinde devre dışı bırakılabilmesi.
 
 `enabled: true` tek başına hook'ların çalıştığı anlamına gelmiyor. Bir görevden sonra `recent` boşsa doğru proje klasörünün açıldığını ve hook'ların etkin olduğunu kontrol ediyorum.
 
