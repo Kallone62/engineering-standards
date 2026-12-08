@@ -73,6 +73,28 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "did not pass"):
                 a.codex_review(Path("codex"), {"required": ["learning"], "project": "/fixture"}, "bound")
 
+    def test_submission_instructions_include_reusable_capabilities(self):
+        prompt = life.submission_instructions(Path("/fixture"), "session.nonce")
+        self.assertIn("yeniden kullanılabilir yazılım kabiliyetlerini de değerlendir", prompt)
+        self.assertIn("kullanıcı istemeden", prompt)
+        self.assertIn("kaynak depo/dosya ve sürüm", prompt)
+        self.assertIn("Mevcut kabiliyetleri yeniden geliştirmeden önce hafızada ara", prompt)
+        self.assertIn("gereksiz tekrar kayıt üretme", prompt)
+
+    def test_learning_reviewer_checks_capability_records_without_forcing_duplicates(self):
+        req = {"required": ["learning"], "project": "/fixture"}
+        reply = {"verdict": "fail", "evidence": {"learning": "missing reusable module note"},
+                 "findings": "Missing capability record"}
+        with patch.object(a, "codex_call", return_value=reply) as call:
+            with self.assertRaisesRegex(ValueError, "did not pass"):
+                a.codex_review(Path("codex"), req, "bound")
+        prompt = call.call_args.args[1]
+        self.assertIn("newly created software capabilities for cross-project reuse", prompt)
+        self.assertIn("source repository/file and version", prompt)
+        self.assertIn("Reject an actually missing required capability record", prompt)
+        self.assertIn("Do not require duplicate notes, notes for every helper", prompt)
+        self.assertIn("distinguish reusable code from production readiness", prompt)
+
     def test_current_mechanical_evidence_is_separate_from_historical_claims(self):
         request = {"required":["learning"],"project":"/fixture",
                    "mechanical_evidence":{"source":"local_stop_hook","scope":"current_turn"}}

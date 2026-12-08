@@ -585,13 +585,18 @@ def submission_instructions(root, token):
     cli = (root / "engineering" / "lifecycle.py").as_posix()
     return (
         "Teslimden önce kullanıcı açıklamalarından ve kendi deneyimlerinden genellenebilir öğrenimleri değerlendir. "
+        "Yeni veya önemli ölçüde değişen yeniden kullanılabilir yazılım kabiliyetlerini de değerlendir; "
+        "kullanıcı istemeden ilgili hafıza notunu oluştur veya güncelle. Ne işe yaradığı, kaynak depo/dosya ve sürüm, "
+        "kullanım yolu, önemli bağımlılıklar, doğrulama durumu ve sınırları kaydedilir; kod kendi deposunda kalır. "
+        "Mevcut kabiliyetleri yeniden geliştirmeden önce hafızada ara; gereksiz tekrar kayıt üretme. "
         "Proje kararlarını kendi kayıtlarına işle. Doğrudan workspace dışına yazma, sandbox/izin yükseltmesi isteme. "
         "Yerel submission JSON'u hazırla ve mevcut yetkili kapanış hook'una ilet. "
         "Örnek yeni not: {\"decision_review\":\"karar değerlendirmesi\",\"experience\":\"ayıklanmış gerçek denemeler ve kanıtlar\","
         "\"notes\":[{\"source\":\"knowledge/concepts/example.md\",\"text\":\"# Başlık\\n\\nStatus: hypothesis\\nOrigin: both\\nEvidence: ...\\nScope: ...\\nLimits: ...\"}]}. "
         "Var olan notu güncellemek için notu oku, mevcut engine SHA-256 ile "
         "{\"source\":\"knowledge/concepts/example.md\",\"expected_sha256\":\"...\",\"edits\":[{\"old\":\"benzersiz eski metin\",\"new\":\"yeni metin\"}]} kullan. "
-        "Yeni öğrenim yoksa notes yerine \"none\":\"kısa gerekçe\" kullan. Kod değiştiyse, not varsa veya anlamlı teknik deneyim olduysa experience ekle. "
+        "Yeni öğrenim veya kayda değer kabiliyet değişikliği yoksa notes yerine \"none\":\"kısa gerekçe\" kullan. "
+        "Kod değiştiyse, not varsa veya anlamlı teknik deneyim olduysa experience ekle. "
         "Ham sohbet, müşteri, kişisel veya gizli veri aktarma; hypothesis kanıtlanmış gerçek değildir. "
         "JSON'u proje kökünde .engineering-submissions/ altına yaz (bu dizin Git tarafından yerel olarak yok sayılır), ardından:\n"
         f'python -B "{cli}" submit {token} --file ".engineering-submissions/draft-{token.split(".")[1]}.json"\n'
