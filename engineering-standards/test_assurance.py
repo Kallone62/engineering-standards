@@ -99,6 +99,41 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn("If the worktree changed",prompt)
         self.assertEqual(result["findings"],reply["findings"])
 
+    def test_native_review_receives_standards_and_concrete_rejection(self):
+        quality = {name:{"status":"insufficient","evidence":"No observation"}
+                   for name in a.PROCESS_DIMENSIONS}
+        request = {"required":["learning"],"project":"/fixture","process_evaluation":True,
+                   "task_scope":{"kind":"approved_check_only"},
+                   "engineering_standards":{"rule.md":{"sha256":"fixture","text":"Exact shared rule"}}}
+        base = {"verdict":"pass","evidence":{"learning":"reviewed no-learning rationale"},
+                "findings":"Check succeeded; unrelated files not observed",
+                "process_quality":quality,"blocking_reason":""}
+        with patch.object(a,"codex_call",return_value=base) as call:
+            result=a.codex_review(Path("codex"),request,"bound")
+        self.assertEqual(result["verdict"],"pass")
+        prompt=call.call_args.args[1]
+        self.assertEqual(prompt.count("Exact shared rule"),1)
+        self.assertIn("unavailable unrelated file",prompt)
+        self.assertIn("not automatically a violation",prompt)
+        self.assertIn("Required learning, knowledge, handoff and task evidence remain mandatory",prompt)
+        self.assertIn("blocking_reason",call.call_args.args[2]["required"])
+        rejected={**base,"verdict":"insufficient",
+                  "blocking_reason":"learning: required evidence for claimed recovery unavailable",
+                  "findings":"All checks passed. " + "x"*1800}
+        with patch.object(a,"codex_call",return_value=rejected):
+            with self.assertRaises(a.ReviewRejected) as ctx:
+                a.codex_review(Path("codex"),request,"bound")
+        self.assertIn("learning: required evidence",str(ctx.exception))
+        receipt=ctx.exception.diagnostic()
+        self.assertEqual(receipt["verdict"],"insufficient")
+        self.assertEqual(receipt["blocking_reason"],rejected["blocking_reason"])
+        self.assertEqual(receipt["evidence"],rejected["evidence"])
+        self.assertEqual(receipt["findings"],rejected["findings"])
+        for bad in ({**rejected,"blocking_reason":""},{**base,"blocking_reason":"unresolved requirement"}):
+            with patch.object(a,"codex_call",return_value=bad):
+                with self.assertRaises(ValueError):
+                    a.codex_review(Path("codex"),request,"bound")
+
     def test_reviewer_rejects_self_asserted_or_stale_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

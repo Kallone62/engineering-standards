@@ -237,8 +237,17 @@ class LifecycleTests(unittest.TestCase):
                  for name in life.assurance.PROCESS_DIMENSIONS}
         quality["verification_quality"]={"status":"deficient","evidence":"fixture failed review"}
         with patch.object(life.assurance,"review",side_effect=life.assurance.ReviewRejected(
-                         "Independent reviewer did not pass",quality,"fail")):
+                         "Independent reviewer did not pass",quality,"fail",
+                         blocking_reason="learning evidence missing",findings="Tests passed",
+                         evidence={"learning":"Not established"})):
             self.assertEqual(self.event("Stop")["decision"],"block")
+        state=life.load(self.p)
+        self.assertEqual(state["rejected_review"]["blocking_reason"],"learning evidence missing")
+        self.assertEqual(state["rejected_review"]["findings"],"Tests passed")
+        self.assertNotIn("independent_evidence",state)
+        self.assertIsNone(state["verified_version"])
+        record=life.diagnostic_report(self.root,self.repo,state["nonce"])["records"][0]
+        self.assertEqual(record["rejected_review"],state["rejected_review"])
         group=life.evaluation_report(self.root,self.repo)["groups"][0]
         self.assertEqual(group["unverified"],1)
         self.assertEqual(group["accepted_learning"],0)
@@ -718,6 +727,8 @@ class LifecycleTests(unittest.TestCase):
             "assert s['kind']=='approved_check_only' and s['check_id']==m['executed_checks'][0]['check_id']\n"
             "assert s['approved_config_sha256']==m['approved_config_sha256']\n"
             "assert m['before_version']==m['version'] and r['required']==['learning']\n"
+            "assert len(r['engineering_standards'])==3\n"
+            "assert all(hashlib.sha256(d['text'].encode()).hexdigest()==d['sha256'] for d in r['engineering_standards'].values())\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
             "'evidence':{'learning':'checked current command and no changes'},"
             "'findings':'Existing unrelated defect; report only'}))\n", encoding="utf-8")

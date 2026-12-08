@@ -765,6 +765,7 @@ def diagnostic_record(root, repo, value, sample):
             "mechanical_evidence": value.get("mechanical_evidence"),
             "task_scope": value.get("task_scope"),
             "review_findings": (value.get("independent_evidence") or {}).get("findings"),
+            "rejected_review": value.get("rejected_review"),
             "process_reviews": value.get("process_review_history", [])[-16:],
             "process_review_count": value.get("process_review_count",0),
             "observation_coverage": observed.get("coverage", "unknown"),
@@ -1994,7 +1995,8 @@ def dispatch(root, harness, event, payload, vault=None):
         value.pop("independent_evidence", None)
         value.pop("observations", None)
         value.pop("mechanical_evidence", None)
-        documents(root)
+        value.pop("rejected_review", None)
+        standards = documents(root)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
         memory_engine(vault)
@@ -2081,7 +2083,10 @@ def dispatch(root, harness, event, payload, vault=None):
                        "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:],
                        "process_evaluation": True,
                        "mechanical_evidence": value["mechanical_evidence"],
-                       "task_scope": value.get("task_scope")}
+                       "task_scope": value.get("task_scope"),
+                       "engineering_standards": {name: {"sha256": sha(text.encode("utf-8")),
+                                                          "text": text}
+                                                 for name, text in standards.items()}}
             assurance.bind_acceptance(request, cfg)
             value.pop("rejected_process_review", None)
             try:
@@ -2090,6 +2095,7 @@ def dispatch(root, harness, event, payload, vault=None):
                 retain_process_review(value, reviewed.get("process_quality"), "pass", current,
                                       reviewed.get("request_sha256"),reviewed.get("response_sha256"))
             except assurance.ReviewRejected as exc:
+                value["rejected_review"] = exc.diagnostic()
                 if exc.quality is not None:
                     value["rejected_process_review"] = {"quality": exc.quality, "verdict": exc.verdict}
                     retain_process_review(value,exc.quality,exc.verdict,current,
@@ -2244,6 +2250,7 @@ def main():
                                       "recall_ok": item.get("recall_ok"), "failures": item.get("failures", []),
                                       "verified_version": item.get("verified_version"), "local_verified_version": item.get("local_verified_version"),
                                       "sync": item.get("sync"), "independent_evidence": item.get("independent_evidence"),
+                                      "rejected_review": item.get("rejected_review"),
                                       "checkpoint": item.get("checkpoint"), "observations": item.get("observations"),
                                       "check_diagnostics": item.get("check_diagnostics", [])[-8:],
                                       "submission_applied": bool(item.get("submission_sha256"))})
