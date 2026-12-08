@@ -1975,8 +1975,13 @@ def dispatch(root, harness, event, payload, vault=None):
             required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
-        if changed or note_evidence or value.get("experience") or receipts or value["observations"].get("observed_failures") or any(
-                e["status"] != "passed" for e in value.get("check_diagnostics", [])):
+        native_errors = (value["observations"].get("native_failure_evidence") or {}).get("records", [])
+        native_error_observed = any(row.get("status") == "native_error" for row in native_errors)
+        # A matched native error is learning evidence even if the hook never
+        # recorded its post event. Keep hook coverage and success separate.
+        if (changed or note_evidence or value.get("experience") or receipts
+                or value["observations"].get("observed_failures") or native_error_observed
+                or any(e["status"] != "passed" for e in value.get("check_diagnostics", []))):
             required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")

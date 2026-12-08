@@ -725,6 +725,47 @@ class LifecycleTests(unittest.TestCase):
         for path in (self.root / "engineering-state" / "observations").rglob("*.json"):
             self.assertNotIn("SECRET", path.read_text())
 
+    def test_native_error_with_missing_hook_post_reaches_learning_review(self):
+        # Run the real native reader on a disposable, session-bound fixture.
+        token = self.start()
+        tool = {"tool_name":"Bash","tool_use_id":"missing-native-post",
+                "tool_input":{"command":"PRIVATE_NATIVE_COMMAND"}}
+        self.assertEqual(self.event("PreToolUse",**tool),{})
+        home = self.root.parent/"native-fixture"
+        log = home/".claude"/"projects"/"fixture"/"session.jsonl"
+        log.parent.mkdir(parents=True)
+        messages = [
+            {"type":"assistant","sessionId":"session","cwd":str(self.repo),
+             "message":{"content":[{"type":"tool_use","id":"missing-native-post",
+                                   "name":"Bash","input":tool["tool_input"]}]}},
+            {"type":"user","sessionId":"session","cwd":str(self.repo),
+             "message":{"content":[{"type":"tool_result","tool_use_id":"missing-native-post",
+                                   "is_error":True,"content":"PermissionError: PRIVATE_NATIVE_ERROR"}]}}
+        ]
+        log.write_text("".join(json.dumps(row)+"\n" for row in messages),encoding="utf-8")
+        life.reflect(self.root,token,none="fixture no reusable lesson",vault=self.vault,cwd=self.repo,
+                     decision_review="no change")
+        native_reader = life.observations.native_failure_evidence
+        def read_fixture(root,state,harness,payload):
+            return native_reader(root,state,harness,payload,home=home)
+        with patch.object(life.observations,"native_failure_evidence",side_effect=read_fixture), \
+             patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture matched native error"}}) as review:
+            self.assertEqual(self.event("Stop",transcript_path=str(log)),{})
+            review.assert_called_once()
+            req = review.call_args.args[2]
+        self.assertEqual(req["required"],["learning"])
+        observed = req["observations"]
+        self.assertEqual(observed["coverage"],"incomplete")
+        self.assertEqual(observed["observed_failures"],0)
+        self.assertEqual(observed["pending"],1)
+        row = observed["native_failure_evidence"]["records"][0]
+        self.assertEqual(row["status"],"native_error")
+        self.assertEqual(row["diagnostic"]["error_types"],["PermissionError"])
+        self.assertNotIn("PRIVATE_NATIVE",json.dumps(req))
+        value = life.load(self.p)
+        record = life.diagnostic_report(self.root,self.repo,value["nonce"])["records"][0]
+        self.assertEqual(record["native_failure_evidence"]["records"][0],row)
+
     def test_workspace_submission_no_external_writes_until_stop(self):
         token = self.start()
         before = self.p.read_bytes()
