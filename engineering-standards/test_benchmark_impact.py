@@ -1,4 +1,5 @@
 import copy
+import os
 import shutil
 import subprocess
 import sys
@@ -31,9 +32,13 @@ class ImpactTests(unittest.TestCase):
             installer = exported / "engineering-standards" / "install.py"
             project = base / "project"
             project.mkdir()
+            # Redirected Windows output may use an ANSI encoding that lacks Turkish letters.
+            env = {**os.environ, "PYTHONIOENCODING": "cp1252:strict"}
             for action in ("install", "verify"):
-                subprocess.run([sys.executable, "-B", str(installer), action, str(project)],
-                               check=True, capture_output=True)
+                child = subprocess.run([sys.executable, "-B", str(installer), action, str(project)],
+                                       env=env, capture_output=True, encoding="cp1252", errors="replace")
+                self.assertEqual(child.returncode, 0, child.stderr)
+                self.assertIn("Belgeler", child.stdout)
             self.assertEqual((project / "engineering" / "goal.py").read_text(encoding="utf-8"),
                              (engine / "goal.py").read_text(encoding="utf-8"))
 

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import hook_config
 
@@ -309,4 +310,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # A legacy output encoding must not invalidate an already verified install.
+    sys.stdout.reconfigure(errors="backslashreplace")
     main()
