@@ -171,7 +171,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     elif installed_observation is not None and digest(installed_observation) != observation_hash:
         raise ValueError("Unmanaged observation runtime preserved")
     improvement_modules = {}
-    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval"):
+    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal"):
         dest = root / "engineering" / (name + ".py")
         content = read(Path(__file__).resolve().parent / (name + ".py"))
         if not content:
