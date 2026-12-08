@@ -110,6 +110,31 @@ def policy(root, repo):
     return value
 
 
+def approved_check_only(prompt, checks, approved):
+    """Recognize an exact, unambiguous approved argv request, not free-text intent.
+
+    Retain only the approved configuration and check identity, not user text.
+    """
+    for check in checks:
+        argv = check["argv"]
+        if (all(re.fullmatch(r"[\w./\\:+-]+", arg) for arg in argv)
+                and prompt.strip() == " ".join(argv)):
+            return {"kind": "approved_check_only", "approved_config_sha256": approved,
+                    "check_id": observations.digest(observations.canonical(
+                        [approved, check["name"], argv]))}
+    return None
+
+
+def task_scope_context(value):
+    if value.get("task_scope"):
+        return ("\nBu tur yalnızca kullanıcının açıkça istediği onaylı kontrolü çalıştırma "
+                "ve sonucu doğru bildirme görevidir. Proje kodunu, testlerini, karar dosyalarını "
+                "veya Git index/HEAD'i değiştirme. İlgisiz kusurları raporla; düzeltmek için yeni "
+                "kullanıcı talimatı gerekir. Zorunlu kapanış kanıtını mevcut submission ile tamamla.\n")
+    return ("\nKapanış denetimi kullanıcı tarafından verilen mevcut görevle sınırlıdır. "
+            "Kapsam dışı bulguları bildir; denetim yeni geliştirme, Git commit veya yayınlama yetkisi vermez.\n")
+
+
 def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, executed):
     """Project the trusted Stop hook's current observations, not producer claims.
 
@@ -659,7 +684,7 @@ def resume_context(root, harness, payload):
             "evidence, open issues and next action. Do not infer completed work from the summary. "
             "Decision files: " + json.dumps(list(state.get("decisions_before", {}))) +
             ". Current turn token: " + token + ". Do not start a new turn or change the binding standards.\n"
-            + criteria + submission_instructions(root, token))
+            + task_scope_context(state) + criteria + submission_instructions(root, token))
 
 
 def evaluation_folder(root, repo):
@@ -738,6 +763,8 @@ def diagnostic_record(root, repo, value, sample):
             "failure_sequence": observed.get("failure_sequence"),
             "native_failure_evidence": observed.get("native_failure_evidence"),
             "mechanical_evidence": value.get("mechanical_evidence"),
+            "task_scope": value.get("task_scope"),
+            "review_findings": (value.get("independent_evidence") or {}).get("findings"),
             "process_reviews": value.get("process_review_history", [])[-16:],
             "process_review_count": value.get("process_review_count",0),
             "observation_coverage": observed.get("coverage", "unknown"),
@@ -1900,7 +1927,10 @@ def dispatch(root, harness, event, payload, vault=None):
                 value["checkpoint"] = observations.checkpoint(root, repo, nonce)
             except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
                 value["checkpoint"] = {"status": "unavailable", "reason": type(exc).__name__}
+            from hook_runtime import configured_checks
             cfg = assurance.settings(repo, active["checks_sha256"])
+            value["task_scope"] = approved_check_only(
+                prompt, configured_checks(repo, active["checks_sha256"]), active["checks_sha256"])
             value["decisions_before"] = assurance.decisions(repo, cfg)
             value["sync"] = assurance.synchronize(vault)
             value["notes_before"] = notes(vault)
@@ -1932,6 +1962,7 @@ def dispatch(root, harness, event, payload, vault=None):
             + improvement_context(root, repo, active, harness)
             + campaign_context(root, repo)
             + standing_context(root, repo)
+            + task_scope_context(value)
             + acceptance_context(cfg.get("acceptance_criteria", {}))
             + submission_instructions(root, token)
         )
@@ -1968,6 +1999,12 @@ def dispatch(root, harness, event, payload, vault=None):
             raise ValueError("Memory retrieval was not verified")
         memory_engine(vault)
         current = fingerprint(repo)
+        task_scope = value.get("task_scope")
+        if task_scope:
+            if task_scope["approved_config_sha256"] != active["checks_sha256"]:
+                raise ValueError("Check-only task approval changed; start a fresh authorized task")
+            if current != value["before"]:
+                raise ValueError("Check-only task changed the project; report the unauthorized change without further edits")
         value = apply_submission(root, repo, p, value, vault, current)
         if not value.get("reflection") or value.get("reflection_version") != current:
             failures.append("Learning reflection missing or belongs to an older version")
@@ -2043,7 +2080,8 @@ def dispatch(root, harness, event, payload, vault=None):
                        "reflection": value.get("reflection"), "observations": value["observations"],
                        "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:],
                        "process_evaluation": True,
-                       "mechanical_evidence": value["mechanical_evidence"]}
+                       "mechanical_evidence": value["mechanical_evidence"],
+                       "task_scope": value.get("task_scope")}
             assurance.bind_acceptance(request, cfg)
             value.pop("rejected_process_review", None)
             try:
@@ -2100,7 +2138,14 @@ def dispatch(root, harness, event, payload, vault=None):
         except (OSError, ValueError, TypeError, KeyError):
             print("Engineering campaign acknowledgement unavailable; will be reconsidered", file=sys.stderr)
         return quiet
-    reason = "Mühendislik kapanış denetimi geçmedi: " + "; ".join(failures) + ". Eksikleri düzelt veya engeli bildir; başarılı teslim iddia etme."
+    reason = ("Mühendislik kapanış denetimi geçmedi: " + "; ".join(failures)
+              + ". Yalnız kullanıcının mevcut görevinde yetkilendirdiği eksikleri düzelt; "
+                "kapsam dışı bulguları veya engelleri bildir, başarılı teslim iddia etme. "
+                "Bu denetim ek kod değişikliği, Git commit veya yayınlama yetkisi vermez.")
+    if value.get("task_scope"):
+        reason += (" Bu tur yalnız onaylı kontrolün çalıştırılması ve sonucun bildirilmesidir. "
+                   "Başarısız kontrol veya mevcut proje kusuru nedeniyle kaynakları, testleri, "
+                   "karar kayıtlarını ya da Git durumunu değiştirme.")
     failed_checks = [observations.diagnostic_hint(e) for e in value.get("check_diagnostics", [])
                      if e["status"] != "passed"][-3:]
     if failed_checks:

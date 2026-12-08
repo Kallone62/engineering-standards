@@ -85,6 +85,20 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn("not semantic correctness",prompt)
         self.assertIn("report insufficient evidence",prompt)
 
+    def test_check_only_review_does_not_expand_to_project_release(self):
+        req={"required":["learning"],"project":"/fixture",
+             "task_scope":{"kind":"approved_check_only"}}
+        reply={"verdict":"pass","evidence":{"learning":"verified command"},
+               "findings":"Unrelated pre-existing defect"}
+        with patch.object(a,"codex_call",return_value=reply) as call:
+            result=a.codex_review(Path("codex"),req,"bound")
+        prompt=call.call_args.args[1]
+        self.assertIn("start hook matched the user's exact command",prompt)
+        self.assertIn("not a Git delivery",prompt)
+        self.assertIn("do not require staging",prompt)
+        self.assertIn("If the worktree changed",prompt)
+        self.assertEqual(result["findings"],reply["findings"])
+
     def test_reviewer_rejects_self_asserted_or_stale_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

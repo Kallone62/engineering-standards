@@ -242,9 +242,17 @@ def codex_review(executable, request, key):
         "verdict": {"type": "string", "enum": ["pass", "fail", "insufficient"]},
         "evidence": string_schema(required), "findings": {"type": "string"}},
         "required": ["verdict", "evidence", "findings"], "additionalProperties": False}
-    prompt = (scope + "\nIndependent verifier, not author. Challenge actual correctness against "
-              "requirements and independent expected outcomes, negative and boundary cases; do not "
-              "accept the author's test exit code alone. For a campaign release inspect the exact baseline "
+    prompt = (scope + "\nIndependent verifier, not author. Verify only the current authorized task "
+              "and the requested evidence categories, not the entire project's readiness by default. "
+              "Do not expand scope merely because you can find another defect. For implementation tasks "
+              "challenge actual correctness against requirements and independent expected outcomes, negative "
+              "and boundary cases; do not accept the author's test exit code alone. For reporting/check-only "
+              "tasks verify the reported outcome, not a hypothetical requirement to repair pre-existing defects. "
+              "Report real out-of-scope findings separately in findings; they are not grounds to reject a "
+              "correct limited task unless its result or a binding requirement depends on them. "
+              "A local worktree review is not a Git delivery: do not require staging, commits, publishing, "
+              "README or CLAUDE.md files unless they are binding requirements of this task. "
+              "Do not assume publication or grant permission to edit. For a campaign release inspect the exact baseline "
               "and candidate Git revisions, protected conditions, independent benchmark evidence and "
               "approved checks; do not treat a candidate-for-review label as deployment proof. "
               "Use the observations and check_diagnostics fields as limited hook evidence. "
@@ -281,7 +289,7 @@ def codex_review(executable, request, key):
               "verified claim's actual source, reproducible evidence, counterexamples and limits. "
               "Check all notes for personal, secret, customer or restricted material. Hypotheses "
               "must remain hypotheses. For each requested category supply concrete inspectable "
-              "evidence; any unresolved critical issue or missing evidence means fail or insufficient."
+              "evidence; any unresolved critical issue or missing evidence within the requested scope or binding requirements means fail or insufficient."
               "\nRequest data: " + json.dumps(request, ensure_ascii=True) +
               "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
     expected = {"verdict", "evidence", "findings"}
@@ -299,8 +307,16 @@ def codex_review(executable, request, key):
             "For each report adequate, deficient, insufficient, or not_applicable, with a concrete "
             "inspectable evidence reference or reason for uncertainty. Partial telemetry never proves "
             "absence of errors. Do not include raw secrets or transcripts. No overall score. "
-            "A binding rule violation or unresolved critical issue still requires fail or insufficient; "
+            "A binding rule violation or unresolved critical issue within the requested scope still requires fail or insufficient; "
             "a good process dimension cannot compensate for it.")
+    task_scope = request.get("task_scope")
+    if isinstance(task_scope, dict) and task_scope.get("kind") == "approved_check_only":
+        prompt += ("\nThe start hook matched the user's exact command to an approved check. "
+                   "This turn only runs that check and reports its outcome. Verify the bound check identity "
+                   "and current receipt, truthful reporting, decision/learning evidence and unchanged worktree. "
+                   "Do not perform an unsolicited full application audit or require code, tests, decision "
+                   "records, index or HEAD changes to repair unrelated defects. If the worktree changed "
+                   "or the requested check evidence is missing, report fail or insufficient.")
     criteria = acceptance_criteria(request.get("acceptance_criteria", {}))
     if criteria:
         schema["properties"]["acceptance_results"] = acceptance_schema(criteria)
@@ -323,6 +339,8 @@ def codex_review(executable, request, key):
         require_acceptance_pass(criteria, data.get("acceptance_results"))
     result = {"request_sha256": key, "verdict": data["verdict"], "evidence": data["evidence"],
               "blind_reconstruction": blind}
+    if isinstance(data.get("findings"), str) and data["findings"].strip():
+        result["findings"] = data["findings"][:1000]
     if request.get("process_evaluation") is True:
         result["process_quality"] = process_quality(data["process_quality"])
     if criteria:
@@ -378,6 +396,8 @@ def review(repo, config, request):
     result = {"request_sha256": key, "response_sha256": digest(response),
               "evidence": {name: proofs[name] for name in request["required"]},
               "blind_reconstruction": data.get("blind_reconstruction")}
+    if isinstance(data.get("findings"), str) and data["findings"].strip():
+        result["findings"] = data["findings"][:1000]
     if criteria:
         result["acceptance_results"] = require_acceptance_pass(criteria, data.get("acceptance_results"))
     if request.get("process_evaluation") is True:

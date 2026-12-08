@@ -708,6 +708,52 @@ class LifecycleTests(unittest.TestCase):
         self.assertIn("Project approval changed during independent review",stop["reason"])
         self.assertIsNone(life.load(self.p)["verified_version"])
 
+    def test_exact_check_request_stays_within_scope(self):
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text(
+            "import json,sys,hashlib\n"
+            "raw=sys.stdin.buffer.read(); r=json.loads(raw); m=r['mechanical_evidence']; s=r['task_scope']\n"
+            "assert s['kind']=='approved_check_only' and s['check_id']==m['executed_checks'][0]['check_id']\n"
+            "assert s['approved_config_sha256']==m['approved_config_sha256']\n"
+            "assert m['before_version']==m['version'] and r['required']==['learning']\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{'learning':'checked current command and no changes'},"
+            "'findings':'Existing unrelated defect; report only'}))\n", encoding="utf-8")
+        check = {"name":"unit tests","argv":["python","-m","unittest","discover","-v"]}
+        cfg.write_text(json.dumps({"checks":[check],"assurance":{"reviewer":{
+            "path":str(reviewer),"sha256":life.sha(reviewer.read_bytes())}}}), encoding="utf-8")
+        (self.repo/".gitignore").write_text("__pycache__/\n",encoding="utf-8")
+        (self.repo/"test_scope.py").write_text(
+            "import unittest\nclass Smoke(unittest.TestCase):\n def test_run(self): self.assertEqual(1,1)\n",
+            encoding="utf-8")
+        life.enable(self.root,self.repo,approve=True)
+        self.payload["prompt"]="python -m unittest discover -v"
+        token=self.start()
+        state=life.load(self.p)
+        self.assertEqual(state["task_scope"]["kind"],"approved_check_only")
+        self.assertIsNone(life.approved_check_only(self.payload["prompt"]+"; git add .",[check],state["task_scope"]["approved_config_sha256"]))
+        self.assertIn("Bu tur yalnızca",life.resume_context(self.root,"claude",self.payload))
+        life.reflect(self.root,token,none="no new learning",vault=self.vault,cwd=self.repo,
+                     decision_review="unchanged",experience="Ran requested unit test.")
+        self.assertEqual(self.event("Stop"),{})
+        verified=life.load(self.p)
+        self.assertEqual(verified["status"],"verified")
+        self.assertEqual(verified["independent_evidence"]["findings"],"Existing unrelated defect; report only")
+        # A new edit is outside the exact command's authority, even if tests pass.
+        self.file.write_text("unrequested change",encoding="utf-8")
+        life.reflect(self.root,token,none="no lesson",vault=self.vault,cwd=self.repo,
+                     decision_review="changed",experience="Unrequested edit.")
+        with patch.object(life.assurance,"review") as review:
+            result=self.event("Stop")
+            review.assert_not_called()
+        self.assertEqual(result["decision"],"block")
+        self.assertIn("Check-only task changed the project",result["reason"])
+        self.assertIn("Bu tur yalnız onaylı kontrolün",result["reason"])
+        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.assertEqual(self.file.read_text(encoding="utf-8"),"unrequested change")
+
     def test_pending_sync_does_not_claim_distributed_success(self):
         token = self.start()
         life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo,
