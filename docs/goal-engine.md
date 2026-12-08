@@ -48,7 +48,7 @@ python "$engine/goal.py" resume
 python "$engine/goal.py" resume --harness claude
 ~~~
 
-İlk komut mevcut bütçeyle sürdürür; ikincisi sonraki oturumu farklı harness ile açar. Gerektiğinde kullanıcı --minutes ile ek çalışma süresi yetkilendirir. Ctrl+C, CLI zaman aşımı veya parent sürecinin beklenmedik biçimde durması halinde, önce ilgili CLI ve hook süreçlerinin gerçekten durduğunu kontrol et; ardından resume --confirm-idle kullan. Kesinti sonrası önceki çalışma kopyası korunur, yeni doğrulama gerekir. Abandon tamamlanmamış hedefi kapatır, çalışma kopyasını geri almaz.
+İlk komut mevcut bütçeyle sürdürür; ikincisi sonraki oturumu farklı harness ile açar. Gerektiğinde kullanıcı --minutes ile ek çalışma süresi yetkilendirir. Ctrl+C, CLI zaman aşımı veya parent sürecinin beklenmedik biçimde durması halinde, önce ilgili CLI ve hook süreçlerinin gerçekten durduğunu kontrol et; ardından resume --confirm-idle kullan. Kesinti sonrası önceki çalışma kopyası korunur, yeni doğrulama gerekir. Abandon tamamlanmamış hedefi kapatır, çalışma kopyasını geri almaz; kesinti halinde süreçleri kontrol ettikten sonra abandon --confirm-idle kullanılabilir.
 
 ## Yürütme sözleşmesi
 
