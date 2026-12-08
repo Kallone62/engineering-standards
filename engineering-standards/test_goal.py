@@ -1,0 +1,221 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import assurance
+import goal
+import lifecycle as life
+
+
+class GoalTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root / "project"
+        self.repo.mkdir()
+        self.spec = {"objective": "Implement the requested behavior", "constraints": ["No unrelated edits"],
+                     "acceptance_criteria": {"feature": "Feature works", "regression": "Existing behavior works"}}
+        self.state = {"schema": 1, "project": str(self.repo), "goal_id": "a" * 64,
+                      "spec": self.spec, "spec_sha256": goal.json_hash(self.spec),
+                      "approved_sha256": "b" * 64, "harness": "codex",
+                      "executable": sys.executable, "remaining_seconds": 300,
+                      "status": "running", "attempt": "c" * 64,
+                      "started_at": None, "history": []}
+        self.version = "d" * 64
+
+    def receipt(self, status="verified", complete=False):
+        return {"project": str(self.repo), "status": status,
+                "goal_binding": {"goal_id": self.state["goal_id"], "attempt": self.state["attempt"],
+                                 "spec_sha256": self.state["spec_sha256"]},
+                "verified_version": self.version, "local_verified_version": self.version,
+                "sync": {"status": "synced"}, "failures": [] if status == "verified" else ["test failed"],
+                "independent_evidence": {"request_sha256": "e" * 64, "response_sha256": "f" * 64,
+                                         "evidence": {"independent": "fixture test"},
+                                         "goal_results": {
+                                             "feature": {"status": "pass" if complete else "fail",
+                                                         "evidence": "feature inspection"},
+                                             "regression": {"status": "pass", "evidence": "regression inspection"}}}}
+
+    def test_goal_requires_explicit_criteria_and_scope(self):
+        self.assertEqual(goal.spec(self.spec), self.spec)
+        for invalid in ({**self.spec, "acceptance_criteria": {}},
+                        {**self.spec, "constraints": "unstructured"},
+                        {**self.spec, "objective": " "},
+                        {**self.spec, "extra": True}):
+            with self.assertRaises(ValueError):
+                goal.spec(invalid)
+
+    def test_native_adapters_do_not_change_permissions(self):
+        prompt = goal.marker(self.state["attempt"]) + "test"
+        for harness in goal.HARNESSES:
+            argv, data = goal.native_argv(harness, Path("native"), prompt)
+            self.assertEqual(argv, ["native", "exec", "-"] if harness == "codex" else ["native", "-p", prompt])
+            self.assertEqual(data, prompt.encode() if harness == "codex" else None)
+            self.assertNotIn("--dangerously-skip-permissions", argv)
+            self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
+
+    def test_binding_requires_exact_owner_attempt_project_and_harness(self):
+        goal.store(self.root, self.repo, self.state)
+        with patch.dict(os.environ, {goal.ENV: self.state["attempt"]}), \
+             patch.object(goal, "approval", return_value=self.state["approved_sha256"]):
+            self.assertIsNone(goal.binding(self.root, self.repo, "codex", "ordinary prompt"))
+            with self.assertRaises(ValueError):
+                goal.binding(self.root, self.repo, "claude", goal.marker(self.state["attempt"]))
+            binding = goal.binding(self.root, self.repo, "codex", goal.prompt_for(self.state))
+            self.assertEqual(binding, self.receipt()["goal_binding"])
+            self.assertEqual(goal.review_request(self.root, self.repo, binding)["acceptance_criteria"],
+                             self.spec["acceptance_criteria"])
+            self.state["spec"]["objective"] = "unauthorized change"
+            goal.store(self.root, self.repo, self.state)
+            with self.assertRaises(ValueError):
+                goal.review_request(self.root, self.repo, binding)
+
+    def test_only_current_exact_receipt_counts(self):
+        directory = life.state_dir(self.root)
+        path = directory / "turn-fixture.json"
+        stale = self.receipt(complete=True)
+        stale["goal_binding"]["attempt"] = "0" * 64
+        life.save(path, stale)
+        with self.assertRaises(ValueError):
+            goal.matching_receipt(self.root, self.repo, self.state)
+        life.save(path, self.receipt())
+        self.assertEqual(goal.matching_receipt(self.root, self.repo, self.state)["status"], "verified")
+        life.save(directory / "turn-duplicate.json", self.receipt())
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            goal.matching_receipt(self.root, self.repo, self.state)
+
+    def test_verified_increment_not_completed_and_unverified_never_completed(self):
+        self.assertEqual(goal.evaluate_receipt(self.state, self.receipt(), self.version)["status"],
+                         "verified_increment")
+        self.assertEqual(goal.evaluate_receipt(self.state, self.receipt("unverified", True),
+                                               self.version)["status"], "unverified")
+        self.assertEqual(goal.evaluate_receipt(self.state, self.receipt(complete=True),
+                                               self.version)["status"], "completed")
+        for change in ("version", "sync", "missing", "evidence"):
+            receipt = self.receipt(complete=True)
+            if change == "version":
+                receipt["verified_version"] = "old"
+            elif change == "sync":
+                receipt["sync"]["status"] = "pending"
+            elif change == "missing":
+                receipt["independent_evidence"]["goal_results"].pop("feature")
+            else:
+                receipt["independent_evidence"]["goal_results"]["feature"]["evidence"] = ""
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                goal.evaluate_receipt(self.state, receipt, self.version)
+
+    def test_stall_is_recurrence_not_total_attempt_count(self):
+        for i in range(10):
+            row = {"status": "verified_increment", "version": str(i), "results": {"feature": "fail"}}
+            self.assertEqual(goal.record(self.state, row), "running")
+        repeated = {"status": "verified_increment", "version": "same", "results": {"feature": "fail"}}
+        for expected in ("running", "running", "stalled"):
+            self.assertEqual(goal.record(self.state, dict(repeated)), expected)
+
+    def execute(self, complete_sequence, missing_hook=False):
+        # Only the provider process is simulated; state, receipt binding and
+        # completion/stall decisions use the actual controller.
+        count = 0
+        def launch(argv, **kwargs):
+            nonlocal count
+            count += 1
+            self.assertEqual(kwargs["env"][goal.ENV], self.state["attempt"])
+            if not missing_hook:
+                row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
+                life.save(life.state_dir(self.root) / ("turn-" + str(count) + ".json"), row)
+            return subprocess.CompletedProcess(argv, 0)
+        self.state["status"] = "paused"
+        with patch.object(goal, "approval", return_value=self.state["approved_sha256"]), \
+             patch.object(goal, "native_path", return_value=Path(sys.executable)), \
+             patch.object(goal.life, "fingerprint", return_value=self.version), \
+             patch.object(goal.subprocess, "run", side_effect=launch):
+            result = goal.run(self.root, self.repo, self.state)
+        return result, count
+
+    def test_loop_automatically_starts_next_turn_until_complete(self):
+        result, count = self.execute([False, False, True])
+        self.assertEqual(count, 3)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(goal.load(self.root, self.repo)["status"], "completed")
+        self.assertEqual([r["status"] for r in result["history"]],
+                         ["verified_increment", "verified_increment", "completed"])
+
+    def test_zero_exit_without_hook_receipt_blocks(self):
+        result, count = self.execute([True], missing_hook=True)
+        self.assertEqual(count, 1)
+        self.assertEqual(result["status"], "blocked")
+
+    def test_unchanged_goal_stalls(self):
+        result, count = self.execute([False])
+        self.assertEqual(count, goal.STALL_LIMIT)
+        self.assertEqual(result["status"], "stalled")
+
+    def test_pause_and_recovery_do_not_launch_another_process(self):
+        goal.store(self.root, self.repo, self.state)
+        life.save(goal.pause_path(self.root, self.repo), {"goal_id": self.state["goal_id"]})
+        with patch.object(goal.subprocess, "run") as child:
+            self.assertEqual(goal.run(self.root, self.repo, self.state)["status"], "paused")
+            child.assert_not_called()
+        self.state["status"] = "interrupted"
+        with self.assertRaises(ValueError):
+            goal.recover(self.state, False)
+        goal.recover(self.state, True)
+        self.assertEqual(self.state["status"], "paused")
+
+
+class ReviewBudgetTests(unittest.TestCase):
+    def test_timeout_retries_with_expanded_budget_and_same_permission_boundary(self):
+        def launch(argv, **kwargs):
+            result = Path(argv[argv.index("--output-last-message")+1])
+            if kwargs["timeout"] < 600:
+                # Even a partially written result cannot survive a timeout.
+                result.write_text('{"old":"stale"}', encoding="utf-8")
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            self.assertFalse(result.exists())
+            result.write_text('{"new":"evidence"}', encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        with patch.object(assurance.subprocess, "run", side_effect=launch) as child:
+            self.assertEqual(assurance.codex_call(Path("codex"), "x", assurance.string_schema(["new"])),
+                             {"new": "evidence"})
+            self.assertEqual([call.kwargs["timeout"] for call in child.call_args_list], [180, 600])
+            self.assertEqual(child.call_args_list[0].args[0], child.call_args_list[1].args[0])
+            self.assertIn("read-only", child.call_args.args[0])
+
+    def test_timeout_exhaustion_cannot_return_success(self):
+        with patch.object(assurance.subprocess, "run", side_effect=subprocess.TimeoutExpired("codex", 600)) as child:
+            with self.assertRaisesRegex(ValueError, "timed out"):
+                assurance.codex_call(Path("codex"), "x" * 17000, assurance.string_schema(["new"]))
+            self.assertEqual([call.kwargs["timeout"] for call in child.call_args_list], [360, 600])
+
+    def test_nonzero_exit_does_not_retry(self):
+        with patch.object(assurance.subprocess, "run",
+                          return_value=subprocess.CompletedProcess(["codex"], 1, b"", b"")) as child:
+            with self.assertRaises(ValueError):
+                assurance.codex_call(Path("codex"), "x", assurance.string_schema(["new"]))
+            child.assert_called_once()
+
+    def test_independent_goal_results_separate_from_project_acceptance(self):
+        goal_criteria = {"whole": "The whole goal is complete"}
+        project_criteria = {"scope": "No unrelated changes"}
+        request = assurance.bind_acceptance({"required": ["independent"], "project": "/fixture",
+                    "goal_review": {"acceptance_criteria": goal_criteria}}, {"acceptance_criteria": project_criteria})
+        result = {"verdict": "pass", "evidence": {"independent": "fixture"}, "findings": "",
+                  "acceptance_results": {"scope": {"status": "pass", "evidence": "diff"}},
+                  "goal_results": {"whole": {"status": "fail", "evidence": "missing work"}}}
+        with patch.object(assurance, "codex_call", return_value=result) as call:
+            actual = assurance.codex_review(Path("codex"), request, "bound")
+            self.assertEqual(actual["goal_results"], result["goal_results"])
+            self.assertIn("goal_results", call.call_args.args[2]["required"])
+        missing = {key: value for key, value in result.items() if key != "goal_results"}
+        with patch.object(assurance, "codex_call", return_value=missing), self.assertRaises(ValueError):
+            assurance.codex_review(Path("codex"), request, "bound")
+
+
+if __name__ == "__main__":
+    unittest.main()
