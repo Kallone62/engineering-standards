@@ -71,8 +71,15 @@ def approval(root, repo):
     cfg = assurance.settings(repo, policy["checks_sha256"])
     if not cfg["reviewer"] or not cfg["decision_records"]:
         raise ValueError("Goal requires approved independent reviewer and decision records")
-    from hook_runtime import documents, configured_checks
+    from hook_runtime import documents, configured_checks, read_text
     documents(root)
+    runtime = root / "engineering"
+    manifest = json.loads(read_text(runtime / "manifest.json"))
+    for filename, key in (("goal.py", "goal_sha256"), ("lifecycle.py", "lifecycle_sha256"),
+                          ("assurance.py", "assurance_sha256"), ("observations.py", "observation_sha256"),
+                          ("hook_runtime.py", "hook_sha256")):
+        if life.sha(read_text(runtime / filename).encode("utf-8")) != manifest.get(key):
+            raise ValueError("Installed goal/lifecycle runtime integrity failure: " + filename)
     if not configured_checks(repo, policy["checks_sha256"]):
         raise ValueError("Goal requires approved technical checks")
     return policy["checks_sha256"]
@@ -346,8 +353,10 @@ def main():
     resume.add_argument("--harness", choices=HARNESSES)
     resume.add_argument("--executable")
     resume.add_argument("--confirm-idle", action="store_true")
-    for action in ("status", "pause", "abandon"):
+    for action in ("status", "pause"):
         sub.add_parser(action)
+    abandon = sub.add_parser("abandon")
+    abandon.add_argument("--confirm-idle", action="store_true")
     args = parser.parse_args()
     root = life.ROOT
     try:
@@ -357,6 +366,8 @@ def main():
             return
         if args.action == "pause":
             state = load(root, repo)
+            if state["status"] in TERMINAL:
+                raise ValueError("Goal already closed")
             life.save(pause_path(root, repo), {"goal_id": state["goal_id"]})
             print("Pause requested; the current turn may finish.")
             return
@@ -373,8 +384,7 @@ def main():
                 if state["status"] in TERMINAL:
                     raise ValueError("Goal already closed")
                 if args.action == "abandon":
-                    if state["status"] in ("running", "interrupted"):
-                        raise ValueError("Recover with --confirm-idle before abandoning an interrupted goal")
+                    recover(state, args.confirm_idle)
                     state["status"] = "abandoned"
                     store(root, repo, state)
                     print("Goal abandoned without reverting project files")
