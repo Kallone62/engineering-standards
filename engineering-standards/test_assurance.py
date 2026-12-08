@@ -73,6 +73,18 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "did not pass"):
                 a.codex_review(Path("codex"), {"required": ["learning"], "project": "/fixture"}, "bound")
 
+    def test_current_mechanical_evidence_is_separate_from_historical_claims(self):
+        request = {"required":["learning"],"project":"/fixture",
+                   "mechanical_evidence":{"source":"local_stop_hook","scope":"current_turn"}}
+        reply = {"verdict":"pass","evidence":{"learning":"fixture"},"findings":""}
+        with patch.object(a,"codex_call",return_value=reply) as call:
+            a.codex_review(Path("codex"),request,"fixture")
+        prompt = call.call_args.args[1]
+        self.assertIn("not the producer's assertion",prompt)
+        self.assertIn("unless the current conclusion depends on them",prompt)
+        self.assertIn("not semantic correctness",prompt)
+        self.assertIn("report insufficient evidence",prompt)
+
     def test_reviewer_rejects_self_asserted_or_stale_result(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

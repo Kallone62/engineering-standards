@@ -648,7 +648,15 @@ class LifecycleTests(unittest.TestCase):
             "import sys,json,hashlib,pathlib\n"
             "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
             "assert req['acceptance_criteria']=={'deliverable':'app.txt must contain v2'}\n"
-            "passed=(pathlib.Path(req['project'])/'app.txt').read_text()=='v2'\n"
+            "project=pathlib.Path(req['project']); mech=req['mechanical_evidence']\n"
+            "assert mech['source']=='local_stop_hook' and mech['scope']=='current_turn'\n"
+            "assert mech['project_enabled'] and mech['assurance_settings_validated']\n"
+            "assert mech['approved_config_sha256']==mech['observed_config_sha256']==hashlib.sha256((project/'engineering/checks.json').read_text(encoding='utf-8').encode()).hexdigest()\n"
+            "assert mech['version']==req['version']==mech['reflection_version']\n"
+            "assert mech['turn_id']==req['nonce'] and mech['decision_snapshot_matches']\n"
+            "assert mech['configured_check_count']==len(mech['executed_checks'])==1\n"
+            "assert mech['executed_checks'][0]['returncode']==0 and mech['executed_checks'][0]['version']==req['version']\n"
+            "passed=(project/'app.txt').read_text()=='v2'\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
             "'evidence':{name:'fixture inspection' for name in req['required']},"
             "'acceptance_results':{'deliverable':{'status':'pass' if passed else 'fail',"
@@ -685,6 +693,20 @@ class LifecycleTests(unittest.TestCase):
         verified = life.load(self.p)
         self.assertIsNotNone(verified["verified_version"])
         self.assertEqual(verified["independent_evidence"]["acceptance_results"]["deliverable"]["status"],"pass")
+        evidence = verified["mechanical_evidence"]
+        self.assertEqual(evidence["executed_checks"][0]["attempt"],2)
+        self.assertEqual(len(verified["check_diagnostics"]),2)
+        record = life.diagnostic_report(self.root,self.repo,verified["nonce"])["records"][0]
+        self.assertEqual(record["mechanical_evidence"],evidence)
+        # No stale or revoked project approval can inherit the last review.
+        def revoke_during_review(*args):
+            life.policy_path(self.root,self.repo).unlink()
+            return {"evidence":{"independent":"fixture","learning":"fixture"}}
+        with patch.object(life.assurance,"review",side_effect=revoke_during_review):
+            stop = self.event("Stop")
+        self.assertEqual(stop["decision"],"block")
+        self.assertIn("Project approval changed during independent review",stop["reason"])
+        self.assertIsNone(life.load(self.p)["verified_version"])
 
     def test_pending_sync_does_not_claim_distributed_success(self):
         token = self.start()

@@ -110,6 +110,50 @@ def policy(root, repo):
     return value
 
 
+def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, executed):
+    """Project the trusted Stop hook's current observations, not producer claims.
+
+    The independent reviewer receives the exact hash-bound request, without
+    requiring access to unrelated global state or raw transcripts.
+    """
+    from hook_runtime import configured_checks, read_text
+    if (policy(root, repo) != active
+            or configured_checks(repo, active["checks_sha256"]) != checks
+            or assurance.settings(repo, active["checks_sha256"]) != cfg):
+        raise ValueError("Project approval changed before independent review")
+    path = repo / "engineering" / "checks.json"
+    config_hash = sha(read_text(path).encode()) if path.exists() else None
+    if config_hash != active["checks_sha256"]:
+        raise ValueError("Project approval no longer matches configuration")
+    if value.get("reflection_version") != current or fingerprint(repo) != current:
+        raise ValueError("Project changed before independent review")
+    if len(executed) != len(checks):
+        raise ValueError("Current approved check evidence incomplete")
+    receipts = []
+    for index, (check, row) in enumerate(zip(checks, executed)):
+        identity = observations.digest(observations.canonical(
+            [active["checks_sha256"], check["name"], check["argv"]]))
+        if (row.get("check_id") != identity or row.get("version") != current
+                or row.get("status") != "passed" or row.get("returncode") != 0):
+            raise ValueError("Current approved check evidence invalid")
+        receipts.append({"config_index":index, **{k:row[k] for k in
+            ("check_id","status","returncode","version","attempt","duration_ms",
+             "output_bytes","output_truncated")}})
+    return {"schema":1,"source":"local_stop_hook","scope":"current_turn",
+            "turn_id":value["nonce"],"project_enabled":True,
+            "approved_config_sha256":active["checks_sha256"],
+            "observed_config_sha256":config_hash,"assurance_settings_validated":True,
+            "git_head":git(repo,"rev-parse","HEAD").decode().strip(),
+            "before_version":value["before"],"version":current,
+            "version_kind":"worktree_fingerprint","reflection_version":value["reflection_version"],
+            "decision_review_sha256":value["decision_review_sha256"],
+            "decision_snapshot_matches":value["decision_snapshot"] == assurance.decisions(repo,cfg),
+            "configured_check_count":len(checks),"executed_checks":receipts,
+            "limits":["Mechanical observations of this hook, not semantic task correctness.",
+                      "An empty check list does not mean tests passed.",
+                      "Earlier attempts outside the current turn are not reconstructed."]}
+
+
 def fingerprint(repo):
     """Hash HEAD, index and tracked/nonignored untracked bytes, not ignored artifacts."""
     head = git(repo, "rev-parse", "HEAD")
@@ -693,6 +737,7 @@ def diagnostic_record(root, repo, value, sample):
             "source_read_coverage": observed.get("source_read_coverage"),
             "failure_sequence": observed.get("failure_sequence"),
             "native_failure_evidence": observed.get("native_failure_evidence"),
+            "mechanical_evidence": value.get("mechanical_evidence"),
             "process_reviews": value.get("process_review_history", [])[-16:],
             "process_review_count": value.get("process_review_count",0),
             "observation_coverage": observed.get("coverage", "unknown"),
@@ -1917,6 +1962,7 @@ def dispatch(root, harness, event, payload, vault=None):
         value.pop("local_verified_version", None)
         value.pop("independent_evidence", None)
         value.pop("observations", None)
+        value.pop("mechanical_evidence", None)
         documents(root)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
@@ -1939,6 +1985,7 @@ def dispatch(root, harness, event, payload, vault=None):
             failures.append("Decision review missing or stale")
         if current != value["before"] and not checks:
             failures.append("Project changed but no approved technical checks are configured")
+        executed_checks = []
         if not failures and checks:
             for check in checks:
                 result, evidence = observations.run_check(check, repo, active["checks_sha256"])
@@ -1947,6 +1994,7 @@ def dispatch(root, harness, event, payload, vault=None):
                 evidence["attempt"] = value.get("check_attempt_count", 0) + 1
                 value["check_attempt_count"] = evidence["attempt"]
                 history.append(evidence)
+                executed_checks.append(evidence)
                 if len(history) > 64:
                     del history[:-64]
                 failure = observations.check_failure(check, result, evidence)
@@ -1986,13 +2034,16 @@ def dispatch(root, harness, event, payload, vault=None):
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
         if not failures and required:
+            value["mechanical_evidence"] = mechanical_review_evidence(
+                root,repo,active,cfg,value,current,checks,executed_checks)
             request = {"schema": 1, "nonce": value["nonce"], "project": str(repo),
                        "version": current, "decisions": decision_snapshot,
                        "vault": str(vault), "notes": note_evidence, "required": required,
                        "experience": value.get("experience"), "decision_review": value.get("decision_review"),
                        "reflection": value.get("reflection"), "observations": value["observations"],
                        "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:],
-                       "process_evaluation": True}
+                       "process_evaluation": True,
+                       "mechanical_evidence": value["mechanical_evidence"]}
             assurance.bind_acceptance(request, cfg)
             value.pop("rejected_process_review", None)
             try:
@@ -2008,6 +2059,9 @@ def dispatch(root, harness, event, payload, vault=None):
                 raise
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during independent review")
+            if (policy(root, repo) != active
+                    or assurance.settings(repo,active["checks_sha256"]) != cfg):
+                failures.append("Project approval changed during independent review")
             for name, digest in note_evidence.items():
                 if sha(note_path(vault, name).read_bytes()) != digest:
                     failures.append("Learning changed during independent review")
@@ -2019,6 +2073,9 @@ def dispatch(root, harness, event, payload, vault=None):
             # remains distinguishable from the remote publication status.
             if fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:
                 failures.append("Project changed during memory synchronization")
+            if (policy(root, repo) != active
+                    or assurance.settings(repo,active["checks_sha256"]) != cfg):
+                failures.append("Project approval changed during memory synchronization")
             for name, digest in note_evidence.items():
                 if sha(note_path(vault, name).read_bytes()) != digest:
                     failures.append("Learning changed during memory synchronization")
