@@ -160,37 +160,36 @@ def codex_call(executable, prompt, schema):
     """Fresh, read-only session in a temporary directory, using approved native CLI.
     No project hooks, prior chat or raw transcripts. Read-only is not a secrecy boundary.
     """
-    with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
-        base = Path(folder)
-        spec, result = base / "schema.json", base / "result.json"
-        spec.write_text(json.dumps(schema), encoding="utf-8")
-        argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
-                "-c", "features.hooks=false", "-c", 'approval_policy="never"']
-        # Ignoring user config can leave native Windows without a sandbox
-        # backend. Select the supported isolated backend explicitly; retain
-        # read-only and never, and never retry with broader permissions.
-        if sys.platform == "win32":
-            argv.extend(["-c", 'windows.sandbox="elevated"'])
-        argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
-                     "--output-schema", str(spec), "--output-last-message", str(result), "-"])
-        # Size the initial budget by structured review complexity; retry only
-        # a timeout, never a semantic rejection or a permission failure.
-        complex_review = len(prompt.encode("utf-8")) > 16000 or len(json.dumps(schema)) > 3000
-        for budget in (360 if complex_review else 180, 600):
-            result.unlink(missing_ok=True)
+    # Size the initial budget by structured review complexity; retry only a
+    # timeout. Isolate retry artifacts so a late child cannot supply stale proof.
+    complex_review = len(prompt.encode("utf-8")) > 16000 or len(json.dumps(schema)) > 3000
+    for budget in (360 if complex_review else 180, 600):
+        with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
+            base = Path(folder)
+            spec, result = base / "schema.json", base / "result.json"
+            spec.write_text(json.dumps(schema), encoding="utf-8")
+            argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
+                    "-c", "features.hooks=false", "-c", 'approval_policy="never"']
+            # Ignoring user config can leave native Windows without a sandbox
+            # backend. Select the supported isolated backend explicitly; retain
+            # read-only and never, and never retry with broader permissions.
+            if sys.platform == "win32":
+                argv.extend(["-c", 'windows.sandbox="elevated"'])
+            argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
+                         "--output-schema", str(spec), "--output-last-message", str(result), "-"])
             try:
                 proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, timeout=budget, check=False)
-                break
             except subprocess.TimeoutExpired:
                 if budget == 600:
                     raise ValueError("Independent Codex review timed out after expanded budget") from None
-        if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
-            raise ValueError("Independent Codex session failed or returned no evidence")
-        data = json.loads(result.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("Invalid independent Codex response")
-        return data
+                continue
+            if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
+                raise ValueError("Independent Codex session failed or returned no evidence")
+            data = json.loads(result.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Invalid independent Codex response")
+            return data
 
 
 # Qualitative assessment dimensions; never average away a binding violation.
