@@ -155,6 +155,9 @@ def native_path(harness, executable=None):
 
 def prompt_for(state):
     recent = [{"status": h["status"], "results": h.get("results", {}),
+               "unmet_evidence": {k: h.get("goal_evidence", {}).get(k, "")[:350]
+                                  for k in [key for key, status in h.get("results", {}).items()
+                                            if status != "pass"][:4]},
                "failures": [x[:500] for x in h.get("failures", [])[:4]]}
               for h in state["history"][-2:]]
     return (marker(state["attempt"])
@@ -279,10 +282,13 @@ def run(root, repo, state):
         if pause_requested(root, repo, state):
             state["status"] = "paused"
             break
-        if approval(root, repo) != state["approved_sha256"]:
-            state["status"], state["reason"] = "blocked", "Approved project policy changed"
+        try:
+            if approval(root, repo) != state["approved_sha256"]:
+                raise ValueError("Approved project policy changed")
+            executable = native_path(state["harness"], state["executable"])
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            state["status"], state["reason"] = "blocked", str(exc)[:1000]
             break
-        executable = native_path(state["harness"], state["executable"])
         state["attempt"] = secrets.token_hex(32)
         state["status"], state["started_at"] = "running", time.time()
         store(root, repo, state)
@@ -299,8 +305,11 @@ def run(root, repo, state):
                 raise ValueError("Project policy changed after managed turn")
             row = evaluate_receipt(state, receipt, life.fingerprint(repo))
             if process.returncode:
-                raise ValueError("Native CLI exited nonzero (%d); inspect before resuming" % process.returncode)
+                if row["status"] != "unverified":
+                    raise ValueError("Native CLI failed despite a verified receipt; inspect before resuming")
+                row["failures"] = [*row["failures"], "Native CLI exit %d" % process.returncode]
             state["status"] = record(state, row)
+            print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)
             state["reason"] = ("Repeated unchanged evidence; inspect the blocker"
                                if state["status"] == "stalled" else "")
         except (KeyboardInterrupt, subprocess.TimeoutExpired):
@@ -318,7 +327,7 @@ def run(root, repo, state):
             time.sleep(min(5, state["remaining_seconds"]))
             state["remaining_seconds"] = max(0, state["remaining_seconds"] - 5)
             store(root, repo, state)
-    if state["status"] != "paused" and state["status"] not in TERMINAL and state["status"] != "blocked":
+    if state["status"] not in (TERMINAL | {"paused", "blocked", "stalled", "interrupted"}):
         state["status"], state["reason"] = "budget_exhausted", "Owner-approved runtime budget exhausted"
     store(root, repo, state)
     return state
