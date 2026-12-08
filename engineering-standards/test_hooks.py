@@ -88,6 +88,51 @@ class HookTests(unittest.TestCase):
         self.assertEqual(result["hooks"]["Stop"][0], other)
         self.assertEqual(len(result["hooks"]["Stop"]), 2)
 
+    def test_windows_claude_hook_migrates_legacy_shell_command(self):
+        import hook_config
+        from pathlib import PureWindowsPath
+        from unittest.mock import patch
+        root = PureWindowsPath(r"C:\Users\Demo User\O'Neil\.engineering-standards")
+        executable = r"C:\Program Files\Python\python.exe"
+        legacy = {"type":"command","command":r"C:\Python\python.exe C:\old\engineering\hook_runtime.py --engineering-standards claude Stop"}
+        unrelated = {"type":"command","command":"node unrelated.js"}
+        existing = json.dumps({"hooks":{"Stop":[{"hooks":[legacy,unrelated]}]}})
+        with patch.object(hook_config.os,"name","nt"), patch.object(hook_config.sys,"executable",executable):
+            result = json.loads(hook_config.render(root,"claude",existing,global_lifecycle=True))
+            for harness in ("codex","antigravity"):
+                data=json.loads(hook_config.render(root,harness,None,global_lifecycle=True))
+                group=data["engineering-standards" if harness=="antigravity" else "hooks"]
+                entry=group["Stop"][0]
+                handler=entry if harness=="antigravity" else entry["hooks"][0]
+                self.assertNotIn("shell",handler)
+                self.assertFalse(handler["command"].startswith("& "))
+        self.assertEqual(result["hooks"]["Stop"][0]["hooks"],[unrelated])
+        for event, entries in result["hooks"].items():
+            managed=entries[-1]["hooks"][0]
+            self.assertEqual(managed["shell"],"powershell")
+            self.assertTrue(managed["command"].startswith("& '"+executable+"' "))
+            self.assertIn("O''Neil",managed["command"])
+            self.assertIn(" --engineering-standards ",managed["command"])
+            self.assertIn("'"+event+"'",managed["command"])
+            self.assertTrue(hook_config.owned(managed))
+
+    def test_windows_claude_generated_command_runs_real_hook(self):
+        import os, shutil, subprocess
+        if os.name != "nt":
+            self.skipTest("Native Windows PowerShell execution")
+        powershell=shutil.which("pwsh") or shutil.which("powershell")
+        self.assertIsNotNone(powershell, "Windows PowerShell required for native hook test")
+        root=self.root/"path with spaces O'Neil"
+        root.mkdir()
+        run("install",root,self.source)
+        handler=json.loads((root/CONFIGS["claude"]).read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]
+        self.assertEqual(handler["shell"],"powershell")
+        proc=subprocess.run([powershell,"-NoProfile","-NonInteractive","-Command",handler["command"]],
+                            input=b"{}",stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+        self.assertEqual(proc.returncode,0,proc.stderr)
+        output=json.loads(proc.stdout)
+        self.assertTrue(all(name in json.dumps(output) for name in NAMES))
+
     def test_configured_checks(self):
         import sys
         self.install()

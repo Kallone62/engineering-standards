@@ -34,6 +34,13 @@ def command(root, harness, event, approved_sha256=None, global_lifecycle=False):
     if os.name == "nt":
         if any(any(c in arg for c in '%!&|<>^"\r\n') for arg in args):
             raise ValueError("Unsupported shell metacharacter in hook path")
+        if harness == "claude":
+            # Claude Code defaults to Git Bash on Windows. Explicit PowerShell
+            # avoids Bash stripping backslashes and also works without Git Bash.
+            # Single-quoted PowerShell literals preserve paths and apostrophes.
+            # Keep the fixed ownership marker unquoted for legacy hook migration.
+            return "& " + " ".join(arg if arg == MANAGED else "'" + arg.replace("'", "''") + "'"
+                                  for arg in args)
         return subprocess.list2cmdline(args)
     return shlex.join(args)
 
@@ -64,6 +71,8 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
     for event in events:
         handler = {"type": "command", "command": command(root, harness, event, approved_sha256, global_lifecycle),
                    "timeout": 360 if global_lifecycle and event == "Stop" else 120 if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation") else 110 if event == "Stop" else 45}
+        if harness == "claude" and os.name == "nt":
+            handler["shell"] = "powershell"
         if harness == "codex" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUse"):
             handler["additionalContextLimit"] = 20000
         handlers[event] = handler
