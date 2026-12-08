@@ -678,23 +678,37 @@ class LifecycleTests(unittest.TestCase):
         life.enable(self.root,self.repo,approve=True)
         state = goal.create(self.root,self.repo,{"objective":"Implement v2","constraints":[],
                             "acceptance_criteria":{"whole":"app.txt contains v2"}},5,"claude",sys.executable)
-        for i, expected in enumerate(("verified_increment", "completed")):
+        for i, harness in enumerate(("claude", "codex", "antigravity")):
+            expected = "completed" if i == 2 else "verified_increment"
             state["attempt"] = str(i+1) * 64
-            state["status"] = "running"
+            state["status"], state["harness"] = "running", harness
             goal.store(self.root,self.repo,state)
-            self.payload["prompt"] = goal.prompt_for(state)
-            self.payload["session_id"] = "goal-" + str(i)
-            self.p = life.session_path(self.root,self.repo,life.sha(("claude\0"+self.payload["session_id"]).encode()))
-            with patch.dict(os.environ,{goal.ENV:state["attempt"]}):
-                token = self.start()
-                if i:
+            prompt, sid = goal.prompt_for(state), "goal-" + str(i)
+            if harness == "antigravity":
+                payload = {"workspacePaths":[str(self.repo)], "conversationId":sid,
+                           "lastUserInput":prompt, "invocationNum":0,
+                           "executionNum":0, "fullyIdle":True, "terminationReason":"NO_TOOL_CALL"}
+                start_event, stop_result = "PreInvocation", {"decision":"stop"}
+            else:
+                payload = {"cwd":str(self.repo), "session_id":sid, "prompt":prompt,
+                           "turn_id":"fixture-" + str(i)}
+                start_event, stop_result = "UserPromptSubmit", {}
+            p = life.session_path(self.root,self.repo,life.sha((harness+"\0"+sid).encode()))
+            with patch.dict(os.environ,{goal.ENV:state["attempt"]}), \
+                 patch.object(life,"memory",return_value={"records":[]}):
+                life.dispatch(self.root,harness,start_event,payload,self.vault)
+                current = life.load(p)
+                token = p.stem.removeprefix("turn-") + "." + current["nonce"]
+                if i == 2:
                     self.file.write_text("v2",encoding="utf-8")
                 life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
                              decision_review="reviewed",experience="fixture attempt")
-                self.assertEqual(self.event("Stop"),{})
+                self.assertEqual(life.dispatch(self.root,harness,"Stop",payload,self.vault),stop_result)
             receipt = goal.matching_receipt(self.root,self.repo,state)
             self.assertEqual(receipt["status"],"verified")
-            self.assertEqual(goal.evaluate_receipt(state,receipt,life.fingerprint(self.repo))["status"],expected)
+            row = goal.evaluate_receipt(state,receipt,life.fingerprint(self.repo))
+            self.assertEqual(row["status"],expected)
+            goal.record(state,row)
             self.assertEqual(receipt["independent_evidence"]["acceptance_results"]["scope"]["status"],"pass")
         # Revoking the approved policy cannot leave a previously passed goal
         # usable as a receipt for a new attempt.
