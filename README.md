@@ -61,5 +61,7 @@ Testlerin oluşturduğu geçici dosyaları da proje kaynaklarından ayırıyorum
 
 Ayrıntılar: [Mühendislik yaşam döngüsü](docs/lifecycle.md).
 
+Codex, Claude Code ve Antigravity'de kullanıcı tarafından tanımlanmış bir hedefi farklı oturumlar boyunca otomatik sürdürmek için: [Ortak Goal Engine](docs/goal-engine.md).
+
 
 Engineering katkısının deneysel ölçümü ve isteğe bağlı Harbor pilotu: [Engineering Benchmark](docs/benchmark.md).
