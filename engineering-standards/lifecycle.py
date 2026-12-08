@@ -1921,6 +1921,11 @@ def dispatch(root, harness, event, payload, vault=None):
         value = {"project": str(repo), "nonce": nonce, "status": "pending", "reflection": None,
                  "host_turn": payload.get("turn_id") if harness == "codex" else None}
         try:
+            if os.environ.get("ENGINEERING_GOAL_ATTEMPT"):
+                import goal
+                bound = goal.binding(root, repo, harness, prompt)
+                if bound is not None:
+                    value["goal_binding"] = bound
             submission_path(repo, nonce)
             value["before"] = fingerprint(repo)
             # Checkpoint is best-effort; never force methods or invent a backup.
@@ -2056,10 +2061,16 @@ def dispatch(root, harness, event, payload, vault=None):
             failures.append("Improvement outcome requires learning reflection with campaign id")
         note_evidence = (value.get("reflection") or {}).get("notes", {})
         required = []
+        goal_request = None
+        if value.get("goal_binding") is not None:
+            import goal
+            goal_request = goal.review_request(root, repo, value["goal_binding"])
+            required.extend(("independent", "learning"))
         if changed:
             if not cfg["decision_records"]:
                 failures.append("Changed project has no approved decision record paths")
-            required.append("independent")
+            if "independent" not in required:
+                required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
         native_errors = (value["observations"].get("native_failure_evidence") or {}).get("records", [])
@@ -2069,7 +2080,8 @@ def dispatch(root, harness, event, payload, vault=None):
         if (changed or note_evidence or value.get("experience") or receipts
                 or value["observations"].get("observed_failures") or native_error_observed
                 or any(e["status"] != "passed" for e in value.get("check_diagnostics", []))):
-            required.append("learning")
+            if "learning" not in required:
+                required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
         if not failures and required:
@@ -2087,6 +2099,8 @@ def dispatch(root, harness, event, payload, vault=None):
                        "engineering_standards": {name: {"sha256": sha(text.encode("utf-8")),
                                                           "text": text}
                                                  for name, text in standards.items()}}
+            if goal_request is not None:
+                request["goal_review"] = goal_request
             assurance.bind_acceptance(request, cfg)
             value.pop("rejected_process_review", None)
             try:
