@@ -31,7 +31,13 @@ DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-aj
 
 def export_runtime(repo,revision,folder):
     """Export only exact runtime and binding documents; never tasks/oracles."""
-    files=["engineering-standards/"+name for name in RUNTIME]+["docs/"+name for name in DOCUMENTS]
+    files=["engineering-standards/"+name for name in RUNTIME]
+    goal_module="engineering-standards/goal.py"
+    tree_entry=subprocess.run(["git","-C",str(repo),"ls-tree","--name-only",revision,"--",goal_module],
+                              capture_output=True,check=True,timeout=15)
+    if tree_entry.stdout.strip():  # Previous installer revisions had no goal module.
+        files.append(goal_module)
+    files.extend("docs/"+name for name in DOCUMENTS)
     for name in files:
         p=folder/name
         p.parent.mkdir(parents=True,exist_ok=True)

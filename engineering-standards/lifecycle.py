@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import secrets
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -180,7 +181,7 @@ def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, 
 
 
 def fingerprint(repo):
-    """Hash HEAD, index and tracked/nonignored untracked bytes, not ignored artifacts."""
+    """Hash HEAD, index, file bytes and the working-tree executable bit when Git tracks it."""
     head = git(repo, "rev-parse", "HEAD")
     index = git(repo, "ls-files", "--stage", "-z")
     if any(line.split(b"\t", 1)[0].endswith((b" 1", b" 2", b" 3")) for line in index.split(b"\0")):
@@ -191,7 +192,10 @@ def fingerprint(repo):
                             "--exclude-standard", "-z").split(b"\0")) - {b""})
     if len(names) > MAX_FILES:
         raise ValueError("Worktree exceeds verification file limit")
-    h = hashlib.sha256(head + b"\0" + index)
+    track_mode = (os.name != "nt"
+                  and git(repo, "config", "--type=bool", "--default=true", "--get", "core.filemode").strip() == b"true")
+    # Version the representation so pre-upgrade receipts cannot certify current state.
+    h = hashlib.sha256(b"worktree-v2\0" + head + b"\0" + index)
     total = 0
     for name in names:
         path = repo / os.fsdecode(name)
@@ -203,7 +207,10 @@ def fingerprint(repo):
             continue
         if not path.is_file():
             raise ValueError("Unsupported project file")
-        size = path.stat().st_size
+        file_stat = path.stat()
+        size = file_stat.st_size
+        if track_mode:
+            h.update(b"x" if file_stat.st_mode & stat.S_IXUSR else b"-")
         total += size
         if total > MAX_BYTES:
             raise ValueError("Worktree exceeds verification byte limit")
@@ -904,6 +911,14 @@ def evaluation_interrupt(root, repo, path, payload):
         if path.exists():
             value = load(path)
             if not value.get("host_turn") or value["host_turn"] == payload.get("turn_id"):
+                bound = value.get("goal_binding")
+                if bound is not None:
+                    import goal
+                    # An overlapping or late ordinary Stop must not erase cancellation.
+                    goal.receipt_locator(root, repo, bound).with_suffix(".interrupted").touch()
+                    value.update(status="interrupted", verified_version=None, local_verified_version=None)
+                    value.pop("independent_evidence", None)
+                    save(path, value)
                 evaluation_finish(root, repo, value, interrupted=True)
     except (OSError, ValueError, TypeError, KeyError):
         print("Engineering interruption measurement unavailable", file=sys.stderr)
@@ -1921,6 +1936,12 @@ def dispatch(root, harness, event, payload, vault=None):
         value = {"project": str(repo), "nonce": nonce, "status": "pending", "reflection": None,
                  "host_turn": payload.get("turn_id") if harness == "codex" else None}
         try:
+            if os.environ.get("ENGINEERING_GOAL_ATTEMPT"):
+                import goal
+                bound = goal.binding(root, repo, harness, prompt)
+                if bound is not None:
+                    value["goal_binding"] = bound
+                    goal.register_receipt(root, repo, bound, p, nonce)
             submission_path(repo, nonce)
             value["before"] = fingerprint(repo)
             # Checkpoint is best-effort; never force methods or invent a backup.
@@ -1991,6 +2012,8 @@ def dispatch(root, harness, event, payload, vault=None):
         value = load(p)
         if value.get("host_turn") and value["host_turn"] != payload.get("turn_id"):
             return quiet  # Never close or overwrite a newer turn's state.
+        if value.get("goal_binding") and value.get("status") == "interrupted":
+            return quiet
         value.pop("local_verified_version", None)
         value.pop("independent_evidence", None)
         value.pop("observations", None)
@@ -2056,10 +2079,16 @@ def dispatch(root, harness, event, payload, vault=None):
             failures.append("Improvement outcome requires learning reflection with campaign id")
         note_evidence = (value.get("reflection") or {}).get("notes", {})
         required = []
+        goal_request = None
+        if value.get("goal_binding") is not None:
+            import goal
+            goal_request = goal.review_request(root, repo, value["goal_binding"])
+            required.extend(("independent", "learning"))
         if changed:
             if not cfg["decision_records"]:
                 failures.append("Changed project has no approved decision record paths")
-            required.append("independent")
+            if "independent" not in required:
+                required.append("independent")
         if decision_snapshot != value.get("decisions_before"):
             required.append("handoff")
         native_errors = (value["observations"].get("native_failure_evidence") or {}).get("records", [])
@@ -2069,7 +2098,8 @@ def dispatch(root, harness, event, payload, vault=None):
         if (changed or note_evidence or value.get("experience") or receipts
                 or value["observations"].get("observed_failures") or native_error_observed
                 or any(e["status"] != "passed" for e in value.get("check_diagnostics", []))):
-            required.append("learning")
+            if "learning" not in required:
+                required.append("learning")
         if any(assurance.knowledge(note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
         if not failures and required:
@@ -2087,6 +2117,8 @@ def dispatch(root, harness, event, payload, vault=None):
                        "engineering_standards": {name: {"sha256": sha(text.encode("utf-8")),
                                                           "text": text}
                                                  for name, text in standards.items()}}
+            if goal_request is not None:
+                request["goal_review"] = goal_request
             assurance.bind_acceptance(request, cfg)
             value.pop("rejected_process_review", None)
             try:

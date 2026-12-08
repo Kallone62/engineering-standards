@@ -160,27 +160,36 @@ def codex_call(executable, prompt, schema):
     """Fresh, read-only session in a temporary directory, using approved native CLI.
     No project hooks, prior chat or raw transcripts. Read-only is not a secrecy boundary.
     """
-    with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
-        base = Path(folder)
-        spec, result = base / "schema.json", base / "result.json"
-        spec.write_text(json.dumps(schema), encoding="utf-8")
-        argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
-                "-c", "features.hooks=false", "-c", 'approval_policy="never"']
-        # Ignoring user config can leave native Windows without a sandbox
-        # backend. Select the supported isolated backend explicitly; retain
-        # read-only and never, and never retry with broader permissions.
-        if sys.platform == "win32":
-            argv.extend(["-c", 'windows.sandbox="elevated"'])
-        argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
-                     "--output-schema", str(spec), "--output-last-message", str(result), "-"])
-        proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, timeout=90, check=False)
-        if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
-            raise ValueError("Independent Codex session failed or returned no evidence")
-        data = json.loads(result.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("Invalid independent Codex response")
-        return data
+    # Size the initial budget by structured review complexity; retry only a
+    # timeout. Isolate retry artifacts so a late child cannot supply stale proof.
+    complex_review = len(prompt.encode("utf-8")) > 16000 or len(json.dumps(schema)) > 3000
+    for budget in (360 if complex_review else 180, 600):
+        with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
+            base = Path(folder)
+            spec, result = base / "schema.json", base / "result.json"
+            spec.write_text(json.dumps(schema), encoding="utf-8")
+            argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
+                    "-c", "features.hooks=false", "-c", 'approval_policy="never"']
+            # Ignoring user config can leave native Windows without a sandbox
+            # backend. Select the supported isolated backend explicitly; retain
+            # read-only and never, and never retry with broader permissions.
+            if sys.platform == "win32":
+                argv.extend(["-c", 'windows.sandbox="elevated"'])
+            argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
+                         "--output-schema", str(spec), "--output-last-message", str(result), "-"])
+            try:
+                proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=budget, check=False)
+            except subprocess.TimeoutExpired:
+                if budget == 600:
+                    raise ValueError("Independent Codex review timed out after expanded budget") from None
+                continue
+            if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
+                raise ValueError("Independent Codex session failed or returned no evidence")
+            data = json.loads(result.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("Invalid independent Codex response")
+            return data
 
 
 # Qualitative assessment dimensions; never average away a binding violation.
@@ -231,6 +240,23 @@ class ReviewRejected(ValueError):
                   "findings": self.findings, "evidence": self.evidence,
                   "process_quality": self.quality}
         return result
+
+
+def rejection(data, request, key, response_hash):
+    """Keep the exact review's diagnostics available for a later repair."""
+    findings = data.get("findings")
+    findings = findings[:4000] if isinstance(findings, str) else ""
+    blocker = data.get("blocking_reason")
+    if not isinstance(blocker, str) or not blocker.strip():
+        blocker = ("Reviewer did not identify a concrete blocking requirement; review remains unverified"
+                   if request.get("process_evaluation") else findings)
+    blocker = blocker[:1000]
+    proofs = data.get("evidence")
+    evidence = ({name: proofs[name][:4000] for name in request["required"]
+                 if isinstance(proofs.get(name), str)} if isinstance(proofs, dict) else {})
+    return ReviewRejected("Independent reviewer did not pass (" + data["verdict"] + "): " + blocker,
+                          process_quality(data.get("process_quality")), data["verdict"], key,
+                          response_hash, blocking_reason=blocker, findings=findings, evidence=evidence)
 
 
 def codex_review(executable, request, key):
@@ -368,25 +394,28 @@ def codex_review(executable, request, key):
                    "A general test exit code or producer statement does not prove every criterion. "
                    "If a criterion is not met report fail; if it cannot be established report insufficient. "
                    "Do not add, remove or reinterpret binding criteria. Overall pass requires all criteria to pass.")
+    goal_review = request.get("goal_review")
+    if goal_review is not None:
+        goal_criteria = acceptance_criteria(goal_review["acceptance_criteria"])
+        if not goal_criteria:
+            raise ValueError("Goal requires explicit acceptance criteria")
+        schema["properties"]["goal_results"] = acceptance_schema(goal_criteria)
+        schema["required"].append("goal_results")
+        expected.add("goal_results")
+        prompt += (
+            "\nManaged goal: the ordinary verdict concerns this turn and all binding constraints, "
+            "including the owner's immutable goal scope and constraints. Independently inspect the "
+            "whole goal against each explicit goal criterion, even if no files changed. "
+            "Return exact criterion IDs, status and inspectable evidence in goal_results. "
+            "An unfinished goal criterion alone is not grounds to reject a correct increment; "
+            "a real scope/constraint violation is grounds to reject. Do not infer completion from "
+            "the producer's claims or test exit codes. Goal criteria do not replace the approved "
+            "project acceptance criteria.")
     data = codex_call(executable, prompt, schema)
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
-    quality = process_quality(data.get("process_quality")) if request.get("process_evaluation") is True else None
     if data["verdict"] != "pass":
-        blocker = data.get("blocking_reason")
-        if request.get("process_evaluation") is True:
-            if not isinstance(blocker, str) or not blocker.strip() or len(blocker) > 1000:
-                blocker = "Reviewer did not identify a concrete blocking requirement; review remains unverified"
-        else:
-            blocker = str(data.get("findings", ""))[:1000]
-        proofs = data.get("evidence")
-        evidence = ({name: proofs[name][:4000] for name in required
-                     if isinstance(proofs.get(name), str)} if isinstance(proofs, dict) else {})
-        raise ReviewRejected("Independent Codex review did not pass (" + str(data["verdict"]) + "): " + blocker,
-                             quality, data["verdict"], key,
-                             digest(json.dumps(data,sort_keys=True,ensure_ascii=True).encode()),
-                             blocking_reason=blocker, findings=str(data.get("findings", ""))[:4000],
-                             evidence=evidence)
+        raise rejection(data, request, key, digest(json.dumps(data, sort_keys=True, ensure_ascii=True).encode()))
     if request.get("process_evaluation") is True and data["blocking_reason"] != "":
         raise ValueError("Independent review contradicts its pass verdict with a blocking reason")
     if criteria:
@@ -399,6 +428,8 @@ def codex_review(executable, request, key):
         result["process_quality"] = process_quality(data["process_quality"])
     if criteria:
         result["acceptance_results"] = data["acceptance_results"]
+    if goal_review is not None:
+        result["goal_results"] = acceptance_results(goal_criteria, data.get("goal_results"))
     return result
 
 
@@ -436,8 +467,7 @@ def review(repo, config, request):
         if (isinstance(data, dict) and data.get("request_sha256") == key
                 and data.get("verdict") in ("fail", "insufficient") and request.get("process_evaluation") is True):
             reviewer_path(repo, config["reviewer"])
-            raise ReviewRejected("Independent reviewer did not pass this exact request",
-                                 process_quality(data.get("process_quality")), data["verdict"], key, digest(response))
+            raise rejection(data, request, key, digest(response))
         raise ValueError("Independent reviewer did not pass this exact request")
     proofs = data.get("evidence")
     if not isinstance(proofs, dict):
@@ -454,6 +484,11 @@ def review(repo, config, request):
         result["findings"] = data["findings"][:1000]
     if criteria:
         result["acceptance_results"] = require_acceptance_pass(criteria, data.get("acceptance_results"))
+    if request.get("goal_review") is not None:
+        goal_criteria = acceptance_criteria(request["goal_review"]["acceptance_criteria"])
+        if not goal_criteria:
+            raise ValueError("Goal requires explicit acceptance criteria")
+        result["goal_results"] = acceptance_results(goal_criteria, data.get("goal_results"))
     if request.get("process_evaluation") is True:
         quality = process_quality(data.get("process_quality"))
         # Existing external adapters are supported. Missing optional process

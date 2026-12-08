@@ -185,6 +185,8 @@ class ObservationTests(unittest.TestCase):
         payload={"transcript_path":str(log),"session_id":"session"}
         write(begin,end)
         report=obs.native_failure_evidence(self.root,self.state,"claude",payload,self.base)
+        with patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": str(log.parents[2])}):
+            self.assertEqual(obs.native_failure_evidence(self.root,self.state,"claude",payload), report)
         self.assertEqual(report["matched"],1)
         self.assertEqual(report["records"][0]["status"],"native_error")
         self.assertEqual(report["records"][0]["diagnostic"]["error_types"],["PermissionError"])
@@ -341,6 +343,8 @@ class NativeUsageTests(unittest.TestCase):
             path.write_text(raw, encoding="utf-8")
             payload = {"transcript_path":str(path),"session_id":"s"}
             measured = obs.usage_snapshot("codex",payload,"nonce",home)
+            with patch.dict("os.environ", {"CODEX_HOME": str(native.parent)}):
+                self.assertEqual(obs.usage_snapshot("codex",payload,"nonce"), measured)
             self.assertEqual(measured["counts"]["input_total"],12)
             self.assertNotIn(str(path),json.dumps(measured))
             self.assertIsNone(obs.usage_snapshot("codex",{**payload,"session_id":"other"},"nonce",home))

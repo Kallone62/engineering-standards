@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import hook_config
 
@@ -79,11 +80,7 @@ def entrypoints(root, global_home=None):
         override = dirs["codex"] / "AGENTS.override.md"
     if override.exists() or override.is_symlink():
         paths.append(override)
-    for path in paths:
-        for p in (path, *path.parents):
-            if p.is_symlink():
-                raise ValueError(f"Linked instruction path: {p}")
-    return paths
+    return [hook_config.checked_path(path, global_home or root) for path in paths]
 
 
 def atomic_write(path, text):
@@ -171,7 +168,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     elif installed_observation is not None and digest(installed_observation) != observation_hash:
         raise ValueError("Unmanaged observation runtime preserved")
     improvement_modules = {}
-    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval"):
+    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal"):
         dest = root / "engineering" / (name + ".py")
         content = read(Path(__file__).resolve().parent / (name + ".py"))
         if not content:
@@ -313,4 +310,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # A legacy output encoding must not invalidate an already verified install.
+    sys.stdout.reconfigure(errors="backslashreplace")
     main()
