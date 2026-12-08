@@ -36,6 +36,27 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 a.knowledge(folder / "verified.md")
 
+    def test_independent_codex_launch_keeps_read_only_windows_backend(self):
+        def completed(argv, **kwargs):
+            dest = Path(argv[argv.index("--output-last-message")+1])
+            dest.write_text(json.dumps({"fixture":"pass"}),encoding="utf-8")
+            return subprocess.CompletedProcess(argv,0,b"",b"")
+        for platform in ("win32","linux"):
+            with self.subTest(platform=platform), \
+                 patch.object(a.sys,"platform",platform), \
+                 patch.object(a.subprocess,"run",side_effect=completed) as run:
+                result = a.codex_call(Path("codex"),"fixture",a.string_schema(["fixture"]))
+                self.assertEqual(result,{"fixture":"pass"})
+                argv=run.call_args.args[0]
+                self.assertIn("--ignore-user-config",argv)
+                self.assertIn("--ephemeral",argv)
+                self.assertIn('approval_policy="never"',argv)
+                self.assertEqual(argv[argv.index("--sandbox")+1],"read-only")
+                self.assertIn("features.hooks=false",argv)
+                self.assertNotIn("--dangerously-bypass-approvals-and-sandbox",argv)
+                self.assertEqual('windows.sandbox="elevated"' in argv,platform=="win32")
+                self.assertEqual(run.call_count,1)
+
     def test_codex_handoff_is_blind_then_reviewed(self):
         req = {"required": ["handoff", "learning"], "project": "/fixture",
                "decisions": {"decisions.md": "hash"}, "experience": "PRODUCER_SECRET_MARKER"}

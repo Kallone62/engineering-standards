@@ -164,11 +164,16 @@ def codex_call(executable, prompt, schema):
         base = Path(folder)
         spec, result = base / "schema.json", base / "result.json"
         spec.write_text(json.dumps(schema), encoding="utf-8")
-        proc = subprocess.run([str(executable), "exec", "--ephemeral", "--ignore-user-config",
-                               "-c", "features.hooks=false", "-c", 'approval_policy="never"',
-                               "--sandbox", "read-only", "--skip-git-repo-check",
-                               "--output-schema", str(spec), "--output-last-message", str(result), "-"],
-                              cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
+        argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
+                "-c", "features.hooks=false", "-c", 'approval_policy="never"']
+        # Ignoring user config can leave native Windows without a sandbox
+        # backend. Select the supported isolated backend explicitly; retain
+        # read-only and never, and never retry with broader permissions.
+        if sys.platform == "win32":
+            argv.extend(["-c", 'windows.sandbox="elevated"'])
+        argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
+                     "--output-schema", str(spec), "--output-last-message", str(result), "-"])
+        proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=90, check=False)
         if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
             raise ValueError("Independent Codex session failed or returned no evidence")
