@@ -137,7 +137,7 @@ def native_argv(harness, executable, prompt):
     if harness == "codex":
         return [str(executable), "exec", "-"], prompt.encode("utf-8")
     if harness == "claude":
-        return [str(executable), "-p"], prompt.encode("utf-8")
+        return [str(executable), "-p", prompt], None
     if harness == "antigravity":
         return [str(executable), "-p", prompt], None
     raise ValueError("Unsupported harness")
