@@ -121,8 +121,11 @@ class KnowledgeTests(unittest.TestCase):
                   "blocking_reason":"learning: required evidence for claimed recovery unavailable",
                   "findings":"All checks passed. " + "x"*1800}
         with patch.object(a,"codex_call",return_value=rejected):
-            with self.assertRaises(a.ReviewRejected) as ctx:
+            with self.assertRaises(ValueError) as ctx:
                 a.codex_review(Path("codex"),request,"bound")
+        # The mutation audit distinguishes failed assertions from test crashes.
+        # Require the same concrete rejection type, with an explicit assertion.
+        self.assertIsInstance(ctx.exception, a.ReviewRejected)
         self.assertIn("learning: required evidence",str(ctx.exception))
         receipt=ctx.exception.diagnostic()
         self.assertEqual(receipt["verdict"],"insufficient")
