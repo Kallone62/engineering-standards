@@ -68,13 +68,14 @@ class GoalTests(unittest.TestCase):
                 self.assertEqual(data, prompt.encode())
 
     def test_binding_requires_exact_owner_attempt_project_and_harness(self):
+        prompt = goal.prompt_for(self.state)
         goal.store(self.root, self.repo, self.state)
         with patch.dict(os.environ, {goal.ENV: self.state["attempt"]}), \
              patch.object(goal, "approval", return_value=self.state["approved_sha256"]):
             self.assertIsNone(goal.binding(self.root, self.repo, "codex", "ordinary prompt"))
             with self.assertRaises(ValueError):
-                goal.binding(self.root, self.repo, "claude", goal.marker(self.state["attempt"]))
-            binding = goal.binding(self.root, self.repo, "codex", goal.prompt_for(self.state))
+                goal.binding(self.root, self.repo, "claude", prompt)
+            binding = goal.binding(self.root, self.repo, "codex", prompt)
             self.assertEqual(binding, self.receipt()["goal_binding"])
             self.assertEqual(goal.review_request(self.root, self.repo, binding)["acceptance_criteria"],
                              self.spec["acceptance_criteria"])
@@ -82,6 +83,44 @@ class GoalTests(unittest.TestCase):
             goal.store(self.root, self.repo, self.state)
             with self.assertRaises(ValueError):
                 goal.review_request(self.root, self.repo, binding)
+
+    def test_goal_prefix_stays_identical_across_attempts_and_native_adapters(self):
+        prior = goal.prompt_for(self.state)
+        prior_prefix = prior.split(goal.marker(self.state["attempt"]))[0]
+        self.assertIn(self.spec["objective"], prior_prefix)
+        self.assertIn(self.spec["acceptance_criteria"]["feature"], prior_prefix)
+        self.assertIn("Do not alter gates", prior_prefix)
+        self.state.update(attempt="1" * 64, history=[{"status": "unverified", "failures": ["last check failed"]}])
+        for harness in goal.HARNESSES:
+            with self.subTest(harness=harness):
+                self.state["harness"] = harness
+                wire = goal.native_input(harness, goal.prompt_for(self.state)).decode()
+                prompt = json.loads(wire)["message"]["content"] if harness == "antigravity" else wire
+                prefix, evidence = prompt.split(goal.marker(self.state["attempt"]))
+                self.assertEqual(prefix, prior_prefix)
+                self.assertIn("last check failed", evidence)
+                self.assertNotIn("last check failed", prefix)
+                self.assertNotIn(goal.GOAL_INSTRUCTIONS, goal.recall_query(prompt))
+                self.assertIn(self.spec["objective"], goal.recall_query(prompt)[:250])
+
+    def test_only_exact_current_prompt_binds_and_legacy_only_while_in_flight(self):
+        current = goal.prompt_for(self.state)
+        legacy = goal.prompt_for(self.state, legacy=True)
+        # The published schema-1 controller emitted these bytes for this fixture.
+        self.assertEqual(life.sha(legacy.encode()), "f0368279ee8ee73210f0b81822c423f0a5aedf71c9e81822a18c8c49d0ec8636")
+        stale = goal.prompt_for({**self.state, "attempt": "1" * 64})
+        with patch.dict(os.environ, {goal.ENV: self.state["attempt"]}), \
+             patch.object(goal, "approval", return_value=self.state["approved_sha256"]):
+            goal.store(self.root, self.repo, self.state)
+            self.assertEqual(goal.binding(self.root, self.repo, "codex", legacy), self.receipt()["goal_binding"])
+            self.state["prompt_format"] = 2
+            goal.store(self.root, self.repo, self.state)
+            for altered in (legacy, stale, "prefix\n" + current, current + "\nmore",
+                            current.replace(self.spec["objective"], "different objective"),
+                            current.replace("[]", json.dumps([goal.marker(self.state["attempt"])]))):
+                with self.subTest(prompt=altered[:70]):
+                    self.assertIsNone(goal.binding(self.root, self.repo, "codex", altered))
+            self.assertEqual(goal.binding(self.root, self.repo, "codex", current), self.receipt()["goal_binding"])
 
     def save_receipt(self, row, session):
         path = life.session_path(self.root, self.repo, session)
@@ -139,6 +178,7 @@ class GoalTests(unittest.TestCase):
             nonlocal count
             count += 1
             self.assertEqual(kwargs["env"][goal.ENV], self.state["attempt"])
+            self.assertEqual(goal.load(self.root, self.repo)["prompt_format"], 2)
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
                 self.save_receipt(row, str(count))

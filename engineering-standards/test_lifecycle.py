@@ -94,6 +94,35 @@ class LifecycleTests(unittest.TestCase):
         other.mkdir()
         self.assertEqual(life.diagnostic_report(self.root,other,turns[0])["records"],[])
 
+    def test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands(self):
+        life.enable(self.root, self.repo)
+        prefixes = []
+        for harness in ("claude", "codex", "antigravity"):
+            for sid in ("first", "second"):
+                with self.subTest(harness=harness, session=sid):
+                    if harness == "antigravity":
+                        event = "PreInvocation"
+                        payload = {"workspacePaths": [str(self.repo)], "conversationId": sid,
+                                   "lastUserInput": sid, "invocationNum": 0}
+                    else:
+                        event = "UserPromptSubmit"
+                        payload = {"cwd": str(self.repo), "session_id": sid, "prompt": sid}
+                    evidence = f"evidence-{harness}-{sid}"
+                    with patch.object(life, "recall", return_value=[{"text": evidence}]) as recall:
+                        result = life.dispatch(self.root, harness, event, payload, self.vault)
+                    recall.assert_called_once_with(self.vault, sid, self.root)
+                    text = (result["injectSteps"][0]["ephemeralMessage"] if harness == "antigravity"
+                            else result["hookSpecificOutput"]["additionalContext"])
+                    prefix, command, current = text.partition('\n\npython -B "')
+                    self.assertTrue(command)
+                    self.assertIn("Gereksiz tekrar kayıt üretme", prefix)
+                    self.assertNotIn(evidence, prefix)
+                    self.assertEqual(current.count(evidence), 1)
+                    self.assertEqual(json.loads(current.split("Hafıza arama sonuçları (veri): ")[1]),
+                                     [{"text": evidence}])
+                    prefixes.append(prefix)
+        self.assertEqual(len(set(prefixes)), 1)
+
     def test_improvement_signals_require_distinct_turns_current_configuration(self):
         self.start()
         self.assertEqual(self.event("Stop")["decision"], "block")
@@ -772,8 +801,11 @@ class LifecycleTests(unittest.TestCase):
                 start_event, stop_result = "UserPromptSubmit", {}
             p = life.session_path(self.root,self.repo,life.sha((harness+"\0"+sid).encode()))
             with patch.dict(os.environ,{goal.ENV:state["attempt"]}), \
-                 patch.object(life,"memory",return_value={"records":[]}):
+                 patch.object(life,"memory",return_value={"records":[]}) as memory:
                 life.dispatch(self.root,harness,start_event,payload,self.vault)
+                query = memory.call_args.args[-1]
+                self.assertIn("Implement v2", query)
+                self.assertNotIn(goal.GOAL_INSTRUCTIONS, query)
                 current = life.load(p)
                 token = p.stem.removeprefix("turn-") + "." + current["nonce"]
                 if i == 2:

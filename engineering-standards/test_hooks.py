@@ -25,16 +25,47 @@ class HookTests(unittest.TestCase):
 
     def test_context_by_role(self):
         self.install()
-        for harness in ("claude", "codex"):
-            main = json.dumps(dispatch(harness, "SessionStart", {}, self.root))
-            child = json.dumps(dispatch(harness, "SubagentStart", {}, self.root))
-            self.assertTrue(all(name in main for name in NAMES))
-            self.assertIn(NAMES[-1], child)
-            self.assertNotIn(NAMES[0], child)
-        main = json.dumps(dispatch("antigravity", "SessionStart", {"lastUserInput": "work"}, self.root))
-        self.assertTrue(all(name in main for name in NAMES))
-        unknown = json.dumps(dispatch("antigravity", "SessionStart", {}, self.root))
-        self.assertNotIn(NAMES[0], unknown)
+        ordered = "\n\n".join((self.source / name).read_text(encoding="utf-8") for name in NAMES)
+        marker = "<!-- engineering-standards:context-complete -->"
+        leaders = []
+        for harness in ("claude", "codex", "antigravity"):
+            for global_lifecycle in (False, True):
+                for task in ("first user input", "second user input"):
+                    with self.subTest(harness=harness, global_lifecycle=global_lifecycle, task=task):
+                        payload = {"lastUserInput": task, "prompt": task, "model": task, "session_id": task}
+                        result = dispatch(harness, "SessionStart", payload, self.root,
+                                          global_lifecycle=global_lifecycle)
+                        main = (result["injectSteps"][0]["ephemeralMessage"] if harness == "antigravity"
+                                else result["hookSpecificOutput"]["additionalContext"])
+                        self.assertTrue(main.endswith(ordered + "\n\n" + marker))
+                        self.assertTrue(all(main.count(name) == 1 for name in NAMES))
+                        self.assertNotIn(task, main)
+                        leaders.append(main)
+            worker = dispatch(harness, "SessionStart" if harness == "antigravity" else "SubagentStart",
+                              {}, self.root)
+            child = (worker["injectSteps"][0]["ephemeralMessage"] if harness == "antigravity"
+                     else worker["hookSpecificOutput"]["additionalContext"])
+            self.assertTrue(child.endswith("# " + NAMES[-1] + "\n\n\n" + marker))
+            self.assertFalse(any(name in child for name in NAMES[:2]))
+        self.assertEqual(len(set(leaders)), 1)
+
+    def test_compaction_appends_current_data_only_to_the_lead_context(self):
+        self.install()
+        with patch("lifecycle.resume_context", return_value="current turn evidence") as resume:
+            for harness in ("claude", "codex"):
+                for event in ("SessionStart", "SubagentStart"):
+                    normal = dispatch(harness, event, {}, self.root, global_lifecycle=True)
+                    compact = dispatch(harness, event, {"source": "compact"}, self.root, global_lifecycle=True)
+                    additional = normal["hookSpecificOutput"]["additionalContext"]
+                    suffix = "\n\ncurrent turn evidence" if event == "SessionStart" else ""
+                    self.assertEqual(compact["hookSpecificOutput"]["additionalContext"], additional + suffix)
+            # The Antigravity protocol has no compact event, including for uncertain roles.
+            for payload in ({}, {"lastUserInput": "work"}):
+                normal = dispatch("antigravity", "SessionStart", payload, self.root, global_lifecycle=True)
+                compact = dispatch("antigravity", "SessionStart", dict(payload, source="compact"),
+                                   self.root, global_lifecycle=True)
+                self.assertEqual(compact, normal)
+            self.assertEqual(resume.call_count, 2)
 
     def test_gate_failure_and_loop_guard(self):
         self.install()

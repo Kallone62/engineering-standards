@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
 MAX_CONTEXT_BYTES = 65536
+CONTEXT_END = "<!-- engineering-standards:context-complete -->"
 
 
 def harness_config_dir(harness, home=None):
@@ -48,25 +49,29 @@ def documents(root):
     return result
 
 
-def context(harness, event, payload, root):
+def render_context(stable: str, current: str) -> str:
+    """Keep the reusable instructions intact when attaching current task data."""
+    return stable + "\n\n" + current if current else stable
+
+
+def context(harness, event, payload, root, current=""):
+    user_input = payload.get("lastUserInput")
     if event == "SubagentStart":
         names = NAMES[-1:]
         intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula."
-    elif harness == "antigravity":
-        # Empty user input can indicate a nested conversation.
-        # Unknown role: do not inject master context.
-        user_input = payload.get("lastUserInput")
-        if not isinstance(user_input, str) or not user_input.strip():
-            names = NAMES[-1:]
-            intro = "Rol kesin değil: Görev ajanıysa yalnız atanan bağlamı kullan. Ana ajansa üç belge AGENTS.md üzerinden erişilebilir."
-        else:
-            names = NAMES
-            intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
+    elif harness == "antigravity" and not (isinstance(user_input, str) and user_input.strip()):
+        # Empty input can indicate a nested conversation. Preserve role isolation.
+        names = NAMES[-1:]
+        intro = "Rol kesin değil: Alt ajansan yalnız atanan bağlamı kullan. Ana ajansan kalan iki belgeyi başlangıç dosyasından edin."
     else:
         names = NAMES
         intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
     docs = documents(root)
-    content = intro + "\n\n" + "\n\n".join(docs[name] for name in names)
+    intro += (" Rolüne ait belgelerin tam metni bağlamındaysa tekrar yükleme. "
+              "Hook çıktısı bir önizlemeyse veya kesilmişse sunulan tam çıktı dosyasını oku. "
+              "Bu dosya yoksa eksik hükümleri başlangıç dosyasında rolün için belirtilen kaynaklardan edin.")
+    stable = "\n\n".join([intro, *(docs[name] for name in names), CONTEXT_END])
+    content = render_context(stable, current)
     if harness == "antigravity":
         return {"injectSteps": [{"ephemeralMessage": content}]}
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": content}}
@@ -162,13 +167,12 @@ def dispatch(harness, event, payload, root=ROOT, approved_sha256=None, global_li
 def dispatch_inner(harness, event, payload, root=ROOT, approved_sha256=None, global_lifecycle=False):
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("SessionStart", "SubagentStart"):
-        result = context(harness, event, payload, root)
-        if global_lifecycle and event == "SessionStart" and payload.get("source") == "compact":
+        resume = ""
+        if (global_lifecycle and harness in ("claude", "codex") and event == "SessionStart"
+                and payload.get("source") == "compact"):
             import lifecycle
             resume = lifecycle.resume_context(root, harness, payload)
-            if resume:
-                result["hookSpecificOutput"]["additionalContext"] += "\n\n" + resume
-        return result
+        return context(harness, event, payload, root, resume)
     if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure"):
         import lifecycle
         result = lifecycle.dispatch(root, harness, event, payload)

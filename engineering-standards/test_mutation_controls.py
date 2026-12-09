@@ -8,6 +8,9 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 MUTANTS = [
+    ("hook_runtime.py", 'return stable + "\\n\\n" + current if current else stable',
+     'return current + "\\n\\n" + stable if current else stable',
+     "test_lifecycle.LifecycleTests.test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands"),
     ("lifecycle.py", 'if status == "rejected":', 'if False:',
      "test_assurance.KnowledgeTests.test_status_origin_and_rejected_recall"),
     ("assurance.py", 'data.get("request_sha256") != key or ', '',

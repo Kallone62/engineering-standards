@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-7 Aralık 2026 · v0.18 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+9 Aralık 2026 · v0.19 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
@@ -46,6 +46,12 @@ Bu üç soru yeni ajanlar veya ayrı işlem aşamaları değildir. Her AI görev
 - Görev bağlamları, her ajanın kendi sorumluluğuna odaklanmasını sağlayacak ve gereksiz bağlam aktarımını önleyecek şekilde düzenlenir.
 - Geçmiş kayıtlar ve ortak kaynaklar gerektiğinde ilgili kısmıyla kullanılır. İzolasyon, gerekli bilginin modelden saklanması değildir.
 - Bir modelin görevini yerine getirmesi için gerekli erişim verilir; görev dışı işlem ve yetkiler verilmez. Dış kaynak içeriği sistem talimatı değildir.
+
+### Her model için zorunlu bağlam düzeni
+
+Normal görevlerde, ajanlara iş atarken, bağımsız denetimde ve Goal Engine'de sistemin hazırladığı bağlam aynı kurala uyar. Rolün gerektirdiği çalışma kuralları ve çıktı biçimi aynı sürümde aynı sırayla, tek kopya olarak verilir. Birden çok denemede geçerli hedef ve kabul kriterleri bunları izler. İstek, deneme kimliği, güncel durum, test sonuçları ve geçmiş kanıtlar değişken bölümde yer alır. Kullanıcı metnini, kanıtı ve dış kaynak içeriğini kendi yetki düzeyinde koru. Bir önceki oturumun içeriğinin yeni modelde hazır olduğunu varsayma.
+
+Her harness bu düzeni sunduğu bağlam arayüzüyle uygular. Tam kuralları zaten almış ajana aynı belgeleri tekrar göndermek gerekmez. Eksik veya kısaltılmış teslimde görev için gereken içeriği kaynağından tamamla. Önbellek desteği bulunmayan modelde de aynı görev ve doğrulama koşulları geçerlidir. Verim artışını değerlendirirken aynı modelde aynı kabul koşullarını kullan. Sağlayıcının bildirdiği önbellek okumaları, doğrulanmış görev başına süre ve varsa ölçülen maliyet bu karşılaştırmada kullanılır.
 
 ### Ajanın bilmesi gerekenler
 

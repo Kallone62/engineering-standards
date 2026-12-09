@@ -84,6 +84,36 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "did not pass"):
                 a.codex_review(Path("codex"), {"required": ["learning"], "project": "/fixture"}, "bound")
 
+    def test_review_prefix_stays_identical_across_projects_and_evidence(self):
+        standards = {"rule.md": {"text": "Shared stable contents", "sha256": "fixture"}}
+        prefixes = []
+        for suffix in ("first", "second"):
+            project, path = "/project-" + suffix, "decisions-" + suffix + ".md"
+            request = {"project": project, "required": ["handoff", "learning"],
+                       "decisions": {path: "hash-" + suffix}, "experience": "evidence-" + suffix,
+                       "engineering_standards": standards}
+            blind = dict.fromkeys(("purpose", "decisions", "constraints", "next_step", "gaps", "evidence"),
+                                  "blind-" + suffix)
+            accepted = {"verdict": "pass", "evidence": {"handoff": "source", "learning": "source"},
+                        "findings": ""}
+            with patch.object(a, "codex_call", side_effect=[blind, accepted]) as cli:
+                a.codex_review(Path("codex"), request, "bound")
+            blind_prompt, review_prompt = (call.args[1] for call in cli.call_args_list)
+            blind_rules, blind_data = blind_prompt.split("\nRequest data: ")
+            review_rules, review_data = review_prompt.split("\nRequest data: ")
+            request_json, reconstruction_json = review_data.split("\nBlind reconstruction data: ")
+            self.assertEqual(json.loads(blind_data), {"project": project, "decisions": [path]})
+            self.assertEqual(json.loads(request_json), {k: v for k, v in request.items()
+                                                       if k != "engineering_standards"})
+            self.assertEqual(json.loads(reconstruction_json), blind)
+            for prompt in (blind_prompt, review_prompt):
+                self.assertEqual(prompt.count(project), 1)
+                self.assertEqual(prompt.count("Shared stable contents"), 1)
+            self.assertIn("Fresh maintainer", blind_rules)
+            self.assertIn("For learning compare", review_rules)
+            prefixes.append((blind_rules, review_rules))
+        self.assertEqual(prefixes[0], prefixes[1])
+
     def test_submission_instructions_include_reusable_capabilities(self):
         prompt = life.submission_instructions(Path("/fixture"), "session.nonce")
         self.assertIn("yeniden kullanılabilir yazılım kabiliyetlerini de değerlendir", prompt)
