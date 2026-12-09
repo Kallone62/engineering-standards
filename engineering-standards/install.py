@@ -22,14 +22,14 @@ def startup(folder="engineering"):
     return f"""{BEGIN}
 ## Ortak mühendislik standardı
 
-Ana ajan/orkestratör: Her yeni oturumda, çalışmaya başlamadan önce proje köküne göre aşağıdaki üç dosyanın tamamını oku:
+Ana ajan/orkestratör: Her yeni oturumda aşağıdaki üç belgenin tamamını kullan. Hook tam metni zaten verdiyse yeniden yükleme. Önizleme veya eksik çıktı geldiyse hook'un sunduğu tam metni oku. Bunun mümkün olmadığı durumda eksikleri aşağıdaki kaynaklardan tamamla:
 {paths}
 
 Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
 
-Alt görev için atanmış ajan: Yalnızca kendi görevine ilişkin kuralları, bağlamı ve Görev Ajanı İlkelerini uygula. Orkestratörün tüm bağlamını veya yukarıdaki üç dosyanın tamamını kendiliğinden yükleme. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır.
+Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır.
 
-Ajanların başlangıç bağlamının doğru yüklendiğini doğrulamak orkestratörün sorumluluğudur. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
+Her model ve harness için bağlam hazırlarken role uygun sabit talimatları aynı sırada bir kez ver, değişken görev verisini bunların arkasına ekle. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 {END}"""
 
 
@@ -191,6 +191,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
         approved = digest(check_text)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
+    replacement = startup((root / 'engineering').as_posix() if global_home is not None else 'engineering')
     if action == "verify":
         if previous is None:
             raise ValueError("Standart henüz kurulu değil.")
@@ -208,6 +209,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Legacy installation; run update for observations")
         if any(key not in previous for key in improvement_modules):
             raise ValueError("Legacy installation; run update for improvement")
+        if previous["startup_sha256"] != digest(replacement):
+            raise ValueError("Outdated context policy in startup files; run update")
         hook_config.verify(root, approved, global_home)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
@@ -220,9 +223,6 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     if any(not text or not text.startswith("# ") for text in docs.values()):
         raise ValueError("Kaynak belgeler eksik veya geçersiz.")
     hashes = {name: digest(text) for name, text in docs.items()}
-    replacement = startup((root / 'engineering').as_posix() if global_home is not None else 'engineering')
-    if global_home is not None:
-        replacement = replacement.replace('proje köküne göre aşağıdaki', 'aşağıdaki mutlak yollardaki')
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
                "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "assurance_sha256": assurance_hash, "observation_sha256": observation_hash, "checks_sha256": approved}
     desired.update({key: value[2] for key, value in improvement_modules.items()})

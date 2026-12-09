@@ -10,6 +10,8 @@ Kendi projelerimde kullanmak için geliştirdim ama isteyen kullanabilir, geliş
 - [Kod mühendisliği ilkeleri](docs/kod-muhendisligi-ilkeleri.md)
 - [Görev ajanı ilkeleri](docs/gorev-ajani-ilkeleri.md)
 
+Ortak bağlam düzeni kurulumla birlikte normal oturumlara, alt görevlere, bağımsız denetime ve Goal Engine'e uygulanır. Her harness kendi rolüne gereken sabit kuralları aynı sırada kullanır. Güncel görev verisi ve kanıtı ardından gelir. Kullanıcının görev başına komut vermesi gerekmez. Sağlayıcı önbelleği desteklediğinde aynı başlangıçtan yararlanabilir. Gerçek önbellek kullanımı modele ve harness'e bağlıdır. [Bağlamın hazırlanması](docs/ai-muhendislik-ilkeleri.md#her-model-için-zorunlu-bağlam-düzeni)
+
 ## Kurulum
 
 Claude Code, Antigravity ve Codex'te bütün projelerim için bu şekilde kuruyorum. Git ve Python 3.10+ gerekli.

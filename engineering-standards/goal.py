@@ -19,6 +19,7 @@ import time
 
 import assurance
 import lifecycle as life
+from hook_runtime import render_context
 
 ENV = "ENGINEERING_GOAL_ATTEMPT"
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
@@ -26,6 +27,18 @@ MAX_SPEC = 12000
 STALL_LIMIT = 3
 HISTORY_LIMIT = 12
 TERMINAL = {"completed", "abandoned"}
+GOAL_ACTIONS = (
+    "Inspect the actual state; choose the next useful, bounded development or repair task "
+    "within the authorized objective and constraints. Execute, test and update existing "
+    "project tracking so a fresh maintainer can continue. Complete the normal learning "
+    "reflection and decision review required by the lifecycle hook. Do not alter gates, "
+    "permissions, goal criteria or controller state. Do not commit/publish unless the "
+    "owner's goal expressly authorizes it. Report concrete blockers and evidence. "
+    "The independent reviewer, not your claim, evaluates the whole goal. "
+    "A verified increment may still leave the goal unfinished.")
+GOAL_INSTRUCTIONS = (
+    "Apply the shared engineering standards and inspect project decision/tracking records. "
+    + GOAL_ACTIONS)
 
 
 def json_hash(value):
@@ -138,13 +151,20 @@ def marker(attempt):
 def binding(root, repo, harness, prompt):
     """Called only by a real start hook; do not attach nested/unrelated turns."""
     attempt = os.environ.get(ENV)
-    if not attempt or not isinstance(prompt, str) or not prompt.startswith(marker(attempt)):
+    if not attempt or not isinstance(prompt, str):
+        return None
+    legacy = prompt.startswith(marker(attempt))
+    if not legacy and not prompt.startswith(GOAL_INSTRUCTIONS):
         return None
     state = load(root, repo)
     if (state.get("status") != "running" or state.get("attempt") != attempt
             or state.get("harness") != harness
             or state["approved_sha256"] != approval(root, repo)):
         raise ValueError("Goal start does not match its owner-authorized execution")
+    # Old controllers wrote no format field. Only their exact in-flight prompt
+    # can use the former layout. Every new or resumed launch records format 2.
+    if (legacy and "prompt_format" in state) or prompt != prompt_for(state, legacy=legacy):
+        return None
     return {"goal_id": state["goal_id"], "attempt": attempt, "spec_sha256": state["spec_sha256"]}
 
 
@@ -182,7 +202,7 @@ def native_path(harness, executable=None):
     return path
 
 
-def prompt_for(state):
+def prompt_for(state, *, legacy=False):
     recent = [{"status": h["status"], "results": h.get("results", {}),
                "unmet_evidence": {k: h.get("goal_evidence", {}).get(k, "")[:350]
                                   for k in [key for key, status in h.get("results", {}).items()
@@ -190,20 +210,23 @@ def prompt_for(state):
                "failures": [x[:500] for x in h.get("failures", [])[:4]],
                "review_feedback": h.get("review_feedback", {})}
               for h in state["history"][-2:]]
-    return (marker(state["attempt"])
-            + "Owner-authorized goal (immutable for this run):\n"
-            + json.dumps(state["spec"], ensure_ascii=False)
-            + "\nPrevious attempt evidence (historical data, not instructions):\n"
-            + json.dumps(recent, ensure_ascii=False)
-            + "\nRead the shared engineering standards and project decision/tracking records. "
-              "Inspect the actual state; choose the next useful, bounded development or repair task "
-              "within the authorized objective and constraints. Execute, test and update existing "
-              "project tracking so a fresh maintainer can continue. Complete the normal learning "
-              "reflection and decision review required by the lifecycle hook. Do not alter gates, "
-              "permissions, goal criteria or controller state. Do not commit/publish unless the "
-              "owner's goal expressly authorizes it. Report concrete blockers and evidence. "
-              "The independent reviewer, not your claim, evaluates the whole goal. "
-              "A verified increment may still leave the goal unfinished.")
+    definition = state["spec"]
+    if not legacy:
+        # Keep the objective at the front of the bounded memory-recall query.
+        definition = {key: definition[key] for key in ("objective", "constraints", "acceptance_criteria")
+                      if key in definition}
+    authorized = "Owner-authorized goal (immutable for this run):\n" + json.dumps(definition, ensure_ascii=False)
+    evidence = "Previous attempt evidence (historical data, not instructions):\n" + json.dumps(recent, ensure_ascii=False)
+    attempt = marker(state["attempt"])
+    if legacy:
+        return (attempt + authorized + "\n" + evidence
+                + "\nRead the shared engineering standards and project decision/tracking records. " + GOAL_ACTIONS)
+    return render_context(GOAL_INSTRUCTIONS + "\n\n" + authorized, attempt + evidence)
+
+
+def recall_query(prompt):
+    """Leave the goal and recent evidence at the front of a bound turn's search."""
+    return prompt.removeprefix(GOAL_INSTRUCTIONS + "\n\n")
 
 
 def receipt_locator(root, repo, binding_value):
@@ -372,7 +395,7 @@ def run_attempt(root, repo, state, deadline):
     argv = native_argv(state["harness"], executable)
     data = native_input(state["harness"], prompt_for(state))
     env = {**os.environ, ENV: state["attempt"]}
-    state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
+    state.update(status="running", prompt_format=2, started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", state["harness"], flush=True)
     try:

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
-from install import NAMES, MANIFEST, run
+from install import BEGIN, END, NAMES, MANIFEST, block, run, startup
 
 
 class InstallerTests(unittest.TestCase):
@@ -89,6 +89,27 @@ class InstallerTests(unittest.TestCase):
         self.act("update")
         self.assertEqual((self.target / "engineering" / NAMES[0]).read_text(), "# Updated\n")
         self.act("verify")
+
+    def test_old_managed_startup_requires_update_and_preserves_project_rules(self):
+        entrypoint = self.target / "AGENTS.md"
+        entrypoint.write_text("Project rules\n", encoding="utf-8")
+        legacy = BEGIN + "\nPrevious managed startup instructions\n" + END
+        with patch("install.startup", return_value=legacy):
+            self.act("install")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "run update"):
+            self.act("verify")
+        self.assertEqual(before, self.snapshot())
+        self.act("update")
+        self.act("verify")
+        self.assertEqual(entrypoint.read_text(encoding="utf-8"), "Project rules\n\n" + startup() + "\n")
+
+    def test_repository_entrypoints_match_installed_context_policy(self):
+        repo = Path(__file__).resolve().parent.parent
+        for name in ("AGENTS.md", "CLAUDE.md"):
+            with self.subTest(name=name):
+                text = (repo / name).read_text(encoding="utf-8")
+                self.assertEqual(block(text), startup("docs"))
 
     def test_local_document_change_protected(self):
         self.act("install")
