@@ -165,11 +165,59 @@ def normal_stop(harness, payload):
     return not (payload.get("stop_hook_active") or payload.get("error") or payload.get("interrupted") or payload.get("cancelled"))
 
 
+ARCHITECTURE_RECORDS = (".github/architecture-review.json", "docs/repository-policy.md")
+
+
+def project_architecture_criteria(root):
+    """Only an explicit repository-local contract activates these requirements."""
+    marker = root / ARCHITECTURE_RECORDS[0]
+    if not marker.exists() and not marker.is_symlink():
+        return {}
+    if marker.parent.is_symlink() or marker.is_symlink() or not marker.is_file() or marker.stat().st_size > 16384:
+        raise ValueError("Invalid linked or oversized architecture contract")
+    from assurance import acceptance_criteria, relative_file
+    criteria = acceptance_criteria(json.loads(read_text(marker)))
+    if not criteria:
+        raise ValueError("Empty repository architecture contract")
+    for name in ARCHITECTURE_RECORDS:
+        relative_file(root, name)
+    return criteria
+
+
+def merge_architecture_criteria(config, criteria):
+    """Prepare owner approval; never approve or overwrite existing criteria."""
+    if not criteria:
+        return config
+    if not isinstance(config, dict) or not config.get("checks"):
+        raise ValueError("Configure existing technical checks first")
+    result = json.loads(json.dumps(config))
+    assurance = result.get("assurance")
+    if not isinstance(assurance, dict) or not assurance.get("reviewer"):
+        raise ValueError("Configure the existing independent reviewer first")
+    records = assurance.get("decision_records")
+    existing = assurance.setdefault("acceptance_criteria", {})
+    if not isinstance(records, list) or not records or not isinstance(existing, dict):
+        raise ValueError("Invalid existing decision records or acceptance criteria")
+    for key, value in criteria.items():
+        if key in existing and existing[key] != value:
+            raise ValueError("Existing criterion conflicts; owner must reconcile: " + key)
+        existing[key] = value
+    records.extend(name for name in ARCHITECTURE_RECORDS if name not in records)
+    if len(existing) > 24 or len(records) > 32:
+        raise ValueError("Existing lifecycle contract capacity exceeded")
+    return result
+
+
+def prepare_project_acceptance(root, config):
+    return merge_architecture_criteria(config, project_architecture_criteria(root))
+
+
 def configured_checks(root, approved_sha256=None):
     """Only explicitly configured, trusted project commands; never run shell strings."""
+    required = project_architecture_criteria(root)
     path = root / "engineering" / "checks.json"
     if not path.exists() and not path.is_symlink():
-        if approved_sha256:
+        if approved_sha256 or required:
             raise ValueError("Approved checks.json missing")
         return []
     text = read_text(path)
@@ -178,6 +226,8 @@ def configured_checks(root, approved_sha256=None):
     config = json.loads(text)
     if not isinstance(config, dict) or "checks" not in config or set(config) - {"checks", "assurance"}:
         raise ValueError("checks.json must contain checks and optionally assurance")
+    if required and merge_architecture_criteria(config, required) != config:
+        raise ValueError("Repository architecture criteria missing; owner approval required")
     checks = config["checks"]
     if not isinstance(checks, list) or len(checks) > 8:
         raise ValueError("Expected at most 8 checks")

@@ -41,8 +41,10 @@ def measure(repo, oid):
 
 
 def check(repo, base, candidate):
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", candidate):
+        raise ValueError("Expected exact commit SHAs")
     before, after = tree(repo, base), tree(repo, candidate)
-    if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, candidate],
+    if subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", "--", base, candidate],
                       timeout=30, check=False).returncode != 0:
         raise ValueError("Candidate must descend from the trusted baseline")
     violations = []

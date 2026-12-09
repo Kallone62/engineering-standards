@@ -20,6 +20,7 @@ from urllib.parse import urlencode
 import improvement
 import independent_eval
 import lifecycle as life
+from hook_runtime import read_text, prepare_project_acceptance
 
 # Release and validation machinery cannot be modified by an unattended campaign.
 # Initial scope can cover observations only; changes to enforcement or deployment
@@ -32,7 +33,6 @@ BRANCH_PREFIX = "engineering-validation-"
 def installed(root):
     life.campaign_engine(root)
     folder = root / "engineering"
-    from hook_runtime import read_text
     manifest = json.loads(read_text(folder / "manifest.json"))
     for name in ("autonomy", "independent_eval"):
         if life.sha(read_text(folder / (name + ".py")).encode()) != manifest.get(name + "_sha256"):
@@ -202,6 +202,7 @@ def bootstrap(root,repo,days,max_campaigns,max_seconds,ci_seconds,publish,instal
         config={"checks":[{"name":"runtime syntax","argv":[sys.executable,"-B","-c",
                  "from pathlib import Path; files=list(Path('engineering-standards').glob('*.py')); assert files; [compile(p.read_bytes(), str(p), 'exec') for p in files]"]}],
                 "assurance":{"decision_records":records,"reviewer":proposer}}
+        config = prepare_project_acceptance(repo, config)
         with cfg_path.open("x",encoding="utf-8") as stream:
             json.dump(config,stream,ensure_ascii=True)
         if not life.git(repo,"check-ignore","--","engineering/checks.json"):
@@ -512,7 +513,6 @@ def _release(root,repo,cid):
         if root.resolve()!=(Path.home()/".engineering-standards").resolve():
             raise ValueError("Global installation root mismatch")
         improvement.clean(repo,candidate)
-        from hook_runtime import read_text
         previous_revision=life.sha(read_text(root/"engineering/manifest.json").encode())
         install_started=time.time()
         # Record the actual previous installed runtime, not an assumed Git baseline.

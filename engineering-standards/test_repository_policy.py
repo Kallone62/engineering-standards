@@ -1,4 +1,5 @@
 """Repo-specific ratchet and existing review-contract regressions."""
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 
 import assurance
+import hook_runtime
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -19,7 +21,6 @@ def load_tool(name):
 
 
 guard = load_tool("size_guard")
-review = load_tool("configure_architecture_review")
 
 
 class SizePolicyTests(unittest.TestCase):
@@ -110,27 +111,27 @@ class ArchitecturePolicyTests(unittest.TestCase):
                                      "acceptance_criteria": {"existing": "Preserve this criterion"}}}
 
     def test_preserves_existing_policy_and_is_idempotent(self):
-        configured = review.prepare(self.config, self.criteria)
+        configured = hook_runtime.merge_architecture_criteria(self.config, self.criteria)
         self.assertEqual(configured["checks"], self.config["checks"])
         self.assertEqual(configured["assurance"]["reviewer"], self.config["assurance"]["reviewer"])
         self.assertEqual(configured["assurance"]["acceptance_criteria"], {
             "existing": "Preserve this criterion", **self.criteria})
         self.assertEqual(configured["assurance"]["decision_records"],
-                         ["decisions.md", *review.RECORDS])
-        self.assertEqual(review.prepare(configured, self.criteria), configured)
+                         ["decisions.md", *hook_runtime.ARCHITECTURE_RECORDS])
+        self.assertEqual(hook_runtime.merge_architecture_criteria(configured, self.criteria), configured)
         self.assertEqual(set(self.config["assurance"]["acceptance_criteria"]), {"existing"})
 
     def test_rejects_conflict_and_missing_reviewer(self):
         first = next(iter(self.criteria))
         self.config["assurance"]["acceptance_criteria"][first] = "different approved criterion"
         with self.assertRaises(ValueError):
-            review.prepare(self.config, self.criteria)
+            hook_runtime.merge_architecture_criteria(self.config, self.criteria)
         self.config["assurance"]["reviewer"] = None
         with self.assertRaises(ValueError):
-            review.prepare(self.config, self.criteria)
+            hook_runtime.merge_architecture_criteria(self.config, self.criteria)
 
     def test_existing_independent_gate_requires_all_architecture_results(self):
-        configured = review.prepare(self.config, self.criteria)["assurance"]
+        configured = hook_runtime.merge_architecture_criteria(self.config, self.criteria)["assurance"]
         criteria = configured["acceptance_criteria"]
         self.assertEqual(len(self.criteria), 5)
         request = assurance.bind_acceptance({"required": ["independent"]}, configured)
@@ -146,3 +147,48 @@ class ArchitecturePolicyTests(unittest.TestCase):
                 missing = {name: row for name, row in good.items() if name != key}
                 with self.assertRaises(ValueError):
                     assurance.require_acceptance_pass(criteria, missing)
+
+    def test_existing_hook_fails_closed_until_repo_contract_is_approved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            checks = repo / "engineering/checks.json"
+            checks.parent.mkdir()
+            marker = repo / hook_runtime.ARCHITECTURE_RECORDS[0]
+            marker.parent.mkdir()
+            doc = repo / hook_runtime.ARCHITECTURE_RECORDS[1]
+            doc.parent.mkdir()
+            doc.write_text("# fixture policy\n", encoding="utf-8")
+            marker.write_text(json.dumps(self.criteria), encoding="utf-8")
+
+            def write(config):
+                raw = json.dumps(config).encode()
+                checks.write_bytes(raw)
+                return hashlib.sha256(raw).hexdigest()
+
+            with self.assertRaises(ValueError):
+                hook_runtime.configured_checks(repo)
+            old = write(self.config)
+            with self.assertRaisesRegex(ValueError, "architecture criteria missing"):
+                hook_runtime.configured_checks(repo, old)
+            prepared = hook_runtime.prepare_project_acceptance(repo, self.config)
+            approved = write(prepared)
+            with self.assertRaises(ValueError):
+                hook_runtime.configured_checks(repo, old)
+            self.assertEqual(hook_runtime.configured_checks(repo, approved), self.config["checks"])
+            changed = dict(self.criteria)
+            changed[next(iter(changed))] = "Changed after approval"
+            marker.write_text(json.dumps(changed), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                hook_runtime.configured_checks(repo, approved)
+
+    def test_no_marker_preserves_ordinary_project_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.assertEqual(hook_runtime.configured_checks(repo), [])
+            self.assertIs(hook_runtime.prepare_project_acceptance(repo, self.config), self.config)
+            checks = repo / "engineering/checks.json"
+            checks.parent.mkdir()
+            raw = json.dumps(self.config).encode()
+            checks.write_bytes(raw)
+            self.assertEqual(hook_runtime.configured_checks(repo, hashlib.sha256(raw).hexdigest()),
+                             self.config["checks"])

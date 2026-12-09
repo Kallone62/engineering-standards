@@ -16,16 +16,17 @@ Yayımlanan main ratchet'in referansıdır, her ara feature commit değil. İsti
 
 [Beş bağlayıcı mimari kriter](../.github/architecture-review.json) mevcut lifecycle assurance.acceptance_criteria sözleşmesi için hazırlanmıştır: sorumluluk, bağımlılık, bağlam ekonomisi, kabiliyetlerin korunması ve sadelik. Kriterler görevin etkilediği kapsamda uygulanır. Küçük ve yapısal olmayan değişiklikler bütün deponun yeniden araştırılmasını gerektirmez. Kaynak/test/belge okuma yükü yapısal değişiklikte önce/sonra somut yollar ve boyutlarla gösterilir; gerçek token/latency kazanımı ölçülmedikçe iddia edilmez. Her kriter için bağımsız denetçinin somut kanıtlı pass sonucu gerekir. Fail/insufficient veya eksik kriter sonucu kabul değildir. Sayısal boyut sınırı bu incelemenin yerine geçmez.
 
-Bu kriterler kullanıcının onaylı yerel proje konfigürasyonuna eklenir; yeni reviewer, servis veya global kural yoktur. Mevcut checks, reviewer ve diğer acceptance kriterleri korunur. Politika belgesi ve kriter JSON'u mevcut karar kayıtları arasına eklenir. Bir defaya mahsus sahip işlemi: kaynak repo kökünde mevcut lifecycle ve bağımsız reviewer konfigüre edildikten sonra:
+Bu kriterler kullanıcının onaylı yerel proje konfigürasyonuna eklenir; yeni reviewer veya servis yoktur. Mevcut hook, yalnız bu açık repo sözleşmesi bulunan projelerde eksik veya onayla çelişen kriterleri reddeder. Sözleşme olmayan projelerin davranışı değişmez. Yeni global runtime kurulup proje etkinleştirildikten sonra yalnız yönerge değil mevcut kabul mekanizması uygulanır. Mevcut checks, reviewer ve diğer acceptance kriterleri korunur. Politika belgesi ve kriter JSON'u mevcut karar kayıtları arasına eklenir. Bir defaya mahsus sahip işlemi: kaynak repo kökünde mevcut lifecycle ve bağımsız reviewer konfigüre edildikten sonra:
 
 ~~~powershell
+python engineering-standards/install.py update --global
 python .github/configure_architecture_review.py --apply
 python "$HOME/.engineering-standards/engineering/lifecycle.py" enable --approve-checks
 python .github/configure_architecture_review.py
 python "$HOME/.engineering-standards/engineering/lifecycle.py" status
 ~~~
 
-Son iki komut kriterlerin varlığını ve lifecycle durumunu kontrol eder; gerçek bağımsız incelemenin başarı kanıtı değildir. Eski konfigürasyonun reviewer'ı yoksa önce mevcut lifecycle kurulumunu tamamla. Betik yalnız konfigürasyon hazırlığı yapar; onay vermez. Aktif/onaylı mimari kriterler olmadan bu deponun geliştirmesini tamamlanmış sayma. Otonom kampanya adoption gate'i aynı onaylı kabul kriterlerini kullanır. Yerel işletim sistemi yetkileri değişmez.
+Son iki komut kriterlerin varlığını ve lifecycle durumunu kontrol eder; gerçek bağımsız incelemenin başarı kanıtı değildir. Eski konfigürasyonun reviewer'ı yoksa önce mevcut lifecycle kurulumunu tamamla. Betik yalnız konfigürasyon hazırlığı yapar; onay vermez. Aktif/onaylı mimari kriterler olmadan bu deponun geliştirmesini tamamlanmış sayma. Otonom kampanya adoption gate'i aynı onaylı kabul kriterlerini kullanır; yeni standing setup bu sözleşmeyi mevcut checks.json oluşturma adımında dahil eder. Önceden verilmiş standing authorization, değişen onay hash'i ve kurulu sürüm nedeniyle mevcut yeniden yetkilendirme koşullarına tabidir; eski yetkiyi otomatik genişletme. Yerel işletim sistemi yetkileri değişmez.
 
 ## 3. Kabul ve güven sınırı
 
