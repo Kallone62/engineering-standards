@@ -8,6 +8,8 @@ Kendi projelerimde kullanmak için geliştirdim ama isteyen kullanabilir, geliş
 
 Kod bilmiyorum. AI'ın yazdığı kodu okuyup yapmak istediğim ürünün teknik olarak ideal şekilde gerçekleştirilip gerçekleştirilmediğini değerlendiremiyorum. Bu yüzden yalnızca kod yazmayı değil, mühendisliği ve mühendisliğin denetimini de AI'a devredebilmek istiyorum.
 
+Ancak kod bilseydim de bu kontrol işlerini AI ajanlarına devretmek isterdim. Hatta kendimi kod bilen biri olarak düşündüğümde yine aynı kararı vereceğimi gördüğüm için kod öğrenmiyorum.
+
 Ben neyi, neden istediğimi ve hangi sınırlar içinde yapılmasını istediğimi belirliyorum. AI'ın görevi zihnimdeki ürünün teknik karşılığını anlamak, teknik bilgim olmadığı için tarif edemediğim ihtiyaçları da tespit etmek, ürünü gerçekleştirmek ve ortaya çıkan ürünün istediğim ürünle örtüştüğünü gerçek testler ve bağımsız denetimle doğrulamak. Bunun için benim koddaki hataları veya eksiklikleri fark etmemi ve nasıl giderileceğini söylememi beklememeli. Ürünle ilgili kararları yine ben veriyorum.
 
 Sistemin aynı kodu daha yavaş yazması veya biraz daha az performanslı kod üretmesi, ürün için belirlediğim gereksinimler karşılandığı sürece benim için ikincil meseleler. Klasik benchmark'lar mühendislik sisteminin katkısını ölçmek için faydalı olabilir ama benim asıl benchmark'ım kendi projelerim. Sistemi kullandıkça zihnimdeki ürünleri ne ölçüde gerçekleştirebildiğine, bunu hangi kanıtlarla doğrulayabildiğine ve benim ne kadar müdahale etmem gerektiğine bakacağım.
