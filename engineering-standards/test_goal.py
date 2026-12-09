@@ -100,8 +100,30 @@ class GoalTests(unittest.TestCase):
                 self.assertEqual(prefix, prior_prefix)
                 self.assertIn("last check failed", evidence)
                 self.assertNotIn("last check failed", prefix)
-                self.assertNotIn(goal.GOAL_INSTRUCTIONS, goal.recall_query(prompt))
-                self.assertIn(self.spec["objective"], goal.recall_query(prompt)[:250])
+                self.assertNotIn(goal.GOAL_INSTRUCTIONS, goal.recall_query(self.state))
+                self.assertIn(self.spec["objective"], goal.recall_query(self.state)[:250])
+
+    def test_bound_recall_reserves_space_for_current_evidence_in_long_goals(self):
+        objective = "GOAL_START" + "ç" * 3960 + "GOAL_END"
+        self.state["spec"].update(objective=objective, constraints=["x" * 500] * 4)
+        latest = {"status": "unverified", "results": {"feature": "fail"},
+                  "goal_evidence": {"feature": "UNCOVERED_CASE"},
+                  "failures": ["x" * 400 + "CSV_READ_ERROR"],
+                  "review_feedback": {"blocking_reason": "REVIEW_GAP"}}
+        self.state["history"] = [{"status": "unverified", "failures": ["OLD_DETAIL"]}, latest]
+        self.state["spec_sha256"] = goal.json_hash(self.state["spec"])
+        goal.store(self.root, self.repo, self.state)
+        with patch.dict(os.environ, {goal.ENV: self.state["attempt"]}), \
+             patch.object(goal, "approval", return_value=self.state["approved_sha256"]):
+            for legacy in (False, True):
+                identity, query = goal.bound_turn(self.root, self.repo, "codex",
+                                                  goal.prompt_for(self.state, legacy=legacy))
+                self.assertEqual(identity["spec_sha256"], self.state["spec_sha256"])
+                self.assertLessEqual(len(query), life.RECALL_CHARS)
+                for term in ("GOAL_START", "GOAL_END", "CSV_READ_ERROR", "UNCOVERED_CASE", "REVIEW_GAP"):
+                    self.assertIn(term, query)
+                self.assertNotIn("OLD_DETAIL", query)
+                self.assertNotIn(self.state["attempt"], query)
 
     def test_only_exact_current_prompt_binds_and_legacy_only_while_in_flight(self):
         current = goal.prompt_for(self.state)

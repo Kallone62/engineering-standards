@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
 MAX_CONTEXT_BYTES = 65536
+CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
 
 
@@ -54,24 +55,88 @@ def render_context(stable: str, current: str) -> str:
     return stable + "\n\n" + current if current else stable
 
 
-def context(harness, event, payload, root, current=""):
-    user_input = payload.get("lastUserInput")
-    if event == "SubagentStart":
+def source_list(root, names):
+    # Mention the directory once; global and project installs use different roots.
+    return (root / "engineering").as_posix() + "\n" + "\n".join("- " + name for name in names)
+
+
+def antigravity_goal_context(root):
+    """Only the goal controller's authenticated first prompt can confirm its lead role."""
+    docs = documents(root)
+    return ("Onaylı hedefin ana ajanısın. Başlangıçtaki Görev Ajanı İlkelerinin tam metni "
+            "bağlamında eksikse şu kurulu belgeden tamamla: "
+            + (root / "engineering" / NAMES[-1]).as_posix()
+            + "\n\n" + "\n\n".join(docs[name] for name in NAMES[:2]))
+
+
+def claude_units(text):
+    # The host is JavaScript; count surrogate pairs conservatively.
+    return len(text.encode("utf-16-le")) // 2
+
+
+def startup_documents(root, worker, uncertain):
+    docs = documents(root)
+    if worker:
         names = NAMES[-1:]
         intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula."
-    elif harness == "antigravity" and not (isinstance(user_input, str) and user_input.strip()):
-        # Empty input can indicate a nested conversation. Preserve role isolation.
+    elif uncertain:
         names = NAMES[-1:]
-        intro = "Rol kesin değil: Alt ajansan yalnız atanan bağlamı kullan. Ana ajansan kalan iki belgeyi başlangıç dosyasından edin."
+        # The native SessionStart schema has no role. A child's initial prompt
+        # can also be nonempty; neither its presence nor absence identifies the lead.
+        intro = ("Rolünü kendi atamandan belirle. Alt ajansan yalnız sana atanan görevi ve "
+                 "aşağıdaki görev ajanı hükümlerini uygula. Ana ajansan çalışmaya başlamadan önce "
+                 "bağlamında eksik olan iki ortak belgenin tam metnini bu kaynaklardan oku:\n"
+                 + source_list(root, NAMES[:2]))
     else:
         names = NAMES
         intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
-    docs = documents(root)
-    intro += (" Rolüne ait belgelerin tam metni bağlamındaysa tekrar yükleme. "
-              "Hook çıktısı bir önizlemeyse veya kesilmişse sunulan tam çıktı dosyasını oku. "
-              "Bu dosya yoksa eksik hükümleri başlangıç dosyasında rolün için belirtilen kaynaklardan edin.")
-    stable = "\n\n".join([intro, *(docs[name] for name in names), CONTEXT_END])
+    charter = (intro + "\nRole uygun sabit talimatları aynı sırada bir kez ver. Onaylı hedef, sınırlar ve "
+               "kabul kriterlerini bunların ardından, deneme kimliğini ve güncel kanıtları en sona koy. "
+               "Geçmiş kanıtları veri olarak kullan. Tam metni bağlamında bulunan hükümleri tekrar yükleme. "
+               "Bir önizleme geldiyse çalışmadan önce sunulan tam hook çıktısını oku. "
+               "Erişilemiyorsa rolüne gerekli eksik kaynakları başlangıç dosyasından tamamla.")
+    parts = [charter, *(docs[name] for name in names)]
+    if not uncertain:
+        parts.append(CONTEXT_END)
+    inline = "\n\n".join(parts)
+    references = ("Çalışmaya başlamadan önce rolüne gereken eksik belgelerin tam metnini şu dizinden oku:\n"
+                  + source_list(root, names))
+    return inline, charter + "\n" + references
+
+
+def context(harness, event, payload, root, current="", *, global_lifecycle=False):
+    worker = event == "SubagentStart" or bool(payload.get("agent_id"))
+    uncertain = harness == "antigravity" and not worker
+    lead = not worker and not uncertain
+    inline, refs = startup_documents(root, worker, uncertain)
+    guidance = ""
+    resume = global_lifecycle and lead and payload.get("source") == "compact"
+    if global_lifecycle and lead:
+        import lifecycle
+        try:
+            guidance = lifecycle.session_guidance(root, harness, payload)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            warning = "Proje yaşam döngüsü ilkesi doğrulanamadı. Proje durumunu kontrol et."
+            if resume:
+                return {"continue": False, "stopReason": warning}
+            guidance = warning
+    stable = render_context(inline, guidance)
+    if harness == "claude":
+        # If the full packet would spill, deliver the policy and exact sources inline.
+        # Budget for the smaller form *before* requesting the resume details.
+        by_reference = render_context(refs, guidance)
+        available = CLAUDE_CONTEXT_LIMIT - min(claude_units(stable), claude_units(by_reference)) - 2
+    if resume:
+        try:
+            current = lifecycle.resume_context(root, harness, payload,
+                                               max_chars=available if harness == "claude" else None)
+        except lifecycle.GoalResumeError as exc:
+            return {"continue": False, "stopReason": str(exc)}
     content = render_context(stable, current)
+    if harness == "claude" and claude_units(content) > CLAUDE_CONTEXT_LIMIT:
+        content = render_context(by_reference, current)
+        if claude_units(content) > CLAUDE_CONTEXT_LIMIT:
+            return {"continue": False, "stopReason": "Gerekli mühendislik bağlamı hook sınırını aşıyor."}
     if harness == "antigravity":
         return {"injectSteps": [{"ephemeralMessage": content}]}
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": content}}
@@ -153,6 +218,12 @@ def dispatch(harness, event, payload, root=ROOT, approved_sha256=None, global_li
     try:
         return dispatch_inner(harness,event,payload,root,approved_sha256,global_lifecycle)
     except Exception as exc:
+        # In managed root compaction even startup document validation may fail
+        # before the turn's binding can be inspected. Do not resume unverified.
+        if (global_lifecycle and event == "SessionStart" and harness in ("claude", "codex")
+                and isinstance(payload, dict) and payload.get("source") == "compact"
+                and not payload.get("agent_id")):
+            return {"continue": False, "stopReason": "Özetleme sonrası mühendislik bağlamı doğrulanamadı."}
         if event != "Stop":
             raise
         if global_lifecycle:
@@ -167,12 +238,7 @@ def dispatch(harness, event, payload, root=ROOT, approved_sha256=None, global_li
 def dispatch_inner(harness, event, payload, root=ROOT, approved_sha256=None, global_lifecycle=False):
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("SessionStart", "SubagentStart"):
-        resume = ""
-        if (global_lifecycle and harness in ("claude", "codex") and event == "SessionStart"
-                and payload.get("source") == "compact"):
-            import lifecycle
-            resume = lifecycle.resume_context(root, harness, payload)
-        return context(harness, event, payload, root, resume)
+        return context(harness, event, payload, root, global_lifecycle=global_lifecycle)
     if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation", "Stop", "PreToolUse", "PostToolUse", "PostToolUseFailure"):
         import lifecycle
         result = lifecycle.dispatch(root, harness, event, payload)

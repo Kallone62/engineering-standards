@@ -102,6 +102,8 @@ class AutonomyTests(unittest.TestCase):
                 matched = autonomy.campaign_history(None,None,"  IMPROVE diagnostics ")
                 self.assertEqual([r["campaign_id"] for r in matched["records"]],[first])
                 self.assertEqual(matched["records"][0]["status"],"blocked")
+                self.assertEqual(matched["records"][0]["objective"], "Improve  Diagnostics")
+                self.assertEqual(matched["records"][0]["hypothesis"], "test a different mechanism")
                 self.assertNotIn("never expose",json.dumps(result))
                 self.assertEqual(len(autonomy.campaign_history(None,None,limit=1)["records"]),1)
                 with self.assertRaises(ValueError):
@@ -110,7 +112,7 @@ class AutonomyTests(unittest.TestCase):
                 (area / "runs" / first / "result.json").write_text("{}",encoding="utf-8")
                 self.assertEqual(autonomy.campaign_history(None,None,"Improve diagnostics")["records"],[])
 
-    def test_history_visible_in_standing_context_without_pending_release(self):
+    def test_standing_hook_exposes_only_campaign_ids_and_outcomes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             policy = root / "standing-policy.json"
@@ -118,13 +120,19 @@ class AutonomyTests(unittest.TestCase):
             folder = root / "budget"
             folder.mkdir()
             envelope = {"policy":{"max_campaigns":2,"publish":False}}
-            history = {"records":[{"objective":"old failed campaign","status":"blocked"}]}
+            cid = "a" * 64
+            history = {"records":[{"campaign_id":cid, "status":"blocked", "objective":"old objective",
+                                   "hypothesis":"old hypothesis", "future_field":"old observation"}]}
             with patch.object(autonomy,"state_path",return_value=policy), \
                  patch.object(autonomy,"current",return_value=envelope), \
                  patch.object(autonomy,"budget_folder",return_value=folder), \
                  patch.object(autonomy,"campaign_history",return_value=history):
                 context = autonomy.context(root,root)
-                self.assertIn("old failed campaign",context)
-                self.assertIn("improvement-history",context)
+                records = next(line for line in context.splitlines() if line.startswith("Recent campaign IDs"))
+                self.assertEqual(json.loads(records.split(": ", 1)[1]), [{"campaign_id":cid, "status":"blocked"}])
+                for field in ("old objective", "old hypothesis", "old observation"):
+                    self.assertNotIn(field, context)
+                self.assertIn(f'python -B "{(root / "engineering/lifecycle.py").as_posix()}" improvement-history --limit 6',
+                              context.splitlines())
                 self.assertIn("2 campaigns remain",context)
                 self.assertNotIn("Pending approved release candidates",context)

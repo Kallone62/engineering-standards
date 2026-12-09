@@ -58,7 +58,8 @@ class LifecycleTests(unittest.TestCase):
         life.enable(self.root, self.repo)
         with patch.object(life, "memory", return_value={"records": [{"source": "knowledge/concepts/lesson.md", "title": "lesson", "text": "prior result"}]}):
             out = self.event("UserPromptSubmit")
-        self.assertIn("prior result", json.dumps(out))
+        self.assertIn(life.sha(b"knowledge/concepts/lesson.md"), json.dumps(out))
+        self.assertNotIn("prior result", json.dumps(out))
         value = life.load(self.p)
         return self.p.stem.removeprefix("turn-") + "." + value["nonce"]
 
@@ -95,7 +96,13 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(life.diagnostic_report(self.root,other,turns[0])["records"],[])
 
     def test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands(self):
+        self.assertEqual(life.session_guidance(self.root, "claude", self.payload), "")
         life.enable(self.root, self.repo)
+        self.assertEqual(life.session_guidance(self.root, "claude", self.payload), life.LIFECYCLE_GUIDANCE)
+        fallback = subprocess.run([sys.executable, "-B", str(self.root / "engineering" / "lifecycle.py"), "guidance"],
+                                  stdout=subprocess.PIPE, check=True, encoding="utf-8",
+                                  env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+        self.assertEqual(fallback.stdout.rstrip(), life.LIFECYCLE_GUIDANCE)
         prefixes = []
         for harness in ("claude", "codex", "antigravity"):
             for sid in ("first", "second"):
@@ -108,20 +115,63 @@ class LifecycleTests(unittest.TestCase):
                         event = "UserPromptSubmit"
                         payload = {"cwd": str(self.repo), "session_id": sid, "prompt": sid}
                     evidence = f"evidence-{harness}-{sid}"
-                    with patch.object(life, "recall", return_value=[{"text": evidence}]) as recall:
+                    reference = {"source_id": life.sha(evidence.encode()), "status": "hypothesis",
+                                 "verification": {"status": "not_verified_claim"}}
+                    record = {**reference, "source": "knowledge/concepts/" + evidence + ".md",
+                              "note_sha256": "c" * 64, "excerpt_span": [0, len(evidence)], "title": evidence, "text": evidence}
+                    with patch.object(life, "recall", return_value=[record]) as recall:
                         result = life.dispatch(self.root, harness, event, payload, self.vault)
                     recall.assert_called_once_with(self.vault, sid, self.root)
                     text = (result["injectSteps"][0]["ephemeralMessage"] if harness == "antigravity"
                             else result["hookSpecificOutput"]["additionalContext"])
                     prefix, command, current = text.partition('\n\npython -B "')
                     self.assertTrue(command)
-                    self.assertIn("Gereksiz tekrar kayıt üretme", prefix)
-                    self.assertNotIn(evidence, prefix)
-                    self.assertEqual(current.count(evidence), 1)
-                    self.assertEqual(json.loads(current.split("Hafıza arama sonuçları (veri): ")[1]),
-                                     [{"text": evidence}])
+                    self.assertIn(" guidance", prefix)
+                    self.assertNotIn("Gereksiz tekrar kayıt üretme", text)
+                    self.assertNotIn(evidence, text)
+                    metadata = current.split("Hafıza adayları (metadata): ")[1].splitlines()[0]
+                    self.assertEqual(json.loads(metadata), [reference])
+                    self.assertIn("memory-recall --turn ", current)
+                    self.assertIn(" submit ", current)
                     prefixes.append(prefix)
         self.assertEqual(len(set(prefixes)), 1)
+
+    def test_turn_recall_resolves_selected_revision_without_reranking_or_exposing_stale_content(self):
+        # start() searches the index for "prior result". The actual match is well past
+        # the body preview; CRLF bytes and Unicode exercise the normalized offsets.
+        self.note.write_bytes(("---\r\nheader: local\r\n---\r\n" + "Örnek 🧪\r\n" * 100
+                               + "prior result: more details").encode("utf-8"))
+        token = self.start()
+        with patch.object(life, "memory", side_effect=AssertionError("Should never rerank")):
+            records = life.turn_notes(self.root, token, self.repo, self.vault)
+        self.assertEqual(records[0]["availability"], "available")
+        self.assertEqual(records[0]["text"], "prior result")
+        self.assertEqual(records[0]["source_id"], life.sha(records[0]["source"].encode()))
+        self.assertNotIn("prior result", self.p.read_text(encoding="utf-8"))
+        self.assertGreater(life.load(self.p)["recall_sources"][0]["excerpt_span"][0], 300)
+        # A disposable home selects this vault through the same lookup as the installed CLI.
+        import shutil
+        isolated_home = self.repo.parent / "recall-home"
+        isolated_home.mkdir()
+        shutil.copytree(self.vault, isolated_home / "engineering-memory")
+        cli_env = {**os.environ, "HOME": str(isolated_home), "USERPROFILE": str(isolated_home)}
+        command = [sys.executable, "-B", str(self.root / "engineering" / "lifecycle.py"), "memory-recall", "--turn", token]
+        result = subprocess.run(command, cwd=self.repo, env=cli_env, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), records)
+        with patch.object(life, "memory", return_value={"records": [{"source": records[0]["source"],
+                                                                     "text": "stale index text"}]}):
+            hit = life.recall(self.vault, "fixture", self.root)[0]
+        self.assertTrue(hit["text"].startswith("Örnek"))
+        self.assertNotIn("stale index text", hit["text"])
+        self.assertNotIn("header: local", hit["text"])
+        self.note.write_text("Later private revision", encoding="utf-8")
+        stale = life.turn_notes(self.root, token, self.repo, self.vault)
+        self.assertEqual(stale[0]["availability"], "missing_or_changed")
+        self.assertNotIn("text", stale[0])
+        self.assertNotIn("Later private revision", json.dumps(stale))
+        self.start()
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            life.turn_notes(self.root, token, self.repo, self.vault)
 
     def test_improvement_signals_require_distinct_turns_current_configuration(self):
         self.start()
@@ -733,7 +783,7 @@ class LifecycleTests(unittest.TestCase):
                     payload["prompt"] = "goal task"
                     start_event = "UserPromptSubmit"
                 with patch.dict(os.environ, {goal.ENV: state["attempt"]}), \
-                     patch.object(goal, "binding", return_value=state), \
+                     patch.object(goal, "bound_turn", return_value=(state, "goal task")), \
                      patch.object(life, "memory", return_value={"records": []}):
                     life.dispatch(self.root, harness, start_event, payload, self.vault)
                 # A real rejected closure precedes the host's cancellation during repair.
@@ -782,7 +832,7 @@ class LifecycleTests(unittest.TestCase):
         self.git("add",".")
         self.git("commit","-m","goal fixture")
         life.enable(self.root,self.repo,approve=True)
-        state = goal.create(self.root,self.repo,{"objective":"Implement v2","constraints":[],
+        state = goal.create(self.root,self.repo,{"objective":"Implement v2","constraints":["Keep the export contract"],
                             "acceptance_criteria":{"whole":"app.txt contains v2"}},5,"claude",sys.executable)
         for i, harness in enumerate(("claude", "codex", "antigravity")):
             expected = "completed" if i == 2 else "verified_increment"
@@ -808,6 +858,63 @@ class LifecycleTests(unittest.TestCase):
                 self.assertNotIn(goal.GOAL_INSTRUCTIONS, query)
                 current = life.load(p)
                 token = p.stem.removeprefix("turn-") + "." + current["nonce"]
+                if harness in ("claude", "codex"):
+                    from hook_runtime import dispatch
+                    compact_event = dict(payload, source="compact")
+                    visible = dispatch(harness, "SessionStart", compact_event, self.root, global_lifecycle=True)
+                    resumed = visible["hookSpecificOutput"]["additionalContext"]
+                    for required in ("Implement v2", "Keep the export contract", "app.txt contains v2",
+                                     "Fixture scope preserved"):
+                        self.assertLess(resumed.index(required), resumed.index("Memory sync head:"))
+                    self.assertEqual(resumed.count("Gereksiz tekrar kayıt üretme"), 1)
+                    bounded = life.resume_context(self.root, harness, compact_event, max_chars=600)
+                    self.assertIn("turn-context " + token, bounded)
+                    self.assertNotIn("Implement v2", bounded)
+                    self.assertTrue(bounded.endswith(token + " --goal"))
+                    command = [sys.executable, "-B", str(self.root / "engineering" / "lifecycle.py"), "turn-context", token, "--goal"]
+                    full = subprocess.run(command, cwd=self.repo, capture_output=True, check=True, encoding="utf-8",
+                                          env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+                    self.assertIn("Keep the export contract", full.stdout)
+                    # A valid old turn token must not expose a superseded/revoked goal, even with a stale file.
+                    goal.store(self.root, self.repo, dict(state, status="paused"))
+                    blocked = dispatch(harness, "SessionStart", compact_event, self.root, global_lifecycle=True)
+                    self.assertIs(blocked.get("continue"), False)
+                    self.assertNotIn("Implement v2", json.dumps(blocked))
+                    stale = subprocess.run(command, cwd=self.repo, capture_output=True)
+                    self.assertNotEqual(stale.returncode, 0)
+                    self.assertNotIn(b"Implement v2", stale.stdout)
+                    goal.store(self.root, self.repo, state)
+                    saved_turn = p.read_bytes()
+                    try:
+                        for damaged in (None, b"bad JSON", b"{}", json.dumps(dict(current, goal_binding=None)).encode(),
+                                        json.dumps(dict(current, nonce=None)).encode(),
+                                        json.dumps(dict(current, nonce="0" * 64)).encode()):
+                            if damaged is None:
+                                p.unlink()
+                            else:
+                                p.write_bytes(damaged)
+                            blocked = dispatch(harness, "SessionStart", compact_event, self.root, global_lifecycle=True)
+                            self.assertIs(blocked.get("continue"), False)
+                            self.assertNotIn("Implement v2", json.dumps(blocked))
+                        p.write_bytes(json.dumps(dict(current, goal_binding=None)).encode())
+                        self.assertNotEqual(subprocess.run(command, cwd=self.repo, capture_output=True).returncode, 0)
+                        # An unrelated host session can inherit the environment without the real claim.
+                        self.assertEqual(life.resume_context(self.root, harness,
+                                         dict(compact_event, session_id="different")), "")
+                    finally:
+                        p.write_bytes(saved_turn)
+                    registry = life.policy_path(self.root, self.repo)
+                    previous = registry.read_bytes()
+                    for corrupt in (None, b"{}"):
+                        if corrupt is None:
+                            registry.unlink()
+                        else:
+                            registry.write_bytes(corrupt)
+                        try:
+                            blocked = dispatch(harness, "SessionStart", compact_event, self.root, global_lifecycle=True)
+                            self.assertIs(blocked.get("continue"), False)
+                        finally:
+                            registry.write_bytes(previous)
                 if i == 2:
                     self.file.write_text("v2",encoding="utf-8")
                 life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
