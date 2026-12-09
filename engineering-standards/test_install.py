@@ -55,6 +55,62 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.act("update")
 
+    def test_legacy_monolith_migrates_without_losing_state_or_user_rules(self):
+        import install
+        import shutil
+        self.act("install")
+        folder = self.target / "engineering"
+        manifest = folder / "manifest.json"
+        previous = json.loads(manifest.read_text(encoding="utf-8"))
+        previous.pop("lifecycle_package_sha256")
+        shutil.rmtree(folder / "lifecycle")
+        legacy = "# Previous single-file lifecycle runtime\n"
+        (folder / "lifecycle.py").write_text(legacy, encoding="utf-8")
+        previous["lifecycle_sha256"] = install.digest(legacy)
+        manifest.write_text(json.dumps(previous), encoding="utf-8")
+        entry = self.target / "AGENTS.md"
+        entry.write_text(entry.read_text(encoding="utf-8") + "\nUser project rules\n", encoding="utf-8")
+        state = self.target / "engineering-state"
+        state.mkdir()
+        (state / "fixture.json").write_text('{"status":"pending"}', encoding="utf-8")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "run update"):
+            self.act("verify")
+        self.assertEqual(self.snapshot(), before)
+        self.act("update")
+        self.act("verify")
+        self.assertTrue((folder / "lifecycle" / "__init__.py").is_file())
+        self.assertIn("User project rules", entry.read_text(encoding="utf-8"))
+        self.assertEqual((state / "fixture.json").read_text(encoding="utf-8"), '{"status":"pending"}')
+
+    def test_lifecycle_package_integrity_and_unmanaged_files(self):
+        from hook_runtime import LIFECYCLE_PACKAGE_FILES
+        self.act("install")
+        package = self.target / "engineering" / "lifecycle"
+        manifest = json.loads((self.target / MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual(set(manifest["lifecycle_package_sha256"]), set(LIFECYCLE_PACKAGE_FILES))
+        for name in LIFECYCLE_PACKAGE_FILES:
+            with self.subTest(name=name):
+                path = package / name
+                raw = path.read_bytes()
+                try:
+                    path.write_bytes(raw + b"\n# modified\n")
+                    for action in ("verify", "update"):
+                        with self.assertRaises(ValueError):
+                            self.act(action)
+                    path.unlink()
+                    with self.assertRaises(ValueError):
+                        self.act("verify")
+                finally:
+                    path.write_bytes(raw)
+        extra = package / "unmanaged.py"
+        extra.write_text("# preserve", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.act("update")
+        self.assertTrue(extra.is_file())
+        extra.unlink()
+        self.act("verify")
+
     def test_failed_install_restores_written_files(self):
         import install
         self.act("install")

@@ -1,0 +1,46 @@
+"""Dispatch harness events to turn transitions and closeout gates."""
+import json
+import sys
+import observations
+from . import storage as _storage
+from . import state_machine as _state_machine
+from . import gates as _gates
+
+
+def dispatch(root, harness, event, payload, vault=None):
+    selected = _state_machine.scope(harness, payload)
+    if selected is None:
+        if event == "Stop":
+            from hook_runtime import normal_stop
+            if normal_stop(harness,payload):
+                _state_machine.check_unresolved_stop_scope(root,harness,payload)
+        return None
+    repo, sid = selected
+    active = _storage.policy(root, repo)
+    if active is None:
+        return None
+    p = _storage.session_path(root, repo, sid)
+    if event in observations.TOOL_EVENTS:
+        if p.exists():
+            try:
+                state = _storage.load(p)
+                # Codex exposes a stable turn_id. Never attach a late event to a newer turn.
+                if state.get("host_turn") and payload.get("turn_id") != state["host_turn"]:
+                    raise ValueError("Tool event belongs to a different host turn")
+                observations.observe(root, state, harness, event, payload)
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                print("Engineering observation unavailable: " + type(exc).__name__, file=sys.stderr)
+                # Record incomplete coverage separately, not in the shared turn JSON.
+                try:
+                    folder = observations.area(root, state["nonce"], "observations")
+                    _storage.save(folder / "coverage-error.json", {"error": type(exc).__name__})
+                except (OSError, ValueError, KeyError, UnboundLocalError):
+                    pass
+        return {"decision": "allow"} if harness == "antigravity" and event == "PreToolUse" else {}
+    vault = vault or _storage.vault_path()
+    quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
+    if event in ("UserPromptSubmit", "PreInvocation"):
+        return _state_machine.start_turn(root, repo, p, active, harness, event, payload, vault)
+    if event != "Stop":
+        return None
+    return _gates.close_turn(root, repo, p, active, harness, payload, vault, quiet)

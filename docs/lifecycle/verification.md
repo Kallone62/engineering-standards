@@ -1,0 +1,39 @@
+# Yaşam döngüsü — kapsam ve doğrulama
+
+[Yaşam döngüsü dizini](../lifecycle.md)
+
+<a id="section-14"></a>
+
+### Targeted evidence access, knowledge provenance and exceptional Stop handling
+
+`cross-project-evidence SIGNAL_ID` reads at most 20 contributing sample records of a current cross-project signal, round-robin by project. It is available only from the standing-authorized source repo with `cross_project: true`. The default projection contains opaque project/sample identifiers, structural error classes and statuses rather than raw messages, filenames or review prose. An optional owner-pinned `cross_project_detail_projects` array of exact project IDs (setup: repeat `--cross-project-detail PROJECT_ID`, with `--cross-project`) authorizes the corresponding local diagnostic records, including reviewer reasons. This is a separate explicit permission, never inferred from aggregate access. No arbitrary file access, project edit or memory upload is granted. The current signal and contributing project policy are checked again. Missing or superseded evidence stays unavailable. The source-repo hook gives the agent the targeted command.
+
+The local diagnostic record retains up to 16 independent process assessments, including bounded reasons, verdict, project version and request/response hashes when available; successful retries do not erase earlier rejected review reasons. Counts and categories remain separate in evaluation. New diagnostic records are hash-bound to their evaluation sample. Historical records cannot acquire missing reasons retroactively. Reviewer prose is untrusted project-specific evidence; it may contain sensitive identifiers and must not be copied into shared learning as-is.
+
+A memory search result's declaration (`verified-claim`, `hypothesis`, etc.) is distinct from its `verification.status`. When a verified claim has passed the independent knowledge gate for the exact note bytes and project version, the lifecycle stores a local receipt keyed by vault/source/content hash, binding reviewer, request, response and knowledge proof hashes. Only a matching receipt is labeled `independently_reviewed`; missing/changed notes or missing proof are not certified. This is evidence of review, not a guarantee of truth. Search excerpts are checked against current note bytes. Use `lifecycle.py memory-recall QUERY` in an enabled project for provenance-aware targeted search. Old notes and other machines without corresponding local receipts remain claims with unconfirmed evidence. Receipts are local; they are not automatically synchronized or cryptographically signed. Existing private memory synchronization and rejected-note filtering are preserved.
+
+Normal Stop dispatch exceptions, including runtime and malformed input failures, return the harness's block/continue decision with an unverified warning rather than quietly succeeding. A known enabled project with unresolved session/Git scope cannot fall back to a static pass. The wrapper attempts to invalidate the matching local turn without overwriting a different known host turn. Explicit cancellation/background and continuation-loop safeguards remain; if persistence or the host itself fails, the record may be unavailable. These controls do not guarantee behavior when the hook never runs or its host ignores the response.
+
+<a id="section-17"></a>
+
+### Açık kabul kriterlerinin ayrı doğrulanması
+
+Q00 Ouroboros'un [executed evidence](https://github.com/Q00/ouroboros/blob/0a73acfb96435c7736d51ccd1001787252fc242d/src/ouroboros/evaluation/executed_evidence.py) ve [evaluation pipeline](https://github.com/Q00/ouroboros/blob/0a73acfb96435c7736d51ccd1001787252fc242d/src/ouroboros/evaluation/pipeline.py) ayrımı mevcut assurance akışına uyarlanır. İsteğe bağlı olarak mevcut hash-onaylı `engineering/checks.json` dosyasının `assurance` nesnesine `"acceptance_criteria":{"scope":"İlgisiz dosyaları değiştirme","boundary":"Boş girdi doğru işlenmeli"}` eklenebilir. En çok 24 açık kriter desteklenir. Bu kriterler değişiklik ve kampanya kabulündeki mevcut bağımsız inceleme talebine hash hesaplanmadan önce bağlanır. Aynı inceleme çağrısında her ID için pass/fail/insufficient ve somut kanıt istenir; eksik, fazladan, başarısız veya belirsiz kriter genel pass ile gizlenemez. Harici Python denetçi yapılandırılmış kriter kullanıldığında aynı acceptance_results sözleşmesini sağlamalıdır. Kriter tanımlanmayan projelerde eski davranış korunur. Yeni model çağrısı, onay sistemi, görev şablonu veya otomatik kriter üretimi yoktur. Bu mekanizma kanıt kapsamını yapısal olarak güvence altına alır; denetçinin kanıtının içerik doğruluğunu tek başına ispatlamaz. Değişiklik yapılmayan, bağımsız inceleme gerektirmeyen turlara yeni inceleme zorunluluğu eklemez.
+
+<a id="section-22"></a>
+
+### Mevcut turun mekanik kapanış kanıtı
+
+Stop hook'u bağımsız inceleme talebine `mechanical_evidence` ekler: etkin proje politikası, kayıtlı/onaylı ve gerçek checks.json hash'leri, doğrulanmış assurance yapılandırması, Git HEAD ve ayrı çalışma ağacı fingerprint'i, reflection sürümü, karar özeti hash'i ve yalnız o kapanışta gerçekten çalıştırılan onaylı kontrollerin kimlik/sürüm/çıkış kanıtı. Ham komutlar, çıktı veya global state dosyaları verilmez. Kanıt mevcut talep hash'ine bağlıdır; ayrı bağımsız semantik incelemenin yerine geçmez ve aynı işletim sistemi yetkilerine karşı güvenlik sınırı değildir. Kontrol yoksa boş liste başarı iddiası değildir. Önceki turların kayıtları güncel kapanış kanıtından ayrı tutulur; eski belgesiz denemeler bilinmiyor kalır, güncel sonucun dayandığı iddialar için kanıt yine gerekir. Onay inceleme veya hafıza senkronizasyonu sırasında değişirse kapanış doğrulanmaz.
+
+<a id="section-23"></a>
+
+### Görev kapsamı ve kapanış
+
+Bağımsız inceleme verilen görevi ve geçerli bağlayıcı koşulları doğrular; varsayılan olarak tüm projeyi sertifikalandırmaz. Yerel kontrol veya raporlama görevi yeni kod düzeltme, Git staging/commit ya da yayınlama yetkisi vermez. Kapsam dışı kusurlar bulgu olarak saklanır; mevcut sonuca veya bağlayıcı bir koşula etkisi yoksa görevi bloke etmez. Kapsam içindeki eksik/başarısız kanıt yine kapanışı reddeder. Özellikle kullanıcının mesajı onaylı bir kontrolün sade argv biçimiyle birebir eşleşirse başlangıç hook'u yalnız kontrol çalıştırma/sonuç bildirme kapsamını işaretler (ham prompt saklanmaz). Bu durumda kaynak, test, karar kaydı, index veya HEAD değişikliği kapanışta reddedilir; otomatik geri alma yapılmaz. Geçerli kontrol kimliği ve kapsam bağımsız isteğe bağlanır. Diğer doğal dil görevleri otomatik olarak salt okunur sınıflandırılmaz; genel kapsam talimatı geçerlidir. Olumlu bağımsız incelemenin ek bulguları da yerel status/diagnostics kaydında görülebilir. Bu sınır kapanışta kontrol edilir, işletim sistemi yazma engeli değildir.
+
+<a id="section-24"></a>
+
+### Bağımsız incelemenin bağlamı ve ret gerekçesi
+
+Stop hook'u, zaten manifest ile doğruladığı üç ortak mühendislik belgesinin tam içeriğini ve özetini mevcut bağımsız inceleme talebine ekler. İnceleyiciye ilgisiz ev dizini/üst dizin dosyalarına erişim yetkisi verilmez; bilinmeyen ek kullanıcı kurallarına tam uyum iddia edilmez. Kapsam içindeki bağlayıcı koşullar ve zorunlu öğrenme/kanıt denetimleri korunur. Native Codex süreç incelemesi, olumsuz kararın somut bağlayıcı koşul veya zorunlu kanıt açığını ayrı `blocking_reason` alanında açıklamak zorundadır. Olumlu genel bulgular ve süreç gözlem sınırları ret gerekçesinin yerine geçmez. Çelişkili veya gerekçesiz olumsuz karar yine doğrulanmamış kalır; olumsuz karar başarıya çevrilmez. `status` ve `diagnostics` yerel `rejected_review` alanında sınırlı bulguları, gerekçeyi, kanıtları ve talep/yanıt hash'lerini gösterir. Yeni ajan, model çağrısı veya ek yetki yoktur. Harici Python reviewer arayüzü mevcut biçimiyle desteklenir.

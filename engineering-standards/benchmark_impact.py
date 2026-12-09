@@ -18,6 +18,7 @@ import time
 
 import harbor_eval as harbor
 import benchmark_tasks as task_pack
+from hook_runtime import LIFECYCLE_PACKAGE_FILES
 
 HERE=Path(__file__).resolve().parent
 ARMS=("native","engineering")
@@ -37,6 +38,17 @@ def export_runtime(repo,revision,folder):
                               capture_output=True,check=True,timeout=15)
     if tree_entry.stdout.strip():  # Previous installer revisions had no goal module.
         files.append(goal_module)
+    # Read the requested revision, not the currently installed package. Legacy
+    # monolithic revisions contain no package; packaged revisions export all parts.
+    package = "engineering-standards/lifecycle/"
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only",
+                           revision, "--", package], capture_output=True, check=True, timeout=15)
+    package_files = set(tree.stdout.decode("utf-8").splitlines())
+    if package_files:
+        expected = {package + name for name in LIFECYCLE_PACKAGE_FILES}
+        if package_files != expected:
+            raise ValueError("Frozen lifecycle package missing or unexpected files")
+        files.extend(sorted(package_files))
     files.extend("docs/"+name for name in DOCUMENTS)
     for name in files:
         p=folder/name

@@ -1,0 +1,131 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import lifecycle as life
+from install import run, NAMES
+from hook_runtime import configured_checks
+from . import fixture
+
+
+class StorageTests(fixture.LifecycleFixture):
+    def test_approved_checks_and_deleted_config(self):
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks": [{"name": "test", "argv": [sys.executable, "-c", "raise SystemExit(7)"]}]}), encoding="utf-8")
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        self.file.write_text("v2")
+        life.reflect(self.root, token, none="no reusable learning", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions", experience="fixture check failed")
+        self.assertIn("exit 7", self.event("Stop")["reason"])
+        cfg.unlink()
+        with self.assertRaises(ValueError):
+            configured_checks(self.repo, life.policy(self.root, self.repo)["checks_sha256"])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX executable permissions")
+    def test_fingerprint_tracks_worktree_executable_mode_when_git_does(self):
+        self.git("config", "core.filemode", "true")
+        self.file.chmod(0o755)
+        self.git("add", "app.txt")
+        self.git("commit", "-m", "executable fixture")
+        reviewed = life.fingerprint(self.repo)
+        self.file.chmod(0o644)
+        changed = life.fingerprint(self.repo)
+        self.assertNotEqual(reviewed, changed)
+        self.file.chmod(0o755)
+        self.assertEqual(reviewed, life.fingerprint(self.repo))
+        self.git("config", "core.filemode", "false")
+        unchanged = life.fingerprint(self.repo)
+        self.file.chmod(0o644)
+        self.assertEqual(unchanged, life.fingerprint(self.repo))
+
+    def test_tracked_submission_directory_is_rejected(self):
+        self.start()
+        path = self.repo / life.SUBMISSIONS / "tracked.txt"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("source")
+        self.git("add", "-f", str(path))
+        with self.assertRaises(ValueError):
+            life.enable(self.root, self.repo)
+
+    def test_memory_identity_rejected(self):
+        (self.vault / ".engineering-memory.json").unlink()
+        with self.assertRaises(ValueError):
+            life.memory_engine(self.vault)
+
+
+    def test_fixed_command_rejects_unapproved_executable_and_git_options(self):
+        from lifecycle import storage
+        prefix = ["git", "-c", "core.fsmonitor=false", "-C", str(self.repo)]
+        invalid = [
+            [sys.executable, "-c", "print('unexpected')"],
+            prefix + ["config", "--global", "user.name", "unexpected"],
+            prefix + ["-c", "alias.bad=!echo unexpected", "bad"],
+            prefix + ["cat-file", "blob", "--filters"],
+            prefix + ["ls-files", "--", "../outside"],
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+        ]
+        for args in invalid:
+            with self.subTest(args=args), patch.object(storage.subprocess, "run") as process:
+                with self.assertRaises(ValueError):
+                    storage.command(args, self.repo)
+                process.assert_not_called()
+        self.assertEqual(storage.command(prefix + ["rev-parse", "HEAD"], self.repo),
+                         storage.git(self.repo, "rev-parse", "HEAD"))
+
+    def test_memory_command_only_allows_fixed_engine_and_operations(self):
+        from lifecycle import storage
+        engine = str(self.vault / "beyin.py")
+        invalid = [
+            [sys.executable, "-c", "print('unexpected')"],
+            [sys.executable, engine, "unexpected-command"],
+            [sys.executable, engine, "note-read", "../secret.md", "--must-exist"],
+            [sys.executable, engine, "context", "--limit", "999999"],
+        ]
+        for args in invalid:
+            with self.subTest(args=args), patch.object(storage.subprocess, "run") as process:
+                with self.assertRaises(ValueError):
+                    storage.command(args, self.vault)
+                process.assert_not_called()
+        query = "--looks-like-an-option"
+        allowed = [sys.executable, engine, "context", "--list", "--limit", "5",
+                   "--compact-json", "--", query]
+        self.assertEqual(storage._checked_command(allowed, self.vault), allowed)
+
+    def test_cli_file_inputs_preserve_owner_and_agent_scope_and_byte_bound(self):
+        from lifecycle import storage
+        inside = self.repo / "request.json"
+        outside = self.repo.parent / "owner.json"
+        for path in (inside, outside):
+            path.write_bytes(b"{}")
+        self.assertEqual(storage.read_cli_input(inside, self.repo, external=False), b"{}")
+        self.assertEqual(storage.read_cli_input(outside, self.repo, external=True), b"{}")
+        for path, external in ((inside, True), (outside, False),
+                               (self.repo / ".." / "owner.json", False)):
+            with self.subTest(path=path, external=external):
+                with self.assertRaises(ValueError):
+                    storage.read_cli_input(path, self.repo, external=external)
+        with self.assertRaises(ValueError):
+            storage.read_cli_input(self.repo, self.repo, external=False)
+        inside.write_bytes(b"x" * (life.MAX_SUBMISSION_BYTES + 1))
+        with self.assertRaises(ValueError):
+            storage.read_cli_input(inside, self.repo, external=False)
+        inside.write_bytes(b"{}")
+        link = self.repo / "link.json"
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            for external in (False, True):
+                with self.assertRaises(ValueError):
+                    storage.read_cli_input(link, self.repo, external=external)
+
+
+if __name__ == "__main__":
+    unittest.main()
