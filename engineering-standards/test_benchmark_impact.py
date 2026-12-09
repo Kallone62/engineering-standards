@@ -41,6 +41,19 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn("Belgeler", child.stdout)
             self.assertEqual((project / "engineering" / "goal.py").read_text(encoding="utf-8"),
                              (engine / "goal.py").read_text(encoding="utf-8"))
+            from hook_runtime import LIFECYCLE_PACKAGE_FILES
+            for name in LIFECYCLE_PACKAGE_FILES:
+                self.assertEqual((project / "engineering" / "lifecycle" / name).read_bytes(),
+                                 (engine / "lifecycle" / name).read_bytes())
+            # Both the old script entry point and the new module entry point use
+            # the exact installed implementation, not the source tree.
+            folder = project / "engineering"
+            direct = subprocess.check_output([sys.executable, "-B", str(folder / "lifecycle.py"), "guidance"],
+                                             cwd=folder, env=env)
+            module = subprocess.check_output([sys.executable, "-B", "-m", "lifecycle", "guidance"],
+                                             cwd=folder, env=env)
+            self.assertEqual(direct, module)
+            self.assertIn("Gereksiz tekrar kayıt üretme".encode("utf-8"), direct)
 
     def test_intervention_is_the_only_lock_difference(self):
         plan={"repeats":2,"harbor_version":"fixture","model":"model","codex_version":"cli","effort":"high"}

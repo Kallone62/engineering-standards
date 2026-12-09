@@ -11,6 +11,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
+LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py")
 MAX_CONTEXT_BYTES = 65536
 CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
@@ -30,6 +31,17 @@ def read_text(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Missing or linked file: {path.name}")
     return path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+
+def lifecycle_package_hashes(folder):
+    """Hash the complete owned package; missing, linked and extra source files are invalid."""
+    package = folder / "lifecycle"
+    if folder.is_symlink() or package.is_symlink() or not package.is_dir():
+        raise ValueError("Missing or linked lifecycle package")
+    if {p.name for p in package.iterdir() if p.name != "__pycache__"} != set(LIFECYCLE_PACKAGE_FILES):
+        raise ValueError("Unexpected or missing lifecycle package files")
+    return {name: hashlib.sha256(read_text(package / name).encode("utf-8")).hexdigest()
+            for name in LIFECYCLE_PACKAGE_FILES}
 
 
 def documents(root):

@@ -145,6 +145,25 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Local lifecycle runtime changed or missing")
     elif installed_lifecycle is not None and digest(installed_lifecycle) != lifecycle_hash:
         raise ValueError("Unmanaged lifecycle runtime preserved")
+    # The legacy script remains a CLI launcher. Its imported package must be
+    # installed and verified as part of the same managed transaction.
+    from hook_runtime import lifecycle_package_hashes
+    runtime_source = Path(__file__).resolve().parent
+    package_hashes = lifecycle_package_hashes(runtime_source)
+    package = root / "engineering" / "lifecycle"
+    package_files = {package / name: read(runtime_source / "lifecycle" / name)
+                     for name in package_hashes}
+    if previous is not None and "lifecycle_package_sha256" in previous:
+        if lifecycle_package_hashes(root / "engineering") != previous["lifecycle_package_sha256"]:
+            raise ValueError("Local lifecycle package changed or missing")
+    elif package.exists() or package.is_symlink():
+        # Old single-file installations did not manage this directory. Preserve
+        # unknown files and refuse collisions; an empty rollback directory is OK.
+        if package.is_symlink() or not package.is_dir():
+            raise ValueError("Unmanaged lifecycle package preserved")
+        for child in package.iterdir():
+            if child not in package_files or read(child) != package_files[child]:
+                raise ValueError("Unmanaged lifecycle package preserved: " + child.name)
     assurance_path = root / "engineering" / "assurance.py"
     assurance = read(Path(__file__).resolve().parent / "assurance.py")
     if not assurance:
@@ -203,6 +222,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Legacy installation; run update to install hooks")
         if "lifecycle_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install lifecycle runtime")
+        if "lifecycle_package_sha256" not in previous:
+            raise ValueError("Legacy installation; run update to install lifecycle package")
         if "assurance_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install assurance runtime")
         if "observation_sha256" not in previous:
@@ -225,6 +246,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     hashes = {name: digest(text) for name, text in docs.items()}
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
                "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "assurance_sha256": assurance_hash, "observation_sha256": observation_hash, "checks_sha256": approved}
+    desired["lifecycle_package_sha256"] = package_hashes
     desired.update({key: value[2] for key, value in improvement_modules.items()})
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
@@ -232,6 +254,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     configured_checks(root, approved)
     changes = hook_config.plan(root, approved, global_home)
     changes[runtime_path] = runtime
+    changes.update(package_files)
     changes[lifecycle_path] = lifecycle
     changes[assurance_path] = assurance
     changes[observation_path] = observation

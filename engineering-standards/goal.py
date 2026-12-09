@@ -103,7 +103,7 @@ def approval(root, repo):
     cfg = assurance.settings(repo, policy["checks_sha256"])
     if not cfg["reviewer"] or not cfg["decision_records"]:
         raise ValueError("Goal requires approved independent reviewer and decision records")
-    from hook_runtime import documents, configured_checks, read_text
+    from hook_runtime import documents, configured_checks, read_text, lifecycle_package_hashes
     documents(root)
     runtime = root / "engineering"
     manifest = json.loads(read_text(runtime / "manifest.json"))
@@ -112,6 +112,8 @@ def approval(root, repo):
                           ("hook_runtime.py", "hook_sha256")):
         if life.sha(read_text(runtime / filename).encode("utf-8")) != manifest.get(key):
             raise ValueError("Installed goal/lifecycle runtime integrity failure: " + filename)
+    if lifecycle_package_hashes(runtime) != manifest.get("lifecycle_package_sha256"):
+        raise ValueError("Installed lifecycle package integrity failure")
     if not configured_checks(repo, policy["checks_sha256"]):
         raise ValueError("Goal requires approved technical checks")
     return policy["checks_sha256"]
