@@ -100,11 +100,13 @@ class KnowledgeTests(unittest.TestCase):
                 a.codex_review(Path("codex"), request, "bound")
             blind_prompt, review_prompt = (call.args[1] for call in cli.call_args_list)
             blind_rules, blind_data = blind_prompt.split("\nRequest data: ")
-            review_rules, review_data = review_prompt.split("\nRequest data: ")
+            review_rules, task = review_prompt.split("\nReview scope: ")
+            scope_json, review_data = task.split("\nRequest data: ")
             request_json, reconstruction_json = review_data.split("\nBlind reconstruction data: ")
             self.assertEqual(json.loads(blind_data), {"project": project, "decisions": [path]})
+            self.assertEqual(json.loads(scope_json), {"project": project})
             self.assertEqual(json.loads(request_json), {k: v for k, v in request.items()
-                                                       if k != "engineering_standards"})
+                                                       if k not in ("engineering_standards", "project")})
             self.assertEqual(json.loads(reconstruction_json), blind)
             for prompt in (blind_prompt, review_prompt):
                 self.assertEqual(prompt.count(project), 1)
@@ -114,8 +116,53 @@ class KnowledgeTests(unittest.TestCase):
             prefixes.append((blind_rules, review_rules))
         self.assertEqual(prefixes[0], prefixes[1])
 
-    def test_submission_instructions_include_reusable_capabilities(self):
-        prompt = life.submission_instructions(Path("/fixture"), "session.nonce")
+    def test_authorized_goal_precedes_changing_review_data_and_keeps_receipt(self):
+        goal_scope = {"objective": "Export the ledger", "constraints": ["Read only"],
+                      "acceptance_criteria": {"export": "Exact CSV output"}}
+        verified = {"status": "pass", "evidence": "fixture reference"}
+        reply = {"verdict": "pass", "evidence": {"independent": "source"}, "findings": "",
+                 "acceptance_results": {"rows": verified, "order": verified}, "goal_results": {"export": verified}}
+        prefixes = []
+        schemas = []
+        for suffix, project_criteria in (("one", {"rows": "Preserve all rows", "order": "Keep row order"}),
+                                        ("two", {"order": "Keep row order", "rows": "Preserve all rows"})):
+            config = {"reviewer": {"kind": "codex"}, "acceptance_criteria": project_criteria}
+            request = {"nonce": "nonce-" + suffix, "project": "/ledger", "required": ["independent"],
+                       "observations": {"result": "observation-" + suffix},
+                       "goal_review": {"attempt": "attempt-" + suffix, "goal_id": "ledger-goal",
+                                       "unknown": suffix, **goal_scope},
+                       "acceptance_criteria": project_criteria}
+            original = json.dumps(request, sort_keys=True).encode()
+            with patch.object(a, "reviewer_path", return_value=Path("codex")), \
+                 patch.object(a, "codex_call", return_value=reply) as call:
+                receipt = a.review(Path("/ledger"), config, request)
+            prefix, data = call.call_args.args[1].split("\nRequest data: ")
+            scope = json.loads(prefix.split("\nReview scope: ")[1])
+            self.assertEqual(scope, {"project": "/ledger", "acceptance_criteria": project_criteria,
+                                     "goal_review": goal_scope})
+            current = json.loads(data.split("\nBlind reconstruction data: ")[0])
+            self.assertEqual(current, {"nonce": request["nonce"], "required": ["independent"],
+                "observations": request["observations"], "goal_review": {
+                    "attempt": "attempt-" + suffix, "goal_id": "ledger-goal", "unknown": suffix}})
+            self.assertEqual(receipt["request_sha256"], a.digest(original))
+            self.assertEqual(json.dumps(request, sort_keys=True).encode(), original)
+            prefixes.append(prefix)
+            schemas.append(json.dumps(call.call_args.args[2]))
+        self.assertEqual(prefixes[0], prefixes[1])
+        self.assertEqual(schemas[0], schemas[1])
+
+    def test_campaign_hypothesis_precedes_candidate_and_evaluation(self):
+        plan = {"objective": "Reduce setup time", "hypothesis": "Reuse an invariant input",
+                "baseline": "approved baseline"}
+        evidence = {"candidate": "candidate revision", "evaluation": {"observations": ["result"]}}
+        request = {"nonce": "trial", "project": "/release", "campaign": {**evidence, **plan}}
+        scoped, current = a.native_review_data(request).split("\nRequest data: ")
+        self.assertEqual(json.loads(scoped.removeprefix("Review scope: ")),
+                         {"project": "/release", "campaign": plan})
+        self.assertEqual(json.loads(current), {"nonce": "trial", "campaign": evidence})
+
+    def test_lifecycle_guidance_includes_reusable_capabilities(self):
+        prompt = life.LIFECYCLE_GUIDANCE
         self.assertIn("yeniden kullanılabilir yazılım kabiliyetlerini de değerlendir", prompt)
         self.assertIn("kullanıcı istemeden", prompt)
         self.assertIn("kaynak depo/dosya ve sürüm", prompt)

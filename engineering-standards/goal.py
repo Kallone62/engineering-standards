@@ -148,8 +148,8 @@ def marker(attempt):
     return "ENGINEERING GOAL ATTEMPT " + attempt + "\n"
 
 
-def binding(root, repo, harness, prompt):
-    """Called only by a real start hook; do not attach nested/unrelated turns."""
+def bound_turn(root, repo, harness, prompt):
+    """Derive the receipt identity and search terms from the same authorized snapshot."""
     attempt = os.environ.get(ENV)
     if not attempt or not isinstance(prompt, str):
         return None
@@ -165,7 +165,14 @@ def binding(root, repo, harness, prompt):
     # can use the former layout. Every new or resumed launch records format 2.
     if (legacy and "prompt_format" in state) or prompt != prompt_for(state, legacy=legacy):
         return None
-    return {"goal_id": state["goal_id"], "attempt": attempt, "spec_sha256": state["spec_sha256"]}
+    identity = {"goal_id": state["goal_id"], "attempt": attempt, "spec_sha256": state["spec_sha256"]}
+    return identity, recall_query(state)
+
+
+def binding(root, repo, harness, prompt):
+    """Return just the receipt identity for callers that do not need memory search."""
+    matched = bound_turn(root, repo, harness, prompt)
+    return matched[0] if matched else None
 
 
 def review_request(root, repo, binding_value):
@@ -212,7 +219,7 @@ def prompt_for(state, *, legacy=False):
               for h in state["history"][-2:]]
     definition = state["spec"]
     if not legacy:
-        # Keep the objective at the front of the bounded memory-recall query.
+        # Use the same field order across native adapters.
         definition = {key: definition[key] for key in ("objective", "constraints", "acceptance_criteria")
                       if key in definition}
     authorized = "Owner-authorized goal (immutable for this run):\n" + json.dumps(definition, ensure_ascii=False)
@@ -224,9 +231,27 @@ def prompt_for(state, *, legacy=False):
     return render_context(GOAL_INSTRUCTIONS + "\n\n" + authorized, attempt + evidence)
 
 
-def recall_query(prompt):
-    """Leave the goal and recent evidence at the front of a bound turn's search."""
-    return prompt.removeprefix(GOAL_INSTRUCTIONS + "\n\n")
+def recall_query(state):
+    """Reserve room for the latest repair evidence even at the maximum goal size."""
+    def excerpt(text, size):
+        if len(text) <= size:
+            return text
+        left = size // 2
+        return text[:left] + " … " + text[-(size - left - 3):]
+
+    definition = state["spec"]
+    scope = "\n".join([*definition["constraints"],
+                       *(f"{k}: {v}" for k, v in definition["acceptance_criteria"].items())])
+    last = state["history"][-1] if state["history"] else {}
+    feedback = last.get("review_feedback", {})
+    # Check receipts and the independent review can identify different gaps.
+    failures = "\n".join(excerpt(item, 250) for item in last.get("failures", [])[-4:])
+    unmet = "\n".join(f"{key}: {last.get('goal_evidence', {}).get(key, '')}"
+                      for key, status in last.get("results", {}).items() if status != "pass")
+    review = feedback.get("blocking_reason") or feedback.get("findings", "")
+    parts = [s for s in (excerpt(scope, 800), failures, excerpt(review, 400), excerpt(unmet, 400)) if s]
+    limit = life.RECALL_CHARS - sum(len(s) + 1 for s in parts)
+    return "\n".join([excerpt(definition["objective"], limit), *parts]).replace("\0", " ")
 
 
 def receipt_locator(root, repo, binding_value):

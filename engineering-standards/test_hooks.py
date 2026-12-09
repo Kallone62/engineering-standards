@@ -28,26 +28,81 @@ class HookTests(unittest.TestCase):
         ordered = "\n\n".join((self.source / name).read_text(encoding="utf-8") for name in NAMES)
         marker = "<!-- engineering-standards:context-complete -->"
         leaders = []
-        for harness in ("claude", "codex", "antigravity"):
+        for harness in ("claude", "codex"):
             for global_lifecycle in (False, True):
                 for task in ("first user input", "second user input"):
                     with self.subTest(harness=harness, global_lifecycle=global_lifecycle, task=task):
-                        payload = {"lastUserInput": task, "prompt": task, "model": task, "session_id": task}
+                        payload = {"prompt": task, "model": task, "session_id": task}
                         result = dispatch(harness, "SessionStart", payload, self.root,
                                           global_lifecycle=global_lifecycle)
-                        main = (result["injectSteps"][0]["ephemeralMessage"] if harness == "antigravity"
-                                else result["hookSpecificOutput"]["additionalContext"])
+                        main = result["hookSpecificOutput"]["additionalContext"]
                         self.assertTrue(main.endswith(ordered + "\n\n" + marker))
                         self.assertTrue(all(main.count(name) == 1 for name in NAMES))
                         self.assertNotIn(task, main)
                         leaders.append(main)
-            worker = dispatch(harness, "SessionStart" if harness == "antigravity" else "SubagentStart",
-                              {}, self.root)
-            child = (worker["injectSteps"][0]["ephemeralMessage"] if harness == "antigravity"
-                     else worker["hookSpecificOutput"]["additionalContext"])
-            self.assertTrue(child.endswith("# " + NAMES[-1] + "\n\n\n" + marker))
-            self.assertFalse(any(name in child for name in NAMES[:2]))
+            for event, payload in (("SubagentStart", {}), ("SessionStart", {"agent_id": "child"})):
+                child = dispatch(harness, event, payload, self.root)["hookSpecificOutput"]["additionalContext"]
+                self.assertTrue(child.endswith("# " + NAMES[-1] + "\n\n\n" + marker))
+                self.assertFalse(any(name in child for name in NAMES[:2]))
         self.assertEqual(len(set(leaders)), 1)
+
+    def test_antigravity_startup_handles_both_roles_without_guessing_from_user_text(self):
+        from hook_runtime import antigravity_goal_context
+        self.install()
+        # Google's native SessionStart example includes the conversation and workspace, but no user input.
+        payload = {"hookEventName": "SessionStart", "conversationId": "test-session",
+                   "workspacePaths": [str(self.root)], "cwd": str(self.root), "modelName": "example"}
+        results = []
+        for last_input in (None, "", "user work or a delegated instruction"):
+            row = dict(payload)
+            if last_input is not None:
+                row["lastUserInput"] = last_input
+            with patch("lifecycle.session_guidance", side_effect=AssertionError("unconfirmed lead")):
+                result = dispatch("antigravity", "SessionStart", row, self.root, global_lifecycle=True)
+            text = result["injectSteps"][0]["ephemeralMessage"]
+            self.assertIn("Ana ajansan çalışmaya başlamadan önce", text)
+            self.assertNotIn("context-complete", text)
+            self.assertIn((self.root / "engineering").as_posix(), text)
+            self.assertTrue(all(name in text for name in NAMES))
+            self.assertFalse(any("# " + name in text for name in NAMES[:2]))
+            self.assertEqual(text.count("# " + NAMES[-1]), 1)
+            results.append(text)
+        self.assertEqual(len(set(results)), 1)
+        confirmed = antigravity_goal_context(self.root)
+        self.assertTrue(all(confirmed.count("# " + name) == 1 for name in NAMES[:2]))
+        self.assertNotIn("# " + NAMES[-1], confirmed)
+        self.assertIn((self.root / "engineering" / NAMES[-1]).as_posix(), confirmed)
+
+    def test_claude_large_role_documents_have_bounded_inline_core_and_full_sources(self):
+        # Include non-BMP characters: JS counts them as two UTF-16 code units.
+        (self.source / NAMES[0]).write_text("# First full rule\n" + "😀" * 5200, encoding="utf-8")
+        self.install()
+        with patch("lifecycle.session_guidance", return_value="startup submission rules"):
+            result = dispatch("claude", "SessionStart", {"session_id":"root"}, self.root, global_lifecycle=True)
+        text = result["hookSpecificOutput"]["additionalContext"]
+        self.assertLessEqual(len(text.encode("utf-16-le")) // 2, 10000)
+        self.assertIn("sabit talimatları aynı sırada", text[:2000])
+        self.assertIn("Onaylı hedef, sınırlar ve kabul kriterleri", text[:2000])
+        self.assertIn((self.root / "engineering").as_posix(), text)
+        for name in NAMES:
+            self.assertIn(name, text)
+            self.assertTrue((self.root / "engineering" / name).is_file())
+        self.assertIn("startup submission rules", text)
+        self.assertNotIn("context-complete", text)
+        self.assertNotIn("😀", text)
+        worker = dispatch("claude", "SubagentStart", {}, self.root)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("startup submission rules", worker)
+        self.assertFalse(any(name in worker for name in NAMES[:2]))
+
+    def test_global_policy_error_preserves_role_documents_and_blocks_compact_resume(self):
+        self.install()
+        with patch("lifecycle.session_guidance", side_effect=ValueError("corrupt policy")):
+            ordinary = dispatch("claude", "SessionStart", {}, self.root, global_lifecycle=True)
+            resumed = dispatch("claude", "SessionStart", {"source": "compact"}, self.root,
+                               global_lifecycle=True)
+        self.assertIn("# " + NAMES[0], ordinary["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("doğrulanamadı", ordinary["hookSpecificOutput"]["additionalContext"])
+        self.assertFalse(resumed["continue"])
 
     def test_compaction_appends_current_data_only_to_the_lead_context(self):
         self.install()
@@ -66,6 +121,31 @@ class HookTests(unittest.TestCase):
                                    self.root, global_lifecycle=True)
                 self.assertEqual(compact, normal)
             self.assertEqual(resume.call_count, 2)
+
+    def test_corrupt_docs_block_managed_lead_compaction_before_resume_lookup(self):
+        import subprocess
+        import sys
+        self.install()
+        (self.root / "engineering" / NAMES[0]).write_text("changed", encoding="utf-8")
+        script = self.root / "engineering" / "hook_runtime.py"
+        for harness in ("claude", "codex"):
+            for global_mode, changes, blocked in (
+                    (True, {"source": "compact"}, True),
+                    (False, {"source": "compact"}, False),
+                    (True, {"source": "startup"}, False),
+                    (True, {"source": "compact", "agent_id": "child"}, False)):
+                argv = [sys.executable, str(script), "--engineering-standards", harness, "SessionStart"]
+                if global_mode:
+                    argv.append("--global-lifecycle")
+                proc = subprocess.run(argv, input=json.dumps(changes), text=True, capture_output=True,
+                                      timeout=15, check=True)
+                result = json.loads(proc.stdout)
+                if blocked:
+                    self.assertIs(result.get("continue"), False)
+                    self.assertTrue(result["stopReason"])
+                else:
+                    self.assertIn("systemMessage", result)
+                    self.assertNotIn("continue", result)
 
     def test_gate_failure_and_loop_guard(self):
         self.install()
