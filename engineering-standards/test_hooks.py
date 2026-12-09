@@ -141,7 +141,7 @@ class HookTests(unittest.TestCase):
                                       timeout=15, check=True)
                 result = json.loads(proc.stdout)
                 if blocked:
-                    self.assertIs(result["continue"], False)
+                    self.assertIs(result.get("continue"), False)
                     self.assertTrue(result["stopReason"])
                 else:
                     self.assertIn("systemMessage", result)
