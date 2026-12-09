@@ -100,7 +100,6 @@ class GatesTests(fixture.LifecycleFixture):
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertIsNone(life.load(self.p)["verified_version"])
 
-    @unittest.skipUnless(os.name == "posix", "requires POSIX executable permissions")
 
     def test_acceptance_contract_visible_and_enforced_through_lifecycle(self):
         record = self.repo / "decisions.md"

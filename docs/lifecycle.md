@@ -36,16 +36,20 @@ Kaynak araştırması: [Coding Constitution doğrulama kapısı](https://github.
 
 `lifecycle.py` eski CLI girişidir. İşlevler `engineering-standards/lifecycle/` paketindedir; aynı API `import lifecycle` ile kullanılabilir.
 
-| Modül | Sorumluluk |
-|---|---|
-| `models.py` | Durum sabitleri, şema ve bağlam sözleşmeleri |
-| `storage.py` | Git, dosyalar, proje politikası, hafıza ve kalıcı kayıtlar |
-| `state_machine.py` | Tur başlangıcı, öğrenim ve devam geçişleri |
-| `gates.py` | Kapanış ve doğrulama kapıları |
-| `runner.py` | Harness olaylarının yönlendirilmesi |
-| `cli.py` | Mevcut komut satırı arayüzü |
-| `evaluation.py` | Ölçüm, teşhis ve değerlendirme |
-| `campaigns.py` | İyileştirme kampanyaları ve yayın gözlemleri |
+| Kod | İlgili testler | İlgili belge |
+|---|---|---|
+| [models.py](../engineering-standards/lifecycle/models.py) — veri sözleşmeleri | [Durum ve sözleşmeler](../tests/lifecycle/test_state_machine.py), [hafıza](../tests/lifecycle/test_memory.py) | [Güvence](lifecycle/assurance.md) |
+| [storage.py](../engineering-standards/lifecycle/storage.py) — Git, state ve hafıza | [Depolama](../tests/lifecycle/test_storage.py), [hafıza](../tests/lifecycle/test_memory.py) | [Güvence](lifecycle/assurance.md) |
+| [state_machine.py](../engineering-standards/lifecycle/state_machine.py) — başlangıç, öğrenim, devam | [Durum geçişleri](../tests/lifecycle/test_state_machine.py), [hafıza](../tests/lifecycle/test_memory.py) | [Güvence](lifecycle/assurance.md), [Goal Engine](goal-engine.md) |
+| [gates.py](../engineering-standards/lifecycle/gates.py) — kapanış ve doğrulama | [Kapılar](../tests/lifecycle/test_gates.py) | [Doğrulama](lifecycle/verification.md) |
+| [runner.py](../engineering-standards/lifecycle/runner.py) — harness olayları | [Durum geçişleri](../tests/lifecycle/test_state_machine.py), [kapılar](../tests/lifecycle/test_gates.py) | [Hook sözleşmesi](hook-kaynaklari.md) |
+| [cli.py](../engineering-standards/lifecycle/cli.py) — mevcut komutlar | [CLI ve facade](../engineering-standards/test_lifecycle_facade.py), [kurulum](../engineering-standards/test_install.py) | Bu dizin ve ilgili komutun konu belgesi |
+| [evaluation.py](../engineering-standards/lifecycle/evaluation.py) — ölçüm ve teşhis | [Değerlendirme](../tests/lifecycle/test_evaluation.py) | [Ölçüm](lifecycle/evaluation.md) |
+| [campaigns.py](../engineering-standards/lifecycle/campaigns.py) — iyileştirme ve yayın gözlemleri | [Kampanyalar](../tests/lifecycle/test_campaigns.py) | [İyileştirme](lifecycle/improvement.md), [Yetki](lifecycle/autonomy.md) |
+
+Geliştirme sırasında görevle ilgili modülden, test grubundan ve konu belgesinden başla; diğerlerini yalnız ilgili bağımlılığı anlamak veya regresyon riskini değerlendirmek için aç. Mevcut ortak standartlar ve bağımsız doğrulama yükümlülükleri değişmez. Örneğin repo kökünden `python -m unittest tests.lifecycle.test_gates -v` yalnız kapanış kapılarının testlerini çalıştırır. `python -m unittest discover -s engineering-standards -v` eski genel keşif arayüzüyle bütün testleri çalıştırmaya devam eder.
+
+Kurulum, eski tek dosyadan pakete geçişi yönetilen bir güncelleme olarak yapar. CLI yolları değişmez. Eski monolitik sürüme geri dönüşte yeni paket dizininin eski Python dosyasını gölgelemesi nedeniyle, eski kurucuyla doğrudan downgrade desteklenmez; eski sürümün temiz kurulumuna geçilmelidir.
 
 Aşağıdaki başlıklar eski bağlantıları korur; ayrıntılar konu bazında ayrılmıştır.
 

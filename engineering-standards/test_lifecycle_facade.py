@@ -1,4 +1,5 @@
 """Compatibility contract for imports, direct submodules and focused tests."""
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -40,3 +41,9 @@ class FacadeTests(unittest.TestCase):
                    for name in loader.getTestCaseNames(cls)]
         self.assertEqual(len(focused), len(set(focused)))
         self.assertEqual(sorted(focused), sorted(legacy))
+        # POSIX mode is the only platform-specific lifecycle case. A misplaced
+        # decorator must not skip a real independent-review test on Windows.
+        modes = test_storage.StorageTests.test_fingerprint_tracks_worktree_executable_mode_when_git_does
+        review = test_gates.GatesTests.test_decision_and_independent_review_bound_to_version
+        self.assertEqual(getattr(modes, "__unittest_skip__", False), os.name != "posix")
+        self.assertFalse(getattr(review, "__unittest_skip__", False))

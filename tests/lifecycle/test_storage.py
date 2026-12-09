@@ -27,6 +27,7 @@ class StorageTests(fixture.LifecycleFixture):
         with self.assertRaises(ValueError):
             configured_checks(self.repo, life.policy(self.root, self.repo)["checks_sha256"])
 
+    @unittest.skipUnless(os.name == "posix", "requires POSIX executable permissions")
     def test_fingerprint_tracks_worktree_executable_mode_when_git_does(self):
         self.git("config", "core.filemode", "true")
         self.file.chmod(0o755)
