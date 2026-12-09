@@ -10,7 +10,7 @@ if _root not in sys.path:
 from tests.lifecycle import test_storage, test_state_machine, test_memory, test_gates, test_evaluation, test_campaigns
 
 
-class LifecycleTests(test_storage.StorageTests, test_state_machine.State_machineTests, test_memory.MemoryTests, test_gates.GatesTests, test_evaluation.EvaluationTests, test_campaigns.CampaignsTests):
+class LifecycleTests(test_storage.StorageTests, test_state_machine.StateMachineTests, test_memory.MemoryTests, test_gates.GatesTests, test_evaluation.EvaluationTests, test_campaigns.CampaignsTests):
     """Run the same lifecycle suite once under its original test IDs."""
 
 

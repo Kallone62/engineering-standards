@@ -34,7 +34,7 @@ class FacadeTests(unittest.TestCase):
         from tests.lifecycle import test_storage, test_state_machine, test_memory, test_gates, test_evaluation, test_campaigns
         loader = unittest.TestLoader()
         legacy = loader.getTestCaseNames(test_lifecycle.LifecycleTests)
-        focused = [name for cls in (test_storage.StorageTests, test_state_machine.State_machineTests,
+        focused = [name for cls in (test_storage.StorageTests, test_state_machine.StateMachineTests,
                                     test_memory.MemoryTests, test_gates.GatesTests,
                                     test_evaluation.EvaluationTests, test_campaigns.CampaignsTests)
                    for name in loader.getTestCaseNames(cls)]

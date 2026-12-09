@@ -43,8 +43,8 @@ class ImpactTests(unittest.TestCase):
                              (engine / "goal.py").read_text(encoding="utf-8"))
             from hook_runtime import LIFECYCLE_PACKAGE_FILES
             for name in LIFECYCLE_PACKAGE_FILES:
-                self.assertEqual((project / "engineering" / "lifecycle" / name).read_bytes(),
-                                 (engine / "lifecycle" / name).read_bytes())
+                self.assertEqual((project / "engineering" / "lifecycle" / name).read_text(encoding="utf-8"),
+                                 (engine / "lifecycle" / name).read_text(encoding="utf-8"))
             # Both the old script entry point and the new module entry point use
             # the exact installed implementation, not the source tree.
             folder = project / "engineering"

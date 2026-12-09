@@ -13,7 +13,7 @@ from hook_runtime import configured_checks
 from . import fixture
 
 
-class State_machineTests(fixture.LifecycleFixture):
+class StateMachineTests(fixture.LifecycleFixture):
     def test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands(self):
         self.assertEqual(life.session_guidance(self.root, "claude", self.payload), "")
         life.enable(self.root, self.repo)
