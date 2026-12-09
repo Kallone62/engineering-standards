@@ -1,0 +1,7 @@
+{
+  "architecture_responsibility": "For affected source, tests and documentation, verify coherent responsibilities and stable interfaces. Reject arbitrary splitting, fragmented ownership and unrelated edits. Cite actual paths and relevant code; for nonstructural changes explain the limited scope.",
+  "architecture_dependencies": "Inspect affected dependency directions and callers. Reject unnecessary coupling, new avoidable cycles or forwarding layers. Justify necessary changes and verify integration; do not require unrelated cleanup.",
+  "architecture_context": "For context-reduction changes compare the source, test and documentation paths/bytes a representative maintenance task needs before and after. Reject splits that merely relocate the reading burden. For other tasks verify no unjustified increase in required context. State measurement limits; do not invent token savings.",
+  "architecture_capabilities": "Verify affected existing API, CLI, installation, data contracts, behavior and verification gates against the prior implementation. Require exact-version, discriminating regression evidence. Do not accept smaller files or a green size check as proof that capabilities survive.",
+  "architecture_simplicity": "Reject avoidable duplication, abstractions, fragmented code, hidden payloads or disabled controls introduced to satisfy size limits. Review relevant alternative placements and preserve quality and safety. Report insufficient if required evidence is unavailable."
+}

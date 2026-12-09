@@ -1,0 +1,6 @@
+# Enforcement controls require the repository owner's review when GitHub rules are configured.
+/.github/ @Kallone62
+/AGENTS.md @Kallone62
+/CLAUDE.md @Kallone62
+/docs/repository-policy.md @Kallone62
+/engineering-standards/test_repository_policy.py @Kallone62

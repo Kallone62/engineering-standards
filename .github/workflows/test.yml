@@ -5,7 +5,47 @@ on:
 permissions:
   contents: read
 jobs:
+  size-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Enforce trusted file-size ratchet
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          candidate=$(git rev-parse HEAD)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            base="$PR_BASE"
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            base="$PUSH_BEFORE"
+          else
+            base=$(git rev-parse --verify refs/remotes/origin/main)
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$candidate" == "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$base" "$candidate"
+          guard="$RUNNER_TEMP/engineering-size-guard.py"
+          if git cat-file -e "$base:.github/size_guard.py" 2>/dev/null; then
+            git show "$base:.github/size_guard.py" > "$guard"
+          elif [[ "$base" == 6b9b3003085b0641540bcabd0179591116fed83d ]]; then
+            # One-time bootstrap from the exact pre-policy main revision.
+            git show "$candidate:.github/size_guard.py" > "$guard"
+          else
+            echo 'Missing trusted size policy' >&2
+            exit 1
+          fi
+          python -I "$guard" --repo "$GITHUB_WORKSPACE" --base "$base" --candidate "$candidate"
   tests:
+    needs: size-policy
     strategy:
       fail-fast: false
       matrix:
