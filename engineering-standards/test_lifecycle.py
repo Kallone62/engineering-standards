@@ -1003,6 +1003,141 @@ class LifecycleTests(unittest.TestCase):
         self.assertTrue(life.load(self.p)["submission_sha256"])
         self.assertEqual(life.load(self.p)["status"], "verified")
 
+    def commit_existing_note(self, txt="Reusable fixture\n"):
+        source = "knowledge/concepts/lesson.md"
+        for keys in (("init",), ("config", "user.email", "test@example.invalid"),
+                     ("config", "user.name", "Test"), ("config", "core.autocrlf", "true")):
+            life.git(self.vault, *keys)
+        self.note.write_bytes(txt.replace("\n", "\r\n").encode())
+        life.git(self.vault, "add", "--", source)
+        life.git(self.vault, "commit", "-m", "existing note")
+        return {"source": source, "commit": life.assurance.head(self.vault)}
+
+    def test_submit_existing_note_delivers_only_pinned_content_without_writing(self):
+        content = "Reusable fixture\n"
+        ref = self.commit_existing_note(content)
+        (self.vault / "another.md").write_text("UNRELATED_FIXTURE")
+        life.git(self.vault, "add", "another.md")
+        life.git(self.vault, "commit", "-m", "unrelated update")
+        head = life.assurance.head(self.vault)
+        status = life.git(self.vault, "status", "--porcelain")
+        config = self.repo / "engineering/checks.json"
+        config.parent.mkdir()
+        reviewer = self.root / "existing_note_reviewer.py"
+        reviewer.write_text(
+            "import hashlib,json,sys\n"
+            "raw=sys.stdin.buffer.read()\n"
+            "req=json.loads(raw)\n"
+            f"assert req['existing_note'] == {dict(ref, sha256=life.sha(content.encode()), content=content)!r}\n"
+            "assert req['required'] == ['learning'] and req['notes'] == {}\n"
+            "assert b'UNRELATED_FIXTURE' not in raw\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{'learning':'Pinned fixture matches'}}))\n", encoding="utf-8")
+        config.write_text(json.dumps({"checks": [{"name": "fixture", "argv": [sys.executable, "-c", "pass"]}], "assurance": {
+            "reviewer": {"path": str(reviewer), "sha256": life.sha(reviewer.read_bytes())}}}))
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        life.submit(self.root, token, {"decision_review": "unchanged", "none": "already documented",
+                                      "existing_note": ref}, self.repo)
+        with patch.object(life, "memory") as motor:
+            self.assertEqual(self.event("Stop"), {})
+            self.assertEqual(self.event("Stop"), {})
+            motor.assert_not_called()
+        self.assertEqual(life.assurance.synchronize.call_args.args, (self.vault, {}))
+        self.assertEqual(life.assurance.head(self.vault), head)
+        self.assertEqual(life.git(self.vault, "status", "--porcelain"), status)
+        self.assertEqual(life.load(self.p)["reflection"]["existing_note"], ref)
+
+    def test_existing_note_rejects_invalid_source_or_commit_and_mixed_writes(self):
+        ref = self.commit_existing_note()
+        token = self.start()
+        for invalid in ({**ref, "source": "../outside.md"}, {**ref, "source": "knowledge/concepts/CON.md"},
+                        {**ref, "commit": "HEAD"}, {**ref, "content": "forged"}, None):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                life.submit(self.root, token, {"decision_review": "unchanged", "none": "existing",
+                                              "existing_note": invalid}, self.repo)
+        op = {"source": "knowledge/concepts/new.md", "text": "new"}
+        with self.assertRaisesRegex(ValueError, "only support"):
+            life.submit(self.root, token, {"decision_review": "unchanged", "notes": [op],
+                                          "existing_note": ref}, self.repo)
+        for bad in ({**ref, "commit": "0" * 40}, {**ref, "source": "knowledge/concepts/missing.md"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                life.reflect(self.root, token, none="existing", existing_note=bad, vault=self.vault,
+                             cwd=self.repo, decision_review="unchanged")
+
+    def test_existing_note_checks_current_snapshot_head_index_and_regular_git_type(self):
+        ref = self.commit_existing_note()
+        work = self.note.read_bytes()
+        before = {ref["source"]: life.sha(work)}
+        self.note.write_bytes(b"staged\n")
+        life.git(self.vault, "add", ref["source"])
+        self.note.write_bytes(work)
+        with self.assertRaisesRegex(ValueError, "staged"):
+            life.existing_note_evidence(self.vault, ref, before)
+        life.git(self.vault, "commit", "-m", "new note version")
+        with self.assertRaisesRegex(ValueError, "stale"):
+            life.existing_note_evidence(self.vault, ref, before)
+        new_ref = dict(ref, commit=life.assurance.head(self.vault))
+        with self.assertRaisesRegex(ValueError, "worktree"):
+            life.existing_note_evidence(self.vault, new_ref, before)
+        for mode, obj in (("120000", "HEAD:" + ref["source"]), ("160000", "HEAD")):
+            oid = life.git(self.vault, "rev-parse", obj).decode().strip()
+            life.git(self.vault, "update-index", "--cacheinfo", ",".join((mode, oid, ref["source"])))
+            life.git(self.vault, "commit", "-m", "non-file note entry")
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "regular"):
+                life.existing_note_evidence(self.vault, dict(ref, commit=life.assurance.head(self.vault)), before)
+
+    def test_existing_note_accepts_literal_legacy_name_without_running_git_filters(self):
+        self.commit_existing_note()
+        source = "knowledge/concepts/örnek modül[1].md"
+        near = "knowledge/concepts/örnek modül1.md"
+        note = self.vault / source
+        note.write_bytes(b"current\r\n")
+        (self.vault / near).write_bytes(b"other\n")
+        life.git(self.vault, "add", "--", "knowledge")
+        life.git(self.vault, "commit", "-m", "legacy names")
+        ref = {"source": source, "commit": life.assurance.head(self.vault)}
+        before = {source: life.sha(note.read_bytes())}
+        # An active required filter that fails if invoked; stage another path
+        # before installing it, to exercise Git's literal pathspec handling.
+        (self.vault / near).write_bytes(b"unrelated staged change\n")
+        life.git(self.vault, "add", "--", near)
+        (self.vault / ".gitattributes").write_text("*.md text filter=forbidden\n", encoding="utf-8")
+        life.git(self.vault, "config", "filter.forbidden.clean", "exit 1")
+        life.git(self.vault, "config", "filter.forbidden.required", "true")
+        evidence = life.existing_note_evidence(self.vault, ref, before)
+        self.assertEqual(evidence["content"], "current\n")
+        self.assertEqual(evidence["sha256"], life.sha(b"current\n"))
+        # Without text conversion, a divergent line-ending version is dirty.
+        (self.vault / ".gitattributes").write_text("*.md -text\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "worktree"):
+            life.existing_note_evidence(self.vault, ref, before)
+
+    def test_existing_note_cannot_be_rejected_or_change_during_review_or_sync(self):
+        rejected = "Status: rejected\nEvidence: incomplete legacy note\n"
+        ref = self.commit_existing_note(rejected)
+        with self.assertRaisesRegex(ValueError, "Rejected engineering note"):
+            life.existing_note_evidence(self.vault, ref, {ref["source"]: life.sha(self.note.read_bytes())})
+        ref = self.commit_existing_note("Current fixture\n")
+        token = self.start()
+        life.reflect(self.root, token, none="existing", existing_note=ref, vault=self.vault,
+                     cwd=self.repo, decision_review="unchanged")
+        original = self.note.read_bytes()
+        def alter_note(*args):
+            self.note.write_bytes(b"changed during close")
+            return {"status": "synced"}
+        for stage in ("review", "synchronize"):
+            self.note.write_bytes(original)
+            with self.subTest(stage=stage), patch.object(life.assurance, "review", return_value={}), \
+                    patch.object(life.assurance, stage, side_effect=alter_note):
+                result = self.event("Stop")
+                self.assertEqual(result["decision"], "block")
+                self.assertIn("changed since turn start", result["reason"])
+                self.assertIsNone(life.load(self.p)["verified_version"])
+        with patch.object(life.assurance, "review") as review:
+            self.assertEqual(self.event("Stop")["decision"], "block")
+            review.assert_not_called()
+
     def test_submission_rejects_stale_version_before_memory_write(self):
         token = self.start()
         proposal = {"decision_review": "reviewed", "experience": "fixture evidence",

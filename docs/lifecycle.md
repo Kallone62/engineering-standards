@@ -77,6 +77,21 @@ Claude/Codex SessionStart compact olayı mevcut aktif tur token'ını ve karar k
 
 Sandbox, proje dışındaki hafıza ve reflection yazma işlemlerini engelleyebilir. Global sandbox/approval kuralları değiştirilmeden üç harness için aynı dar veri arayüzü kullanılır: `enable` kullanıcının yerel Git exclude dosyasına yalnız `/.engineering-submissions/` ekler; izlenen dosya veya bağlantı varsa durur. Güncellemeden sonra mevcut projelerde enable --approve-checks tekrar çalıştırılır. AI geçerli tur token'ıyla `python -B lifecycle.py submit TOKEN --file JSON` çalıştırır; UTF-8 stdin için `--file -`. Komut proje dışındaki state'i yalnız okur; yalnız workspace içindeki ayrılmış dizine yazar. Proje fingerprint'i, nonce ve sınırlı JSON veri şeması bağlanır; yeni not ve hash'li hedefli düzenlemeler dışında eylem yoktur. Motor ve onaylı kontrol komutlarının yollarını teklif belirleyemez. Trusted Stop hook'u mevcut policy, proje sürümü ve veriyi doğrular; ilgili notları mevcut motorla işler, mevcut reflect/bağımsız inceleme/karar/teknik kontrol ve sync kapılarını aynen kullanır. Daha önce uygulanmış aynı işlem tekrar yazılmaz; çakışma veya stale teklif doğrulanmaz. Mevcut `reflect` terminal arayüzü geriye uyumlu kalır. Onaylanmamış proje, iptal edilmiş tur veya geçersiz veri bu akışı başlatmaz. Submitted nihai başarı değildir; `status` içindeki `submission_applied`, `independent_evidence`, `sync` ve `verified_version` ayrı kontrol edilir. Yerel teklif dosyaları ham sohbet/gizli veri içermemeli ve Git'e eklenmemelidir; kullanıcı gerekmediğinde temizleyebilir. Bu, kullanıcı tarafından güvenilen hook'un açık, sınırlı görev yetkisidir; istemcinin güven onayı veya yönetilen izin politikası atlanmaz. Her istemcide canlı hook ve izin uyumu ayrıca doğrulanmalıdır. Sabit upstream motor testi Windows ve Linux CI'da yeni teklif oluşturma, yeniden deneme ve hash'li düzenlemeyi gerçek motorla sınar; bağımsız AI incelemesi ve gerçek uzak depo senkronizasyonu bu testin kapsamı değildir.
 
+Yeni kayıt gerekmemesinin gerekçesi aynı kabiliyetin zaten güncel bir notta yer almasıysa, `none` ile birlikte `existing_note` gönder. Örneğin:
+
+```json
+{
+  "decision_review": "Proje kararları gözden geçirildi.",
+  "none": "Mevcut not kullanılan arayüzü ve doğrulama sınırlarını kapsıyor.",
+  "existing_note": {
+    "source": "knowledge/concepts/example.md",
+    "commit": "<hafıza deposundaki tam commit kimliği>"
+  }
+}
+```
+
+Doğrudan `reflect` kullananlar aynı kanıtı `--none "gerekçe" --existing-note SOURCE COMMIT` ile iletebilir. Denetçi, belirtilen sürümdeki notun gerekçeyi destekleyip desteklemediğini değerlendirir. Notun sürümü veya içeriği doğrulanamazsa kapanış doğrulanmamış kalır. Bu başvuru notu düzenlemez. Başka bir gerekçeyle yeni öğrenim yoksa `none` tek başına kullanılabilir. Yalnızca serbest metinle kapatılan rutin bir tur, o metinde anılan notun doğrulandığına kanıt oluşturmaz. Kod değişikliğinde veya anlamlı teknik deneyimde mevcut `experience` koşulu geçerlidir.
+
 ## Engineering Evaluation — yerel operasyon ölçümü
 
 Bağlayıcı AI, kod ve görev ajanı ilkeleri değişmez. Evaluation, Enforcement kararını değiştirmez ve yeni model çağrısı, ajan, servis veya paket gerektirmez. Etkin projelerde kullanıcı turunun başlangıcında ve kapanışında mevcut yaşam döngüsü kanıtlarından yerel, ayıklanmış bir örnek kaydedilir; aynı oturumun sonraki turu önceki örneği silmez. İlk kapanış ile son kapanış ayrı tutulur. Gözlenen iptal, kapanışsız tur ve doğrulanmamış kapanış başarılı sayılmaz. Kayıt başarısızlığı mevcut güvenceyi gevşetmez; stderr üzerinden bildirilir.

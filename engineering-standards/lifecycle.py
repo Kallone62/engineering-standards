@@ -6,8 +6,9 @@ Local state is not a security boundary against an agent with the same OS permiss
 import argparse
 import hashlib
 import json
+import ntpath
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import secrets
 import re
 import stat
@@ -427,8 +428,60 @@ def submission_path(repo, nonce):
     return path
 
 
+def validate_existing_note(reference):
+    if not isinstance(reference, dict) or set(reference) != {"source", "commit"}:
+        raise ValueError("Existing note requires its concept note path and full memory commit")
+    source = reference["source"]
+    parts = source.split("/") if isinstance(source, str) else []
+    if len(parts) != 3 or parts[:2] != ["knowledge", "concepts"] or not parts[2].endswith(".md"):
+        raise ValueError("Expected a single engineering concept note path")
+    name = parts[2]
+    reserved = ntpath.isreserved(name) if hasattr(ntpath, "isreserved") else PureWindowsPath(name).is_reserved()
+    if reserved or any(ord(c) < 32 or c in '<>:"\\|?*' for c in name):
+        raise ValueError("Expected a single engineering concept note path")
+    if not isinstance(reference["commit"], str) or not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", reference["commit"]):
+        raise ValueError("Existing note requires a full memory commit")
+
+
+def existing_note_evidence(vault, reference, notes_before):
+    """Read exactly one unchanged, committed concept note. Never stage or publish it."""
+    validate_existing_note(reference)
+    source, commit = reference["source"], reference["commit"]
+    working = note_path(vault, source).read_bytes()
+    if sha(working) != notes_before.get(source) or project(vault) != vault.resolve():
+        raise ValueError("Existing note is outside the memory repository or changed since turn start")
+    # An ancestor is valid if unrelated commits advanced HEAD. Reject deletion,
+    # replacement, symlink/gitlink objects, or a different staged note.
+    if git(vault, "merge-base", "HEAD", commit).decode().strip() != commit:
+        raise ValueError("Existing note commit is not in current memory history")
+    entry = git(vault, "--literal-pathspecs", "ls-tree", "-l", commit, "--", source)
+    fields = entry.partition(b"\t")[0].split()
+    if (len(fields) != 4 or fields[0] not in (b"100644", b"100755") or fields[1] != b"blob"
+            or int(fields[3]) > 1024 * 1024 or entry != git(vault, "--literal-pathspecs", "ls-tree", "-l", "HEAD", "--", source)):
+        raise ValueError("Existing note is missing, stale or not a regular committed note")
+    if git(vault, "--literal-pathspecs", "diff", "--cached", "--no-ext-diff", "--name-only", "HEAD", "--", source):
+        raise ValueError("Existing note has staged changes")
+    raw = git(vault, "cat-file", "blob", fields[2].decode("ascii"))
+    if working != raw:
+        # Only allow Git text line endings. Never execute repository clean/smudge
+        # filters on a read-only reference or accept a transformed note body.
+        if b"\r" in raw or working != raw.replace(b"\n", b"\r\n"):
+            raise ValueError("Existing note worktree differs from its committed content")
+        eol = git(vault, "--literal-pathspecs", "ls-files", "--eol", "--", source).partition(b"\t")[0].split()
+        text_attr = any(part in (b"attr/text", b"attr/text=auto") or b"eol=" in part for part in eol)
+        auto = git(vault, "config", "--default", "false", "--get", "core.autocrlf").strip().lower()
+        if (eol[:2] != [b"i/lf", b"w/crlf"] or b"attr/-text" in eol
+                or not (text_attr or auto in (b"true", b"yes", b"on", b"1", b"input"))):
+            raise ValueError("Existing note worktree differs from its committed content")
+    content = raw.decode("utf-8")
+    if any(line.partition(":")[0] == "Status" and line.partition(":")[2].strip() == "rejected"
+           for line in content.splitlines()):
+        raise ValueError("Rejected engineering note cannot support an existing-record claim")
+    return {**reference, "sha256": sha(raw), "content": content}
+
+
 def proposal_fields(proposal):
-    if not isinstance(proposal, dict) or set(proposal) - {"decision_review", "experience", "none", "notes"}:
+    if not isinstance(proposal, dict) or set(proposal) - {"decision_review", "experience", "none", "notes", "existing_note"}:
         raise ValueError("Invalid learning submission fields")
     decision = proposal.get("decision_review")
     experience = proposal.get("experience")
@@ -442,6 +495,10 @@ def proposal_fields(proposal):
         raise ValueError("Submit a no-learning reason or at most eight note operations")
     if none is not None and (not isinstance(none, str) or not none.strip() or len(none) > 300):
         raise ValueError("Invalid no-learning reason")
+    if "existing_note" in proposal:
+        if not none:
+            raise ValueError("Existing note may only support a no-learning reason")
+        validate_existing_note(proposal["existing_note"])
     seen = set()
     for item in entries:
         if not isinstance(item, dict) or set(item) not in ({"source", "text"}, {"source", "expected_sha256", "edits"}):
@@ -574,7 +631,8 @@ def apply_submission(root, repo, p, value, vault, current):
         save(p, value)  # retain successful operations for a Stop retry
     if fingerprint(repo) != current or sha(path.read_bytes()) != key:
         raise ValueError("Project or submission changed while learning was applied")
-    reflect(root, token, none, [i["source"] for i in entries], vault, repo, decision, experience)
+    reflect(root, token, none, [i["source"] for i in entries], vault, repo, decision, experience,
+            existing_note=envelope["proposal"].get("existing_note"))
     value = load(p)
     value["submission_sha256"] = key
     save(p, value)
@@ -588,7 +646,9 @@ def submission_instructions(root, token):
         "Yeni veya önemli ölçüde değişen yeniden kullanılabilir yazılım kabiliyetlerini de değerlendir; "
         "kullanıcı istemeden ilgili hafıza notunu oluştur veya güncelle. Ne işe yaradığı, kaynak depo/dosya ve sürüm, "
         "kullanım yolu, önemli bağımlılıklar, doğrulama durumu ve sınırları kaydedilir; kod kendi deposunda kalır. "
-        "Mevcut kabiliyetleri yeniden geliştirmeden önce hafızada ara; gereksiz tekrar kayıt üretme. "
+        "İlgili kabiliyetleri ortak hafızada ara. Mevcut kabiliyeti gereksinimler, test sonuçları ve bilinen sınırlarıyla karşılaştır. "
+        "Yeterliyse yeniden kullan. Belirsizliği kod, doküman veya hedefli testle gider; dış araştırmayı açık kalan ihtiyaç veya değişen koşulla sınırla. "
+        "Gereksiz tekrar kayıt üretme. "
         "Proje kararlarını kendi kayıtlarına işle. Doğrudan workspace dışına yazma, sandbox/izin yükseltmesi isteme. "
         "Yerel submission JSON'u hazırla ve mevcut yetkili kapanış hook'una ilet. "
         "Örnek yeni not: {\"decision_review\":\"karar değerlendirmesi\",\"experience\":\"ayıklanmış gerçek denemeler ve kanıtlar\","
@@ -596,6 +656,8 @@ def submission_instructions(root, token):
         "Var olan notu güncellemek için notu oku, mevcut engine SHA-256 ile "
         "{\"source\":\"knowledge/concepts/example.md\",\"expected_sha256\":\"...\",\"edits\":[{\"old\":\"benzersiz eski metin\",\"new\":\"yeni metin\"}]} kullan. "
         "Yeni öğrenim veya kayda değer kabiliyet değişikliği yoksa notes yerine \"none\":\"kısa gerekçe\" kullan. "
+        'Gerekçe güncel bir kayda dayanıyorsa "existing_note":{"source":"knowledge/concepts/example.md","commit":"<tam hafıza commit kimliği>"} ekle. '
+        "Başlangıçtaki senkronizasyonun head alanı ilgili notu içeriyorsa o commit kullanılabilir. "
         "Kod değiştiyse, not varsa veya anlamlı teknik deneyim olduysa experience ekle. "
         "Ham sohbet, müşteri, kişisel veya gizli veri aktarma; hypothesis kanıtlanmış gerçek değildir. "
         "JSON'u proje kökünde .engineering-submissions/ altına yaz (bu dizin Git tarafından yerel olarak yok sayılır), ardından:\n"
@@ -606,7 +668,8 @@ def submission_instructions(root, token):
     )
 
 
-def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_review=None, experience=None):
+def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_review=None, experience=None,
+            existing_note=None):
     if len(token) != 129 or token[64] != "." or any(c not in "0123456789abcdef." for c in token):
         raise ValueError("Invalid turn token")
     key, nonce = token.split(".")
@@ -633,6 +696,8 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
     value["experience"] = experience
     value["policy_sha256"] = active["checks_sha256"]
     if sources:
+        if existing_note is not None:
+            raise ValueError("Existing note may only support a no-learning reason")
         evidence = {}
         for source in sources:
             path = note_path(vault, source)
@@ -649,6 +714,9 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
         if not none.strip() or len(none) > 300:
             raise ValueError("A short no-learning reason is required")
         reflection = {"none": True, "reason_sha256": sha(none.encode()), "reason": none}
+        if existing_note is not None:
+            existing_note_evidence(vault, existing_note, value["notes_before"])
+            reflection["existing_note"] = existing_note
     value["reflection"] = reflection
     value["reflection_version"] = fingerprint(repo)
     if (sources or value["reflection_version"] != value["before"]) and not experience:
@@ -695,6 +763,7 @@ def resume_context(root, harness, payload):
             "requirements, constraints, decisions and tracking records; preserve actual error and test "
             "evidence, open issues and next action. Do not infer completed work from the summary. "
             "Decision files: " + json.dumps(list(state.get("decisions_before", {}))) +
+            ". Memory sync head: " + str(state.get("sync", {}).get("head") or "unavailable") +
             ". Current turn token: " + token + ". Do not start a new turn or change the binding standards.\n"
             + task_scope_context(state) + criteria + submission_instructions(root, token))
 
@@ -2083,6 +2152,7 @@ def dispatch(root, harness, event, payload, vault=None):
         if receipts and any(r["campaign_id"] not in (value.get("experience") or "") for r in receipts):
             failures.append("Improvement outcome requires learning reflection with campaign id")
         note_evidence = (value.get("reflection") or {}).get("notes", {})
+        existing_note = (value.get("reflection") or {}).get("existing_note")
         required = []
         goal_request = None
         if value.get("goal_binding") is not None:
@@ -2100,7 +2170,7 @@ def dispatch(root, harness, event, payload, vault=None):
         native_error_observed = any(row.get("status") == "native_error" for row in native_errors)
         # A matched native error is learning evidence even if the hook never
         # recorded its post event. Keep hook coverage and success separate.
-        if (changed or note_evidence or value.get("experience") or receipts
+        if (changed or note_evidence or existing_note is not None or value.get("experience") or receipts
                 or value["observations"].get("observed_failures") or native_error_observed
                 or any(e["status"] != "passed" for e in value.get("check_diagnostics", []))):
             if "learning" not in required:
@@ -2122,6 +2192,8 @@ def dispatch(root, harness, event, payload, vault=None):
                        "engineering_standards": {name: {"sha256": sha(text.encode("utf-8")),
                                                           "text": text}
                                                  for name, text in standards.items()}}
+            if existing_note is not None:
+                request["existing_note"] = existing_note_evidence(vault, existing_note, value["notes_before"])
             if goal_request is not None:
                 request["goal_review"] = goal_request
             assurance.bind_acceptance(request, cfg)
@@ -2143,6 +2215,8 @@ def dispatch(root, harness, event, payload, vault=None):
             if (policy(root, repo) != active
                     or assurance.settings(repo,active["checks_sha256"]) != cfg):
                 failures.append("Project approval changed during independent review")
+            if existing_note is not None:
+                existing_note_evidence(vault, existing_note, value["notes_before"])
             for name, digest in note_evidence.items():
                 if sha(note_path(vault, name).read_bytes()) != digest:
                     failures.append("Learning changed during independent review")
@@ -2160,6 +2234,8 @@ def dispatch(root, harness, event, payload, vault=None):
             for name, digest in note_evidence.items():
                 if sha(note_path(vault, name).read_bytes()) != digest:
                     failures.append("Learning changed during memory synchronization")
+            if existing_note is not None:
+                existing_note_evidence(vault, existing_note, value["notes_before"])
             if not failures:
                 value["local_verified_version"] = current
             if value["sync"]["status"] != "synced":
@@ -2263,6 +2339,8 @@ def main():
     report.add_argument("token")
     report.add_argument("--decision-review", required=True)
     report.add_argument("--experience", help="Sanitized attempts, results, user corrections and evidence")
+    report.add_argument("--existing-note", nargs=2, metavar=("SOURCE", "COMMIT"),
+                        help="With --none, cite an unchanged concept note in the memory repository")
     group = report.add_mutually_exclusive_group(required=True)
     group.add_argument("--none")
     group.add_argument("--note", action="append")
@@ -2401,7 +2479,9 @@ def main():
             policy_path(ROOT, project(args.project)).unlink(missing_ok=True)
             print("Disabled")
         else:
-            reflect(ROOT, args.token, args.none, args.note or [], decision_review=args.decision_review, experience=args.experience)
+            reference = dict(zip(("source", "commit"), args.existing_note)) if args.existing_note else None
+            reflect(ROOT, args.token, args.none, args.note or [], decision_review=args.decision_review,
+                    experience=args.experience, existing_note=reference)
             print("Reflection recorded for current project version.")
     except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
         parser.exit(1, "ERROR: " + str(exc) + "\n")

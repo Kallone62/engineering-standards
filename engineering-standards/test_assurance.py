@@ -58,8 +58,12 @@ class KnowledgeTests(unittest.TestCase):
                 self.assertEqual(run.call_count,1)
 
     def test_codex_handoff_is_blind_then_reviewed(self):
+        note = {"source": "knowledge/concepts/export.md", "commit": "a" * 40,
+                "content": "The verified export accepts CSV only."}
+        note["sha256"] = a.digest(note["content"].encode())
         req = {"required": ["handoff", "learning"], "project": "/fixture",
-               "decisions": {"decisions.md": "hash"}, "experience": "PRODUCER_SECRET_MARKER"}
+               "decisions": {"decisions.md": "hash"}, "experience": "PRODUCER_SECRET_MARKER",
+               "existing_note": note}
         reconstruction = {k: "fixture " + k for k in
                           ("purpose", "decisions", "constraints", "next_step", "gaps", "evidence")}
         with patch.object(a, "codex_call", side_effect=[reconstruction,
@@ -69,6 +73,13 @@ class KnowledgeTests(unittest.TestCase):
         self.assertNotIn("PRODUCER_SECRET_MARKER", cli.call_args_list[0].args[1])
         self.assertIn("PRODUCER_SECRET_MARKER", cli.call_args_list[1].args[1])
         self.assertIn("fixture decisions", cli.call_args_list[1].args[1])
+        self.assertNotIn(note["content"], cli.call_args_list[0].args[1])
+        learning_prompt = cli.call_args_list[1].args[1]
+        request_data = learning_prompt.split("\nRequest data: ")[1].split("\nBlind reconstruction data:")[0]
+        self.assertEqual(json.loads(request_data)["existing_note"], note)
+        self.assertIn("inspect only its supplied content", learning_prompt)
+        self.assertIn("does not establish independent verification or production readiness", learning_prompt)
+        self.assertIn("Return insufficient for an unsupported claim", learning_prompt)
         with patch.object(a, "codex_call", return_value={"verdict": "insufficient", "evidence": {}, "findings": "missing source"}):
             with self.assertRaisesRegex(ValueError, "did not pass"):
                 a.codex_review(Path("codex"), {"required": ["learning"], "project": "/fixture"}, "bound")
@@ -78,8 +89,12 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn("yeniden kullanılabilir yazılım kabiliyetlerini de değerlendir", prompt)
         self.assertIn("kullanıcı istemeden", prompt)
         self.assertIn("kaynak depo/dosya ve sürüm", prompt)
-        self.assertIn("Mevcut kabiliyetleri yeniden geliştirmeden önce hafızada ara", prompt)
-        self.assertIn("gereksiz tekrar kayıt üretme", prompt)
+        self.assertRegex(prompt, "[İi]lgili kabiliyetleri ortak hafızada ara")
+        self.assertIn("gereksinimler, test sonuçları ve bilinen sınırlarıyla karşılaştır", prompt)
+        self.assertIn("hedefli testle gider", prompt)
+        self.assertIn("dış araştırmayı açık kalan ihtiyaç veya değişen koşulla sınırla", prompt)
+        self.assertIn('"existing_note"', prompt)
+        self.assertIn("gereksiz tekrar kayıt üretme", prompt.lower())
 
     def test_learning_reviewer_checks_capability_records_without_forcing_duplicates(self):
         req = {"required": ["learning"], "project": "/fixture"}
@@ -94,6 +109,12 @@ class KnowledgeTests(unittest.TestCase):
         self.assertIn("Reject an actually missing required capability record", prompt)
         self.assertIn("Do not require duplicate notes, notes for every helper", prompt)
         self.assertIn("distinguish reusable code from production readiness", prompt)
+
+        reply = {"verdict": "pass", "evidence": {"independent": "checked"}, "findings": ""}
+        with patch.object(a, "codex_call", return_value=reply) as call:
+            a.codex_review(Path("codex"), {"required": ["independent"], "project": "/fixture"}, "bound")
+        self.assertNotIn("newly created software capabilities for cross-project reuse", call.call_args.args[1])
+        self.assertNotIn("require the Stop hook's existing_note evidence", call.call_args.args[1])
 
     def test_current_mechanical_evidence_is_separate_from_historical_claims(self):
         request = {"required":["learning"],"project":"/fixture",

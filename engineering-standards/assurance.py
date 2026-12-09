@@ -326,21 +326,7 @@ def codex_review(executable, request, key):
               "from hook status. Missing native evidence or a native return is not success. "
               "For handoff compare blind reconstruction "
               "with actual requirements, decision dependencies and superseded decisions. "
-              "For learning compare available successful and failed attempts and user corrections "
-              "with proposed notes or no-learning reason; examine campaign_receipts when present, "
-              "distinguish candidate evaluation, local adoption, verified GitHub publication, "
-              "failed installation and recorded successful installation from actual live performance; "
-              "inspect authorized evidence as needed; "
-              "identify missed lessons, duplicates and unsupported generalizations. "
-              "For learning also inspect relevant changed or newly created software capabilities for cross-project reuse. "
-              "A reusable capability with meaningful new or changed functionality must have a discoverable memory note "
-              "with its purpose, source repository/file and version, usage interface or path, important dependencies, "
-              "verification status and limits. Review whether a note was created or updated, or whether an existing "
-              "up-to-date record or a justified lack of reuse value supports the no-learning reason. "
-              "Reject an actually missing required capability record within the authorized task scope. "
-              "Do not require duplicate notes, notes for every helper, or expansion into unrelated projects. "
-              "Respect access and confidentiality limits; distinguish reusable code from production readiness. "
-              "Never invent a lesson. For knowledge inspect each "
+              "For knowledge inspect each "
               "verified claim's actual source, reproducible evidence, counterexamples and limits. "
               "Check all notes for personal, secret, customer or restricted material. Hypotheses "
               "must remain hypotheses. For each requested category supply concrete inspectable "
@@ -348,6 +334,29 @@ def codex_review(executable, request, key):
               "\nRequest data: " + json.dumps({k:v for k,v in request.items()
                                                   if k != "engineering_standards"}, ensure_ascii=True) +
               "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
+    if "learning" in required:
+        prompt += (
+            "\nFor learning compare available successful and failed attempts and user corrections "
+            "with proposed notes or no-learning reason; examine campaign_receipts when present, "
+            "distinguish candidate evaluation, local adoption, verified GitHub publication, "
+            "failed installation and recorded successful installation from actual live performance; "
+            "inspect authorized evidence as needed; "
+            "identify missed lessons, duplicates and unsupported generalizations. "
+            "For learning also inspect relevant changed or newly created software capabilities for cross-project reuse. "
+            "A reusable capability with meaningful new or changed functionality must have a discoverable memory note "
+            "with its purpose, source repository/file and version, usage interface or path, important dependencies, "
+            "verification status and limits. Review whether a note was created or updated, or whether an existing "
+            "up-to-date record or a justified lack of reuse value supports the no-learning reason. "
+            "If the reason relies on an existing record, require the Stop hook's existing_note evidence. "
+            "For that claim inspect only its supplied content at the cited source and commit. Compare its "
+            "status, coverage and limits to the actual task evidence. A matching hash alone cannot establish fit. "
+            "A note's own verified status does not establish independent verification or production readiness. "
+            "Return insufficient for an unsupported claim or fail if the evidence contradicts it. "
+            "An independent no-learning reason need not cite an existing note. "
+            "Reject an actually missing required capability record within the authorized task scope. "
+            "Do not require duplicate notes, notes for every helper, or expansion into unrelated projects. "
+            "Respect access and confidentiality limits; distinguish reusable code from production readiness. "
+            "Never invent a lesson.")
     expected = {"verdict", "evidence", "findings"}
     if request.get("process_evaluation") is True:
         schema["properties"]["process_quality"] = process_schema()
