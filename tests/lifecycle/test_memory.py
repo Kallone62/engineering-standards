@@ -146,10 +146,10 @@ class MemoryTests(fixture.LifecycleFixture):
         content = "Reusable fixture\n"
         ref = self.commit_existing_note(content)
         (self.vault / "another.md").write_text("UNRELATED_FIXTURE")
-        life.git(self.vault, "add", "another.md")
-        life.git(self.vault, "commit", "-m", "unrelated update")
+        self.fixture_git(self.vault, "add", "another.md")
+        self.fixture_git(self.vault, "commit", "-m", "unrelated update")
         head = life.assurance.head(self.vault)
-        status = life.git(self.vault, "status", "--porcelain")
+        status = self.fixture_git(self.vault, "status", "--porcelain")
         config = self.repo / "engineering/checks.json"
         config.parent.mkdir()
         reviewer = self.root / "existing_note_reviewer.py"
@@ -174,7 +174,7 @@ class MemoryTests(fixture.LifecycleFixture):
             motor.assert_not_called()
         self.assertEqual(life.assurance.synchronize.call_args.args, (self.vault, {}))
         self.assertEqual(life.assurance.head(self.vault), head)
-        self.assertEqual(life.git(self.vault, "status", "--porcelain"), status)
+        self.assertEqual(self.fixture_git(self.vault, "status", "--porcelain"), status)
         self.assertEqual(life.load(self.p)["reflection"]["existing_note"], ref)
 
     def test_existing_note_rejects_invalid_source_or_commit_and_mixed_writes(self):
@@ -199,20 +199,20 @@ class MemoryTests(fixture.LifecycleFixture):
         work = self.note.read_bytes()
         before = {ref["source"]: life.sha(work)}
         self.note.write_bytes(b"staged\n")
-        life.git(self.vault, "add", ref["source"])
+        self.fixture_git(self.vault, "add", ref["source"])
         self.note.write_bytes(work)
         with self.assertRaisesRegex(ValueError, "staged"):
             life.existing_note_evidence(self.vault, ref, before)
-        life.git(self.vault, "commit", "-m", "new note version")
+        self.fixture_git(self.vault, "commit", "-m", "new note version")
         with self.assertRaisesRegex(ValueError, "stale"):
             life.existing_note_evidence(self.vault, ref, before)
         new_ref = dict(ref, commit=life.assurance.head(self.vault))
         with self.assertRaisesRegex(ValueError, "worktree"):
             life.existing_note_evidence(self.vault, new_ref, before)
         for mode, obj in (("120000", "HEAD:" + ref["source"]), ("160000", "HEAD")):
-            oid = life.git(self.vault, "rev-parse", obj).decode().strip()
-            life.git(self.vault, "update-index", "--cacheinfo", ",".join((mode, oid, ref["source"])))
-            life.git(self.vault, "commit", "-m", "non-file note entry")
+            oid = self.fixture_git(self.vault, "rev-parse", obj).decode().strip()
+            self.fixture_git(self.vault, "update-index", "--cacheinfo", ",".join((mode, oid, ref["source"])))
+            self.fixture_git(self.vault, "commit", "-m", "non-file note entry")
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "regular"):
                 life.existing_note_evidence(self.vault, dict(ref, commit=life.assurance.head(self.vault)), before)
 
@@ -223,17 +223,17 @@ class MemoryTests(fixture.LifecycleFixture):
         note = self.vault / source
         note.write_bytes(b"current\r\n")
         (self.vault / near).write_bytes(b"other\n")
-        life.git(self.vault, "add", "--", "knowledge")
-        life.git(self.vault, "commit", "-m", "legacy names")
+        self.fixture_git(self.vault, "add", "--", "knowledge")
+        self.fixture_git(self.vault, "commit", "-m", "legacy names")
         ref = {"source": source, "commit": life.assurance.head(self.vault)}
         before = {source: life.sha(note.read_bytes())}
         # An active required filter that fails if invoked; stage another path
         # before installing it, to exercise Git's literal pathspec handling.
         (self.vault / near).write_bytes(b"unrelated staged change\n")
-        life.git(self.vault, "add", "--", near)
+        self.fixture_git(self.vault, "add", "--", near)
         (self.vault / ".gitattributes").write_text("*.md text filter=forbidden\n", encoding="utf-8")
-        life.git(self.vault, "config", "filter.forbidden.clean", "exit 1")
-        life.git(self.vault, "config", "filter.forbidden.required", "true")
+        self.fixture_git(self.vault, "config", "filter.forbidden.clean", "exit 1")
+        self.fixture_git(self.vault, "config", "filter.forbidden.required", "true")
         evidence = life.existing_note_evidence(self.vault, ref, before)
         self.assertEqual(evidence["content"], "current\n")
         self.assertEqual(evidence["sha256"], life.sha(b"current\n"))

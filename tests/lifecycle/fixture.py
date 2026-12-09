@@ -87,12 +87,18 @@ class LifecycleFixture(unittest.TestCase):
                              "run_id":123,"jobs":["tests (ubuntu-latest)","tests (windows-latest)"]}}
         return cid, area / ("published-" + cid + ".json"), publication
 
+    def fixture_git(self, repo, *args):
+        """Prepare synthetic Git state without using production read-only operations."""
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), *args],
+                              cwd=repo, stdin=subprocess.DEVNULL, capture_output=True,
+                              check=True, timeout=10).stdout
+
     def commit_existing_note(self, txt="Reusable fixture\n"):
         source = "knowledge/concepts/lesson.md"
         for keys in (("init",), ("config", "user.email", "test@example.invalid"),
                      ("config", "user.name", "Test"), ("config", "core.autocrlf", "true")):
-            life.git(self.vault, *keys)
+            self.fixture_git(self.vault, *keys)
         self.note.write_bytes(txt.replace("\n", "\r\n").encode())
-        life.git(self.vault, "add", "--", source)
-        life.git(self.vault, "commit", "-m", "existing note")
+        self.fixture_git(self.vault, "add", "--", source)
+        self.fixture_git(self.vault, "commit", "-m", "existing note")
         return {"source": source, "commit": life.assurance.head(self.vault)}

@@ -1,4 +1,7 @@
-"""Existing command line interface."""
+"""Opt-in engineering lifecycle. No new model, raw chat log or personal-memory bridge.
+
+Local state is not a security boundary against an agent with the same OS permissions.
+"""
 import argparse
 import json
 from pathlib import Path

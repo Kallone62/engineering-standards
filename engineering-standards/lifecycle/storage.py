@@ -92,10 +92,17 @@ def _checked_command(argv, cwd):
 def command(argv, cwd, timeout=10):
     """Run only the fixed Git and verified memory-engine operations of lifecycle."""
     approved = _checked_command(argv, cwd)
-    result = subprocess.run(approved, cwd=cwd, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=timeout, check=False, shell=False,
-                            env={**os.environ, "BEYIN_UPDATES_OFF": "1"})
+    options = dict(cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, timeout=timeout, check=False, shell=False,
+                   env={**os.environ, "BEYIN_UPDATES_OFF": "1"})
+    # Reconstruct the executable and fixed prefix at the execution boundary.
+    # The remaining operands have already matched one of the exact schemas.
+    if approved[0] == "git":
+        result = subprocess.run(["git", "-c", "core.fsmonitor=false",
+                                 "-C", str(cwd), *approved[5:]], **options)
+    else:
+        engine = memory_engine(Path(cwd))
+        result = subprocess.run([sys.executable, str(engine), *approved[2:]], **options)
     if result.returncode:
         raise ValueError("Command failed (exit %s): %s" % (result.returncode, Path(approved[0]).name))
     return result.stdout
