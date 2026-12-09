@@ -4,6 +4,8 @@ AI ile geliştirdiğim kendi projelerimde ortak bir mühendislik anlayışı olu
 
 Kendi projelerimde kullanmak için geliştirdim ama isteyen kullanabilir, geliştirilmesine katkıda bulunabilir.
 
+Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme hem işletim maliyetini ve zamanını azaltmak hedeflenir. Bu depo genel kullanım için otonom mühendislik altyapısını dağıtır; bu altyapının kendi Ar-Ge ve sürüm kabulüne özgü kurallar dağıtım kapsamı dışındadır.
+
 ## İlkeler
 
 - [AI mühendislik ilkeleri](docs/ai-muhendislik-ilkeleri.md)
