@@ -59,5 +59,73 @@ class StorageTests(fixture.LifecycleFixture):
             life.memory_engine(self.vault)
 
 
+    def test_fixed_command_rejects_unapproved_executable_and_git_options(self):
+        from lifecycle import storage
+        prefix = ["git", "-c", "core.fsmonitor=false", "-C", str(self.repo)]
+        invalid = [
+            [sys.executable, "-c", "print('unexpected')"],
+            prefix + ["config", "--global", "user.name", "unexpected"],
+            prefix + ["-c", "alias.bad=!echo unexpected", "bad"],
+            prefix + ["cat-file", "blob", "--filters"],
+            prefix + ["ls-files", "--", "../outside"],
+            ["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+        ]
+        for args in invalid:
+            with self.subTest(args=args), patch.object(storage.subprocess, "run") as process:
+                with self.assertRaises(ValueError):
+                    storage.command(args, self.repo)
+                process.assert_not_called()
+        self.assertEqual(storage.command(prefix + ["rev-parse", "HEAD"], self.repo),
+                         storage.git(self.repo, "rev-parse", "HEAD"))
+
+    def test_memory_command_only_allows_fixed_engine_and_operations(self):
+        from lifecycle import storage
+        engine = str(self.vault / "beyin.py")
+        invalid = [
+            [sys.executable, "-c", "print('unexpected')"],
+            [sys.executable, engine, "unexpected-command"],
+            [sys.executable, engine, "note-read", "../secret.md", "--must-exist"],
+            [sys.executable, engine, "context", "--limit", "999999"],
+        ]
+        for args in invalid:
+            with self.subTest(args=args), patch.object(storage.subprocess, "run") as process:
+                with self.assertRaises(ValueError):
+                    storage.command(args, self.vault)
+                process.assert_not_called()
+        query = "--looks-like-an-option"
+        allowed = [sys.executable, engine, "context", "--list", "--limit", "5",
+                   "--compact-json", "--", query]
+        self.assertEqual(storage._checked_command(allowed, self.vault), allowed)
+
+    def test_cli_file_inputs_preserve_owner_and_agent_scope_and_byte_bound(self):
+        from lifecycle import storage
+        inside = self.repo / "request.json"
+        outside = self.repo.parent / "owner.json"
+        for path in (inside, outside):
+            path.write_bytes(b"{}")
+        self.assertEqual(storage.read_cli_input(inside, self.repo, external=False), b"{}")
+        self.assertEqual(storage.read_cli_input(outside, self.repo, external=True), b"{}")
+        for path, external in ((inside, True), (outside, False),
+                               (self.repo / ".." / "owner.json", False)):
+            with self.subTest(path=path, external=external):
+                with self.assertRaises(ValueError):
+                    storage.read_cli_input(path, self.repo, external=external)
+        with self.assertRaises(ValueError):
+            storage.read_cli_input(self.repo, self.repo, external=False)
+        inside.write_bytes(b"x" * (life.MAX_SUBMISSION_BYTES + 1))
+        with self.assertRaises(ValueError):
+            storage.read_cli_input(inside, self.repo, external=False)
+        inside.write_bytes(b"{}")
+        link = self.repo / "link.json"
+        try:
+            link.symlink_to(outside)
+        except (OSError, NotImplementedError):
+            pass
+        else:
+            for external in (False, True):
+                with self.assertRaises(ValueError):
+                    storage.read_cli_input(link, self.repo, external=external)
+
+
 if __name__ == "__main__":
     unittest.main()

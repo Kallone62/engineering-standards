@@ -49,6 +49,8 @@ Kaynak araştırması: [Coding Constitution doğrulama kapısı](https://github.
 
 Geliştirme sırasında görevle ilgili modülden, test grubundan ve konu belgesinden başla; diğerlerini yalnız ilgili bağımlılığı anlamak veya regresyon riskini değerlendirmek için aç. Mevcut ortak standartlar ve bağımsız doğrulama yükümlülükleri değişmez. Örneğin repo kökünden `python -m unittest tests.lifecycle.test_gates -v` yalnız kapanış kapılarının testlerini çalıştırır. `python -m unittest discover -s engineering-standards -v` eski genel keşif arayüzüyle bütün testleri çalıştırmaya devam eder.
 
+Kapanışın mevcut yetki sınırları korunur: lifecycle komut çalıştırıcısı yalnız kullandığı salt okunur Git işlemlerini ve doğrulanmış hafıza motorunun mevcut işlemlerini kabul eder. Sahip onayına ait plan, Harbor havuzu ve yetki JSON'u proje dışında; ajan tarafından hazırlanan kampanya isteği ve öğrenim JSON'u proje içinde, küçük bir normal dosya olmalıdır. Öğrenim için stdin desteği değişmez. Bunlar işletim sistemi sandbox'ı değildir.
+
 Kurulum, eski tek dosyadan pakete geçişi yönetilen bir güncelleme olarak yapar. CLI yolları değişmez. Eski monolitik sürüme geri dönüşte yeni paket dizininin eski Python dosyasını gölgelemesi nedeniyle, eski kurucuyla doğrudan downgrade desteklenmez; eski sürümün temiz kurulumuna geçilmelidir.
 
 Aşağıdaki başlıklar eski bağlantıları korur; ayrıntılar konu bazında ayrılmıştır.

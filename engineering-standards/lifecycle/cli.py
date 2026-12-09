@@ -174,10 +174,7 @@ def main():
                 print(json.dumps(_campaigns.improvement_signals(_models.ROOT, repo, active), ensure_ascii=True))
         elif args.action == "improvement-approve":
             repo = _storage.project(Path.cwd())
-            if (args.plan.is_symlink() or args.plan.resolve().is_relative_to(repo)
-                    or args.plan.stat().st_size > 128 * 1024):
-                raise ValueError("Approval plan must be a small external file")
-            plan = json.loads(args.plan.read_text(encoding="utf-8-sig"))
+            plan = json.loads(_storage.read_cli_input(args.plan, repo, external=True).decode("utf-8-sig"))
             print(json.dumps(_campaigns.approve_campaign(_models.ROOT, repo, plan, args.signal), ensure_ascii=True))
         elif args.action == "improvement-run":
             result = _campaigns.run_approved_campaign(_models.ROOT, _storage.project(Path.cwd()), args.id)
@@ -193,10 +190,7 @@ def main():
             repo = _storage.project(Path.cwd())
             suites = None
             if args.harbor_suites is not None:
-                if (args.harbor_suites.is_symlink() or args.harbor_suites.resolve().is_relative_to(repo)
-                        or args.harbor_suites.stat().st_size > 128 * 1024):
-                    raise ValueError("Harbor suite pool must be a small external file")
-                suites = json.loads(args.harbor_suites.read_text(encoding="utf-8-sig"))
+                suites = json.loads(_storage.read_cli_input(args.harbor_suites, repo, external=True).decode("utf-8-sig"))
             result = autonomy.bootstrap(_models.ROOT, repo, args.days, args.max_campaigns,
                                         args.campaign_seconds, args.ci_seconds, args.publish,
                                         args.install, args.codex, args.gh, suites, args.cross_project,
@@ -207,11 +201,8 @@ def main():
             repo = _storage.project(Path.cwd())
             if args.action in ("improvement-authorize", "improvement-auto"):
                 path = args.policy_file if args.action == "improvement-authorize" else args.request_file
-                if path.is_symlink() or path.stat().st_size > 128 * 1024:
-                    raise ValueError("Invalid standing campaign input")
-                if args.action == "improvement-authorize" and path.resolve().is_relative_to(repo):
-                    raise ValueError("Owner authorization must be an external file")
-                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                data = json.loads(_storage.read_cli_input(
+                    path, repo, external=args.action == "improvement-authorize").decode("utf-8-sig"))
                 result = (autonomy.authorize(_models.ROOT, repo, data) if args.action == "improvement-authorize"
                           else autonomy.run(_models.ROOT, repo, data))
             elif args.action == "improvement-release":
@@ -228,8 +219,8 @@ def main():
             if args.file == "-":
                 raw = sys.stdin.buffer.read(_models.MAX_SUBMISSION_BYTES + 1)
             else:
-                with Path(args.file).open("rb") as handle:
-                    raw = handle.read(_models.MAX_SUBMISSION_BYTES + 1)
+                repo, _, _ = _state_machine.active_turn(_models.ROOT, args.token)
+                raw = _storage.read_cli_input(args.file, repo, external=False)
             if len(raw) > _models.MAX_SUBMISSION_BYTES:
                 raise ValueError("Learning submission too large")
             result = _state_machine.submit(_models.ROOT, args.token, json.loads(raw.decode("utf-8-sig")))

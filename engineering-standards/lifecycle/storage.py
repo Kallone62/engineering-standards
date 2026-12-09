@@ -18,14 +18,113 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# All current lifecycle Git operations are read-only. Keep exact option
+# combinations, not a generic executable or user-supplied Git subcommand.
+_GIT_FIXED_ARGS = frozenset({
+    ("rev-parse", "--show-toplevel"),
+    ("rev-parse", "HEAD"),
+    ("ls-files", "--stage", "-z"),
+    ("ls-files", "--cached", "--others", "--exclude-standard", "-z"),
+    ("config", "--type=bool", "--default=true", "--get", "core.filemode"),
+    ("rev-parse", "--path-format=absolute", "--git-common-dir"),
+    ("rev-parse", "--path-format=absolute", "--git-path", "info/exclude"),
+    ("config", "--default", "false", "--get", "core.autocrlf"),
+})
+
+
+def _git_object_id(value):
+    return re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", value) is not None
+
+
+def _relative_git_path(value):
+    from pathlib import PureWindowsPath
+    path = PureWindowsPath(value)
+    return (bool(value) and not path.drive and not path.root
+            and ".." not in path.parts and "\x00" not in value)
+
+
+def _git_read_arguments(args):
+    if args in _GIT_FIXED_ARGS:
+        return True
+    if len(args) == 3 and args[:2] in (("merge-base", "HEAD"), ("cat-file", "blob")):
+        return _git_object_id(args[2])
+    if len(args) == 6 and args[:3] == ("--literal-pathspecs", "ls-tree", "-l"):
+        return (args[3] == "HEAD" or _git_object_id(args[3])) and args[4] == "--" and _relative_git_path(args[5])
+    path_prefixes = (
+        ("ls-files", "-z", "--"),
+        ("ls-files", "--"),
+        ("check-ignore", "--quiet", "--"),
+        ("check-ignore", "--"),
+        ("--literal-pathspecs", "diff", "--cached", "--no-ext-diff", "--name-only", "HEAD", "--"),
+        ("--literal-pathspecs", "ls-files", "--eol", "--"),
+    )
+    return bool(args) and args[:-1] in path_prefixes and _relative_git_path(args[-1])
+
+
+def _checked_command(argv, cwd):
+    if not isinstance(argv, (list, tuple)) or not argv or any(
+            not isinstance(arg, str) or "\x00" in arg for arg in argv):
+        raise ValueError("Invalid lifecycle command arguments")
+    args = tuple(argv)
+    git_prefix = ("git", "-c", "core.fsmonitor=false", "-C", str(cwd))
+    if args[:5] == git_prefix and _git_read_arguments(args[5:]):
+        return ["git", "-c", "core.fsmonitor=false", "-C", str(cwd), *args[5:]]
+    if len(args) >= 3 and args[0] == sys.executable:
+        engine = memory_engine(Path(cwd))
+        if args[1] != str(engine):
+            raise ValueError("Unapproved memory engine entry point")
+        operation = args[2:]
+        if (len(operation) == 7 and operation[:6] ==
+                ("context", "--list", "--limit", "5", "--compact-json", "--")):
+            return [sys.executable, str(engine), "context", "--list", "--limit", "5",
+                    "--compact-json", "--", operation[6]]
+        if len(operation) == 3 and operation[0] == "note-read" and operation[2] == "--must-exist":
+            note_path(Path(cwd), operation[1])
+            return [sys.executable, str(engine), "note-read", operation[1], "--must-exist"]
+        if len(operation) == 3 and operation[0] in ("note-create", "note-edit") and operation[1] == "--file":
+            request = Path(cwd) / operation[2]
+            if request.is_symlink() or not request.is_file():
+                raise ValueError("Missing or linked memory request")
+            return [sys.executable, str(engine), operation[0], "--file", str(request.resolve(strict=True))]
+    raise ValueError("Unsupported lifecycle command")
+
+
 def command(argv, cwd, timeout=10):
-    result = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+    """Run only the fixed Git and verified memory-engine operations of lifecycle."""
+    approved = _checked_command(argv, cwd)
+    result = subprocess.run(approved, cwd=cwd, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=timeout, check=False,
+                            timeout=timeout, check=False, shell=False,
                             env={**os.environ, "BEYIN_UPDATES_OFF": "1"})
     if result.returncode:
-        raise ValueError("Command failed (exit %s): %s" % (result.returncode, Path(argv[0]).name))
+        raise ValueError("Command failed (exit %s): %s" % (result.returncode, Path(approved[0]).name))
     return result.stdout
+
+
+def read_cli_input(path, repo, *, external):
+    """Read one bounded, explicit regular file from the required project side.
+
+    External owner-selected plans are not a sandbox. Agent-generated inputs
+    must resolve inside the current project. Do not follow a changed file
+    identity, a final symlink, a FIFO, or a device.
+    """
+    path = Path(path)
+    canonical = path.resolve(strict=True)
+    if path.is_symlink() or canonical.is_relative_to(repo) == external:
+        raise ValueError("Input file is outside its permitted scope or linked")
+    expected = canonical.lstat()
+    if not stat.S_ISREG(expected.st_mode) or expected.st_size > _models.MAX_SUBMISSION_BYTES:
+        raise ValueError("Input must be a small regular file")
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) |
+             getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(os.open(canonical, flags), "rb") as handle:
+        actual = os.fstat(handle.fileno())
+        if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(expected, actual):
+            raise ValueError("Input file changed while opening")
+        raw = handle.read(_models.MAX_SUBMISSION_BYTES + 1)
+    if len(raw) > _models.MAX_SUBMISSION_BYTES:
+        raise ValueError("Input file too large")
+    return raw
 
 
 def git(repo, *args):
