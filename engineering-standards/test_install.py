@@ -1,9 +1,11 @@
 import json
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
 from install import BEGIN, END, NAMES, MANIFEST, block, run, startup
+from test_scoped_rules import write_rule_fixture
 
 
 class InstallerTests(unittest.TestCase):
@@ -19,6 +21,7 @@ class InstallerTests(unittest.TestCase):
             (self.source / name).write_text(f"# {name}\n\nv1\n", encoding="utf-8")
 
     def act(self, action):
+        write_rule_fixture(self.source)
         return run(action, self.target, self.source)
 
     def snapshot(self):
@@ -174,6 +177,20 @@ class InstallerTests(unittest.TestCase):
         for action in ("update", "verify"):
             with self.assertRaises(ValueError):
                 self.act(action)
+        self.assertEqual(before, self.snapshot())
+
+    def test_legacy_document_change_protected_before_scoped_rule_migration(self):
+        self.act("install")
+        folder = self.target / "engineering"
+        manifest_path = folder / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        del manifest["scoped_rules_sha256"]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        shutil.rmtree(folder / "rules")
+        (folder / NAMES[0]).write_text("local legacy change", encoding="utf-8")
+        before = self.snapshot()
+        with self.assertRaises(ValueError):
+            self.act("update")
         self.assertEqual(before, self.snapshot())
 
     def test_existing_unmanaged_document_protected(self):

@@ -1,0 +1,50 @@
+# Lifecycle — ajan geliştirme haritası
+
+Yalnız Engineering Standards kaynak reposunda lifecycle ile ilgili görevlerde oku. Önce aşağıdaki akıştan ilgili kodu, testi ve referansı seç. Diğer kaynakları yalnız bağımlılık, sözleşme veya regresyon riski gerektiriyorsa aç. Bu harita, [tam kullanım ve referans dizininin](../lifecycle.md) veya bağlayıcı mühendislik ilkelerinin yerine geçmez.
+
+## Olay ve durum akışı
+
+```text
+hook_runtime.dispatch → runner.dispatch (etkin proje / oturum)
+  UserPromptSubmit / PreInvocation → state_machine.start_turn
+    pending: fingerprint, hafıza, kararlar, tur token'ı
+    ajan çalışır; araç olayları → observations.observe
+    öğrenim: submit / reflect; compaction: resume_context
+  Stop → gates.close_turn
+    kesinti/iptal → doğrulama yok; evaluation_interrupt
+    normal Stop → güncel öğrenim, karar ve onaylı kontroller
+      → gerekli bağımsız inceleme → hafıza senkronizasyonu
+      → verified veya unverified
+        ilk başarısız Stop → kapsam içi devam isteği
+        devamda başarısızlık → unverified kalır
+    → evaluation_finish; başarılıysa kampanya kaydı onayı
+```
+
+Goal Engine'in kesintisi ayrıca `interrupted` olarak kaydedilir. Bu şema tüm harness istisnalarını içermez.
+
+## Göreve göre ilk okunacak dosyalar
+
+Repo köküne göre kod `engineering-standards/lifecycle/`, test `tests/lifecycle/`, referans `docs/lifecycle/` altındadır. `E/` = `engineering-standards/`.
+
+| Konu | Kod | Test | Referans |
+|---|---|---|---|
+| Veri sözleşmesi | models.py | test_state_machine.py, test_memory.py | assurance.md |
+| Git, state, hafıza | storage.py | test_storage.py, test_memory.py | assurance.md |
+| Tur, teslim, devam | state_machine.py | test_state_machine.py, test_memory.py | assurance.md, verification.md |
+| Kapanış | gates.py | test_gates.py | verification.md |
+| Hook olayları | runner.py, E/hook_runtime.py | test_state_machine.py, test_gates.py, E/test_hooks.py | docs/hook-kaynaklari.md |
+| CLI/API, kurulum | cli.py, __init__.py, E/install.py | E/test_lifecycle_facade.py, E/test_install.py | docs/lifecycle.md |
+| Ölçüm/teşhis | evaluation.py | test_evaluation.py | evaluation.md |
+| Kampanya/yayın | campaigns.py | test_campaigns.py | improvement.md, autonomy.md |
+| Goal Engine | E/goal.py | E/test_goal.py | docs/goal-engine.md |
+
+Odaklı test: `python -m unittest tests.lifecycle.test_gates -v` (örnek).
+
+## Değişmezler
+
+- Tur, proje ve token eşleşmeli; eski Codex olayları yeni turu değiştirmemeli.
+- Öğrenim, karar ve kontrol kanıtı güncel fingerprint ve onaya bağlıdır; değişirse tekrar doğrula.
+- Başlangıç hatası, eksik zorunlu kontrol/bağımsız inceleme veya bekleyen senkronizasyon başarılı kapanış değildir.
+- Check-only görev projeyi değiştiremez; kapanış yetki genişletmez.
+- Eski CLI/API, paket bütünlüğü ve kurulum geçişi korunur.
+- `verified` mutlak doğruluk garantisi değildir; yerel ve dağıtılmış kanıtı ayır.

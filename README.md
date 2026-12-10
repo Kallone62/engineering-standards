@@ -14,6 +14,8 @@ Ben neyi, neden istediğimi ve hangi sınırlar içinde yapılmasını istediği
 
 Sistemin aynı kodu daha yavaş yazması veya biraz daha az performanslı kod üretmesi, ürün için belirlediğim gereksinimler karşılandığı sürece benim için ikincil meseleler. Klasik benchmark'lar mühendislik sisteminin katkısını ölçmek için faydalı olabilir ama benim asıl benchmark'ım kendi projelerim. Sistemi kullandıkça zihnimdeki ürünleri ne ölçüde gerçekleştirebildiğine, bunu hangi kanıtlarla doğrulayabildiğine ve benim ne kadar müdahale etmem gerektiğine bakacağım.
 
+Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme hem işletim maliyetini ve zamanını azaltmak hedeflenir. Bu depo genel kullanım için otonom mühendislik altyapısını dağıtır; bu altyapının kendi Ar-Ge ve sürüm kabulüne özgü kurallar dağıtım kapsamı dışındadır.
+
 ## İlkeler
 
 - [AI mühendislik ilkeleri](docs/ai-muhendislik-ilkeleri.md)

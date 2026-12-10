@@ -74,13 +74,13 @@ def proposal_fields(proposal):
     experience = proposal.get("experience")
     none = proposal.get("none")
     entries = proposal.get("notes", [])
-    if not isinstance(decision, str) or not decision.strip() or len(decision) > 300:
+    if not isinstance(decision, str) or not decision.strip():
         raise ValueError("Decision review reason required")
-    if experience is not None and (not isinstance(experience, str) or not experience.strip() or len(experience) > 4000):
+    if experience is not None and (not isinstance(experience, str) or not experience.strip()):
         raise ValueError("Experience must be a concise sanitized summary")
-    if not isinstance(entries, list) or len(entries) > 8 or bool(none) == bool(entries):
-        raise ValueError("Submit a no-learning reason or at most eight note operations")
-    if none is not None and (not isinstance(none, str) or not none.strip() or len(none) > 300):
+    if not isinstance(entries, list) or bool(none) == bool(entries):
+        raise ValueError("Submit a no-learning reason or note operations")
+    if none is not None and (not isinstance(none, str) or not none.strip()):
         raise ValueError("Invalid no-learning reason")
     if "existing_note" in proposal:
         if not none:
@@ -97,18 +97,18 @@ def proposal_fields(proposal):
             raise ValueError("Invalid or duplicate engineering note source")
         seen.add(source.casefold())
         if "text" in item:
-            if not isinstance(item["text"], str) or len(item["text"].encode("utf-8")) > 16000 or item["text"].startswith("---"):
+            if not isinstance(item["text"], str) or item["text"].startswith("---"):
                 raise ValueError("Invalid new note body")
             assurance.knowledge_text(item["text"])
         else:
             if not isinstance(item["expected_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["expected_sha256"]):
                 raise ValueError("Expected note version hash is required")
             edits = item["edits"]
-            if not isinstance(edits, list) or not 1 <= len(edits) <= 16:
+            if not isinstance(edits, list) or not edits:
                 raise ValueError("Invalid note edit list")
             for change in edits:
                 if (not isinstance(change, dict) or set(change) != {"old", "new"}
-                        or any(not isinstance(change[k], str) or len(change[k].encode("utf-8")) > 16000 for k in change)
+                        or any(not isinstance(change[k], str) for k in change)
                         or not change["old"] or change["old"] == change["new"]):
                     raise ValueError("Invalid exact note edit")
     return decision, experience, none, entries

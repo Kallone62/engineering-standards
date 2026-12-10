@@ -306,7 +306,7 @@ class KnowledgeTests(unittest.TestCase):
             self.assertNotIn("irrelevant evidence", prompt)
 
 
-    def test_independent_review_requires_nonempty_bounded_proof(self):
+    def test_independent_review_requires_nonempty_proof(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             repo = root / "repo"
@@ -322,7 +322,7 @@ class KnowledgeTests(unittest.TestCase):
                         "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),"
                         "'verdict':'pass','evidence':" + repr(evidence) + "}))\n", encoding="utf-8")
                     cfg = {"reviewer": {"path": str(script), "sha256": a.digest(script.read_bytes())}}
-                    if proof == "source":
+                    if isinstance(proof, str) and proof.strip():
                         self.assertEqual(a.review(repo, cfg, request)["evidence"], evidence)
                     else:
                         with self.assertRaisesRegex(ValueError, "Independent evidence missing: learning"):

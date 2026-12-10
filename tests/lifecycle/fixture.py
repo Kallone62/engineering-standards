@@ -10,6 +10,7 @@ from unittest.mock import patch
 import lifecycle as life
 from install import run, NAMES
 from hook_runtime import configured_checks
+from test_scoped_rules import write_rule_fixture
 
 
 class LifecycleFixture(unittest.TestCase):
@@ -23,6 +24,7 @@ class LifecycleFixture(unittest.TestCase):
         docs.mkdir(parents=True)
         for name in NAMES:
             (docs / name).write_text("# " + name, encoding="utf-8")
+        write_rule_fixture(docs)
         run("install", self.root, docs)
         self.repo = base / "project"
         self.repo.mkdir()

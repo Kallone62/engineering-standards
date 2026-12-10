@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -12,9 +13,9 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
 LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py")
-MAX_CONTEXT_BYTES = 65536
 CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
+WORKER_BASE_END = "<!-- engineering-standards:worker-base-complete -->"
 
 
 def harness_config_dir(harness, home=None):
@@ -57,9 +58,132 @@ def documents(root):
         if hashlib.sha256(text.encode("utf-8")).hexdigest() != manifest["documents"][name]:
             raise ValueError(f"Standard integrity failure: {name}")
         result[name] = text
-    if sum(len(value.encode("utf-8")) for value in result.values()) > MAX_CONTEXT_BYTES:
-        raise ValueError("Standards exceed hook context size limit")
     return result
+
+
+def rule_hashes(pack):
+    return {name: hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+            for name, text in pack.items()}
+
+
+def rule_name(name):
+    return isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,63}\.md", name)
+
+
+def rule_catalog(meta):
+    if not isinstance(meta, dict) or set(meta) != {"schema", "documents", "cards", "profiles"} or meta["schema"] != 2:
+        raise ValueError("Invalid scoped rule catalog")
+    cards, covered = {}, set()
+    if not isinstance(meta["cards"], list) or not isinstance(meta["profiles"], dict):
+        raise ValueError("Invalid scoped rule layout")
+    for row in meta["cards"]:
+        if not isinstance(row, list) or len(row) != 3:
+            raise ValueError("Invalid card row")
+        name, source, title = row
+        if (not rule_name(name) or name == "index.md" or name in cards or source not in NAMES[:2]
+                or not isinstance(title, str) or not re.fullmatch(r"[^\r\n|\[\]]{1,80}", title)):
+            raise ValueError("Invalid card identity")
+        cards[name] = (source, title)
+    profiles = meta["profiles"]
+    for key, row in profiles.items():
+        if (not re.fullmatch(r"@[a-z][a-z0-9-]{0,31}", key) or key == "@full"
+                or not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str)
+                or not re.fullmatch(r"[^\r\n|]{1,120}", row[0]) or not isinstance(row[1], list)
+                or not row[1] or any(not isinstance(n, str) or n not in cards for n in row[1])
+                or len(set(row[1])) != len(row[1])):
+            raise ValueError("Invalid scoped rule profile")
+        covered.update(row[1])
+    if not cards or covered != set(cards):
+        raise ValueError("Cards missing from task profiles")
+    return cards, profiles
+
+
+def rule_index(cards, profiles):
+    return ("# Alt ajan kural kapsamı\n\n"
+            "Ana ajan üç ortak belgenin tamamını kullanır. Görev Ajanı İlkeleri her alt görevde geçerlidir. "
+            "Orkestratör gerekli profillerin tümünü seçip tam içeriklerini görevden önce aktarır; alt ajan eksik olanı tamamlar. "
+            "Tek kart tam profil yerine geçmez. Karma görevlerde profilleri birleştir. Kapsam değişince yeniden seç. "
+            "Profil yeterliliği belirsizse ilgili ana hükümleri ekle veya `@full` ile iki ana belgenin tamamını al. "
+            "Aktarılmış hükümleri gereksiz yere tekrarlama.\n\n"
+            "Kurulu pakette `python -B <engineering>/hook_runtime.py --scoped-rules '@research'` gibi doğrulanmış "
+            "profilleri kullan. `index.md` listeyi, `@full` kayıpsız ana kaynakları verir. "
+            "Doğrulama hatasında eski kartları kullanma. Kaynak repoda profil eşlemesi `sources.json` içindedir.\n\n"
+            "| Tetikleyici | Profil |\n|---|---|\n"
+            + "\n".join(f"| {row[0]} | `{key}` |" for key, row in profiles.items())
+            + "\n\nKartlar: " + ", ".join(f"[{title}]({name})" for name, (_, title) in cards.items())
+            + "\n")
+
+
+def read_rule_files(folder, names):
+    directory = folder / "rules"
+    if folder.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Missing or linked scoped rule directory")
+    if any(name != "sources.json" and not rule_name(name) for name in names):
+        raise ValueError("Invalid scoped rule filename")
+    if {p.name for p in directory.iterdir()} != set(names):
+        raise ValueError("Unexpected or missing scoped rule files")
+    return {name: read_text(directory / name) for name in names}
+
+
+def read_rule_pack(folder, docs):
+    """Validate the index and reconstruct both canonical sources without losing a byte."""
+    directory = folder / "rules"
+    if folder.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Missing or linked scoped rule directory")
+    raw = read_text(directory / "sources.json")
+    meta = json.loads(raw)
+    cards, profiles = rule_catalog(meta)
+    pack = read_rule_files(folder, ["sources.json", "index.md", *cards])
+    canonical = {name: docs[name].replace("\r\n", "\n") for name in NAMES}
+    if pack["sources.json"] != raw or meta["documents"] != rule_hashes(canonical):
+        raise ValueError("Scoped rules do not match canonical source versions")
+    if pack["index.md"] != rule_index(cards, profiles):
+        raise ValueError("Scoped rule index differs from catalog")
+    reconstructed = {name: [] for name in NAMES[:2]}
+    for name, (source, title) in cards.items():
+        card = pack[name]
+        prefix, suffix = f"# {title}\n\n<!-- excerpt: {source} -->\n", "\n<!-- end excerpt -->\n"
+        if not card.startswith(prefix) or not card.endswith(suffix):
+            raise ValueError("Invalid scoped rule format: " + name)
+        excerpt = card[len(prefix):-len(suffix)]
+        if not excerpt.strip():
+            raise ValueError("Empty scoped rule: " + name)
+        reconstructed[source].append(excerpt)
+    if any("".join(parts) != canonical[name] for name, parts in reconstructed.items()):
+        raise ValueError("Scoped rule coverage differs from canonical sources")
+    return pack
+
+
+def selected_rules(root, names):
+    docs = documents(root)
+    if names == ["@full"]:
+        return "\n\n".join(docs[name] for name in NAMES[:2])
+    if not names or "@full" in names:
+        raise ValueError("Select profiles/cards or @full alone")
+    folder = root / "engineering"
+    pack = read_rule_pack(folder, docs)
+    manifest = json.loads(read_text(folder / "manifest.json"))
+    if manifest.get("scoped_rules_sha256") != rule_hashes(pack):
+        raise ValueError("Scoped rule integrity failure; inspect installation")
+    cards, profiles = rule_catalog(json.loads(pack["sources.json"]))
+    selected = set()
+    for name in names:
+        if name in profiles:
+            selected.update(profiles[name][1])
+        elif name == "index.md" or name in cards:
+            selected.add(name)
+        else:
+            raise ValueError("Unknown scoped rule: " + name)
+    return "\n\n".join(pack[name].rstrip("\n") for name in ["index.md", *cards] if name in selected) + "\n"
+
+
+def scoped_rule_hint(root):
+    script = (root / "engineering" / "hook_runtime.py").as_posix()
+    return (f'İlgili hükümler verilmediyse python -B "{script}" --scoped-rules index.md '
+            "ile görev profillerini öğren; aynı komutla gereken tüm @profilleri tırnak içinde birlikte oku. "
+            "Tek kartın tüm gerekli hükümleri kapsadığını varsayma. Belirsiz kapsamda ilgili ana "
+            "hükümleri tamamla veya @full kullan. Verilmiş hükümleri tekrarlama. "
+            "Temel rol paketi görev bağlamının tamamlandığı anlamına gelmez.")
 
 
 def render_context(stable: str, current: str) -> str:
@@ -90,7 +214,7 @@ def startup_documents(root, worker, uncertain):
     docs = documents(root)
     if worker:
         names = NAMES[-1:]
-        intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula."
+        intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula.\n" + scoped_rule_hint(root)
     elif uncertain:
         names = NAMES[-1:]
         # The native SessionStart schema has no role. A child's initial prompt
@@ -98,7 +222,7 @@ def startup_documents(root, worker, uncertain):
         intro = ("Rolünü kendi atamandan belirle. Alt ajansan yalnız sana atanan görevi ve "
                  "aşağıdaki görev ajanı hükümlerini uygula. Ana ajansan çalışmaya başlamadan önce "
                  "bağlamında eksik olan iki ortak belgenin tam metnini bu kaynaklardan oku:\n"
-                 + source_list(root, NAMES[:2]))
+                 + source_list(root, NAMES[:2]) + "\nYalnız alt ajansan: " + scoped_rule_hint(root))
     else:
         names = NAMES
         intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
@@ -109,7 +233,7 @@ def startup_documents(root, worker, uncertain):
                "Erişilemiyorsa rolüne gerekli eksik kaynakları başlangıç dosyasından tamamla.")
     parts = [charter, *(docs[name] for name in names)]
     if not uncertain:
-        parts.append(CONTEXT_END)
+        parts.append(WORKER_BASE_END if worker else CONTEXT_END)
     inline = "\n\n".join(parts)
     references = ("Çalışmaya başlamadan önce rolüne gereken eksik belgelerin tam metnini şu dizinden oku:\n"
                   + source_list(root, names))
@@ -179,11 +303,13 @@ def configured_checks(root, approved_sha256=None):
     if not isinstance(config, dict) or "checks" not in config or set(config) - {"checks", "assurance"}:
         raise ValueError("checks.json must contain checks and optionally assurance")
     checks = config["checks"]
-    if not isinstance(checks, list) or len(checks) > 8:
-        raise ValueError("Expected at most 8 checks")
+    if not isinstance(checks, list):
+        raise ValueError("Expected a list of approved checks")
     for check in checks:
-        if not isinstance(check, dict) or set(check) != {"name", "argv"}:
-            raise ValueError("Each check must contain name and argv")
+        if not isinstance(check, dict) or not {"name", "argv"} <= set(check) or set(check) - {"name", "argv", "timeout_seconds"}:
+            raise ValueError("Each check must contain name and argv; timeout_seconds is optional")
+        if "timeout_seconds" in check and (type(check["timeout_seconds"]) is not int or check["timeout_seconds"] <= 0):
+            raise ValueError("Check timeout must be a positive explicitly approved number of seconds")
         argv = check["argv"]
         if (not isinstance(check["name"], str) or not check["name"].strip()
                 or not isinstance(argv, list) or not argv
@@ -273,7 +399,53 @@ def dispatch_inner(harness, event, payload, root=ROOT, approved_sha256=None, glo
     return {"decision": "continue" if harness == "antigravity" else "block", "reason": reason}
 
 
+def run_verified_unittest(start_dir, pattern):
+    """A successful unittest process must contain a passing test or subtest."""
+    import unittest
+
+    class VerifiedResult(unittest.TextTestResult):
+        passed = 0
+
+        def addSuccess(self, test):
+            super().addSuccess(test)
+            self.passed += 1
+
+        def addSubTest(self, test, subtest, err):
+            super().addSubTest(test, subtest, err)
+            if err is None:
+                self.passed += 1
+
+        def wasSuccessful(self):
+            return super().wasSuccessful() and self.passed > 0
+
+    # Match native unittest discovery without exposing the wrapper directory.
+    # Preserve the interpreter's explicit safe-path mode (-P / -I).
+    if __name__ == "__main__" and not (sys.flags.isolated or getattr(sys.flags, "safe_path", False)):
+        sys.path[0] = os.getcwd()
+
+    suite = unittest.TestLoader().discover(start_dir, pattern=pattern)
+    result = unittest.TextTestRunner(verbosity=2, resultclass=VerifiedResult).run(suite)
+    if not result.passed:
+        print("Engineering verification: no passing test or subtest", file=sys.stderr)
+    return 0 if result.wasSuccessful() else 1
+
+
 def main():
+    if sys.argv[1:2] == ["--verify-unittest"]:
+        parser = argparse.ArgumentParser(description="Reject empty or nonpassing unittest runs")
+        parser.add_argument("-s", "--start-directory", default=".")
+        parser.add_argument("-p", "--pattern", default="test*.py")
+        args = parser.parse_args(sys.argv[2:])
+        raise SystemExit(run_verified_unittest(args.start_directory, args.pattern))
+    if sys.argv[1:2] == ["--scoped-rules"]:
+        parser = argparse.ArgumentParser(description="Read only selected verified worker rule cards")
+        parser.add_argument("cards", nargs="+", help="Task profiles, card filenames, index.md or @full")
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            sys.stdout.buffer.write(selected_rules(ROOT, args.cards).encode("utf-8"))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            parser.exit(1, "Engineering scoped rules: " + str(exc) + "\n")
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("--engineering-standards", action="store_true", required=True)
     parser.add_argument("harness", choices=("antigravity", "codex", "claude"))

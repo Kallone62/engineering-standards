@@ -206,14 +206,14 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
         raise ValueError("Specify learning notes or a no-learning reason")
     vault = vault or _storage.vault_path()
     _storage.memory_engine(vault)
-    if not isinstance(decision_review, str) or not decision_review.strip() or len(decision_review) > 300:
+    if not isinstance(decision_review, str) or not decision_review.strip():
         raise ValueError("Decision review reason required")
     active = _storage.policy(root, repo)
     cfg = assurance.settings(repo, active["checks_sha256"])
     value["decision_snapshot"] = assurance.decisions(repo, cfg)
     value["decision_review_sha256"] = _storage.sha(decision_review.encode())
     value["decision_review"] = decision_review
-    if experience is not None and (not isinstance(experience, str) or not experience.strip() or len(experience) > 4000):
+    if experience is not None and (not isinstance(experience, str) or not experience.strip()):
         raise ValueError("Experience evidence must be a concise sanitized summary")
     value["experience"] = experience
     value["policy_sha256"] = active["checks_sha256"]
@@ -233,7 +233,7 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
             evidence[source] = digest
         reflection = {"notes": evidence}
     else:
-        if not none.strip() or len(none) > 300:
+        if not none.strip():
             raise ValueError("A short no-learning reason is required")
         reflection = {"none": True, "reason_sha256": _storage.sha(none.encode()), "reason": none}
         if existing_note is not None:

@@ -1,12 +1,14 @@
 # AI Mühendislik İlkeleri
 
-9 Aralık 2026 · v0.19 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+9 Aralık 2026 · v0.20 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
 Güçlü AI modellerinin muhakeme ve problem çözme kabiliyetlerinden yararlan. Çalışma varsayımımız, birçok hatanın yalnızca model kapasitesinden değil, eksik yönlendirme, eksik bağlam, bilgiye erişememe veya ilgili durumu görememekten kaynaklandığıdır. Modeli gereksiz ayrıntılı işlem talimatlarıyla yönetmek yerine önce bu darboğazları gider.
 
 Modelin görevi, ilgili kurallar, erişim imkânları ve başarı koşulları açık olduğunda çözüm yöntemini mümkün olduğunca kendisine bırak. Bu yaklaşım modelin her işi hatasız yapacağını varsaymaz; gerçek çıktılarla doğrulanır.
+
+**Kalite, maliyet ve zaman:** Her projede amaca ve bağlayıcı kalite, güvenlik ve doğrulama koşullarına uygun sonuç üretirken geliştirme maliyetini (model, token, araç, insan emeği ve hesaplama dahil) ve uçtan uca tamamlanma süresini mümkün olduğunca azalt. Gereksiz araştırma, okuma, tekrar, bekleme ve yeniden işi önle; gerekli kanıtı veya doğrulamayı tasarruf uğruna kaldırma. Kaliteyi ve verimliliği birlikte değerlendir. İyileştirme iddiası aynı kabul koşullarında ölçülebilir kanıta dayanmalı; bilinmeyen maliyet veya süreyi sıfır ya da tasarruf olarak sunma. Kullanıcının belirlediği öncelikleri ve kaynak sınırlarını koru.
 
 ### İnsan ve AI arasındaki sorumluluk ayrımı
 
@@ -112,7 +114,9 @@ Model kapasitesine güvenmek ile kontrolsüz çalıştırmak farklıdır. Gereks
 
 ### Teknik güvence
 
-Amacımız, kritik mühendislik ve üretim kurallarının uygulanmasını yalnızca AI'nın talimatlara uyma kabiliyetine bağlı bırakmamaktır. Otomatik olarak güvenceye alınabilen kritik koşullar mümkün olduğunca teknik mekanizmalarla korunmalı, bu mekanizmaların gerçekten çalıştığı doğrulanmalıdır. Otomatik güvence sağlanamayan koşullar, bunun gerekçesi ve alternatif doğrulama yolu açıkça belirtilmelidir. Teknik mekanizmalar amacı ve bağlayıcı sınırları korumalı, AI'nın yöntem seçme özgürlüğünü gereksiz yere kısıtlamamalıdır. Kullanılacak mekanizmaları orkestratör belirler.
+Amacımız, kritik mühendislik ve üretim kurallarının uygulanmasını yalnızca AI'nın talimatlara uyma kabiliyetine bağlı bırakmamaktır. Otomatik olarak güvenceye alınabilen kritik koşullar mümkün olduğunca teknik mekanizmalarla korunmalı, bu mekanizmaların gerçekten çalıştığı doğrulanmalıdır. Otomatik güvence sağlanamayan koşullar, bunun gerekçesi ve alternatif doğrulama yolu açıkça belirtilmelidir. Teknik mekanizmalar amacı ve bağlayıcı sınırları korumalı, AI'nın yöntem seçme özgürlüğünü gereksiz yere kısıtlamamalıdır. Kullanılacak mekanizmaları orkestratör belirler. Aynı mekanik işlemi tarif eden talimatı ancak eşdeğer güvence geçerli kapsamın tamamında sağlanmışsa kaldır.
+
+**Yöntem ve kaynak özgürlüğü — 10 Aralık 2026, kullanıcı kararı:** AI, verilen amacı, bağlayıcı gereksinimleri ve kabul kriterlerini karşılamak için yetkisi dahilinde gereken yöntemi, araçları, bağlamı, kaynakları, kontrol sayısını ve çalışma süresini kendisi belirler. Geliştiren ajan, kullanıcı tarafından belirlenmemiş ve gerçek bir teknik zorunluluğa dayanmayan süre, adet, boyut, bağlam veya işlem sırası tavanları koyamaz. Optimizasyon, gerekli kaynakları yasaklamak değil gereksiz kullanımı azaltmaktır. Kullanıcı tarafından onaylanmış bütçe ve yetkiler, gerçek platform/işletim sınırları, veri güvenliği, bütünlük ve bağlayıcı doğrulama koşulları korunur. Gerçek bir sınırlama varsa dayanağını ve etkisini belirt; mümkünse kısıtlamayan, eşdeğer güvenli bir gerçekleştirim seç. Bir kontrol veya kaynak sınırı nedeniyle gerekli doğrulama tamamlanamazsa sonucu başarılı gösterme.
 
 ### Mühendislik altyapısının geliştirilmesi
 

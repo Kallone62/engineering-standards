@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import hook_config
+from hook_runtime import read_rule_files, read_rule_pack, rule_hashes
 
 SOURCE = Path(__file__).resolve().parent.parent / "docs"
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
@@ -27,7 +28,7 @@ Ana ajan/orkestratör: Her yeni oturumda aşağıdaki üç belgenin tamamını k
 
 Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
 
-Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır.
+Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır. Alt görev atarken `{folder}/rules/index.md` içinden gerekli profillerin tümünü seç, doğrulanmış tam içeriklerini aktar ve eksik ilgili hükümleri tamamla. Tek kartı tam profil sayma; kapsam belirsizse ilgili ana hükümleri veya `@full` yolunu kullan.
 
 Her model ve harness için role uygun sabit talimatları aynı sırada bir kez ver. Ardından onaylı hedefi, sınırları ve kabul kriterlerini ver. Deneme kimliği ve güncel kanıtları en sona koy. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 {END}"""
@@ -96,7 +97,7 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
-def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
+def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hook_timeout=None):
     root = Path(root).absolute()
     if root.is_symlink():
         raise ValueError("Linked installation directory")
@@ -111,6 +112,12 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     manifest_path = root / MANIFEST
     raw = read(manifest_path)
     previous = json.loads(raw) if raw is not None else None
+    if hook_timeout is not None and action == "verify":
+        raise ValueError("Set the host timeout through install or update, not verify")
+    if hook_timeout is None and previous:
+        hook_timeout = previous.get("hook_timeout")
+    if hook_timeout is not None and (type(hook_timeout) is not int or hook_timeout <= 0):
+        raise ValueError("Host hook timeout must be a positive number of seconds")
     if previous is not None:
         if (previous.get("schema") != 1 or set(previous.get("documents", {})) != set(NAMES)
                 or not isinstance(previous.get("startup_sha256"), str)):
@@ -119,6 +126,18 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             content = read(root / "engineering" / name)
             if content is None or digest(content) != previous["documents"][name]:
                 raise ValueError(f"Yerel değişiklik/eksik dosya: engineering/{name}; önce incele.")
+        if "scoped_rules_sha256" in previous:
+            recorded = previous["scoped_rules_sha256"]
+            if not isinstance(recorded, dict) or not {"index.md", "sources.json"} <= set(recorded):
+                raise ValueError("Invalid scoped rules manifest")
+            installed_rules = read_rule_files(root / "engineering", recorded)
+            if rule_hashes(installed_rules) != recorded:
+                raise ValueError("Local scoped rules changed or missing")
+            # Update may migrate the old draft layout, but verification requires
+            # lossless coverage of the installed canonical documents.
+            if action == "verify":
+                installed_docs = {name: read(root / "engineering" / name) for name in NAMES}
+                read_rule_pack(root / "engineering", installed_docs)
         for name in entrypoints(root, global_home):
             existing = block(read(root / name))
             if existing is not None and digest(existing) != previous["startup_sha256"]:
@@ -218,6 +237,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             existing = block(read(root / name))
             if existing is None or digest(existing) != previous["startup_sha256"]:
                 raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
+        if "scoped_rules_sha256" not in previous:
+            raise ValueError("Legacy installation; run update to install scoped rules")
         if "hook_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install hooks")
         if "lifecycle_sha256" not in previous:
@@ -232,7 +253,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Legacy installation; run update for improvement")
         if previous["startup_sha256"] != digest(replacement):
             raise ValueError("Outdated context policy in startup files; run update")
-        hook_config.verify(root, approved, global_home)
+        hook_config.verify(root, approved, global_home, hook_timeout)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
         return "Belgeler, başlangıç blokları ve hook ayarları doğrulandı."
@@ -243,22 +264,36 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     docs = {name: read(source / name) for name in NAMES}
     if any(not text or not text.startswith("# ") for text in docs.values()):
         raise ValueError("Kaynak belgeler eksik veya geçersiz.")
+    rules = read_rule_pack(source, docs)
+    if previous and set(previous.get("scoped_rules_sha256", {})) - set(rules):
+        raise ValueError("Scoped rule removal requires an explicit managed migration")
+    rule_dir = root / "engineering" / "rules"
+    if rule_dir.is_symlink() or (rule_dir.exists() and not rule_dir.is_dir()):
+        raise ValueError("Unmanaged scoped rule directory preserved")
+    if rule_dir.exists() and (previous is None or "scoped_rules_sha256" not in previous):
+        for child in rule_dir.iterdir():
+            if child.name not in rules or digest(read(child) or "") != digest(rules[child.name]):
+                raise ValueError("Unmanaged scoped rule preserved: " + child.name)
     hashes = {name: digest(text) for name, text in docs.items()}
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
                "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "assurance_sha256": assurance_hash, "observation_sha256": observation_hash, "checks_sha256": approved}
     desired["lifecycle_package_sha256"] = package_hashes
+    desired["scoped_rules_sha256"] = rule_hashes(rules)
+    if hook_timeout is not None:
+        desired["hook_timeout"] = hook_timeout
     desired.update({key: value[2] for key, value in improvement_modules.items()})
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
     from hook_runtime import configured_checks
     configured_checks(root, approved)
-    changes = hook_config.plan(root, approved, global_home)
+    changes = hook_config.plan(root, approved, global_home, hook_timeout)
     changes[runtime_path] = runtime
     changes.update(package_files)
     changes[lifecycle_path] = lifecycle
     changes[assurance_path] = assurance
     changes[observation_path] = observation
     changes.update({value[0]: value[1] for value in improvement_modules.values()})
+    changes.update({rule_dir / name: content for name, content in rules.items()})
     for name, content in docs.items():
         dest = root / "engineering" / name
         existing = read(dest)
@@ -308,6 +343,7 @@ def main():
     parser.add_argument("project", type=Path, nargs="?", help="Mevcut proje kök dizini")
     parser.add_argument("--global", dest="global_install", action="store_true", help="Install in the current user profile for all projects")
     parser.add_argument("--approve-checks", action="store_true", help="Explicitly approve the current checks.json; review its commands first")
+    parser.add_argument("--hook-timeout", type=int, help="Owner-selected native hook watchdog in seconds; not a check/review limit")
     args = parser.parse_args()
     try:
         if args.global_install:
@@ -319,7 +355,7 @@ def main():
                 raise ValueError("Linked global installation directory")
             if args.action == "install":
                 root.mkdir(exist_ok=True)
-            print(run(args.action, root, global_home=home))
+            print(run(args.action, root, global_home=home, hook_timeout=args.hook_timeout))
             print("Global kurulum ortak belgeleri ve hook ayarlarını kapsar; proje yaşam döngüsü ayrı etkinleştirilir.")
             print("Her yazılım projesinin kökünde, README'deki önkoşulları sağladıktan sonra:")
             print(f'  python "{root / "engineering" / "lifecycle.py"}" enable --approve-checks')
@@ -327,7 +363,7 @@ def main():
         else:
             if args.project is None:
                 raise ValueError("Specify a project path or --global")
-            print(run(args.action, args.project, approve_checks=args.approve_checks))
+            print(run(args.action, args.project, approve_checks=args.approve_checks, hook_timeout=args.hook_timeout))
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         parser.exit(1, f"HATA: {exc}\n")
 

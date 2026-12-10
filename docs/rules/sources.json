@@ -1,0 +1,261 @@
+{
+  "schema": 2,
+  "documents": {
+    "ai-muhendislik-ilkeleri.md": "479d9a4eb457cf71c19856eadca5efe40c920795320d2d0dbcf1284d5d50ca0c",
+    "kod-muhendisligi-ilkeleri.md": "3863ecfe8c3700b8990beea420f2d4fa553002b3e2ee2fd2af6e9201a5caf3ae",
+    "gorev-ajani-ilkeleri.md": "653ae6146ca2ad92df3c3c537bb5dfabc867b75fdecd5a05c72d197fdacef089"
+  },
+  "cards": [
+    [
+      "goals.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Amaç ve geliştirme verimi"
+    ],
+    [
+      "task-design.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Görev ve yöntem özgürlüğü"
+    ],
+    [
+      "context.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Üç soru ve izolasyon"
+    ],
+    [
+      "prompt-and-eval.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Bağlam ve görev gereksinimleri"
+    ],
+    [
+      "specialization.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Uzmanlaşma ve bağımsız bakış"
+    ],
+    [
+      "orchestration.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Orkestrasyon"
+    ],
+    [
+      "system-safety.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Sistem bütünlüğü ve güvenlik"
+    ],
+    [
+      "agent-safety.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Sınırlar ve teknik güvence"
+    ],
+    [
+      "handoff.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Bağımsız doğrulama ve devir"
+    ],
+    [
+      "recovery.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Toparlanma ve otonomi"
+    ],
+    [
+      "role-context.md",
+      "ai-muhendislik-ilkeleri.md",
+      "Rol bazlı bağlam"
+    ],
+    [
+      "engineering-method.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Mühendislik amacı ve yöntem"
+    ],
+    [
+      "source-research.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Kaynak kodu araştırması"
+    ],
+    [
+      "source-comparison.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Teknik karşılaştırma"
+    ],
+    [
+      "integration.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Seçme ve birleştirme"
+    ],
+    [
+      "implementation.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Gerçekleştirme ve güvenli hata"
+    ],
+    [
+      "testing.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Doğrulamanın doğrulanması"
+    ],
+    [
+      "error-handling.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Birikimli mühendislik"
+    ],
+    [
+      "memory.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Ortak hafıza ve arama"
+    ],
+    [
+      "memory-learning.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Öğrenim"
+    ],
+    [
+      "memory-capabilities.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Yeniden kullanılabilir kabiliyetler"
+    ],
+    [
+      "memory-governance.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Hafıza sorumluluğu ve erişim"
+    ],
+    [
+      "architecture.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Modülerlik, sadelik, işletim"
+    ],
+    [
+      "research-records.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Araştırma kayıtları ve lisans"
+    ],
+    [
+      "system-quality.md",
+      "kod-muhendisligi-ilkeleri.md",
+      "Sistem düzeyi kabul"
+    ]
+  ],
+  "profiles": {
+    "@research": [
+      "Kaynak araştırması, teknik karşılaştırma ve bileşen seçimi",
+      [
+        "goals.md",
+        "engineering-method.md",
+        "source-research.md",
+        "source-comparison.md",
+        "integration.md",
+        "research-records.md",
+        "system-quality.md",
+        "memory.md"
+      ]
+    ],
+    "@architecture": [
+      "Modül, mimari, arayüz ve bağımlılık tasarımı",
+      [
+        "goals.md",
+        "engineering-method.md",
+        "integration.md",
+        "architecture.md",
+        "system-quality.md",
+        "system-safety.md",
+        "agent-safety.md",
+        "implementation.md",
+        "research-records.md"
+      ]
+    ],
+    "@implementation": [
+      "Kod geliştirme, entegrasyon ve refactoring",
+      [
+        "goals.md",
+        "engineering-method.md",
+        "integration.md",
+        "implementation.md",
+        "testing.md",
+        "architecture.md",
+        "system-quality.md",
+        "system-safety.md",
+        "research-records.md",
+        "agent-safety.md"
+      ]
+    ],
+    "@testing": [
+      "Test, regresyon, kabul ve bağımsız inceleme",
+      [
+        "specialization.md",
+        "handoff.md",
+        "implementation.md",
+        "testing.md",
+        "system-quality.md",
+        "agent-safety.md"
+      ]
+    ],
+    "@error": [
+      "Hata, kök neden ve toparlanma",
+      [
+        "recovery.md",
+        "implementation.md",
+        "testing.md",
+        "error-handling.md",
+        "memory-learning.md"
+      ]
+    ],
+    "@context": [
+      "AI görevi, prompt, bağlam, eval ve orkestrasyon",
+      [
+        "task-design.md",
+        "context.md",
+        "prompt-and-eval.md",
+        "specialization.md",
+        "orchestration.md",
+        "role-context.md",
+        "system-safety.md",
+        "agent-safety.md",
+        "handoff.md",
+        "recovery.md"
+      ]
+    ],
+    "@security": [
+      "Yetki, gizlilik, güvenlik ve teknik güvence",
+      [
+        "task-design.md",
+        "context.md",
+        "system-safety.md",
+        "agent-safety.md",
+        "implementation.md",
+        "testing.md",
+        "specialization.md",
+        "handoff.md",
+        "research-records.md"
+      ]
+    ],
+    "@memory": [
+      "Hafıza, öğrenim ve yeniden kullanılabilir kabiliyet",
+      [
+        "memory.md",
+        "memory-learning.md",
+        "memory-capabilities.md",
+        "memory-governance.md",
+        "error-handling.md",
+        "handoff.md"
+      ]
+    ],
+    "@efficiency": [
+      "Kaliteyi koruyan zaman ve maliyet optimizasyonu",
+      [
+        "goals.md",
+        "prompt-and-eval.md",
+        "architecture.md",
+        "testing.md",
+        "system-quality.md",
+        "handoff.md"
+      ]
+    ],
+    "@handoff": [
+      "Karar kaydı, görev devri ve oturumlar arası devam",
+      [
+        "handoff.md",
+        "recovery.md",
+        "system-safety.md",
+        "research-records.md",
+        "memory-governance.md"
+      ]
+    ]
+  }
+}

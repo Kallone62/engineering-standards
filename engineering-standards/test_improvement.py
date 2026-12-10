@@ -120,6 +120,7 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
     def test_installed_lifecycle_campaign_adoption(self):
         import lifecycle as life
         from install import run as install, NAMES
+        from test_scoped_rules import write_rule_fixture
 
         installed = self.root / "installed"
         installed.mkdir()
@@ -127,6 +128,7 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
         docs.mkdir(parents=True)
         for name in NAMES:
             (docs / name).write_text("# " + name, encoding="utf-8")
+        write_rule_fixture(docs)
         install("install", installed, docs)
         decision = self.repo / "decision.md"
         decision.write_text("preserve project scope", encoding="utf-8")
@@ -171,7 +173,20 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.assertEqual(life.campaign_receipts(installed, self.repo)[0]["status"], "adopted_locally")
         self.assertEqual((self.repo / "decision.md").read_text(), "preserve project scope")
 
+    def test_owner_campaign_budget_and_scope_are_not_capped(self):
+        plan = dict(self.plan, max_seconds=9000, minimum_repeats=101,
+                    allowed_paths=[f"module{i}.py" for i in range(21)],
+                    evidence=["evidence " + str(i) for i in range(21)])
+        self.assertEqual(improvement.validate(plan, self.repo),
+                         (self.proposer, self.evaluator, self.dev, self.hold))
+        with self.assertRaises(ValueError):
+            improvement.validate(dict(plan, max_seconds=0), self.repo)
+        with self.assertRaises(ValueError):
+            improvement.validate(dict(plan, allowed_paths=[".github/workflows/test.yml"]), self.repo)
+
     def test_scope_and_pins(self):
+        with self.assertRaises(ValueError):
+            improvement.safe_path("docs/rules/testing.md")
         bad = dict(self.plan, allowed_paths=["AGENTS.md"])
         with self.assertRaises(ValueError):
             improvement.validate(bad, self.repo)
