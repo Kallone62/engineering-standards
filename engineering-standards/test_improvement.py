@@ -121,6 +121,7 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
         import lifecycle as life
         from install import run as install, NAMES
         from test_scoped_rules import write_rule_fixture
+        from unittest.mock import patch
 
         installed = self.root / "installed"
         installed.mkdir()
@@ -139,12 +140,21 @@ raw=sys.stdin.buffer.read()
 r=json.loads(raw)
 assert r['campaign']['candidate']==r['version']
 assert (Path(r['project'])/'app.py').read_text().strip()=='x = 2'
+standards=r['engineering_standards']
+assert set(standards)=={'ai-muhendislik-ilkeleri.md','kod-muhendisligi-ilkeleri.md','gorev-ajani-ilkeleri.md'}
+for name, item in standards.items():
+    assert item['text']=='# '+name
+    assert item['sha256']==hashlib.sha256(item['text'].encode('utf-8')).hexdigest()
 print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass','evidence':{'independent':'fixture oracle'}}))
 """, encoding="utf-8")
         cfg = self.repo / "engineering" / "checks.json"
         cfg.parent.mkdir()
-        cfg.write_text(json.dumps({"checks":[{"name":"fixture","argv":[
-            __import__("sys").executable, "-c", "from pathlib import Path; assert Path('app.py').read_text().strip() == 'x = 2'"]}],
+        fail_flag = self.root / "fail-check"
+        check_argv = [__import__("sys").executable, "-c",
+                      "from pathlib import Path; assert not Path(" + repr(str(fail_flag))
+                      + ").exists(), 'PRIVATE_SENTINEL'; assert Path('app.py').read_text().strip() == 'x = 2'"]
+        cfg.write_text(json.dumps({"checks":[{"name":"fixture","argv":check_argv},
+                                            {"name":"timed fixture","argv":check_argv,"timeout_seconds":60}],
             "assurance":{"decision_records":["decision.md"],"reviewer":self.pin(reviewer)}}), encoding="utf-8")
         self.git("add", ".")
         self.git("commit", "-m", "approved project checks")
@@ -157,6 +167,19 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.assertEqual(result["status"], "ready_for_independent_review")
         self.assertEqual(improvement.head(self.repo), plan["baseline"])
         self.assertEqual(life.campaign_receipts(installed, self.repo)[0]["campaign_id"], cid)
+        # Failing checks must retain structural diagnostics and block review/merge.
+        fail_flag.touch()
+        try:
+            with patch.object(life.assurance, "review", wraps=life.assurance.review) as review:
+                with self.assertRaises(ValueError) as error:
+                    life.adopt_campaign(installed, self.repo, cid)
+                review.assert_not_called()
+            self.assertIn("fixture: exit", str(error.exception))
+            self.assertIn("AssertionError", str(error.exception))
+            self.assertNotIn("PRIVATE_SENTINEL", str(error.exception))
+            self.assertEqual(improvement.head(self.repo), plan["baseline"])
+        finally:
+            fail_flag.unlink()
         # A positive comparison alone does not change the checked-out branch.
         original = reviewer.read_bytes()
         reviewer.write_text("print('{}')", encoding="utf-8")
@@ -164,7 +187,10 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
             life.adopt_campaign(installed, self.repo, cid)
         self.assertEqual(improvement.head(self.repo), plan["baseline"])
         reviewer.write_bytes(original)
-        receipt = life.adopt_campaign(installed, self.repo, cid)
+        with patch.object(subprocess, "run", wraps=subprocess.run) as process:
+            receipt = life.adopt_campaign(installed, self.repo, cid)
+        self.assertEqual([call.kwargs.get("timeout") for call in process.call_args_list
+                          if call.args and call.args[0] == check_argv], [None, 60])
         self.assertEqual(receipt["status"], "adopted_locally")
         self.assertFalse(receipt["pushed"])
         self.assertFalse(receipt["installed"])

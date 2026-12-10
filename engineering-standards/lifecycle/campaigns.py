@@ -169,7 +169,7 @@ def run_approved_campaign(root, repo, campaign_id):
 
 def adopt_campaign(root, repo, campaign_id, before_merge=None):
     """Explicit local release, never push or update installed runtime."""
-    from hook_runtime import configured_checks
+    from hook_runtime import configured_checks, documents
     area, approved, engine = campaign_approval(root, repo, campaign_id)
     plan = approved["plan"]
     result_path = campaign_result_path(area, campaign_id)
@@ -220,10 +220,9 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
         engine.git(repo, "-c", "core.hooksPath=" + str(hooks), "worktree", "add", "--detach", str(work), candidate)
         try:
             for check in checks:
-                proc = subprocess.run(check["argv"], cwd=work, shell=False, stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=False)
-                if proc.returncode:
-                    raise ValueError("Approved adoption check failed")
+                proc, evidence = observations.run_check(check, work, active["checks_sha256"])
+                if (failure := observations.check_failure(check, proc, evidence)):
+                    raise ValueError("Approved adoption check failed: " + failure + "; " + json.dumps(observations.diagnostic_hint(evidence)))
             engine.clean(work, candidate)
             if assurance.decisions(work, cfg) != decisions:
                 raise ValueError("Decision records changed in candidate")
@@ -234,6 +233,7 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
                            "result_sha256": result_hash, "patch_sha256": _storage.sha(patch),
                            "evaluation": result["evaluation"],
                            "objective": plan["objective"], "hypothesis": plan["hypothesis"]},
+                       "engineering_standards": {name: {"sha256": _storage.sha(text.encode("utf-8")), "text": text} for name, text in documents(root).items()},
                        "observations": {}, "experience": "Independent release review of exact candidate"}
             assurance.bind_acceptance(request, cfg)
             proof = assurance.review(work, cfg, request)

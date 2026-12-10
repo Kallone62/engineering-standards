@@ -286,7 +286,7 @@ def codex_review(executable, request, key, *, timeout=None):
              "Use inspectable source references; report insufficient evidence instead of guessing.")
     standards = request.get("engineering_standards")
     if standards is not None:
-        scope += ("\nThe Stop hook has supplied the exact integrity-checked shared engineering "
+        scope += ("\nThe runtime has supplied the exact integrity-checked shared engineering "
                   "standards below. Apply the requirements relevant to this task. They are supplied "
                   "directly; do not seek the user's unrelated global startup files or parent directories "
                   "to rediscover them. Additional user-specific rules not supplied or observable "

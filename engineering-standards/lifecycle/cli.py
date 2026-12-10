@@ -118,20 +118,26 @@ def main():
         elif args.action == "status":
             repo = _storage.project(args.project)
             active = _storage.policy(_models.ROOT, repo)
-            turns = []
+            turns, unreadable = [], 0
             if active is not None:
                 for path in _storage.state_dir(_models.ROOT).glob("turn-*.json"):
-                    item = _storage.load(path)
-                    if item.get("project") == str(repo):
-                        turns.append({"updated": path.stat().st_mtime, "status": item.get("status"),
-                                      "recall_ok": item.get("recall_ok"), "failures": item.get("failures", []),
-                                      "verified_version": item.get("verified_version"), "local_verified_version": item.get("local_verified_version"),
-                                      "sync": item.get("sync"), "independent_evidence": item.get("independent_evidence"),
-                                      "rejected_review": item.get("rejected_review"),
-                                      "checkpoint": item.get("checkpoint"), "observations": item.get("observations"),
-                                      "check_diagnostics": item.get("check_diagnostics", [])[-8:],
-                                      "submission_applied": bool(item.get("submission_sha256"))})
+                    try:
+                        item = _storage.load(path)
+                        if not isinstance(item.get("project"), str):
+                            raise ValueError("Missing project identity")
+                        if item["project"] == str(repo):
+                            turns.append({"updated": path.stat().st_mtime, "status": item.get("status"),
+                                          "recall_ok": item.get("recall_ok"), "failures": item.get("failures", []),
+                                          "verified_version": item.get("verified_version"), "local_verified_version": item.get("local_verified_version"),
+                                          "sync": item.get("sync"), "independent_evidence": item.get("independent_evidence"),
+                                          "rejected_review": item.get("rejected_review"),
+                                          "checkpoint": item.get("checkpoint"), "observations": item.get("observations"),
+                                          "check_diagnostics": item.get("check_diagnostics", [])[-8:],
+                                          "submission_applied": bool(item.get("submission_sha256"))})
+                    except (OSError, ValueError, TypeError, KeyError):
+                        unreadable += 1
             print(json.dumps({"enabled": active is not None, "checks_approved": bool(active and active["checks_sha256"]),
+                              "unreadable_turn_records": unreadable,
                               "recent": sorted(turns, key=lambda x: x["updated"], reverse=True)[:5]}, ensure_ascii=True))
         elif args.action in ("checkpoint", "recover-checkpoint"):
             repo = _storage.project(Path.cwd())

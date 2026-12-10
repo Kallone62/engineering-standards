@@ -1,6 +1,6 @@
 # Kod Mühendisliği İlkeleri — Açık Kaynak İnceleme, Karşılaştırma ve Birleştirme
 
-9 Aralık 2026 · v0.10 — Farklı yazılım projelerinde ve modüllerinde kullanılabilecek kalıcı geliştirme metodolojisi. [AI mühendislik ilkelerini](ai-muhendislik-ilkeleri.md) tamamlar; orkestratör ve yazılım mühendisliği görevlerini üstlenen ajanlar için ortak ilkeleri tanımlar.
+10 Aralık 2026 · v0.11 — Farklı yazılım projelerinde ve modüllerinde kullanılabilecek kalıcı geliştirme metodolojisi. [AI mühendislik ilkelerini](ai-muhendislik-ilkeleri.md) tamamlar; orkestratör ve yazılım mühendisliği görevlerini üstlenen ajanlar için ortak ilkeleri tanımlar.
 
 ## 1. Temel amaç
 

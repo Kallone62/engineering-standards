@@ -12,9 +12,8 @@ from hook_runtime import render_context
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# Legacy lifecycle facade exports; streamed fingerprints no longer enforce these limits.
 MAX_BYTES = 256 * 1024 * 1024
-
-
 MAX_FILES = 20000
 
 
