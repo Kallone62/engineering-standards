@@ -14,6 +14,11 @@ from . import fixture
 
 
 class MemoryTests(fixture.LifecycleFixture):
+    def test_crlf_engine_front_matter_is_ignored(self):
+        body = "Status: verified\nOrigin: both\nEvidence: fixture\nScope: fixture\nLimits: fixture\n"
+        note = "---\nStatus: metadata\nScope: metadata\n---\n" + body
+        self.assertEqual(life.assurance.knowledge_text(note.replace("\n", "\r\n")), life.assurance.knowledge_text(body))
+
     def test_turn_recall_resolves_selected_revision_without_reranking_or_exposing_stale_content(self):
         # start() searches the index for "prior result". The actual match is well past
         # the body preview; CRLF bytes and Unicode exercise the normalized offsets.
@@ -50,6 +55,21 @@ class MemoryTests(fixture.LifecycleFixture):
         self.start()
         with self.assertRaisesRegex(ValueError, "Stale"):
             life.turn_notes(self.root, token, self.repo, self.vault)
+
+    def test_invalid_utf8_selected_note_does_not_hide_other_notes(self):
+        token = self.start()
+        state = life.load(self.p)
+        good = state["recall_sources"][0]
+        source = "knowledge/concepts/unreadable.md"
+        raw = b"\xff\xfe"
+        (self.vault / source).write_bytes(raw)
+        state["recall_sources"].insert(0, dict(source=source, note_sha256=life.sha(raw)))
+        life.save(self.p, state)
+        rows = life.turn_notes(self.root, token, self.repo, self.vault)
+        self.assertEqual(rows[0]["availability"], "missing_or_changed")
+        self.assertNotIn("text", rows[0])
+        self.assertEqual(rows[1]["source"], good["source"])
+        self.assertEqual(rows[1]["availability"], "available")
 
     def test_unregistered_project_does_not_read_memory(self):
         with patch.object(life, "memory") as m:

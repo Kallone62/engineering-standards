@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import secrets
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -21,9 +20,7 @@ def improvement_signals(root, repo, active, harness=None):
     revision = _storage.sha(read_text(root / "engineering" / "manifest.json").encode())
     folder = _evaluation.evaluation_folder(root, repo)
     # Inspect recent samples only. A single user's ongoing retry is one sample.
-    import heapq
-    recent = heapq.nlargest(60, (p for p in folder.glob("*.json") if not p.is_symlink()),
-                            key=lambda p: p.stat().st_mtime)
+    recent = _evaluation.recent_paths(folder, 60)
     buckets = {}
     for path in recent:
         try:
@@ -119,7 +116,7 @@ def campaign_approval(root, repo, campaign_id):
     return area, approval, engine
 
 
-def approve_campaign(root, repo, plan, signal=None, cross_project=False):
+def approve_campaign(root, repo, plan, signal=None, cross_project=False, before_approval=None):
     """Owner operation; no model call or run. Pin one exact, scoped plan."""
     engine, revision = campaign_engine(root)
     active = _storage.policy(root, repo)
@@ -145,14 +142,15 @@ def approve_campaign(root, repo, plan, signal=None, cross_project=False):
     elif signal is not None:
         raise ValueError("Research plans do not consume reactive signal ids")
     campaign_id = _storage.sha(engine.canonical(plan))
-    area = campaign_area(root, repo)
-    path = area / (campaign_id + ".json")
-    # Exclusive creation prevents accidental replacement of prior approval.
+    path = campaign_area(root, repo) / (campaign_id + ".json")
+    decisions = assurance.decisions(repo, cfg)
+    if before_approval is not None:
+        before_approval()
     with path.open("x", encoding="utf-8") as stream:
         json.dump({"schema": 1, "plan": plan, "revision": revision,
                    "policy": active["checks_sha256"], "signal": signal,
                    "signal_scope": "cross_project" if cross_project else "project",
-                   "decisions": assurance.decisions(repo, cfg)}, stream, ensure_ascii=True)
+                   "decisions": decisions}, stream, ensure_ascii=True)
     return {"campaign_id": campaign_id, "status": "approved"}
 
 
@@ -430,7 +428,7 @@ def deployment_groups(root, receipt, now=None):
                          "Same project, harness, known model, approved policy and changed/unchanged turn class.",
                          "Only completed observed turns; unknown measurements remain null."]}
     if (receipt.get("status") != "published_and_installed" or not isinstance(previous, str)
-            or not isinstance(current, str) or previous == current
+            or not isinstance(current, str)
             or not all(re.fullmatch(r"[0-9a-f]{64}", x) for x in (previous, current))
             or type(start) not in (int, float) or type(end) not in (int, float)
             or not 0 < start <= end <= now < float("inf")):
@@ -439,6 +437,8 @@ def deployment_groups(root, receipt, now=None):
     result.update(previous_manifest_sha256=previous, installed_manifest_sha256=current,
                   window_seconds=DEPLOYMENT_WINDOW, minimum_turns_per_group=DEPLOYMENT_MIN_TURNS,
                   window_complete=now >= deadline)
+    if previous == current:
+        return result  # A completed unchanged installation has no comparison to make.
     groups = {}
     # Bound historical reads per enabled project; report coverage limits explicitly.
     for pid, tid, item in _evaluation.project_samples(root, limit=2000):

@@ -37,6 +37,67 @@ class AutonomyTests(unittest.TestCase):
                     autonomy.reserve(None,None,e,"three")
             self.assertEqual({p.read_text() for p in folder.iterdir()},{"one","two"})
 
+    def test_file_lock_released_on_crash_without_appending(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lock"
+            script = ("import os,sys; from pathlib import Path; import assurance; "
+                      "lock=assurance.file_lock(Path(sys.argv[1])); lock.__enter__(); os._exit(0)")
+            proc = subprocess.run([sys.executable, "-B", "-c", script, str(path)],
+                                  cwd=Path(autonomy.__file__).parent, capture_output=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            size = path.stat().st_size
+            for _ in range(3):
+                with autonomy.life.assurance.file_lock(path):
+                    with self.assertRaises((OSError, ValueError)):
+                        with autonomy.life.assurance.file_lock(path):
+                            self.fail("Lock allowed concurrent access")
+            self.assertEqual(path.stat().st_size, size)
+
+    def test_rejected_approval_does_not_consume_budget(self):
+        from contextlib import ExitStack
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            area = Path(tmp)
+            budget = area / "budget"
+            budget.mkdir()
+            envelope = {"policy": {"branch": "main", "max_campaigns": 1}}
+            plan = {"fixture": True}
+            for owner, name, value in (
+                    (autonomy, "current", envelope), (autonomy, "plan_for", plan),
+                    (autonomy, "budget_folder", budget), (autonomy.life, "campaign_area", area),
+                    (autonomy.improvement, "git", b"main\n")):
+                stack.enter_context(patch.object(owner, name, return_value=value))
+            request = {"signal": None}
+            with patch.object(autonomy.life, "approve_campaign", side_effect=ValueError("rejected")):
+                with self.assertRaisesRegex(ValueError, "rejected"):
+                    autonomy.run(None, None, request)
+            self.assertEqual(list(budget.iterdir()), [])
+            def approved(*args, **kwargs):
+                kwargs["before_approval"]()
+            with patch.object(autonomy.life, "approve_campaign", side_effect=approved), \
+                 patch.object(autonomy.life, "run_approved_campaign", return_value={"status": "blocked"}):
+                self.assertEqual(autonomy.run(None, None, request)["status"], "blocked")
+            self.assertEqual(len(list(budget.iterdir())), 1)
+
+    def test_failed_ci_cleans_only_exact_validation_ref(self):
+        import time
+        baseline, candidate = "a"*40, "b"*40
+        ref = "refs/heads/" + autonomy.BRANCH_PREFIX + candidate[:16]
+        p = {"branch": "main", "remote_url": "fixture", "ci_seconds": 60,
+             "expires_at": time.time()+60}
+        for replacement in (candidate, "c"*40):
+            with self.subTest(replacement=replacement), \
+                 patch.object(autonomy, "remote_head", side_effect=[baseline, candidate, candidate, replacement]), \
+                 patch.object(autonomy, "check_ci", side_effect=ValueError("Candidate CI did not pass")), \
+                 patch.object(autonomy.improvement, "git") as git:
+                with self.assertRaisesRegex(ValueError, "did not pass"):
+                    autonomy.stage_ci(None, p, baseline, candidate)
+                if replacement == candidate:
+                    git.assert_called_once_with(None, "push", "--force-with-lease="+ref+":"+candidate, "fixture", ":"+ref)
+                else:
+                    git.assert_not_called()
+
     def test_protected_scope_is_not_standing_authority(self):
         self.assertNotIn("engineering-standards/lifecycle.py",autonomy.AUTONOMOUS_PATHS)
         self.assertNotIn("engineering-standards/independent_eval.py",autonomy.AUTONOMOUS_PATHS)
@@ -46,10 +107,11 @@ class AutonomyTests(unittest.TestCase):
             folder=Path(tmp)
             with patch.object(autonomy.life,"campaign_area",return_value=folder):
                 with autonomy.release_lock(None,None):
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises((OSError, ValueError)):
                         with autonomy.release_lock(None,None):
                             self.fail("Concurrent execution was allowed")
-                self.assertFalse((folder/"standing-run.lock").exists())
+                with autonomy.release_lock(None,None):
+                    self.assertTrue((folder/"standing-run.lock").is_file())
 
 
     def test_standing_harbor_selection_is_explicit_and_does_not_fallback(self):

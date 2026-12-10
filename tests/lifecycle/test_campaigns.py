@@ -148,6 +148,21 @@ class CampaignsTests(fixture.LifecycleFixture):
         life.policy_path(self.root,other).unlink()
         self.assertEqual(life.cross_project_signals(self.root)["signals"],[])
 
+    def test_unchanged_installation_freezes_without_comparison(self):
+        cid, path, publication = self.publication_fixture()
+        publication.update(status="published_and_installed", installed=True,
+                           previous_manifest_sha256="d"*64, installed_manifest_sha256="d"*64,
+                           install_started_at=100, installed_at=101)
+        life.save(path, publication)
+        now = 101+life.DEPLOYMENT_WINDOW
+        report = life.deployment_observations(self.root, self.repo, now=now, finalize=True)["reports"][0]
+        self.assertTrue(report["window_complete"])
+        self.assertEqual((report["status"], report["groups"]), ("insufficient", []))
+        frozen = life.campaign_area(self.root, self.repo)/("deployment-"+cid+".json")
+        self.assertTrue(frozen.is_file())
+        self.assertEqual(life.deployment_observations(self.root, self.repo, now=now+1, finalize=True)["reports"][0], report)
+        self.assertEqual(life.deployment_signals(self.root, self.repo, "d"*64), [])
+
     def test_deployment_observation_matches_groups_and_reopens_learning(self):
         from hook_runtime import read_text
         self.start()

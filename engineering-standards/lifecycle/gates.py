@@ -10,6 +10,19 @@ from . import evaluation as _evaluation
 from . import campaigns as _campaigns
 
 
+def selected_checks(checks, approved, scope):
+    indexed = list(enumerate(checks))
+    if scope is None:
+        return indexed
+    if scope.get("kind") != "approved_check_only" or scope.get("approved_config_sha256") != approved:
+        raise ValueError("Invalid or stale check-only scope")
+    selected = [(i, check) for i, check in indexed if scope.get("check_id") ==
+                observations.digest(observations.canonical([approved, check["name"], check["argv"]]))]
+    if len(selected) != 1:
+        raise ValueError("Requested approved check missing or ambiguous")
+    return selected
+
+
 def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, executed):
     """Project the trusted Stop hook's current observations, not producer claims.
 
@@ -27,14 +40,18 @@ def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, 
         raise ValueError("Project approval no longer matches configuration")
     if value.get("reflection_version") != current or _storage.fingerprint(repo) != current:
         raise ValueError("Project changed before independent review")
-    if len(executed) != len(checks):
+    scope = value.get("task_scope")
+    selected = selected_checks(checks, active["checks_sha256"], scope)
+    if len(executed) != len(selected):
         raise ValueError("Current approved check evidence incomplete")
     receipts = []
-    for index, (check, row) in enumerate(zip(checks, executed)):
+    for (index, check), row in zip(selected, executed):
         identity = observations.digest(observations.canonical(
             [active["checks_sha256"], check["name"], check["argv"]]))
-        if (row.get("check_id") != identity or row.get("version") != current
-                or row.get("status") != "passed" or row.get("returncode") != 0):
+        code = row.get("returncode")
+        completed = type(code) is int and (row.get("status") == "passed" and code == 0
+                                           or scope is not None and row.get("status") == "failed" and code != 0)
+        if row.get("check_id") != identity or row.get("version") != current or not completed:
             raise ValueError("Current approved check evidence invalid")
         receipts.append({"config_index":index, **{k:row[k] for k in
             ("check_id","status","returncode","version","attempt","duration_ms",
@@ -76,7 +93,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         value = _storage.load(p)
         if value.get("host_turn") and value["host_turn"] != payload.get("turn_id"):
             return quiet  # Never close or overwrite a newer turn's state.
-        if value.get("goal_binding") and value.get("status") == "interrupted":
+        if value.get("status") == "interrupted":
             return quiet
         value.pop("local_verified_version", None)
         value.pop("independent_evidence", None)
@@ -112,8 +129,9 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if current != value["before"] and not checks:
             failures.append("Project changed but no approved technical checks are configured")
         executed_checks = []
-        if not failures and checks:
-            for check in checks:
+        selected = selected_checks(checks, active["checks_sha256"], task_scope)
+        if not failures and selected:
+            for _, check in selected:
                 result, evidence = observations.run_check(check, repo, active["checks_sha256"])
                 evidence["version"] = current
                 history = value.setdefault("check_diagnostics", [])
@@ -124,19 +142,23 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 if len(history) > 64:
                     del history[:-64]
                 failure = observations.check_failure(check, result, evidence)
-                if failure:
+                if failure and not (task_scope is not None and evidence["status"] == "failed"
+                                    and result is not None and result.returncode != 0):
                     failures.append(failure)
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
         try:
             value["observations"] = observations.summary(root, value)
-            if (value["observations"].get("observed_failures")
-                    or value["observations"].get("coverage") == "incomplete"):
+        except (OSError, ValueError, TypeError, KeyError):
+            value["observations"] = {"coverage": "incomplete"}
+        if (value["observations"].get("observed_failures")
+                or value["observations"].get("coverage") == "incomplete"):
+            try:
                 native = observations.native_failure_evidence(root,value,harness,payload)
                 if native is not None:
                     value["observations"]["native_failure_evidence"] = native
-        except (OSError, ValueError, TypeError, KeyError):
-            value["observations"] = {"coverage": "incomplete"}
+            except (OSError, ValueError, TypeError, KeyError):
+                value["observations"]["native_failure_evidence_unavailable"] = True
         receipts = _campaigns.campaign_receipts(root, repo)
         value["campaign_receipts"] = receipts
         if receipts and any(r["campaign_id"] not in (value.get("experience") or "") for r in receipts):
@@ -167,6 +189,8 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 required.append("learning")
         if any(assurance.knowledge(_storage.note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
+        if not _state_machine.current_turn(p, value):
+            return quiet
         if not failures and required:
             value["mechanical_evidence"] = mechanical_review_evidence(
                 root,repo,active,cfg,value,current,checks,executed_checks)
@@ -210,6 +234,8 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             for name, digest in note_evidence.items():
                 if _storage.sha(_storage.note_path(vault, name).read_bytes()) != digest:
                     failures.append("Learning changed during independent review")
+        if not _state_machine.current_turn(p, value):
+            return quiet
         if not failures:
             if required and "knowledge" in required:
                 _storage.record_knowledge_reviews(root,vault,cfg,request,value["independent_evidence"])
@@ -234,12 +260,14 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
     except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
         failures.append(str(exc))
     if value:
-        if failures:
-            value["verified_version"] = None
-        value["status"] = "unverified" if failures else "verified"
-        value["failures"] = failures
-        _storage.save(p, value)
-        if not value.get("host_turn") or value["host_turn"] == payload.get("turn_id"):
+        with assurance.file_lock(p.with_suffix(".lock"), wait=True):
+            if not _state_machine.current_turn(p, value):
+                return quiet
+            if failures:
+                value["verified_version"] = None
+            value["status"] = "unverified" if failures else "verified"
+            value["failures"] = failures
+            _storage.save(p, value)
             _evaluation.evaluation_finish(root, repo, value, current, active=active, payload=payload)
     if not failures:
         try:

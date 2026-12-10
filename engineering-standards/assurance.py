@@ -28,7 +28,7 @@ def knowledge(path):
 
 def knowledge_text(text):
     """Validate a proposed body before it is written to the shared vault."""
-    # Ignore engine-owned YAML/JSON front matter.
+    text = text.replace("\r\n", "\n")
     if text.startswith("---\n"):
         parts = text.split("\n---\n", 1)
         text = parts[1] if len(parts) == 2 else ""
@@ -585,32 +585,29 @@ def private_remote(vault, repo):
 
 
 @contextlib.contextmanager
-def lock(vault):
-    """OS-owned lock is released on process exit, including crashes."""
-    p = vault / ".git" / "engineering-memory-sync.lock"
-    if p.is_symlink():
-        raise ValueError("Linked memory lock")
+def file_lock(p, wait=False):
+    if p.is_symlink() or p.is_dir():
+        raise ValueError("Linked or legacy directory lock")
     with p.open("a+b") as f:
-        if f.tell() == 0:
-            f.write(b"\0")
-            f.flush()
         f.seek(0)
         if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            try:
-                yield
-            finally:
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            import errno, msvcrt, time
+            while True:
+                try:
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if not wait or exc.errno != errno.EACCES:
+                        raise
+                    time.sleep(.01)
         else:
             import fcntl
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                yield
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        yield
 
+
+def lock(vault):
+    return file_lock(vault / ".git" / "engineering-memory-sync.lock")
 
 def head(vault):
     return git(vault, "rev-parse", "HEAD").decode("ascii").strip()

@@ -219,6 +219,88 @@ class GatesTests(fixture.LifecycleFixture):
         self.assertIsNone(life.load(self.p)["verified_version"])
         self.assertEqual(self.file.read_text(encoding="utf-8"),"unrequested change")
 
+    def test_check_only_reports_nonzero_exit_without_running_other_checks(self):
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        requested = {"name": "requested", "argv": ["python", "-B", "-m", "unittest", "discover", "-v"]}
+        unrelated = {"name": "unrelated", "argv": [sys.executable, "-c", "raise SystemExit(9)"]}
+        cfg.write_text(json.dumps({"checks": [unrelated, requested]}), encoding="utf-8")
+        (self.repo / "test_scope.py").write_text(
+            "import unittest\nclass Broken(unittest.TestCase):\n def test_run(self): self.fail('fixture')\n",
+            encoding="utf-8")
+        life.enable(self.root, self.repo, approve=True)
+        self.payload["prompt"] = " ".join(requested["argv"])
+        token = self.start()
+        life.reflect(self.root, token, none="existing failure", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="Requested test returned exit 1.")
+        with patch.object(life.assurance, "review", return_value={"evidence":{"learning":"fixture"}}) as review:
+            result = self.event("Stop")
+            self.assertEqual(result, {}, result)
+            req = review.call_args.args[2]
+        evidence = req["mechanical_evidence"]
+        self.assertEqual(evidence["configured_check_count"], 2)
+        self.assertEqual(len(evidence["executed_checks"]), 1)
+        row = evidence["executed_checks"][0]
+        self.assertEqual((row["config_index"], row["status"], row["returncode"]), (1, "failed", 1))
+        self.assertEqual(row["check_id"], req["task_scope"]["check_id"])
+        self.assertEqual(len(req["check_diagnostics"]), 1)
+        self.assertEqual(life.load(self.p)["status"], "verified")
+        self.assertEqual(life.load(self.p)["verified_version"], life.fingerprint(self.repo))
+        # An ordinary task must still reject failed checks.
+        self.payload["prompt"] = "ordinary task"
+        token = self.start()
+        life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="fixture")
+        with patch.object(life.assurance, "review") as review:
+            blocked = self.event("Stop")
+            self.assertEqual(blocked.get("decision"), "block", blocked)
+            review.assert_not_called()
+
+    def test_late_close_cannot_revive_cancelled_or_superseded_turn(self):
+        for action in ("cancel", "supersede"):
+            with self.subTest(action=action):
+                token = self.start()
+                nonce = life.load(self.p)["nonce"]
+                life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                             decision_review="unchanged", experience="fixture")
+                def review(*args):
+                    if action == "cancel":
+                        self.event("Stop", cancelled=True)
+                    else:
+                        self.start()
+                    return {"evidence":{"learning":"fixture"}}
+                with patch.object(life.assurance, "review", side_effect=review):
+                    self.assertEqual(self.event("Stop"), {})
+                row = life.load(self.p)
+                if action == "cancel":
+                    self.assertEqual((row["nonce"], row["status"]), (nonce, "interrupted"))
+                    self.assertIsNone(row["verified_version"])
+                    self.assertNotIn("independent_evidence", row)
+                    self.assertEqual(self.event("Stop"), {})
+                    self.assertEqual(life.load(self.p)["status"], "interrupted")
+                else:
+                    self.assertNotEqual(row["nonce"], nonce)
+                    self.assertEqual(row["status"], "pending")
+                sample = life.load(life.evaluation_folder(self.root, self.repo)/(nonce+".json"))
+                self.assertNotEqual(sample["status"], "verified")
+
+    def test_native_log_failure_preserves_hook_observations(self):
+        token = self.start()
+        tool = dict(self.payload, tool_name="Bash", tool_use_id="fixture-call",
+                    tool_input={"command":"fixture"})
+        self.event("PreToolUse", **tool)
+        self.event("PostToolUseFailure", **dict(tool, error="fixture"))
+        life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="fixture")
+        with patch.object(life.observations, "native_failure_evidence", side_effect=OSError("log unavailable")), \
+             patch.object(life.assurance, "review", return_value={"evidence":{"learning":"fixture"}}) as review:
+            self.assertEqual(self.event("Stop"), {})
+        observed = review.call_args.args[2]["observations"]
+        self.assertEqual((observed["calls"], observed["paired"], observed["observed_failures"]), (1, 1, 1))
+        self.assertIn("source_read_coverage", observed)
+        self.assertTrue(observed["native_failure_evidence_unavailable"])
+        self.assertEqual(life.load(self.p)["observations"], observed)
+
     def test_pending_sync_does_not_claim_distributed_success(self):
         token = self.start()
         life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo,

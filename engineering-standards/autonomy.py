@@ -6,7 +6,6 @@ unrelated project. All model work is delegated to the existing approved
 campaign runner. GitHub validation is on the exact candidate SHA before
 publication. The installed trusted runtime, not candidate code, controls it.
 """
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -386,25 +385,27 @@ def stage_ci(repo,p,baseline,candidate):
         raise ValueError("Candidate staging ref was not confirmed")
     end=time.monotonic()+p["ci_seconds"]
     while time.monotonic()<end and time.time()<p["expires_at"]:
-        evidence=check_ci(repo,p,candidate,branch)
+        try:
+            evidence=check_ci(repo,p,candidate,branch)
+        except ValueError as exc:
+            try:
+                cleanup_validation_ref(repo,p,ref,candidate)
+            except (OSError,ValueError,subprocess.TimeoutExpired):
+                raise ValueError(str(exc)+"; validation branch cleanup pending") from exc
+            raise
         if evidence:
             return evidence
         time.sleep(min(10,max(0,end-time.monotonic())))
     return None
 
 
-@contextlib.contextmanager
-def release_lock(root,repo):
-    lock=life.campaign_area(root,repo)/"standing-run.lock"
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        raise ValueError("Another standing campaign is running or needs recovery")
-    try:
-        yield
-    finally:
-        lock.rmdir()
+def cleanup_validation_ref(repo,p,ref,candidate):
+    if remote_head(repo,p,ref)==candidate:
+        improvement.git(repo,"push","--force-with-lease="+ref+":"+candidate,p["remote_url"],":"+ref)
 
+
+def release_lock(root,repo):
+    return life.assurance.file_lock(life.campaign_area(root,repo)/"standing-run.lock")
 
 def release(root,repo,cid):
     with release_lock(root,repo):
@@ -501,8 +502,7 @@ def _release(root,repo,cid):
     # Clean only our exact validation branch; no deletion of user branches.
     ref="refs/heads/"+evidence["branch"]
     try:
-        if remote_head(repo,p,ref)==candidate:
-            improvement.git(repo,"push","--force-with-lease="+ref+":"+candidate,p["remote_url"],":"+ref)
+        cleanup_validation_ref(repo,p,ref,candidate)
     except (OSError,ValueError,subprocess.TimeoutExpired):
         state["validation_branch_cleanup_pending"]=True
     if p["install"]:
@@ -541,11 +541,11 @@ def run(root,repo,request):
             raise ValueError("Campaign must start on the authorized source branch")
         plan=plan_for(root,repo,envelope,request)
         cid=life.sha(improvement.canonical(plan))
-        if (life.campaign_area(root,repo)/(cid+".json")).exists():
+        if os.path.lexists(life.campaign_area(root,repo)/(cid+".json")):
             raise ValueError("Campaign already exists; inspect its result")
-        reserve(root,repo,envelope,cid)
         life.approve_campaign(root,repo,plan,request["signal"],
-                              cross_project=request.get("signal_scope")=="cross_project")
+                              cross_project=request.get("signal_scope")=="cross_project",
+                              before_approval=lambda: reserve(root,repo,envelope,cid))
         result=life.run_approved_campaign(root,repo,cid)
         if result["status"]=="ready_for_independent_review":
             return recorded_release(root,repo,cid)

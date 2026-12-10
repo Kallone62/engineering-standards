@@ -5,7 +5,6 @@ Fresh CLI turns, one project at a time. The host's actual hook receipt, not
 CLI exit zero or an agent claim, determines progress and completion.
 """
 import argparse
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -115,32 +114,8 @@ def approval(root, repo):
     return policy["checks_sha256"]
 
 
-@contextlib.contextmanager
 def lock(root, repo):
-    path = state_path(root, repo).with_suffix(".lock")
-    if path.is_symlink():
-        raise ValueError("Linked goal lock")
-    with path.open("a+b") as f:
-        if f.tell() == 0:
-            f.write(b"\0")
-            f.flush()
-        f.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            try:
-                yield
-            finally:
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                yield
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-
+    return assurance.file_lock(state_path(root, repo).with_suffix(".lock"))
 
 def marker(attempt):
     return "ENGINEERING GOAL ATTEMPT " + attempt + "\n"
@@ -239,7 +214,9 @@ def recall_query(state):
     def excerpt(text, size):
         if len(text) <= size:
             return text
-        left = size // 2
+        if size <= 3:
+            return text[:max(0, size)]
+        left = (size - 3) // 2
         return text[:left] + " … " + text[-(size - left - 3):]
 
     definition = state["spec"]
@@ -254,7 +231,8 @@ def recall_query(state):
     review = feedback.get("blocking_reason") or feedback.get("findings", "")
     parts = [s for s in (excerpt(scope, 800), failures, excerpt(review, 400), excerpt(unmet, 400)) if s]
     limit = life.RECALL_CHARS - sum(len(s) + 1 for s in parts)
-    return "\n".join([excerpt(definition["objective"], limit), *parts]).replace("\0", " ")
+    query = "\n".join(s for s in [excerpt(definition["objective"], limit), *parts] if s)
+    return excerpt(query, life.RECALL_CHARS).replace("\0", " ")
 
 
 def receipt_locator(root, repo, binding_value):

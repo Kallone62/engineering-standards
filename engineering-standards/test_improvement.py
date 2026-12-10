@@ -160,7 +160,13 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.git("commit", "-m", "approved project checks")
         life.enable(installed, self.repo, approve=True)
         plan = dict(self.plan, baseline=improvement.head(self.repo), origin="research")
-        approved = life.approve_campaign(installed, self.repo, plan)
+        from unittest.mock import Mock
+        reserve = Mock()
+        with self.assertRaises(ValueError):
+            life.approve_campaign(installed, self.repo, plan, signal="invalid", before_approval=reserve)
+        reserve.assert_not_called()
+        approved = life.approve_campaign(installed, self.repo, plan, before_approval=reserve)
+        reserve.assert_called_once_with()
         cid = approved["campaign_id"]
         self.assertIn(cid, life.campaign_context(installed, self.repo))
         result = life.run_approved_campaign(installed, self.repo, cid)

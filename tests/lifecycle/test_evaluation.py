@@ -120,6 +120,31 @@ class EvaluationTests(fixture.LifecycleFixture):
             self.assertNotIn("routine check", text)
             self.assertNotIn(str(self.repo), text)
 
+    def test_check_launch_and_timeout_categories(self):
+        for failure in ("fixture: exit 1", "fixture: exit -1", "fixture: TimeoutExpired", "fixture: OSError"):
+            with self.subTest(failure=failure):
+                self.assertEqual(life.evaluation_failure_categories([failure]), ["checks"])
+
+    def test_disappearing_sample_does_not_hide_valid_evidence(self):
+        token = self.start()
+        life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged")
+        self.assertEqual(self.event("Stop"), {})
+        folder = life.evaluation_folder(self.root, self.repo)
+        gone = folder / ("f"*64+".json")
+        gone.write_text("{}", encoding="utf-8")
+        original_stat = Path.stat
+        def stat(path, *args, **kwargs):
+            if path == gone:
+                raise FileNotFoundError("fixture disappeared")
+            return original_stat(path, *args, **kwargs)
+        with patch.object(Path, "stat", stat):
+            records = life.diagnostic_report(self.root, self.repo)["records"]
+            self.assertEqual(len(records), 1)
+            active = life.policy(self.root, self.repo)
+            self.assertIsInstance(life.improvement_signals(self.root, self.repo, active)["signals"], list)
+            self.assertEqual(len(list(life.project_samples(self.root))), 1)
+
     def test_evaluation_interrupted_and_unknown_observations(self):
         self.start()
         self.event("Stop", cancelled=True)

@@ -125,6 +125,12 @@ class GoalTests(unittest.TestCase):
                 self.assertNotIn("OLD_DETAIL", query)
                 self.assertNotIn(self.state["attempt"], query)
 
+    def test_recall_query_handles_tiny_remaining_budget(self):
+        self.state["spec"] = {"objective": "x"*500, "constraints": [], "acceptance_criteria": {"a": "y"*200}}
+        for size in range(0, 8):
+            with self.subTest(size=size), patch.object(life, "RECALL_CHARS", size):
+                self.assertLessEqual(len(goal.recall_query(self.state)), size)
+
     def test_only_exact_current_prompt_binds_and_legacy_only_while_in_flight(self):
         current = goal.prompt_for(self.state)
         legacy = goal.prompt_for(self.state, legacy=True)
