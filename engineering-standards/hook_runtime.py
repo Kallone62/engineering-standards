@@ -332,7 +332,39 @@ def dispatch_inner(harness, event, payload, root=ROOT, approved_sha256=None, glo
     return {"decision": "continue" if harness == "antigravity" else "block", "reason": reason}
 
 
+def run_verified_unittest(start_dir, pattern):
+    """A successful unittest process must contain a passing test or subtest."""
+    import unittest
+
+    class VerifiedResult(unittest.TextTestResult):
+        passed = 0
+
+        def addSuccess(self, test):
+            super().addSuccess(test)
+            self.passed += 1
+
+        def addSubTest(self, test, subtest, err):
+            super().addSubTest(test, subtest, err)
+            if err is None:
+                self.passed += 1
+
+        def wasSuccessful(self):
+            return super().wasSuccessful() and self.passed > 0
+
+    suite = unittest.TestLoader().discover(start_dir, pattern=pattern)
+    result = unittest.TextTestRunner(verbosity=2, resultclass=VerifiedResult).run(suite)
+    if not result.passed:
+        print("Engineering verification: no passing test or subtest", file=sys.stderr)
+    return 0 if result.wasSuccessful() else 1
+
+
 def main():
+    if sys.argv[1:2] == ["--verify-unittest"]:
+        parser = argparse.ArgumentParser(description="Reject empty or nonpassing unittest runs")
+        parser.add_argument("-s", "--start-directory", default=".")
+        parser.add_argument("-p", "--pattern", default="test*.py")
+        args = parser.parse_args(sys.argv[2:])
+        raise SystemExit(run_verified_unittest(args.start_directory, args.pattern))
     if sys.argv[1:2] == ["--scoped-rules"]:
         parser = argparse.ArgumentParser(description="Read only selected verified worker rule cards")
         parser.add_argument("cards", nargs="+", choices=RULE_CARDS)

@@ -112,7 +112,7 @@ Model kapasitesine güvenmek ile kontrolsüz çalıştırmak farklıdır. Gereks
 
 ### Teknik güvence
 
-Amacımız, kritik mühendislik ve üretim kurallarının uygulanmasını yalnızca AI'nın talimatlara uyma kabiliyetine bağlı bırakmamaktır. Otomatik olarak güvenceye alınabilen kritik koşullar mümkün olduğunca teknik mekanizmalarla korunmalı, bu mekanizmaların gerçekten çalıştığı doğrulanmalıdır. Otomatik güvence sağlanamayan koşullar, bunun gerekçesi ve alternatif doğrulama yolu açıkça belirtilmelidir. Teknik mekanizmalar amacı ve bağlayıcı sınırları korumalı, AI'nın yöntem seçme özgürlüğünü gereksiz yere kısıtlamamalıdır. Kullanılacak mekanizmaları orkestratör belirler.
+Kritik mühendislik ve üretim koşullarını mümkün olduğunca çalıştığı doğrulanmış teknik mekanizmalarla koru; AI'ın talimatı hatırlamasına bırakma. Aynı mekanik işlemi tarif eden talimatı ancak eşdeğer güvence geçerli kapsamın tamamında sağlanmışsa kaldır. Otomatik güvencenin kapsamadığı koşulu, gerekçesini ve alternatif doğrulamayı açık tut. Amaç ve bağlayıcı sınırları koru; yöntem özgürlüğünü gereksiz kısıtlama. Mekanizmayı orkestratör seçer.
 
 ### Mühendislik altyapısının geliştirilmesi
 

@@ -37,3 +37,24 @@ Bağımsız inceleme verilen görevi ve geçerli bağlayıcı koşulları doğru
 ### Bağımsız incelemenin bağlamı ve ret gerekçesi
 
 Stop hook'u, zaten manifest ile doğruladığı üç ortak mühendislik belgesinin tam içeriğini ve özetini mevcut bağımsız inceleme talebine ekler. İnceleyiciye ilgisiz ev dizini/üst dizin dosyalarına erişim yetkisi verilmez; bilinmeyen ek kullanıcı kurallarına tam uyum iddia edilmez. Kapsam içindeki bağlayıcı koşullar ve zorunlu öğrenme/kanıt denetimleri korunur. Native Codex süreç incelemesi, olumsuz kararın somut bağlayıcı koşul veya zorunlu kanıt açığını ayrı `blocking_reason` alanında açıklamak zorundadır. Olumlu genel bulgular ve süreç gözlem sınırları ret gerekçesinin yerine geçmez. Çelişkili veya gerekçesiz olumsuz karar yine doğrulanmamış kalır; olumsuz karar başarıya çevrilmez. `status` ve `diagnostics` yerel `rejected_review` alanında sınırlı bulguları, gerekçeyi, kanıtları ve talep/yanıt hash'lerini gösterir. Yeni ajan, model çağrısı veya ek yetki yoktur. Harici Python reviewer arayüzü mevcut biçimiyle desteklenir.
+
+### Teknik güvence: mekanik denetimlerin kapsamı
+
+Bu başvuru bölümü genel çalışma talimatlarına ek bir zorunlu okuma değildir. Amaç, mekanik denetimleri mevcut yürütme zincirinde tutmak ve yalnızca aynı işin talimat tekrarını kaldırmaktır.
+
+| Koşul | Teknik güvence ve sınır |
+|---|---|
+| Onaylı kontrolün çalıştırılması, hata ve zaman aşımı | Mevcut Stop hook'u, onaylı argv, gerçek süreç sonucu ve kapanış kapısı; yalnız etkin/onaylı kapsamda. |
+| Güncel çalışma ağacı ve kontrol kimliği | Kapanış fingerprint'i, yapılandırma özeti ve incelemeye bağlı mekanik kanıt; semantik doğruluk değildir. |
+| Standartların ve kapsamlı kural kartlarının bütünlüğü | Kurulum manifesti ve belge/alıntı doğrulaması. Doğrulanmış içerik, modelin anladığını tek başına ispatlamaz. |
+| Boş veya tümü atlanmış unittest koşusunun başarılı görünmesi | `hook_runtime.py --verify-unittest`: unittest sonuç nesnesi, en az bir başarılı test veya alt test, hata ve başarısızlıkların korunması. CI'da normal ve bellek entegrasyonu koşularında kullanılır. |
+| Diğer test araçlarının kapsama/yürütme kanıtı | İlgili projede açıkça seçilen mevcut araç ve onaylı kontrol; unittest kapısı bunların yerine geçmez. |
+| İhtiyaca uygun çözüm, testlerin ayırt ediciliği, lisans, mimari, öğrenmenin ve incelemenin içeriği | Orkestratör ve gerekli bağımsız inceleme; mevcut kanıt ve araçlarla desteklenir, salt çıkış koduyla sertifikalandırılmaz. |
+
+Python unittest kullanan projeler bu kapıyı mevcut onaylı kontrol mekanizmasında seçebilir:
+
+```sh
+python -B /path/to/installed/hook_runtime.py --verify-unittest -s tests
+```
+
+İsteğe bağlı `-p` keşif desenini değiştirir. Varsayılan `test*.py` desenidir. Karma koşularda gerekçeli atlamalar veya beklenen başarısızlıklar mümkündür; en az bir gerçek başarı ve normal unittest başarı koşulu aranır. Kapı testlerin kapsamının yeterli olduğunu, testlerin değiştirilemeyeceğini veya düşmanca kodun izole edildiğini iddia etmez. CI'daki Python 3.11 ve platform koşulları korunur. Yeni bağımlılık, yeni ajan, tüm projelere zorunlu lint kuralı ya da mevcut onayların kendiliğinden genişletilmesi yoktur.
