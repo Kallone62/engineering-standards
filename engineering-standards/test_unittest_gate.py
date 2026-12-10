@@ -21,6 +21,39 @@ class VerifiedUnittestTests(unittest.TestCase):
                                    "-s", str(root), "-p", pattern], cwd=root,
                                   capture_output=True, text=True, timeout=20)
 
+    def run_external_project(self, project_modules, runtime_modules, imports, assertion):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "project"
+            tests = root / "tests"
+            tests.mkdir(parents=True)
+            runtime = Path(tmp) / "runtime"
+            runtime.mkdir()
+            script = runtime / SCRIPT.name
+            script.write_bytes(SCRIPT.read_bytes())
+            for folder, modules in ((root, project_modules), (runtime, runtime_modules)):
+                for name, content in modules.items():
+                    (folder / (name + ".py")).write_text(content, encoding="utf-8")
+            (tests / "test_fixture.py").write_text(
+                "import unittest\n" + imports + "\nclass Fixture(unittest.TestCase):\n"
+                "    def test_project(self):\n" + assertion + "\n", encoding="utf-8")
+            for command in (["-m", "unittest", "discover"], [str(script), "--verify-unittest"]):
+                with self.subTest(command=command):
+                    result = subprocess.run([sys.executable, "-B", "-E", *command, "-s", "tests"],
+                                            cwd=root, capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_external_project_root_import(self):
+        self.run_external_project({"myapp": "VALUE = 42\n"}, {}, "import myapp",
+                                  "        self.assertEqual(myapp.VALUE, 42)")
+
+    def test_external_project_module_is_not_shadowed(self):
+        self.run_external_project({"goal": "OWNER = 123\n"}, {"goal": "OWNER = -1\n"}, "import goal",
+                                  "        self.assertEqual(goal.OWNER, 123)")
+
+    def test_runtime_directory_is_not_exposed_to_project_tests(self):
+        self.run_external_project({}, {"es_private_gate_fixture": "VALUE = 1\n"}, "import importlib.util",
+                                  "        self.assertIsNone(importlib.util.find_spec('es_private_gate_fixture'))")
+
     def test_empty_and_wrong_pattern_fail(self):
         for result in (self.run_suite(),
                        self.run_suite("    def test_ok(self): pass\n", "absent*.py")):

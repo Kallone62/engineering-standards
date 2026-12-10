@@ -163,12 +163,14 @@
     "@implementation": [
       "Kod geliştirme, entegrasyon ve refactoring",
       [
+        "goals.md",
         "engineering-method.md",
         "integration.md",
         "implementation.md",
         "testing.md",
         "architecture.md",
         "system-quality.md",
+        "system-safety.md",
         "research-records.md",
         "agent-safety.md"
       ]

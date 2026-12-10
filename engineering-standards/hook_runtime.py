@@ -418,6 +418,11 @@ def run_verified_unittest(start_dir, pattern):
         def wasSuccessful(self):
             return super().wasSuccessful() and self.passed > 0
 
+    # Match native unittest discovery without exposing the wrapper directory.
+    # Preserve the interpreter's explicit safe-path mode (-P / -I).
+    if __name__ == "__main__" and not sys.flags.safe_path:
+        sys.path[0] = os.getcwd()
+
     suite = unittest.TestLoader().discover(start_dir, pattern=pattern)
     result = unittest.TextTestRunner(verbosity=2, resultclass=VerifiedResult).run(suite)
     if not result.passed:

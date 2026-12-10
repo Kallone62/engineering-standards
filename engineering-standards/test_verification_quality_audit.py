@@ -71,6 +71,10 @@ CASES.extend([
      "test_goal", "Doğrulanmamış goal kapanışının kabulü"]
 ])
 
+# External project discovery must use the project, not the installed runtime directory.
+CASES.append(("U01", "hook_runtime.py", "sys.path[0] = os.getcwd()",
+              "pass", "test_unittest_gate", "Harici proje import yolunun ve modül izolasyonunun bozulması"))
+
 def run(root, modules):
     try:
         p = subprocess.run([sys.executable, "-B", "-m", "unittest", *modules.split()],
