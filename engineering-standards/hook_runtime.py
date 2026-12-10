@@ -420,7 +420,7 @@ def run_verified_unittest(start_dir, pattern):
 
     # Match native unittest discovery without exposing the wrapper directory.
     # Preserve the interpreter's explicit safe-path mode (-P / -I).
-    if __name__ == "__main__" and not sys.flags.safe_path:
+    if __name__ == "__main__" and not (sys.flags.isolated or getattr(sys.flags, "safe_path", False)):
         sys.path[0] = os.getcwd()
 
     suite = unittest.TestLoader().discover(start_dir, pattern=pattern)

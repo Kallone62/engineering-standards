@@ -56,6 +56,43 @@ class VerifiedUnittestTests(unittest.TestCase):
         self.run_external_project({}, {"es_private_gate_fixture": "VALUE = 1\n"}, "import importlib.util",
                                   "        self.assertIsNone(importlib.util.find_spec('es_private_gate_fixture'))")
 
+    def test_legacy_flags_and_safe_import_paths(self):
+        launcher = """import runpy, sys
+from pathlib import Path
+flags = sys.flags
+class LegacyFlags:
+    def __getattr__(self, name):
+        if name == 'safe_path':
+            raise AttributeError(name)
+        return getattr(flags, name)
+sys.flags = LegacyFlags()
+sys.argv = sys.argv[1:]
+if not flags.isolated:
+    sys.path[0] = str(Path(sys.argv[0]).parent)
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = root / "tests"
+            tests.mkdir()
+            (root / "es_project_import_fixture.py").write_text("VALUE = 42\n", encoding="utf-8")
+            modes = [([], True), (["-I"], True), ([], False), (["-I"], False)]
+            if hasattr(sys.flags, "safe_path"):
+                modes.append((["-P"], False))
+            for flags, legacy in modes:
+                with self.subTest(flags=flags, legacy=legacy):
+                    assertion = "assertIsNone" if flags else "assertIsNotNone"
+                    (tests / "test_fixture.py").write_text(
+                        "import unittest, importlib.util\nclass Fixture(unittest.TestCase):\n"
+                        "    def test_project(self):\n"
+                        f"        self.{assertion}(importlib.util.find_spec('es_project_import_fixture'))\n",
+                        encoding="utf-8")
+                    command = ["-c", launcher, str(SCRIPT)] if legacy else [str(SCRIPT)]
+                    result = subprocess.run([sys.executable, "-B", "-E", *flags, *command,
+                                             "--verify-unittest", "-s", "tests"], cwd=root,
+                                            capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_empty_and_wrong_pattern_fail(self):
         for result in (self.run_suite(),
                        self.run_suite("    def test_ok(self): pass\n", "absent*.py")):
