@@ -12,3 +12,7 @@ Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görev
 
 Her model ve harness için role uygun sabit talimatları aynı sırada bir kez ver. Ardından onaylı hedefi, sınırları ve kabul kriterlerini ver. Deneme kimliği ve güncel kanıtları en sona koy. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 <!-- engineering-standards:end -->
+
+## Kaynak repo: lifecycle geliştirme
+
+Lifecycle kodu, ilgili testler veya belgeler üzerinde çalışıyorsan önce [ajan geliştirme haritasını](docs/lifecycle/agent-summary.md) oku; göreve uygun kaynakları oradan seç. Bu yönlendirme yalnız bu repo içindir.
