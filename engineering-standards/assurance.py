@@ -53,19 +53,18 @@ def relative_file(repo, name):
     p = repo.joinpath(*parts)
     if not p.resolve().is_relative_to(repo) or any(q.is_symlink() for q in (p, *p.parents) if repo in q.parents):
         raise ValueError("Linked or escaping decision record")
-    if not p.is_file() or p.stat().st_size > 8 * 1024 * 1024:
-        raise ValueError("Missing or oversized decision record: " + name)
+    if not p.is_file():
+        raise ValueError("Missing decision record: " + name)
     return p
 
 
 def acceptance_criteria(value):
     """Only explicit criteria in the existing hash-approved project policy."""
-    if not isinstance(value, dict) or len(value) > 24:
-        raise ValueError("Expected at most 24 acceptance criteria")
+    if not isinstance(value, dict):
+        raise ValueError("Expected explicit acceptance criteria")
     for key, description in value.items():
         if (not isinstance(key, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", key)
-                or not isinstance(description, str) or not description.strip()
-                or len(description) > 1000):
+                or not isinstance(description, str) or not description.strip()):
             raise ValueError("Invalid acceptance criterion")
     return value
 
@@ -94,8 +93,7 @@ def acceptance_results(criteria, results):
     for key, row in results.items():
         if (not isinstance(row, dict) or set(row) != {"status", "evidence"}
                 or row["status"] not in ("pass", "fail", "insufficient")
-                or not isinstance(row["evidence"], str) or not row["evidence"].strip()
-                or len(row["evidence"]) > 2000):
+                or not isinstance(row["evidence"], str) or not row["evidence"].strip()):
             raise ValueError("Invalid acceptance criterion evidence: " + key)
     return results
 
@@ -119,7 +117,7 @@ def settings(repo, approved):
     if not isinstance(cfg, dict) or set(cfg) - {"decision_records", "reviewer", "acceptance_criteria"}:
         raise ValueError("Invalid assurance configuration")
     records = cfg.get("decision_records", [])
-    if not isinstance(records, list) or len(records) > 32 or any(not isinstance(n, str) for n in records) or len(set(records)) != len(records):
+    if not isinstance(records, list) or any(not isinstance(n, str) for n in records) or len(set(records)) != len(records):
         raise ValueError("Invalid decision record list")
     for name in records:
         relative_file(repo, name)
@@ -134,14 +132,16 @@ def settings(repo, approved):
 
 
 def reviewer_path(repo, config):
-    if not isinstance(config, dict) or set(config) not in ({"path", "sha256"}, {"kind", "path", "sha256"}) or config.get("kind", "python") not in ("python", "codex") or not isinstance(config["path"], str):
-        raise ValueError("Reviewer must pin an external Python entrypoint")
+    if not isinstance(config, dict) or not {"path", "sha256"} <= set(config) or set(config) - {"kind", "path", "sha256", "timeout_seconds"} or config.get("kind", "python") not in ("python", "codex") or not isinstance(config["path"], str):
+        raise ValueError("Reviewer must pin an external Python adapter or native Codex executable")
+    if "timeout_seconds" in config and (type(config["timeout_seconds"]) is not int or config["timeout_seconds"] <= 0):
+        raise ValueError("Reviewer timeout must be a positive explicitly approved number of seconds")
     p = Path(config["path"])
     kind = config.get("kind", "python")
     if not p.is_absolute() or (kind == "python" and p.suffix.lower() != ".py") or (kind == "codex" and p.suffix.lower() not in ("", ".exe")) or any(q.is_symlink() for q in (p, *p.parents)):
-        raise ValueError("Reviewer must be an absolute, unlinked Python file")
+        raise ValueError("Reviewer must be an absolute, unlinked file of the approved kind")
     p = p.resolve(strict=True)
-    if p.is_relative_to(repo) or not p.is_file() or p.stat().st_size > (512 * 1024 * 1024 if kind == "codex" else 1024 * 1024):
+    if p.is_relative_to(repo) or not p.is_file():
         raise ValueError("Reviewer must live outside the project")
     if digest(p.read_bytes()) != config["sha256"]:
         raise ValueError("Approved reviewer changed")
@@ -157,40 +157,29 @@ def string_schema(keys):
             "required": list(keys), "additionalProperties": False}
 
 
-def codex_call(executable, prompt, schema):
-    """Fresh, read-only session in a temporary directory, using approved native CLI.
-    No project hooks, prior chat or raw transcripts. Read-only is not a secrecy boundary.
-    """
-    # Size the initial budget by structured review complexity; retry only a
-    # timeout. Isolate retry artifacts so a late child cannot supply stale proof.
-    complex_review = len(prompt.encode("utf-8")) > 16000 or len(json.dumps(schema)) > 3000
-    for budget in (360 if complex_review else 180, 600):
-        with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
-            base = Path(folder)
-            spec, result = base / "schema.json", base / "result.json"
-            spec.write_text(json.dumps(schema), encoding="utf-8")
-            argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
-                    "-c", "features.hooks=false", "-c", 'approval_policy="never"']
-            # Ignoring user config can leave native Windows without a sandbox
-            # backend. Select the supported isolated backend explicitly; retain
-            # read-only and never, and never retry with broader permissions.
-            if sys.platform == "win32":
-                argv.extend(["-c", 'windows.sandbox="elevated"'])
-            argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
-                         "--output-schema", str(spec), "--output-last-message", str(result), "-"])
-            try:
-                proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, timeout=budget, check=False)
-            except subprocess.TimeoutExpired:
-                if budget == 600:
-                    raise ValueError("Independent Codex review timed out after expanded budget") from None
-                continue
-            if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
-                raise ValueError("Independent Codex session failed or returned no evidence")
-            data = json.loads(result.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("Invalid independent Codex response")
-            return data
+def codex_call(executable, prompt, schema, *, timeout=None):
+    """Fresh approved read-only session; no prompt-size-derived deadline."""
+    with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
+        base = Path(folder)
+        spec, result = base / "schema.json", base / "result.json"
+        spec.write_text(json.dumps(schema), encoding="utf-8")
+        argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
+                "-c", "features.hooks=false", "-c", 'approval_policy="never"']
+        if sys.platform == "win32":
+            argv.extend(["-c", 'windows.sandbox="elevated"'])
+        argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
+                     "--output-schema", str(spec), "--output-last-message", str(result), "-"])
+        try:
+            proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            raise ValueError("Independent Codex review timed out; no verified evidence") from None
+        if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
+            raise ValueError("Independent Codex session failed or returned no evidence")
+        data = json.loads(result.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid independent Codex response")
+        return data
 
 
 # Qualitative assessment dimensions; never average away a binding violation.
@@ -216,7 +205,7 @@ def process_quality(value):
     for item in value.values():
         if (not isinstance(item, dict) or set(item) != {"status", "evidence"}
                 or item["status"] not in PROCESS_STATES or not isinstance(item["evidence"], str)
-                or not item["evidence"].strip() or len(item["evidence"]) > 1000):
+                or not item["evidence"].strip()):
             raise ValueError("Invalid process evaluation evidence")
     return value
 
@@ -246,14 +235,13 @@ class ReviewRejected(ValueError):
 def rejection(data, request, key, response_hash):
     """Keep the exact review's diagnostics available for a later repair."""
     findings = data.get("findings")
-    findings = findings[:4000] if isinstance(findings, str) else ""
+    findings = findings if isinstance(findings, str) else ""
     blocker = data.get("blocking_reason")
     if not isinstance(blocker, str) or not blocker.strip():
         blocker = ("Reviewer did not identify a concrete blocking requirement; review remains unverified"
                    if request.get("process_evaluation") else findings)
-    blocker = blocker[:1000]
     proofs = data.get("evidence")
-    evidence = ({name: proofs[name][:4000] for name in request["required"]
+    evidence = ({name: proofs[name] for name in request["required"]
                  if isinstance(proofs.get(name), str)} if isinstance(proofs, dict) else {})
     return ReviewRejected("Independent reviewer did not pass (" + data["verdict"] + "): " + blocker,
                           process_quality(data.get("process_quality")), data["verdict"], key,
@@ -286,7 +274,7 @@ def native_review_data(request):
             "\nRequest data: " + json.dumps(current, ensure_ascii=True))
 
 
-def codex_review(executable, request, key):
+def codex_review(executable, request, key, *, timeout=None):
     from hook_runtime import render_context
 
     required = request["required"]
@@ -314,7 +302,7 @@ def codex_review(executable, request, key):
                         "Use the decision paths listed in the request data.")
         paths = {"project": project, "decisions": list(request["decisions"])}
         blind = codex_call(executable, render_context(instructions, "Request data: " + json.dumps(paths)),
-                           string_schema(fields))
+                           string_schema(fields), timeout=timeout)
         if set(blind) != set(fields) or any(not isinstance(blind[f], str) or not blind[f].strip() for f in fields):
             raise ValueError("Incomplete blind handoff reconstruction")
     schema = {"type": "object", "properties": {
@@ -459,7 +447,7 @@ def codex_review(executable, request, key):
             "project acceptance criteria.")
     current = (native_review_data(request) +
                "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
-    data = codex_call(executable, render_context(prompt, current), schema)
+    data = codex_call(executable, render_context(prompt, current), schema, timeout=timeout)
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
     if data["verdict"] != "pass":
@@ -471,7 +459,7 @@ def codex_review(executable, request, key):
     result = {"request_sha256": key, "verdict": data["verdict"], "evidence": data["evidence"],
               "blind_reconstruction": blind}
     if isinstance(data.get("findings"), str) and data["findings"].strip():
-        result["findings"] = data["findings"][:1000]
+        result["findings"] = data["findings"]
     if request.get("process_evaluation") is True:
         result["process_quality"] = process_quality(data["process_quality"])
     if criteria:
@@ -497,7 +485,7 @@ def review(repo, config, request):
     key = digest(raw)
     if config["reviewer"].get("kind", "python") == "codex":
         try:
-            data = codex_review(p, request, key)
+            data = codex_review(p, request, key, timeout=config["reviewer"].get("timeout_seconds"))
         except ReviewRejected:
             reviewer_path(repo, config["reviewer"])
             raise
@@ -506,7 +494,7 @@ def review(repo, config, request):
         with tempfile.TemporaryDirectory(prefix="engineering-review-") as cwd:
             result = subprocess.run([sys.executable, "-I", str(p)], cwd=cwd,
                                     input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    timeout=30, check=False)
+                                    timeout=config["reviewer"].get("timeout_seconds"), check=False)
         if result.returncode or len(result.stdout) > 1024 * 1024:
             raise ValueError("Independent reviewer failed or returned oversized evidence")
         response = result.stdout
@@ -522,14 +510,14 @@ def review(repo, config, request):
         raise ValueError("Independent evidence missing")
     for name in request["required"]:
         proof = proofs.get(name)
-        if not isinstance(proof, str) or not proof.strip() or len(proof) > 4000:
+        if not isinstance(proof, str) or not proof.strip():
             raise ValueError("Independent evidence missing: " + name)
     reviewer_path(repo, config["reviewer"])
     result = {"request_sha256": key, "response_sha256": digest(response),
               "evidence": {name: proofs[name] for name in request["required"]},
               "blind_reconstruction": data.get("blind_reconstruction")}
     if isinstance(data.get("findings"), str) and data["findings"].strip():
-        result["findings"] = data["findings"][:1000]
+        result["findings"] = data["findings"]
     if criteria:
         result["acceptance_results"] = require_acceptance_pass(criteria, data.get("acceptance_results"))
     if request.get("goal_review") is not None:

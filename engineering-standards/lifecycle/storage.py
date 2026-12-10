@@ -89,7 +89,7 @@ def _checked_command(argv, cwd):
     raise ValueError("Unsupported lifecycle command")
 
 
-def command(argv, cwd, timeout=10):
+def command(argv, cwd, timeout=None):
     """Run only the fixed Git and verified memory-engine operations of lifecycle."""
     approved = _checked_command(argv, cwd)
     options = dict(cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -216,13 +216,10 @@ def fingerprint(repo):
         raise ValueError("Submodule contents require separate verification")
     names = sorted(set(git(repo, "ls-files", "--cached", "--others",
                             "--exclude-standard", "-z").split(b"\0")) - {b""})
-    if len(names) > _models.MAX_FILES:
-        raise ValueError("Worktree exceeds verification file limit")
     track_mode = (os.name != "nt"
                   and git(repo, "config", "--type=bool", "--default=true", "--get", "core.filemode").strip() == b"true")
     # Version the representation so pre-upgrade receipts cannot certify current state.
     h = hashlib.sha256(b"worktree-v2\0" + head + b"\0" + index)
-    total = 0
     for name in names:
         path = repo / os.fsdecode(name)
         if not path.resolve().is_relative_to(repo) or any(p.is_symlink() for p in (path, *path.parents) if repo in p.parents):
@@ -237,14 +234,21 @@ def fingerprint(repo):
         size = file_stat.st_size
         if track_mode:
             h.update(b"x" if file_stat.st_mode & stat.S_IXUSR else b"-")
-        total += size
-        if total > _models.MAX_BYTES:
-            raise ValueError("Worktree exceeds verification byte limit")
+        content = hashlib.sha256()
+        remaining = size
         with path.open("rb") as handle:
-            data = handle.read(size + 1)
-        if len(data) != size:
-            raise ValueError("Project file changed during verification")
-        h.update(b"file" + bytes.fromhex(sha(data)))
+            opened = os.fstat(handle.fileno())
+            if not os.path.samestat(opened, file_stat) or opened.st_size != size:
+                raise ValueError("Project file changed before verification")
+            while remaining:
+                chunk = handle.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise ValueError("Project file changed during verification")
+                content.update(chunk)
+                remaining -= len(chunk)
+            if handle.read(1) or os.fstat(handle.fileno()).st_mtime_ns != file_stat.st_mtime_ns:
+                raise ValueError("Project file changed during verification")
+        h.update(b"file" + content.digest())
     return h.hexdigest()
 
 
@@ -269,7 +273,7 @@ def memory_engine(vault):
 
 def memory(vault, *args):
     engine = memory_engine(vault)
-    result = json.loads(command([sys.executable, str(engine), *args], vault, timeout=20).decode("utf-8"))
+    result = json.loads(command([sys.executable, str(engine), *args], vault).decode("utf-8"))
     if not isinstance(result, dict) or result.get("status") in ("error", "failed", "conflict"):
         raise ValueError("Engineering memory command failed")
     return result

@@ -145,11 +145,10 @@ def tool_failure_projection(response, payload, repo=None):
     return diagnostic_projection("\n".join(parts), repo)
 
 
-def run_check(check, repo, approved, timeout=10):
-    """Execute the approved check once; inspect a bounded head/tail window.
+def run_check(check, repo, approved, timeout=None):
+    """Execute once; only an explicit timeout limits the check.
 
-    Temporary file avoids pipe deadlocks and unbounded RAM. Temporary disk
-    usage depends on the child until timeout. Raw output is never a state artifact.
+    Temporary output avoids pipe deadlocks and unbounded RAM.
     """
     started = time.monotonic()
     identity = digest(canonical([approved, check["name"], check["argv"]]))
@@ -157,7 +156,7 @@ def run_check(check, repo, approved, timeout=10):
     with tempfile.TemporaryFile(mode="w+b") as output:
         try:
             result = subprocess.run(check["argv"], cwd=repo, shell=False, stdin=subprocess.DEVNULL,
-                                    stdout=output, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+                                    stdout=output, stderr=subprocess.STDOUT, timeout=check.get("timeout_seconds") if timeout is None else timeout, check=False)
             status = "passed" if result.returncode == 0 else "failed"
         except subprocess.TimeoutExpired:
             status = "timeout"

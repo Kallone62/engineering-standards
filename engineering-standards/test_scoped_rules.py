@@ -55,9 +55,6 @@ class ScopedRuleTests(unittest.TestCase):
                                .rsplit("\n<!-- end excerpt -->\n", 1)[0]
                                for name, origin, _ in meta["cards"] if origin == source)
             self.assertEqual(restored, docs[source])
-        for name, body in pack.items():
-            if name.endswith(".md"):
-                self.assertLessEqual(len(body.encode("utf-8")), 3072)
         with self.assertRaises(ValueError):
             h.read_rule_pack(self.source, {**docs, h.NAMES[0]: docs[h.NAMES[0]] + "\nchanged"})
 

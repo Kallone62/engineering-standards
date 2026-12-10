@@ -97,7 +97,7 @@ def atomic_write(path, text):
         temp.unlink(missing_ok=True)
 
 
-def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
+def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hook_timeout=None):
     root = Path(root).absolute()
     if root.is_symlink():
         raise ValueError("Linked installation directory")
@@ -112,6 +112,12 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     manifest_path = root / MANIFEST
     raw = read(manifest_path)
     previous = json.loads(raw) if raw is not None else None
+    if hook_timeout is not None and action == "verify":
+        raise ValueError("Set the host timeout through install or update, not verify")
+    if hook_timeout is None and previous:
+        hook_timeout = previous.get("hook_timeout")
+    if hook_timeout is not None and (type(hook_timeout) is not int or hook_timeout <= 0):
+        raise ValueError("Host hook timeout must be a positive number of seconds")
     if previous is not None:
         if (previous.get("schema") != 1 or set(previous.get("documents", {})) != set(NAMES)
                 or not isinstance(previous.get("startup_sha256"), str)):
@@ -247,7 +253,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             raise ValueError("Legacy installation; run update for improvement")
         if previous["startup_sha256"] != digest(replacement):
             raise ValueError("Outdated context policy in startup files; run update")
-        hook_config.verify(root, approved, global_home)
+        hook_config.verify(root, approved, global_home, hook_timeout)
         from hook_runtime import configured_checks
         configured_checks(root, approved)
         return "Belgeler, başlangıç blokları ve hook ayarları doğrulandı."
@@ -273,12 +279,14 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
                "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "assurance_sha256": assurance_hash, "observation_sha256": observation_hash, "checks_sha256": approved}
     desired["lifecycle_package_sha256"] = package_hashes
     desired["scoped_rules_sha256"] = rule_hashes(rules)
+    if hook_timeout is not None:
+        desired["hook_timeout"] = hook_timeout
     desired.update({key: value[2] for key, value in improvement_modules.items()})
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
     from hook_runtime import configured_checks
     configured_checks(root, approved)
-    changes = hook_config.plan(root, approved, global_home)
+    changes = hook_config.plan(root, approved, global_home, hook_timeout)
     changes[runtime_path] = runtime
     changes.update(package_files)
     changes[lifecycle_path] = lifecycle
@@ -335,6 +343,7 @@ def main():
     parser.add_argument("project", type=Path, nargs="?", help="Mevcut proje kök dizini")
     parser.add_argument("--global", dest="global_install", action="store_true", help="Install in the current user profile for all projects")
     parser.add_argument("--approve-checks", action="store_true", help="Explicitly approve the current checks.json; review its commands first")
+    parser.add_argument("--hook-timeout", type=int, help="Owner-selected native hook watchdog in seconds; not a check/review limit")
     args = parser.parse_args()
     try:
         if args.global_install:
@@ -346,7 +355,7 @@ def main():
                 raise ValueError("Linked global installation directory")
             if args.action == "install":
                 root.mkdir(exist_ok=True)
-            print(run(args.action, root, global_home=home))
+            print(run(args.action, root, global_home=home, hook_timeout=args.hook_timeout))
             print("Global kurulum ortak belgeleri ve hook ayarlarını kapsar; proje yaşam döngüsü ayrı etkinleştirilir.")
             print("Her yazılım projesinin kökünde, README'deki önkoşulları sağladıktan sonra:")
             print(f'  python "{root / "engineering" / "lifecycle.py"}" enable --approve-checks')
@@ -354,7 +363,7 @@ def main():
         else:
             if args.project is None:
                 raise ValueError("Specify a project path or --global")
-            print(run(args.action, args.project, approve_checks=args.approve_checks))
+            print(run(args.action, args.project, approve_checks=args.approve_checks, hook_timeout=args.hook_timeout))
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         parser.exit(1, f"HATA: {exc}\n")
 

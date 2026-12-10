@@ -52,15 +52,15 @@ def validate_policy(p, repo):
             or set(p) - required - {"harbor_suites", "cross_project", "cross_project_detail_projects"} or p["schema"] != 1
             or type(p.get("cross_project", False)) is not bool):
         raise ValueError("Invalid standing policy")
-    if (type(p["expires_at"]) is not int or not time.time() < p["expires_at"] <= time.time() + 366*86400
-            or type(p["max_campaigns"]) is not int or not 1 <= p["max_campaigns"] <= 100
-            or type(p["max_seconds"]) is not int or not 60 <= p["max_seconds"] <= 7200
-            or type(p["ci_seconds"]) is not int or not 60 <= p["ci_seconds"] <= 7200
+    if (type(p["expires_at"]) is not int or p["expires_at"] <= time.time()
+            or type(p["max_campaigns"]) is not int or p["max_campaigns"] <= 0
+            or type(p["max_seconds"]) is not int or p["max_seconds"] <= 0
+            or type(p["ci_seconds"]) is not int or p["ci_seconds"] <= 0
             or type(p["publish"]) is not bool or type(p["install"]) is not bool
             or (p["install"] and not p["publish"])):
         raise ValueError("Missing finite authorization limits")
     details = p.get("cross_project_detail_projects",[])
-    if (not isinstance(details,list) or len(details)>100
+    if (not isinstance(details,list)
             or any(not isinstance(x,str) or not re.fullmatch(r"[0-9a-f]{64}",x) for x in details)
             or len(details)!=len(set(details)) or (details and p.get("cross_project") is not True)):
         raise ValueError("Explicit project detail authorization is invalid")
@@ -89,7 +89,7 @@ def validate_harbor_suites(policy, repo):
     """Owner-pinned pools only; the agent cannot supply executable or suite paths."""
     import harbor_eval
     pairs = policy.get("harbor_suites", [])
-    if not isinstance(pairs, list) or len(pairs) > 8:
+    if not isinstance(pairs, list):
         raise ValueError("Invalid bounded Harbor suite pool")
     seen, all_dev_tasks, all_hold_tasks = set(), set(), set()
     for pair in pairs:
@@ -155,7 +155,7 @@ def bootstrap(root,repo,days,max_campaigns,max_seconds,ci_seconds,publish,instal
     installed(root)
     if state_path(root,repo).exists():
         raise ValueError("Standing authorization already exists")
-    if type(days) is not int or not 1 <= days <= 365:
+    if type(days) is not int or days <= 0:
         raise ValueError("Explicit authorization lifetime required")
     origin=improvement.git(repo,"remote","get-url","origin").decode().strip()
     match=re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?",origin)

@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
 LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py")
-MAX_CONTEXT_BYTES = 65536
 CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
 WORKER_BASE_END = "<!-- engineering-standards:worker-base-complete -->"
@@ -59,8 +58,6 @@ def documents(root):
         if hashlib.sha256(text.encode("utf-8")).hexdigest() != manifest["documents"][name]:
             raise ValueError(f"Standard integrity failure: {name}")
         result[name] = text
-    if sum(len(value.encode("utf-8")) for value in result.values()) > MAX_CONTEXT_BYTES:
-        raise ValueError("Standards exceed hook context size limit")
     return result
 
 
@@ -154,8 +151,6 @@ def read_rule_pack(folder, docs):
         reconstructed[source].append(excerpt)
     if any("".join(parts) != canonical[name] for name, parts in reconstructed.items()):
         raise ValueError("Scoped rule coverage differs from canonical sources")
-    if any(len(text.encode("utf-8")) > 3072 for name, text in pack.items() if name != "sources.json"):
-        raise ValueError("Oversized scoped rule or index")
     return pack
 
 
@@ -308,11 +303,13 @@ def configured_checks(root, approved_sha256=None):
     if not isinstance(config, dict) or "checks" not in config or set(config) - {"checks", "assurance"}:
         raise ValueError("checks.json must contain checks and optionally assurance")
     checks = config["checks"]
-    if not isinstance(checks, list) or len(checks) > 8:
-        raise ValueError("Expected at most 8 checks")
+    if not isinstance(checks, list):
+        raise ValueError("Expected a list of approved checks")
     for check in checks:
-        if not isinstance(check, dict) or set(check) != {"name", "argv"}:
-            raise ValueError("Each check must contain name and argv")
+        if not isinstance(check, dict) or not {"name", "argv"} <= set(check) or set(check) - {"name", "argv", "timeout_seconds"}:
+            raise ValueError("Each check must contain name and argv; timeout_seconds is optional")
+        if "timeout_seconds" in check and (type(check["timeout_seconds"]) is not int or check["timeout_seconds"] <= 0):
+            raise ValueError("Check timeout must be a positive explicitly approved number of seconds")
         argv = check["argv"]
         if (not isinstance(check["name"], str) or not check["name"].strip()
                 or not isinstance(argv, list) or not argv

@@ -23,7 +23,6 @@ from hook_runtime import render_context
 
 ENV = "ENGINEERING_GOAL_ATTEMPT"
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
-MAX_SPEC = 12000
 STALL_LIMIT = 3
 HISTORY_LIMIT = 12
 TERMINAL = {"completed", "abandoned"}
@@ -53,33 +52,30 @@ def spec(value):
     if not isinstance(value, dict) or set(value) != {"objective", "constraints", "acceptance_criteria"}:
         raise ValueError("Goal requires objective, constraints and acceptance_criteria")
     objective, constraints = value["objective"], value["constraints"]
-    if not isinstance(objective, str) or not objective.strip() or len(objective) > 4000:
+    if not isinstance(objective, str) or not objective.strip():
         raise ValueError("Invalid goal objective")
-    if (not isinstance(constraints, list) or len(constraints) > 12
-            or any(not isinstance(x, str) or not x.strip() or len(x) > 500 for x in constraints)):
+    if not isinstance(constraints, list) or any(not isinstance(x, str) or not x.strip() for x in constraints):
         raise ValueError("Invalid goal constraints")
     if not assurance.acceptance_criteria(value["acceptance_criteria"]):
         raise ValueError("At least one explicit goal acceptance criterion is required")
-    if len(json.dumps(value, ensure_ascii=False).encode()) > MAX_SPEC:
-        raise ValueError("Goal definition too large")
     return value
 
 
 def read_definition(path, repo):
-    """Read the exact owner-selected external regular file, with a hard byte bound."""
+    """Read the exact owner-selected external regular file at its observed size."""
     canonical = path.resolve(strict=True)
     if path.is_symlink() or canonical.is_relative_to(repo):
         raise ValueError("Goal definition must be an external regular file")
     expected = canonical.lstat()
-    if not stat.S_ISREG(expected.st_mode) or expected.st_size > MAX_SPEC:
-        raise ValueError("Goal definition must be a small regular file")
+    if not stat.S_ISREG(expected.st_mode):
+        raise ValueError("Goal definition must be a regular file")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(canonical, flags), "rb") as handle:
         if not os.path.samestat(expected, os.fstat(handle.fileno())):
             raise ValueError("Goal definition changed while opening")
-        data = handle.read(MAX_SPEC + 1)
-    if len(data) > MAX_SPEC:
-        raise ValueError("Goal definition too large")
+        data = handle.read(expected.st_size + 1)
+    if len(data) != expected.st_size:
+        raise ValueError("Goal definition changed while reading")
     return spec(json.loads(data.decode("utf-8-sig")))
 
 
@@ -155,6 +151,8 @@ def bound_turn(root, repo, harness, prompt):
     attempt = os.environ.get(ENV)
     if not attempt or not isinstance(prompt, str):
         return None
+    # Accept transport newline normalization, not changes to the authorized content.
+    prompt = prompt.replace("\r\n", "\n").rstrip("\n")
     legacy = prompt.startswith(marker(attempt))
     if not legacy and not prompt.startswith(GOAL_INSTRUCTIONS):
         return None
@@ -164,8 +162,8 @@ def bound_turn(root, repo, harness, prompt):
             or state["approved_sha256"] != approval(root, repo)):
         raise ValueError("Goal start does not match its owner-authorized execution")
     # Old controllers wrote no format field. Only their exact in-flight prompt
-    # can use the former layout. Every new or resumed launch records format 2.
-    if (legacy and "prompt_format" in state) or prompt != prompt_for(state, legacy=legacy):
+    # can use the former layout. New launches use format 3; format 2 remains readable.
+    if (legacy and "prompt_format" in state) or prompt != prompt_for(state, legacy=legacy).replace("\r\n", "\n").rstrip("\n"):
         return None
     identity = {"goal_id": state["goal_id"], "attempt": attempt, "spec_sha256": state["spec_sha256"]}
     return identity, recall_query(state)
@@ -212,11 +210,14 @@ def native_path(harness, executable=None):
 
 
 def prompt_for(state, *, legacy=False):
+    full = not legacy and state.get("prompt_format") == 3
+    def evidence(h):
+        keys = [k for k, status in h.get("results", {}).items() if status != "pass"]
+        values = h.get("goal_evidence", {})
+        return {k: values.get(k, "") if full else values.get(k, "")[:350] for k in (keys if full else keys[:4])}
     recent = [{"status": h["status"], "results": h.get("results", {}),
-               "unmet_evidence": {k: h.get("goal_evidence", {}).get(k, "")[:350]
-                                  for k in [key for key, status in h.get("results", {}).items()
-                                            if status != "pass"][:4]},
-               "failures": [x[:500] for x in h.get("failures", [])[:4]],
+               "unmet_evidence": evidence(h),
+               "failures": h.get("failures", []) if full else [x[:500] for x in h.get("failures", [])[:4]],
                "review_feedback": h.get("review_feedback", {})}
               for h in state["history"][-2:]]
     definition = state["spec"]
@@ -305,10 +306,9 @@ def evaluate_receipt(state, receipt, version):
         rejected = receipt.get("rejected_review")
         if rejected:
             result["review_feedback"] = {
-                "blocking_reason": (rejected.get("blocking_reason") or "")[:1000],
-                "findings": (rejected.get("findings") or "")[:500],
-                "evidence": {key: value[:350] for key, value in
-                             (rejected.get("evidence") or {}).items()}}
+                "blocking_reason": rejected.get("blocking_reason") or "",
+                "findings": rejected.get("findings") or "",
+                "evidence": rejected.get("evidence") or {}}
         return result
     if (receipt.get("verified_version") != version
             or receipt.get("local_verified_version") != version
@@ -341,10 +341,9 @@ def record(state, row):
     row["signature"] = signature(row)
     history = state["history"]
     history.append(row)
-    del history[:-HISTORY_LIMIT]
     if row["status"] == "completed":
         return "completed"
-    if sum(h["signature"] == row["signature"] for h in history) >= STALL_LIMIT:
+    if sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
     return "running"
 
@@ -418,11 +417,11 @@ def run_attempt(root, repo, state, deadline):
     if approval(root, repo) != state["approved_sha256"]:
         raise ValueError("Approved project policy changed")
     executable = native_path(state["harness"], state["executable"])
-    state["attempt"] = secrets.token_hex(32)
+    state.update(attempt=secrets.token_hex(32), prompt_format=3)
     argv = native_argv(state["harness"], executable)
     data = native_input(state["harness"], prompt_for(state))
     env = {**os.environ, ENV: state["attempt"]}
-    state.update(status="running", prompt_format=2, started_at=time.time(), remaining_seconds=time_left(deadline))
+    state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", state["harness"], flush=True)
     try:

@@ -89,21 +89,21 @@ def validate(plan, repo):
     if plan["origin"] not in ("reactive", "research"):
         raise ValueError("Invalid improvement origin")
     for field in ("objective", "hypothesis"):
-        if not isinstance(plan[field], str) or not plan[field].strip() or len(plan[field]) > 2000:
+        if not isinstance(plan[field], str) or not plan[field].strip():
             raise ValueError("A measurable objective and hypothesis are required")
     evidence = plan["evidence"]
-    if (not isinstance(evidence, list) or not 1 <= len(evidence) <= 20
-            or any(not isinstance(s, str) or not s.strip() or len(s) > 1000 for s in evidence)):
+    if (not isinstance(evidence, list) or not evidence
+            or any(not isinstance(s, str) or not s.strip() for s in evidence)):
         raise ValueError("Missing sanitized evidence or research references")
     paths = plan["allowed_paths"]
-    if not isinstance(paths, list) or not 1 <= len(paths) <= 20:
+    if not isinstance(paths, list) or not paths:
         raise ValueError("Explicit bounded file scope is required")
     if len({safe_path(x).lower() for x in paths}) != len(paths):
         raise ValueError("Duplicate allowed paths")
     if not isinstance(plan["baseline"], str) or not re.fullmatch(r"[0-9a-f]{40,64}", plan["baseline"]):
         raise ValueError("Exact baseline revision required")
-    if (type(plan["max_seconds"]) is not int or not 1 <= plan["max_seconds"] <= 7200
-            or type(plan["minimum_repeats"]) is not int or not 3 <= plan["minimum_repeats"] <= 100
+    if (type(plan["max_seconds"]) is not int or plan["max_seconds"] <= 0
+            or type(plan["minimum_repeats"]) is not int or plan["minimum_repeats"] < 3
             or type(plan["minimum_gain"]) not in (int, float) or not 0 < plan["minimum_gain"] <= 1
             or type(plan["alpha"]) not in (int, float) or not 0 < plan["alpha"] <= 0.05):
         raise ValueError("Explicit finite campaign budget and predeclared thresholds required")

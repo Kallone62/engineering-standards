@@ -142,7 +142,8 @@ class GoalTests(unittest.TestCase):
                             current.replace("[]", json.dumps([goal.marker(self.state["attempt"])]))):
                 with self.subTest(prompt=altered[:70]):
                     self.assertIsNone(goal.binding(self.root, self.repo, "codex", altered))
-            self.assertEqual(goal.binding(self.root, self.repo, "codex", current), self.receipt()["goal_binding"])
+            for wire in (current, current + "\n", current.replace("\n", "\r\n") + "\r\n"):
+                self.assertEqual(goal.binding(self.root, self.repo, "codex", wire), self.receipt()["goal_binding"])
 
     def save_receipt(self, row, session):
         path = life.session_path(self.root, self.repo, session)
@@ -200,7 +201,7 @@ class GoalTests(unittest.TestCase):
             nonlocal count
             count += 1
             self.assertEqual(kwargs["env"][goal.ENV], self.state["attempt"])
-            self.assertEqual(goal.load(self.root, self.repo)["prompt_format"], 2)
+            self.assertEqual(goal.load(self.root, self.repo)["prompt_format"], 3)
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
                 self.save_receipt(row, str(count))
@@ -327,15 +328,18 @@ class GoalTests(unittest.TestCase):
                 self.assertEqual((state["status"], state["remaining_seconds"], state["history"]),
                                  ("budget_exhausted", 0, []))
 
-    def test_goal_file_is_a_bounded_regular_file_outside_the_project(self):
+    def test_owner_goal_file_is_regular_without_arbitrary_scope_caps(self):
         file = self.root / "owner.json"
         file.write_text(json.dumps(self.spec), encoding="utf-8-sig")
         self.assertEqual(goal.read_definition(file, self.repo), self.spec)
-        for invalid in (self.repo / "owner.json", self.root / "large.json"):
-            invalid.write_text(" " * (goal.MAX_SPEC + 1) if invalid.name == "large.json"
-                               else json.dumps(self.spec), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                goal.read_definition(invalid, self.repo)
+        large = {"objective": "x" * 5001, "constraints": ["rule " + str(i) + "x" * 501 for i in range(13)],
+                 "acceptance_criteria": {f"criterion{i}": "e" * 1001 for i in range(25)}}
+        file.write_text(json.dumps(large), encoding="utf-8")
+        self.assertEqual(goal.read_definition(file, self.repo), large)
+        invalid = self.repo / "owner.json"
+        invalid.write_text(json.dumps(self.spec), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            goal.read_definition(invalid, self.repo)
         with self.assertRaises(ValueError):
             goal.read_definition(self.root, self.repo)
         if hasattr(os, "mkfifo"):
@@ -364,33 +368,28 @@ class GoalTests(unittest.TestCase):
 
 
 class ReviewBudgetTests(unittest.TestCase):
-    def test_timeout_retries_with_expanded_budget_and_same_permission_boundary(self):
+    def test_review_budget_is_explicit_not_prompt_size_dependent(self):
         def launch(argv, **kwargs):
             result = Path(argv[argv.index("--output-last-message")+1])
-            if kwargs["timeout"] < 600:
-                # Even a partially written result cannot survive a timeout.
-                result.write_text('{"old":"stale"}', encoding="utf-8")
-                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
-            self.assertFalse(result.exists())
             result.write_text('{"new":"evidence"}', encoding="utf-8")
             return subprocess.CompletedProcess(argv, 0, b"", b"")
         with patch.object(assurance.subprocess, "run", side_effect=launch) as child:
-            self.assertEqual(assurance.codex_call(Path("codex"), "x", assurance.string_schema(["new"])),
-                             {"new": "evidence"})
-            self.assertEqual([call.kwargs["timeout"] for call in child.call_args_list], [180, 600])
-            first, second = [call.args[0] for call in child.call_args_list]
-            for flag in ("--output-schema", "--output-last-message"):
-                self.assertNotEqual(first[first.index(flag)+1], second[second.index(flag)+1])
-                first[first.index(flag)+1] = "<isolated>"
-                second[second.index(flag)+1] = "<isolated>"
-            self.assertEqual(first, second)
-            self.assertIn("read-only", second)
+            for prompt, budget in (("x", None), ("x" * 17000, None), ("x", 9000)):
+                self.assertEqual(assurance.codex_call(Path("codex"), prompt,
+                                 assurance.string_schema(["new"]), timeout=budget), {"new": "evidence"})
+                self.assertEqual(child.call_args.kwargs["timeout"], budget)
+                self.assertIn("read-only", child.call_args.args[0])
+            self.assertEqual(child.call_count, 3)
 
-    def test_timeout_exhaustion_cannot_return_success(self):
-        with patch.object(assurance.subprocess, "run", side_effect=subprocess.TimeoutExpired("codex", 600)) as child:
+    def test_explicit_timeout_cannot_accept_partial_evidence_or_retry(self):
+        def launch(argv, **kwargs):
+            Path(argv[argv.index("--output-last-message")+1]).write_text('{"new":"partial"}')
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        with patch.object(assurance.subprocess, "run", side_effect=launch) as child:
             with self.assertRaisesRegex(ValueError, "timed out"):
-                assurance.codex_call(Path("codex"), "x" * 17000, assurance.string_schema(["new"]))
-            self.assertEqual([call.kwargs["timeout"] for call in child.call_args_list], [360, 600])
+                assurance.codex_call(Path("codex"), "x" * 17000, assurance.string_schema(["new"]), timeout=9000)
+            child.assert_called_once()
+            self.assertEqual(child.call_args.kwargs["timeout"], 9000)
 
     def test_nonzero_exit_does_not_retry(self):
         with patch.object(assurance.subprocess, "run",

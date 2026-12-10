@@ -57,7 +57,7 @@ def checked_path(path, root):
     return path
 
 
-def render(root, harness, existing, approved_sha256=None, global_lifecycle=False):
+def render(root, harness, existing, approved_sha256=None, global_lifecycle=False, hook_timeout=None):
     current = json.loads(existing) if existing is not None else {}
     if not isinstance(current, dict):
         raise ValueError("Hook config must be an object")
@@ -72,11 +72,14 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
     handlers = {}
     for event in events:
         handler = {"type": "command", "command": command(root, harness, event, approved_sha256, global_lifecycle),
-                   "timeout": 2400 if global_lifecycle and event == "Stop" else 120 if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation") else 110 if event == "Stop" else 45}
+                   # Native hooks have a host deadline even without an explicit setting.
+                   # These are transport defaults, not per-check or reviewer budgets.
+                   "timeout": hook_timeout if hook_timeout is not None else (
+                       2400 if event == "Stop" else 120 if global_lifecycle and event in ("UserPromptSubmit", "PreInvocation") else 45)}
         if harness == "claude" and os.name == "nt":
             handler["shell"] = "powershell"
         if harness == "codex" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit", "PostToolUse"):
-            handler["additionalContextLimit"] = 20000
+            handler["additionalContextLimit"] = 0  # Native Codex: no artificial spill threshold.
         handlers[event] = handler
     if harness == "antigravity":
         key = "engineering-standards"
@@ -114,7 +117,7 @@ def render(root, harness, existing, approved_sha256=None, global_lifecycle=False
     return json.dumps(current, indent=2, ensure_ascii=False) + "\n"
 
 
-def plan(root, approved_sha256=None, global_home=None):
+def plan(root, approved_sha256=None, global_home=None, hook_timeout=None):
     changes = {}
     dirs = global_dirs(global_home) if global_home is not None else None
     for harness, relative in CONFIGS.items():
@@ -123,11 +126,11 @@ def plan(root, approved_sha256=None, global_home=None):
         if path in changes:
             raise ValueError(f"Conflicting harness hook configurations: {path}")
         existing = path.read_bytes().decode("utf-8") if path.exists() else None
-        changes[path] = render(root, harness, existing, approved_sha256, global_home is not None)
+        changes[path] = render(root, harness, existing, approved_sha256, global_home is not None, hook_timeout)
     return changes
 
 
-def verify(root, approved_sha256=None, global_home=None):
-    for path, expected in plan(root, approved_sha256, global_home).items():
+def verify(root, approved_sha256=None, global_home=None, hook_timeout=None):
+    for path, expected in plan(root, approved_sha256, global_home, hook_timeout).items():
         if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != json.loads(expected):
             raise ValueError(f"Missing or outdated hook configuration: {path.name}; run update")

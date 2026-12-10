@@ -173,6 +173,17 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.assertEqual(life.campaign_receipts(installed, self.repo)[0]["status"], "adopted_locally")
         self.assertEqual((self.repo / "decision.md").read_text(), "preserve project scope")
 
+    def test_owner_campaign_budget_and_scope_are_not_capped(self):
+        plan = dict(self.plan, max_seconds=9000, minimum_repeats=101,
+                    allowed_paths=[f"module{i}.py" for i in range(21)],
+                    evidence=["evidence " + str(i) for i in range(21)])
+        self.assertEqual(improvement.validate(plan, self.repo),
+                         (self.proposer, self.evaluator, self.dev, self.hold))
+        with self.assertRaises(ValueError):
+            improvement.validate(dict(plan, max_seconds=0), self.repo)
+        with self.assertRaises(ValueError):
+            improvement.validate(dict(plan, allowed_paths=[".github/workflows/test.yml"]), self.repo)
+
     def test_scope_and_pins(self):
         with self.assertRaises(ValueError):
             improvement.safe_path("docs/rules/testing.md")
