@@ -43,7 +43,9 @@ class VerifiedUnittestTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_external_project_root_import(self):
-        self.run_external_project({"myapp": "VALUE = 42\n"}, {}, "import myapp",
+        self.run_external_project({"myapp": "VALUE = 42\n"}, {}, "import importlib.util",
+                                  "        self.assertIsNotNone(importlib.util.find_spec('myapp'))\n"
+                                  "        import myapp\n"
                                   "        self.assertEqual(myapp.VALUE, 42)")
 
     def test_external_project_module_is_not_shadowed(self):
