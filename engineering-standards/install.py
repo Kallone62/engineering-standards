@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import hook_config
-from hook_runtime import read_rule_pack, rule_hashes
+from hook_runtime import read_rule_files, read_rule_pack, rule_hashes
 
 SOURCE = Path(__file__).resolve().parent.parent / "docs"
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
@@ -28,7 +28,7 @@ Ana ajan/orkestratör: Her yeni oturumda aşağıdaki üç belgenin tamamını k
 
 Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
 
-Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır. Alt görev atarken `{folder}/rules/index.md` tetikleyicilerinden yalnız ilgili kartları seç ve gerekli diğer hükümleri tam aktar; kurulu kartların doğrulamalı okuma yolunu kullan.
+Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır. Alt görev atarken `{folder}/rules/index.md` içinden gerekli profillerin tümünü seç, doğrulanmış tam içeriklerini aktar ve eksik ilgili hükümleri tamamla. Tek kartı tam profil sayma; kapsam belirsizse ilgili ana hükümleri veya `@full` yolunu kullan.
 
 Her model ve harness için role uygun sabit talimatları aynı sırada bir kez ver. Ardından onaylı hedefi, sınırları ve kabul kriterlerini ver. Deneme kimliği ve güncel kanıtları en sona koy. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 {END}"""
@@ -121,10 +121,17 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             if content is None or digest(content) != previous["documents"][name]:
                 raise ValueError(f"Yerel değişiklik/eksik dosya: engineering/{name}; önce incele.")
         if "scoped_rules_sha256" in previous:
-            installed_docs = {name: read(root / "engineering" / name) for name in NAMES}
-            installed_rules = read_rule_pack(root / "engineering", installed_docs)
-            if rule_hashes(installed_rules) != previous["scoped_rules_sha256"]:
+            recorded = previous["scoped_rules_sha256"]
+            if not isinstance(recorded, dict) or not {"index.md", "sources.json"} <= set(recorded):
+                raise ValueError("Invalid scoped rules manifest")
+            installed_rules = read_rule_files(root / "engineering", recorded)
+            if rule_hashes(installed_rules) != recorded:
                 raise ValueError("Local scoped rules changed or missing")
+            # Update may migrate the old draft layout, but verification requires
+            # lossless coverage of the installed canonical documents.
+            if action == "verify":
+                installed_docs = {name: read(root / "engineering" / name) for name in NAMES}
+                read_rule_pack(root / "engineering", installed_docs)
         for name in entrypoints(root, global_home):
             existing = block(read(root / name))
             if existing is not None and digest(existing) != previous["startup_sha256"]:
@@ -252,6 +259,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     if any(not text or not text.startswith("# ") for text in docs.values()):
         raise ValueError("Kaynak belgeler eksik veya geçersiz.")
     rules = read_rule_pack(source, docs)
+    if previous and set(previous.get("scoped_rules_sha256", {})) - set(rules):
+        raise ValueError("Scoped rule removal requires an explicit managed migration")
     rule_dir = root / "engineering" / "rules"
     if rule_dir.is_symlink() or (rule_dir.exists() and not rule_dir.is_dir()):
         raise ValueError("Unmanaged scoped rule directory preserved")

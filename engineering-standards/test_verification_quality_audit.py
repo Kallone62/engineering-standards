@@ -42,6 +42,14 @@ CASES.extend([
     ]
 ])
 
+# Context coverage controls: a source hash alone must not accept incomplete cards.
+CASES.extend([
+    ("R01", "hook_runtime.py", 'if any("".join(parts) != canonical[name] for name, parts in reconstructed.items()):',
+     "if False:", "test_scoped_rules", "Eksik veya tekrar eden kural kartlarının kabulü"),
+    ("R02", "hook_runtime.py", 'if pack["index.md"] != rule_index(cards, profiles):',
+     "if False:", "test_scoped_rules", "Katalogla uyumsuz yönlendirme indeksinin kabulü"),
+])
+
 # Goal-specific negative controls: prove the new completion and receipt gates
 # are discriminating, not merely exercised on their happy path.
 CASES.extend([

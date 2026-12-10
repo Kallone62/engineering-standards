@@ -83,7 +83,7 @@ Amacımız, sistemin başarısız, eksik veya doğrulanamayan koşullarda yanlı
 
 Amacımız yalnızca testlerin geçmesi değil, doğrulama mekanizmalarının gerçekten doğru ve yanlış sonuçları ayırt edebilmesidir. İlgili hata ve sınır koşulları, yanlış başarı ihtimalleri ve kritik korumaların çalışmadığı durumlar da değerlendirilmelidir. Beklenen sonuçların doğruluğu, test edilen uygulamadan bağımsız dayanaklarla belirlenebilmelidir; uygulama ve testlerin aynı hatalı varsayımı paylaşması önlenmelidir. Kritik kontrollerin korudukları koşul ihlal edildiğinde bunu tespit ettiği kanıtlanmalıdır.
 
-Ortak AI Mühendislik İlkelerindeki bağımsız doğrulama ve teknik güvence koşulları burada da bağlayıcıdır. Boş veya yalnızca atlanmış test koşusu doğrulama değildir; teknik kontrolün kapsamadığı koşulları ayrıca doğrula. Beklenen sonuçlar başarılı görünmek için değiştirilemez. Meşru kabul koşulu değişiklikleri mevcut karar ve yetki sınırları içinde ele alınır. Kapsamı ve yöntemi orkestratör belirler.
+Doğrulama kanıtları teslim edilecek gerçek sürüme ve ilgili çalışma koşullarına ait olmalıdır. Sonradan yapılan değişikliklerden etkilenen kanıtlar yeniden doğrulanır. Çalıştırılmamış, boş, atlanmış veya sonuçları doğrulanamayan kontroller başarı sayılmaz. Kabul kriterleri, beklenen sonuçlar ve kalite kontrolleri sırf uygulamanın başarılı görünmesi için değiştirilemez veya gevşetilemez. Meşru değişiklik ihtiyaçları mevcut karar ve yetki sınırları içinde ele alınır. Doğrulama kapsamını ve yöntemini orkestratör belirler.
 
 ### Birikimli mühendislik
 
@@ -106,6 +106,10 @@ Varsayılan yerel mühendislik hafızası kullanıcının ev dizinindeki `engine
 ### Modülerlik ve yeniden kullanılabilirlik
 
 Amacımız, geliştirdiğimiz yazılım bileşenlerinin yalnızca mevcut projede değil, aynı işlevin gerektiği gelecekteki projelerde de kullanılabilmesidir. Bileşenlerin sorumlulukları ve arayüzleri açık, birbirlerine bağımlılıkları mümkün olduğunca düşük olmalıdır. Bileşenler mümkün olduğunca bağımsız geliştirilebilir, değiştirilebilir ve doğrulanabilir olmalıdır. Yeniden kullanılabilirlik uğruna gereksiz soyutlama ve mimari karmaşıklık oluşturulmamalıdır. Bu amaca ulaşmak için kullanılacak mimariyi AI belirler.
+
+### İşletim maliyeti ve çalışma zamanı verimliliği
+
+Yazılımın geliştirme maliyeti ve süresinin yanı sıra gerçek kullanımındaki hesaplama, bellek, ağ, depolama, model/API ve bakım maliyetlerini; yanıt ve işlem sürelerini ihtiyaca göre optimize et. Aynı işlev, kalite, güvenlik ve doğrulama koşullarında ilgili ölçümleri karşılaştır. Gereksiz tekrar, kaynak tüketimi ve gecikmeyi azalt; ölçülmemiş tasarrufu iddia etme. Küçük görevlerde orantısız ölçüm altyapısı kurma; anlamlı değişikliklerde uygun profil, benchmark veya gerçek çalışma verisini kullan. Maliyet, zaman ve kalite arasında bağlayıcı gereksinimleri etkileyen tercihleri kullanıcıya bırak.
 
 ### Kod bütünlüğü ve sadeliği
 

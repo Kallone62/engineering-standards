@@ -18,7 +18,7 @@ import time
 
 import harbor_eval as harbor
 import benchmark_tasks as task_pack
-from hook_runtime import LIFECYCLE_PACKAGE_FILES, RULE_FILES
+from hook_runtime import LIFECYCLE_PACKAGE_FILES, rule_catalog
 
 HERE=Path(__file__).resolve().parent
 ARMS=("native","engineering")
@@ -54,7 +54,16 @@ def export_runtime(repo,revision,folder):
                                 revision, "--", "docs/rules/"], capture_output=True, check=True, timeout=15)
     rule_files = set(rule_tree.stdout.decode("utf-8").splitlines())
     if rule_files:
-        if rule_files != {"docs/rules/" + name for name in RULE_FILES}:
+        source = subprocess.run(["git", "-C", str(repo), "show", revision + ":docs/rules/sources.json"],
+                                capture_output=True, check=True, timeout=15)
+        catalog = json.loads(source.stdout)
+        if catalog.get("schema") == 1:  # Preserve export of the earlier draft pack.
+            names = {"architecture.md", "testing.md", "error-handling.md", "source-research.md",
+                     "prompt-and-eval.md", "agent-safety.md", "memory.md", "memory-learning.md",
+                     "memory-capabilities.md"}
+        else:
+            names, _ = rule_catalog(catalog)
+        if rule_files != {"docs/rules/" + name for name in ("index.md", "sources.json", *names)}:
             raise ValueError("Frozen scoped rules missing or unexpected files")
         files.extend(sorted(rule_files))
     for name in files:

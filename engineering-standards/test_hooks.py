@@ -47,7 +47,8 @@ class HookTests(unittest.TestCase):
                         leaders.append(main)
             for event, payload in (("SubagentStart", {}), ("SessionStart", {"agent_id": "child"})):
                 child = dispatch(harness, event, payload, self.root)["hookSpecificOutput"]["additionalContext"]
-                self.assertTrue(child.endswith("# " + NAMES[-1] + "\n\n\n" + marker))
+                self.assertTrue(child.endswith("# " + NAMES[-1] + "\n\n\n<!-- engineering-standards:worker-base-complete -->"))
+                self.assertNotIn(marker, child)
                 self.assertFalse(any(name in child for name in NAMES[:2]))
                 self.assertIn("--scoped-rules index.md", child)
         self.assertEqual(len(set(leaders)), 1)

@@ -1,7 +1,7 @@
-# Mühendislik öğrenimi
-
-Tetikleyici: Öğrenim, düzeltme veya hata bilgisini kaydetme.
+# Öğrenim
 
 <!-- excerpt: kod-muhendisligi-ilkeleri.md -->
 **Öğrenme:** Ortak hafıza yalnız kullanıcının söylediği bilgilerin kaydı değildir. AI kendi teknik konuşmalarından, araştırmalarından, çözüm denemelerinden, yaptığı hatalardan, başarısız ve başarılı yöntemlerden, testlerden ve bağımsız denetimlerden yeniden kullanılabilir mühendislik bilgisi çıkarır. Anlamlı bir teknik çalışma tamamlandığında veya kesintiye uğradığında elde edilen yeni öğrenimleri değerlendir; kullanıcı ayrıca kaydet demeden, yetki sınırları içinde kalıcı hafızaya aktar. Kullanıcının teknik açıklamaları, düzeltmeleri ve öğrettiği yöntemler ile AI'nın kendi tespitleri ve kanıta dayalı çıkarımları bu kapsamdadır. Kullanıcının doğrudan belirlediği proje kararı ilgili projeye karar olarak kaydedilir; genel teknik öğrenim niteliği de taşıyorsa bağlamından ayrılmış ve dayanağı belirtilmiş biçimde ortak hafızaya ayrıca aktarılır. Bir kullanıcı beyanı, tek başına deneysel doğrulama kanıtı değildir. Henüz doğrulanmamış çıkarımı doğrulanmış bilgi olarak kaydetme; gelecekte sınanmaya değer olanı açıkça hipotez veya araştırma adayı olarak ayır, dayanağını ve doğrulama ihtiyacını belirt. Yeni kanıt önceki bilgiyi geçersiz kılıyorsa eski kaydı güncelle veya geçersizliğini belirt. Ham konuşma metnini değil, işe yarayan teknik bilgiyi ve denetlenebilir dayanaklarını sakla. Öğrenim yoksa sırf kayıt üretmek için bilgi uydurma veya mevcut notu tekrarlama.
+
+
 <!-- end excerpt -->

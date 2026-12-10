@@ -13,11 +13,10 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
 LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py")
-RULE_CARDS = ("index.md", "architecture.md", "testing.md", "error-handling.md", "source-research.md", "prompt-and-eval.md", "agent-safety.md", "memory.md", "memory-learning.md", "memory-capabilities.md")
-RULE_FILES = (*RULE_CARDS, "sources.json")
 MAX_CONTEXT_BYTES = 65536
 CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
+WORKER_BASE_END = "<!-- engineering-standards:worker-base-complete -->"
 
 
 def harness_config_dir(harness, home=None):
@@ -70,55 +69,126 @@ def rule_hashes(pack):
             for name, text in pack.items()}
 
 
-def read_rule_pack(folder, docs):
-    """Verify a complete derived pack against the unchanged canonical documents."""
+def rule_name(name):
+    return isinstance(name, str) and re.fullmatch(r"[a-z][a-z0-9-]{0,63}\.md", name)
+
+
+def rule_catalog(meta):
+    if not isinstance(meta, dict) or set(meta) != {"schema", "documents", "cards", "profiles"} or meta["schema"] != 2:
+        raise ValueError("Invalid scoped rule catalog")
+    cards, covered = {}, set()
+    if not isinstance(meta["cards"], list) or not isinstance(meta["profiles"], dict):
+        raise ValueError("Invalid scoped rule layout")
+    for row in meta["cards"]:
+        if not isinstance(row, list) or len(row) != 3:
+            raise ValueError("Invalid card row")
+        name, source, title = row
+        if (not rule_name(name) or name == "index.md" or name in cards or source not in NAMES[:2]
+                or not isinstance(title, str) or not re.fullmatch(r"[^\r\n|\[\]]{1,80}", title)):
+            raise ValueError("Invalid card identity")
+        cards[name] = (source, title)
+    profiles = meta["profiles"]
+    for key, row in profiles.items():
+        if (not re.fullmatch(r"@[a-z][a-z0-9-]{0,31}", key) or key == "@full"
+                or not isinstance(row, list) or len(row) != 2 or not isinstance(row[0], str)
+                or not re.fullmatch(r"[^\r\n|]{1,120}", row[0]) or not isinstance(row[1], list)
+                or not row[1] or any(not isinstance(n, str) or n not in cards for n in row[1])
+                or len(set(row[1])) != len(row[1])):
+            raise ValueError("Invalid scoped rule profile")
+        covered.update(row[1])
+    if not cards or covered != set(cards):
+        raise ValueError("Cards missing from task profiles")
+    return cards, profiles
+
+
+def rule_index(cards, profiles):
+    return ("# Alt ajan kural kapsamı\n\n"
+            "Ana ajan üç ortak belgenin tamamını kullanır. Görev Ajanı İlkeleri her alt görevde geçerlidir. "
+            "Orkestratör gerekli profillerin tümünü seçip tam içeriklerini görevden önce aktarır; alt ajan eksik olanı tamamlar. "
+            "Tek kart tam profil yerine geçmez. Karma görevlerde profilleri birleştir. Kapsam değişince yeniden seç. "
+            "Profil yeterliliği belirsizse ilgili ana hükümleri ekle veya `@full` ile iki ana belgenin tamamını al. "
+            "Aktarılmış hükümleri gereksiz yere tekrarlama.\n\n"
+            "Kurulu pakette `python -B <engineering>/hook_runtime.py --scoped-rules '@research'` gibi doğrulanmış "
+            "profilleri kullan. `index.md` listeyi, `@full` kayıpsız ana kaynakları verir. "
+            "Doğrulama hatasında eski kartları kullanma. Kaynak repoda profil eşlemesi `sources.json` içindedir.\n\n"
+            "| Tetikleyici | Profil |\n|---|---|\n"
+            + "\n".join(f"| {row[0]} | `{key}` |" for key, row in profiles.items())
+            + "\n\nKartlar: " + ", ".join(f"[{title}]({name})" for name, (_, title) in cards.items())
+            + "\n")
+
+
+def read_rule_files(folder, names):
     directory = folder / "rules"
     if folder.is_symlink() or directory.is_symlink() or not directory.is_dir():
         raise ValueError("Missing or linked scoped rule directory")
-    if {p.name for p in directory.iterdir()} != set(RULE_FILES):
+    if any(name != "sources.json" and not rule_name(name) for name in names):
+        raise ValueError("Invalid scoped rule filename")
+    if {p.name for p in directory.iterdir()} != set(names):
         raise ValueError("Unexpected or missing scoped rule files")
-    pack = {name: read_text(directory / name) for name in RULE_FILES}
+    return {name: read_text(directory / name) for name in names}
+
+
+def read_rule_pack(folder, docs):
+    """Validate the index and reconstruct both canonical sources without losing a byte."""
+    directory = folder / "rules"
+    if folder.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Missing or linked scoped rule directory")
+    raw = read_text(directory / "sources.json")
+    meta = json.loads(raw)
+    cards, profiles = rule_catalog(meta)
+    pack = read_rule_files(folder, ["sources.json", "index.md", *cards])
     canonical = {name: docs[name].replace("\r\n", "\n") for name in NAMES}
-    if json.loads(pack["sources.json"]) != {"schema": 1, "documents": rule_hashes(canonical)}:
+    if pack["sources.json"] != raw or meta["documents"] != rule_hashes(canonical):
         raise ValueError("Scoped rules do not match canonical source versions")
-    for name in RULE_CARDS:
+    if pack["index.md"] != rule_index(cards, profiles):
+        raise ValueError("Scoped rule index differs from catalog")
+    reconstructed = {name: [] for name in NAMES[:2]}
+    for name, (source, title) in cards.items():
         card = pack[name]
-        if not card.startswith("# ") or len(card.encode("utf-8")) > 3072:
-            raise ValueError("Invalid or oversized scoped rule: " + name)
-        if name == "index.md":
-            if any(other not in card for other in RULE_CARDS[1:]):
-                raise ValueError("Incomplete scoped rule index")
-            continue
-        pattern = r"<!-- excerpt: ([A-Za-z0-9_.-]+) -->\n(.*?)\n<!-- end excerpt -->"
-        parts = re.findall(pattern, card, flags=re.S)
-        preamble = re.sub(pattern, "", card, flags=re.S).strip()
-        if (not parts or not re.fullmatch(r"# [^\n]+\n\nTetikleyici: [^\n]+", preamble)
-                or card.count("<!-- excerpt: ") != len(parts)
-                or card.count("<!-- end excerpt -->") != len(parts)):
+        prefix, suffix = f"# {title}\n\n<!-- excerpt: {source} -->\n", "\n<!-- end excerpt -->\n"
+        if not card.startswith(prefix) or not card.endswith(suffix):
             raise ValueError("Invalid scoped rule format: " + name)
-        for source, excerpt in parts:
-            if source not in canonical or not excerpt.strip() or excerpt not in canonical[source]:
-                raise ValueError("Scoped rule excerpt differs from source: " + name)
+        excerpt = card[len(prefix):-len(suffix)]
+        if not excerpt.strip():
+            raise ValueError("Empty scoped rule: " + name)
+        reconstructed[source].append(excerpt)
+    if any("".join(parts) != canonical[name] for name, parts in reconstructed.items()):
+        raise ValueError("Scoped rule coverage differs from canonical sources")
+    if any(len(text.encode("utf-8")) > 3072 for name, text in pack.items() if name != "sources.json"):
+        raise ValueError("Oversized scoped rule or index")
     return pack
 
 
 def selected_rules(root, names):
-    if not names or any(name not in RULE_CARDS for name in names):
-        raise ValueError("Select known scoped rule cards")
+    docs = documents(root)
+    if names == ["@full"]:
+        return "\n\n".join(docs[name] for name in NAMES[:2])
+    if not names or "@full" in names:
+        raise ValueError("Select profiles/cards or @full alone")
     folder = root / "engineering"
-    pack = read_rule_pack(folder, documents(root))
+    pack = read_rule_pack(folder, docs)
     manifest = json.loads(read_text(folder / "manifest.json"))
     if manifest.get("scoped_rules_sha256") != rule_hashes(pack):
         raise ValueError("Scoped rule integrity failure; inspect installation")
-    return "\n\n".join(pack[name].rstrip("\n") for name in RULE_CARDS if name in names) + "\n"
+    cards, profiles = rule_catalog(json.loads(pack["sources.json"]))
+    selected = set()
+    for name in names:
+        if name in profiles:
+            selected.update(profiles[name][1])
+        elif name == "index.md" or name in cards:
+            selected.add(name)
+        else:
+            raise ValueError("Unknown scoped rule: " + name)
+    return "\n\n".join(pack[name].rstrip("\n") for name in ["index.md", *cards] if name in selected) + "\n"
 
 
 def scoped_rule_hint(root):
     script = (root / "engineering" / "hook_runtime.py").as_posix()
     return (f'İlgili hükümler verilmediyse python -B "{script}" --scoped-rules index.md '
-            "ile tetikleyicileri öğren; aynı komutla yalnız gereken kart adlarını oku. "
-            "Verilmiş kartı tekrarlama. Eksik ilgili hükmü yetkili ana kaynaktan tamamla; "
-            "doğrulama hatasında eski kartı kullanma.")
+            "ile görev profillerini öğren; aynı komutla gereken tüm @profilleri tırnak içinde birlikte oku. "
+            "Tek kartın tüm gerekli hükümleri kapsadığını varsayma. Belirsiz kapsamda ilgili ana "
+            "hükümleri tamamla veya @full kullan. Verilmiş hükümleri tekrarlama. "
+            "Temel rol paketi görev bağlamının tamamlandığı anlamına gelmez.")
 
 
 def render_context(stable: str, current: str) -> str:
@@ -168,7 +238,7 @@ def startup_documents(root, worker, uncertain):
                "Erişilemiyorsa rolüne gerekli eksik kaynakları başlangıç dosyasından tamamla.")
     parts = [charter, *(docs[name] for name in names)]
     if not uncertain:
-        parts.append(CONTEXT_END)
+        parts.append(WORKER_BASE_END if worker else CONTEXT_END)
     inline = "\n\n".join(parts)
     references = ("Çalışmaya başlamadan önce rolüne gereken eksik belgelerin tam metnini şu dizinden oku:\n"
                   + source_list(root, names))
@@ -367,7 +437,7 @@ def main():
         raise SystemExit(run_verified_unittest(args.start_directory, args.pattern))
     if sys.argv[1:2] == ["--scoped-rules"]:
         parser = argparse.ArgumentParser(description="Read only selected verified worker rule cards")
-        parser.add_argument("cards", nargs="+", choices=RULE_CARDS)
+        parser.add_argument("cards", nargs="+", help="Task profiles, card filenames, index.md or @full")
         args = parser.parse_args(sys.argv[2:])
         try:
             sys.stdout.buffer.write(selected_rules(ROOT, args.cards).encode("utf-8"))

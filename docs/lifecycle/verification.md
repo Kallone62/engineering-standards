@@ -58,3 +58,7 @@ python -B /path/to/installed/hook_runtime.py --verify-unittest -s tests
 ```
 
 İsteğe bağlı `-p` keşif desenini değiştirir. Varsayılan `test*.py` desenidir. Karma koşularda gerekçeli atlamalar veya beklenen başarısızlıklar mümkündür; en az bir gerçek başarı ve normal unittest başarı koşulu aranır. Kapı testlerin kapsamının yeterli olduğunu, testlerin değiştirilemeyeceğini veya düşmanca kodun izole edildiğini iddia etmez. CI'daki Python 3.11 ve platform koşulları korunur. Yeni bağımlılık, yeni ajan, tüm projelere zorunlu lint kuralı ya da mevcut onayların kendiliğinden genişletilmesi yoktur.
+
+### Alt ajan bağlam kapsamı
+
+Kanonik üç belge ana ajan ve bağımsız inceleyici için tam kalır. İki ana kaynak, 3 KiB sınırındaki sıralı kartların içeriğinden (satır sonu normalleştirmesi dışında) birebir yeniden kurulabilmelidir. Kaynak karması, kartların tümünün kapsamı, profil eşlemesi ve indeks birlikte doğrulanır. Bu sayede geçerli bir kaynak alıntısının seçilmesi tek başına yeterlilik sayılmaz. Görev profilleri birlikte seçilebilir, tekrarlanan kartlar bir kez verilir. Orkestratör göreve uygulanabilir diğer hükümleri de eksiksiz aktarır; kapsam belirsizse doğrulanmış ana kaynakları `--scoped-rules '@full'` ile alabilir. İşçi başlangıç işareti yalnız temel rol bağlamının teslimini gösterir. Gerçek görevin bütün hükümlerinin seçilip okunduğunu veya modelin bunları uyguladığını tek başına kanıtlamaz; gerçek harness/ajan doğrulaması ayrıca gerekir.
