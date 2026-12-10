@@ -6,6 +6,7 @@ from unittest.mock import patch
 from install import NAMES, run
 from hook_runtime import dispatch
 from hook_config import CONFIGS
+from test_scoped_rules import write_rule_fixture
 
 
 class HookTests(unittest.TestCase):
@@ -20,7 +21,10 @@ class HookTests(unittest.TestCase):
         for name in NAMES:
             (self.source / name).write_text("# " + name + "\n", encoding="utf-8")
 
+        write_rule_fixture(self.source)
+
     def install(self):
+        write_rule_fixture(self.source)
         run("install", self.root, self.source)
 
     def test_context_by_role(self):
@@ -39,11 +43,13 @@ class HookTests(unittest.TestCase):
                         self.assertTrue(main.endswith(ordered + "\n\n" + marker))
                         self.assertTrue(all(main.count(name) == 1 for name in NAMES))
                         self.assertNotIn(task, main)
+                        self.assertNotIn("--scoped-rules", main)
                         leaders.append(main)
             for event, payload in (("SubagentStart", {}), ("SessionStart", {"agent_id": "child"})):
                 child = dispatch(harness, event, payload, self.root)["hookSpecificOutput"]["additionalContext"]
                 self.assertTrue(child.endswith("# " + NAMES[-1] + "\n\n\n" + marker))
                 self.assertFalse(any(name in child for name in NAMES[:2]))
+                self.assertIn("--scoped-rules index.md", child)
         self.assertEqual(len(set(leaders)), 1)
 
     def test_antigravity_startup_handles_both_roles_without_guessing_from_user_text(self):

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from install import BEGIN, END, NAMES, MANIFEST, block, run, startup
+from test_scoped_rules import write_rule_fixture
 
 
 class InstallerTests(unittest.TestCase):
@@ -19,6 +20,7 @@ class InstallerTests(unittest.TestCase):
             (self.source / name).write_text(f"# {name}\n\nv1\n", encoding="utf-8")
 
     def act(self, action):
+        write_rule_fixture(self.source)
         return run(action, self.target, self.source)
 
     def snapshot(self):

@@ -18,7 +18,7 @@ import time
 
 import harbor_eval as harbor
 import benchmark_tasks as task_pack
-from hook_runtime import LIFECYCLE_PACKAGE_FILES
+from hook_runtime import LIFECYCLE_PACKAGE_FILES, RULE_FILES
 
 HERE=Path(__file__).resolve().parent
 ARMS=("native","engineering")
@@ -50,6 +50,13 @@ def export_runtime(repo,revision,folder):
             raise ValueError("Frozen lifecycle package missing or unexpected files")
         files.extend(sorted(package_files))
     files.extend("docs/"+name for name in DOCUMENTS)
+    rule_tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only",
+                                revision, "--", "docs/rules/"], capture_output=True, check=True, timeout=15)
+    rule_files = set(rule_tree.stdout.decode("utf-8").splitlines())
+    if rule_files:
+        if rule_files != {"docs/rules/" + name for name in RULE_FILES}:
+            raise ValueError("Frozen scoped rules missing or unexpected files")
+        files.extend(sorted(rule_files))
     for name in files:
         p=folder/name
         p.parent.mkdir(parents=True,exist_ok=True)

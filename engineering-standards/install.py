@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import hook_config
+from hook_runtime import read_rule_pack, rule_hashes
 
 SOURCE = Path(__file__).resolve().parent.parent / "docs"
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
@@ -27,7 +28,7 @@ Ana ajan/orkestratör: Her yeni oturumda aşağıdaki üç belgenin tamamını k
 
 Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
 
-Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır.
+Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır. Alt görev atarken `{folder}/rules/index.md` tetikleyicilerinden yalnız ilgili kartları seç ve gerekli diğer hükümleri tam aktar; kurulu kartların doğrulamalı okuma yolunu kullan.
 
 Her model ve harness için role uygun sabit talimatları aynı sırada bir kez ver. Ardından onaylı hedefi, sınırları ve kabul kriterlerini ver. Deneme kimliği ve güncel kanıtları en sona koy. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 {END}"""
@@ -119,6 +120,11 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             content = read(root / "engineering" / name)
             if content is None or digest(content) != previous["documents"][name]:
                 raise ValueError(f"Yerel değişiklik/eksik dosya: engineering/{name}; önce incele.")
+        if "scoped_rules_sha256" in previous:
+            installed_docs = {name: read(root / "engineering" / name) for name in NAMES}
+            installed_rules = read_rule_pack(root / "engineering", installed_docs)
+            if rule_hashes(installed_rules) != previous["scoped_rules_sha256"]:
+                raise ValueError("Local scoped rules changed or missing")
         for name in entrypoints(root, global_home):
             existing = block(read(root / name))
             if existing is not None and digest(existing) != previous["startup_sha256"]:
@@ -218,6 +224,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
             existing = block(read(root / name))
             if existing is None or digest(existing) != previous["startup_sha256"]:
                 raise ValueError(f"Başlangıç bloğu eksik veya farklı: {name}")
+        if "scoped_rules_sha256" not in previous:
+            raise ValueError("Legacy installation; run update to install scoped rules")
         if "hook_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install hooks")
         if "lifecycle_sha256" not in previous:
@@ -243,10 +251,19 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     docs = {name: read(source / name) for name in NAMES}
     if any(not text or not text.startswith("# ") for text in docs.values()):
         raise ValueError("Kaynak belgeler eksik veya geçersiz.")
+    rules = read_rule_pack(source, docs)
+    rule_dir = root / "engineering" / "rules"
+    if rule_dir.is_symlink() or (rule_dir.exists() and not rule_dir.is_dir()):
+        raise ValueError("Unmanaged scoped rule directory preserved")
+    if rule_dir.exists() and (previous is None or "scoped_rules_sha256" not in previous):
+        for child in rule_dir.iterdir():
+            if child.name not in rules or digest(read(child) or "") != digest(rules[child.name]):
+                raise ValueError("Unmanaged scoped rule preserved: " + child.name)
     hashes = {name: digest(text) for name, text in docs.items()}
     desired = {"schema": 1, "documents": hashes, "startup_sha256": digest(replacement),
                "hook_sha256": runtime_hash, "lifecycle_sha256": lifecycle_hash, "assurance_sha256": assurance_hash, "observation_sha256": observation_hash, "checks_sha256": approved}
     desired["lifecycle_package_sha256"] = package_hashes
+    desired["scoped_rules_sha256"] = rule_hashes(rules)
     desired.update({key: value[2] for key, value in improvement_modules.items()})
     if action == "install" and previous is not None and previous != desired:
         raise ValueError("Farklı sürüm kurulu; bilinçli yükseltme için update kullan.")
@@ -259,6 +276,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None):
     changes[assurance_path] = assurance
     changes[observation_path] = observation
     changes.update({value[0]: value[1] for value in improvement_modules.values()})
+    changes.update({rule_dir / name: content for name, content in rules.items()})
     for name, content in docs.items():
         dest = root / "engineering" / name
         existing = read(dest)

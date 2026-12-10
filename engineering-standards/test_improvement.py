@@ -120,6 +120,7 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
     def test_installed_lifecycle_campaign_adoption(self):
         import lifecycle as life
         from install import run as install, NAMES
+        from test_scoped_rules import write_rule_fixture
 
         installed = self.root / "installed"
         installed.mkdir()
@@ -127,6 +128,7 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
         docs.mkdir(parents=True)
         for name in NAMES:
             (docs / name).write_text("# " + name, encoding="utf-8")
+        write_rule_fixture(docs)
         install("install", installed, docs)
         decision = self.repo / "decision.md"
         decision.write_text("preserve project scope", encoding="utf-8")
@@ -172,6 +174,8 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.assertEqual((self.repo / "decision.md").read_text(), "preserve project scope")
 
     def test_scope_and_pins(self):
+        with self.assertRaises(ValueError):
+            improvement.safe_path("docs/rules/testing.md")
         bad = dict(self.plan, allowed_paths=["AGENTS.md"])
         with self.assertRaises(ValueError):
             improvement.validate(bad, self.repo)

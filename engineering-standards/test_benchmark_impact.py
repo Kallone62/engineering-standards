@@ -24,9 +24,11 @@ class ImpactTests(unittest.TestCase):
             git("add", ".")
             candidate = git("write-tree")
             git("rm", "--cached", "-q", "engineering-standards/goal.py")
+            git("rm", "--cached", "-r", "-q", "docs/rules")
             baseline = git("write-tree")
             b.export_runtime(repo, baseline, base / "old")
             self.assertFalse((base / "old" / "engineering-standards" / "goal.py").exists())
+            self.assertFalse((base / "old" / "docs" / "rules").exists())
             exported = base / "new"
             b.export_runtime(repo, candidate, exported)
             installer = exported / "engineering-standards" / "install.py"

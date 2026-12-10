@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -12,6 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
 LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py")
+RULE_CARDS = ("index.md", "architecture.md", "testing.md", "error-handling.md", "source-research.md", "prompt-and-eval.md", "agent-safety.md", "memory.md", "memory-learning.md", "memory-capabilities.md")
+RULE_FILES = (*RULE_CARDS, "sources.json")
 MAX_CONTEXT_BYTES = 65536
 CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
@@ -62,6 +65,62 @@ def documents(root):
     return result
 
 
+def rule_hashes(pack):
+    return {name: hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+            for name, text in pack.items()}
+
+
+def read_rule_pack(folder, docs):
+    """Verify a complete derived pack against the unchanged canonical documents."""
+    directory = folder / "rules"
+    if folder.is_symlink() or directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Missing or linked scoped rule directory")
+    if {p.name for p in directory.iterdir()} != set(RULE_FILES):
+        raise ValueError("Unexpected or missing scoped rule files")
+    pack = {name: read_text(directory / name) for name in RULE_FILES}
+    canonical = {name: docs[name].replace("\r\n", "\n") for name in NAMES}
+    if json.loads(pack["sources.json"]) != {"schema": 1, "documents": rule_hashes(canonical)}:
+        raise ValueError("Scoped rules do not match canonical source versions")
+    for name in RULE_CARDS:
+        card = pack[name]
+        if not card.startswith("# ") or len(card.encode("utf-8")) > 3072:
+            raise ValueError("Invalid or oversized scoped rule: " + name)
+        if name == "index.md":
+            if any(other not in card for other in RULE_CARDS[1:]):
+                raise ValueError("Incomplete scoped rule index")
+            continue
+        pattern = r"<!-- excerpt: ([A-Za-z0-9_.-]+) -->\n(.*?)\n<!-- end excerpt -->"
+        parts = re.findall(pattern, card, flags=re.S)
+        preamble = re.sub(pattern, "", card, flags=re.S).strip()
+        if (not parts or not re.fullmatch(r"# [^\n]+\n\nTetikleyici: [^\n]+", preamble)
+                or card.count("<!-- excerpt: ") != len(parts)
+                or card.count("<!-- end excerpt -->") != len(parts)):
+            raise ValueError("Invalid scoped rule format: " + name)
+        for source, excerpt in parts:
+            if source not in canonical or not excerpt.strip() or excerpt not in canonical[source]:
+                raise ValueError("Scoped rule excerpt differs from source: " + name)
+    return pack
+
+
+def selected_rules(root, names):
+    if not names or any(name not in RULE_CARDS for name in names):
+        raise ValueError("Select known scoped rule cards")
+    folder = root / "engineering"
+    pack = read_rule_pack(folder, documents(root))
+    manifest = json.loads(read_text(folder / "manifest.json"))
+    if manifest.get("scoped_rules_sha256") != rule_hashes(pack):
+        raise ValueError("Scoped rule integrity failure; inspect installation")
+    return "\n\n".join(pack[name].rstrip("\n") for name in RULE_CARDS if name in names) + "\n"
+
+
+def scoped_rule_hint(root):
+    script = (root / "engineering" / "hook_runtime.py").as_posix()
+    return (f'İlgili hükümler verilmediyse python -B "{script}" --scoped-rules index.md '
+            "ile tetikleyicileri öğren; aynı komutla yalnız gereken kart adlarını oku. "
+            "Verilmiş kartı tekrarlama. Eksik ilgili hükmü yetkili ana kaynaktan tamamla; "
+            "doğrulama hatasında eski kartı kullanma.")
+
+
 def render_context(stable: str, current: str) -> str:
     """Keep the reusable instructions intact when attaching current task data."""
     return stable + "\n\n" + current if current else stable
@@ -90,7 +149,7 @@ def startup_documents(root, worker, uncertain):
     docs = documents(root)
     if worker:
         names = NAMES[-1:]
-        intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula."
+        intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula.\n" + scoped_rule_hint(root)
     elif uncertain:
         names = NAMES[-1:]
         # The native SessionStart schema has no role. A child's initial prompt
@@ -98,7 +157,7 @@ def startup_documents(root, worker, uncertain):
         intro = ("Rolünü kendi atamandan belirle. Alt ajansan yalnız sana atanan görevi ve "
                  "aşağıdaki görev ajanı hükümlerini uygula. Ana ajansan çalışmaya başlamadan önce "
                  "bağlamında eksik olan iki ortak belgenin tam metnini bu kaynaklardan oku:\n"
-                 + source_list(root, NAMES[:2]))
+                 + source_list(root, NAMES[:2]) + "\nYalnız alt ajansan: " + scoped_rule_hint(root))
     else:
         names = NAMES
         intro = "Ana ajan: Ortak mühendislik ilkeleri. Proje amaçlarını ve güncel takip kayıtlarını ayrıca edin."
@@ -274,6 +333,15 @@ def dispatch_inner(harness, event, payload, root=ROOT, approved_sha256=None, glo
 
 
 def main():
+    if sys.argv[1:2] == ["--scoped-rules"]:
+        parser = argparse.ArgumentParser(description="Read only selected verified worker rule cards")
+        parser.add_argument("cards", nargs="+", choices=RULE_CARDS)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            sys.stdout.buffer.write(selected_rules(ROOT, args.cards).encode("utf-8"))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            parser.exit(1, "Engineering scoped rules: " + str(exc) + "\n")
+        return
     parser = argparse.ArgumentParser()
     parser.add_argument("--engineering-standards", action="store_true", required=True)
     parser.add_argument("harness", choices=("antigravity", "codex", "claude"))

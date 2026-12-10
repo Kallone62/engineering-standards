@@ -43,7 +43,7 @@ def safe_path(name):
         raise ValueError("Invalid allowed path")
     lower = name.lower()
     if (lower in {p.lower() for p in PROTECTED} or lower.startswith((".github/", ".git",
-            ".claude/", ".codex/", ".agents/", ".gemini/", "engineering/"))
+            ".claude/", ".codex/", ".agents/", ".gemini/", "engineering/", "docs/rules/"))
             or lower in {"gemini.md", "engineering-standards/install.py",
                          "engineering-standards/hook_config.py", "engineering-standards/hook_runtime.py"}
             or any(p in ("test", "tests") or p.startswith("test_")
