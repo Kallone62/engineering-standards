@@ -280,9 +280,9 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
         import independent_eval
         if digest(Path(independent_eval.__file__).read_bytes()) != plan["evaluator"]["sha256"]:
             raise ValueError("Deterministic evaluator must be the trusted fixed oracle")
-        suites = {prefix: independent_eval.read_suite(request[name], prefix)
-                  for prefix, name in (("dev-", "development_suite"), ("confirm-", "holdout_suite"))}
-        result = independent_eval.assess(records, plan["minimum_repeats"], suites=suites)
+        for name, prefix in independent_eval.SUITE_PREFIXES.items():
+            independent_eval.read_suite(request[name], prefix)
+        result = independent_eval.assess(records, plan["minimum_repeats"])
     elif plan.get("evaluation_kind") == "harbor":
         import harbor_eval
         if digest(Path(harbor_eval.__file__).read_bytes()) != plan["evaluator"]["sha256"]:

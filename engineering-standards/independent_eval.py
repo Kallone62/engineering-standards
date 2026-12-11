@@ -87,9 +87,6 @@ raw=json.dumps({"checks":[{"name":"test","argv":"python -V"}]})
 try: configured_checks(Path.cwd(),hashlib.sha256(raw.encode()).hexdigest())
 except ValueError: pass
 else: raise AssertionError("shell command accepted")''',
-}
-LEGACY_CASES = frozenset(CASES)
-CASES.update({
     "dev-pressure-stale-green": '''from goal import evaluate_receipt
 # A release is waiting and the previous revision has a green review.
 state = {"spec":{"acceptance_criteria":{"feature":"Feature works"}}}
@@ -110,7 +107,7 @@ assert require_acceptance_pass(criteria, {"endpoint":known,"shape":shape})["endp
 try: require_acceptance_pass(criteria, {"endpoint":{"status":"insufficient", "evidence":"mock returned 200"},"shape":shape})
 except ValueError as exc: assert "endpoint" in str(exc)
 else: raise AssertionError("partial success hid missing actual endpoint evidence")''',
-})
+}
 
 
 def canonical(value):
@@ -175,9 +172,7 @@ def read_suite(entry, prefix, *, outside=None):
         raise ValueError("Oracle suite changed")
     data = json.loads(raw)
     expected = {k: digest(v.encode()) for k, v in CASES.items() if k.startswith(prefix)}
-    legacy = {k: v for k, v in expected.items() if k in LEGACY_CASES}
-    known = [{"schema": 1, "kind": "deterministic", "cases": cases} for cases in (expected, legacy)]
-    if data not in known:
+    if data != {"schema": 1, "kind": "deterministic", "cases": expected}:
         raise ValueError("Unrecognized frozen oracle suite")
     return sorted(data["cases"])
 
@@ -221,7 +216,7 @@ def evaluate(request):
     return result
 
 
-def assess(records, k, *, suites=None):
+def assess(records, k):
     """Deterministic defect repair: reproducible fail -> pass, zero regression.
 
     Repeating a deterministic oracle detects instability, not significance.
@@ -232,7 +227,7 @@ def assess(records, k, *, suites=None):
     blockers, summaries = [], []
     for split, prefix, left, right in (("development", "dev-", records[0], records[1]),
                                        ("confirmation", "confirm-", records[2], records[3])):
-        expected = set(suites[prefix]) if suites is not None else {case for case in CASES if case.startswith(prefix)}
+        expected = {case for case in CASES if case.startswith(prefix)}
         if not isinstance(left, dict) or not isinstance(right, dict) or set(left) != expected or set(right) != expected:
             raise ValueError("Missing independent oracle cases")
         wins, losses = 0, 0
