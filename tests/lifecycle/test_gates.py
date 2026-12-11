@@ -246,6 +246,26 @@ class GatesTests(fixture.LifecycleFixture):
         self.assertEqual(len(req["check_diagnostics"]), 1)
         self.assertEqual(life.load(self.p)["status"], "verified")
         self.assertEqual(life.load(self.p)["verified_version"], life.fingerprint(self.repo))
+        run = subprocess.run
+        for code in (-15, 0xC000013A):
+            with self.subTest(interrupted_exit=code):
+                token = self.start()
+                life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                             decision_review="unchanged", experience="Requested process was interrupted.")
+
+                def exit_interrupted(argv, *args, **kwargs):
+                    if argv == requested["argv"]:
+                        return subprocess.CompletedProcess(argv, code)
+                    return run(argv, *args, **kwargs)
+
+                with patch.object(subprocess, "run", side_effect=exit_interrupted), \
+                     patch.object(life.assurance, "review", return_value={"evidence": {"learning": "fixture"}}):
+                    blocked = self.event("Stop")
+                state = life.load(self.p)
+                self.assertEqual(blocked["decision"], "block")
+                self.assertEqual(state["status"], "unverified")
+                self.assertIsNone(state["verified_version"])
+                self.assertEqual(state["check_diagnostics"][-1]["returncode"], code)
         # An ordinary task must still reject failed checks.
         self.payload["prompt"] = "ordinary task"
         token = self.start()
@@ -281,8 +301,10 @@ class GatesTests(fixture.LifecycleFixture):
                 else:
                     self.assertNotEqual(row["nonce"], nonce)
                     self.assertEqual(row["status"], "pending")
-                sample = life.load(life.evaluation_folder(self.root, self.repo)/(nonce+".json"))
-                self.assertNotEqual(sample["status"], "verified")
+                    folder = life.evaluation_folder(self.root, self.repo)
+                    self.assertEqual(life.load(folder / (row["nonce"] + ".json"))["status"], "pending")
+                sample = life.load(life.evaluation_folder(self.root, self.repo) / (nonce + ".json"))
+                self.assertEqual(sample["status"], "interrupted")
 
     def test_native_log_failure_preserves_hook_observations(self):
         token = self.start()

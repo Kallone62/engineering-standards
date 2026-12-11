@@ -1,7 +1,11 @@
 import tempfile
 import json
+import os
+import subprocess
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import autonomy
@@ -24,6 +28,9 @@ class AutonomyTests(unittest.TestCase):
                 autonomy.check_ci(Path.cwd(),p,sha,"validation")
         with patch.object(autonomy,"gh_json",return_value={"workflow_runs":[{**row,"conclusion":"failure"}]}):
             with self.assertRaises(ValueError):
+                autonomy.check_ci(Path.cwd(),p,sha,"validation")
+        with patch.object(autonomy,"gh_json",return_value={"workflow_runs":[{**row,"id":True}]}):
+            with self.assertRaisesRegex(ValueError, "Invalid workflow identity"):
                 autonomy.check_ci(Path.cwd(),p,sha,"validation")
 
     def test_budget_is_exclusive_and_finite(self):
@@ -56,7 +63,6 @@ class AutonomyTests(unittest.TestCase):
             self.assertEqual(path.stat().st_size, size)
 
     def test_rejected_approval_does_not_consume_budget(self):
-        from contextlib import ExitStack
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             area = Path(tmp)
             budget = area / "budget"
@@ -84,12 +90,14 @@ class AutonomyTests(unittest.TestCase):
         import time
         baseline, candidate = "a"*40, "b"*40
         ref = "refs/heads/" + autonomy.BRANCH_PREFIX + candidate[:16]
-        p = {"branch": "main", "remote_url": "fixture", "ci_seconds": 60,
+        p = {"branch": "main", "remote_url": "fixture", "ci_seconds": 60, "github_repository": "owner/repo",
              "expires_at": time.time()+60}
+        run = {"id": 1, "head_sha": candidate, "head_branch": ref.removeprefix("refs/heads/"),
+               "event": "push", "status": "completed", "conclusion": "failure"}
         for replacement in (candidate, "c"*40):
             with self.subTest(replacement=replacement), \
                  patch.object(autonomy, "remote_head", side_effect=[baseline, candidate, candidate, replacement]), \
-                 patch.object(autonomy, "check_ci", side_effect=ValueError("Candidate CI did not pass")), \
+                 patch.object(autonomy, "gh_json", return_value={"workflow_runs": [run]}), \
                  patch.object(autonomy.improvement, "git") as git:
                 with self.assertRaisesRegex(ValueError, "did not pass"):
                     autonomy.stage_ci(None, p, baseline, candidate)
@@ -97,6 +105,86 @@ class AutonomyTests(unittest.TestCase):
                     git.assert_called_once_with(None, "push", "--force-with-lease="+ref+":"+candidate, "fixture", ":"+ref)
                 else:
                     git.assert_not_called()
+
+    def test_unavailable_ci_preserves_validation_ref_and_retries(self):
+        baseline, candidate = "a"*40, "b"*40
+        branch = autonomy.BRANCH_PREFIX + candidate[:16]
+        ref = "refs/heads/" + branch
+        p = {"branch": "main", "remote_url": "fixture", "github_repository": "owner/repo",
+             "gh": {}, "ci_seconds": 20, "expires_at": 100}
+        run = {"id": 1, "head_sha": candidate, "head_branch": branch, "event": "push",
+               "status": "completed", "conclusion": "success"}
+        jobs = {"jobs": [{"name": name, "status": "completed", "conclusion": "success"}
+                         for name in autonomy.REQUIRED_JOBS]}
+
+        def response(data, code=0):
+            return subprocess.CompletedProcess([], code, data)
+
+        run_response = response(json.dumps({"workflow_runs": [run]}).encode())
+        jobs_response = response(json.dumps(jobs).encode())
+        for outage in ([response(b"", 1)], [subprocess.TimeoutExpired("gh", 1)],
+                       [response(b"{")], [response(b"{}")],
+                       [run_response, response(b'{"jobs":[{"status":"completed"}]}')]):
+            for recovers in (False, True):
+                with self.subTest(outage=outage, recovers=recovers):
+                    refs = {"refs/heads/main": baseline, ref: candidate}
+                    now = [0]
+                    clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0],
+                                            sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+                    def push(_repo, _push, _lease, _remote, refspec):
+                        source, target = refspec.split(":")
+                        refs[target] = source or None
+
+                    reads = outage + ([run_response, jobs_response] if recovers else outage)
+                    with patch.object(autonomy, "time", clock), \
+                         patch.object(autonomy, "remote_head", side_effect=lambda _r, _p, key: refs.get(key)), \
+                         patch.object(autonomy.improvement, "git", side_effect=push), \
+                         patch.object(autonomy.improvement, "pinned", return_value="gh"), \
+                         patch.object(autonomy.subprocess, "run", side_effect=reads):
+                        evidence = autonomy.stage_ci(Path.cwd(), p, baseline, candidate)
+                    self.assertEqual(refs[ref], candidate)
+                    if recovers:
+                        self.assertEqual(evidence, {"run_id": 1, "head_sha": candidate, "branch": branch,
+                                                    "jobs": sorted(autonomy.REQUIRED_JOBS)})
+                    else:
+                        self.assertIsNone(evidence)
+                        self.assertEqual(now[0], p["ci_seconds"])
+
+    def test_bootstrap_runtime_syntax_checks_nested_modules(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            repo = Path(tmp).resolve()
+            runtime = repo / "engineering-standards"
+            (runtime / "lifecycle").mkdir(parents=True)
+            (runtime / "install.py").write_text("pass\n", encoding="utf-8")
+            nested = runtime / "lifecycle" / "broken.py"
+            nested.write_text("def broken(:\n", encoding="utf-8")
+            workflow = repo / ".github/workflows/test.yml"
+            workflow.parent.mkdir(parents=True)
+            workflow.touch()
+            common = repo / ".git"
+            common.mkdir()
+            for owner, name, value in (
+                    (autonomy, "installed", None), (autonomy, "state_path", repo / "missing"),
+                    (autonomy, "executable_pin", {}), (autonomy, "validate_policy", None),
+                    (autonomy, "authorize", None), (autonomy.improvement, "head", "base"),
+                    (autonomy.improvement, "clean", None), (autonomy.life, "policy", None),
+                    (autonomy.life, "enable", None), (autonomy.life.assurance, "relative_file", None)):
+                stack.enter_context(patch.object(owner, name, return_value=value))
+            stack.enter_context(patch.object(autonomy.improvement, "git",
+                                            side_effect=[b"https://github.com/owner/repo.git\n", b"main\n"]))
+            stack.enter_context(patch.object(autonomy.life, "git",
+                                            side_effect=[b"", os.fsencode(common),
+                                                         os.fsencode(common / "info/exclude"), b"ignored"]))
+            autonomy.bootstrap(repo, repo, 1, 1, 60, 60, False, False)
+            config = json.loads((repo / "engineering/checks.json").read_text(encoding="utf-8"))
+            argv = config["checks"][0]["argv"]
+            failed = subprocess.run(argv, cwd=repo, capture_output=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn(b"broken.py", failed.stderr)
+            self.assertIn(b"SyntaxError", failed.stderr)
+            nested.write_text("pass\n", encoding="utf-8")
+            passed = subprocess.run(argv, cwd=repo, capture_output=True)
+            self.assertEqual(passed.returncode, 0, passed.stderr)
 
     def test_protected_scope_is_not_standing_authority(self):
         self.assertNotIn("engineering-standards/lifecycle.py",autonomy.AUTONOMOUS_PATHS)

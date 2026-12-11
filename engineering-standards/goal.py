@@ -296,8 +296,13 @@ def evaluate_receipt(state, receipt, version):
     for key in ("request_sha256", "response_sha256"):
         if not re.fullmatch(r"[0-9a-f]{64}", proof.get(key, "")):
             raise ValueError("Missing independently bound goal proof")
-    if not proof.get("evidence", {}).get("independent"):
+    evidence = proof.get("evidence", {})
+    if not evidence.get("independent"):
         raise ValueError("Goal has no independent task evidence")
+    if receipt.get("goal_binding") is not None:
+        learning = evidence.get("learning")
+        if not isinstance(learning, str) or not learning.strip():
+            raise ValueError("Goal has no independent learning evidence")
     criteria = state["spec"]["acceptance_criteria"]
     results = assurance.acceptance_results(criteria, proof.get("goal_results"))
     result["results"] = {k: v["status"] for k, v in results.items()}

@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Standing, finite owner authorization for the engineering source repository.
-
-No background daemon, no permission escalation, no global write from an
-unrelated project. All model work is delegated to the existing approved
-campaign runner. GitHub validation is on the exact candidate SHA before
-publication. The installed trusted runtime, not candidate code, controls it.
-"""
+"""Finite source-repo authorization with exact-SHA CI controlled by the installed runtime."""
 import json
 import os
 from pathlib import Path
@@ -20,9 +14,7 @@ import improvement
 import independent_eval
 import lifecycle as life
 
-# Release and validation machinery cannot be modified by an unattended campaign.
-# Initial scope can cover observations only; changes to enforcement or deployment
-# machinery remain separately reviewed engineering work.
+# Unattended changes are limited to observations.
 AUTONOMOUS_PATHS = {"engineering-standards/observations.py"}
 REQUIRED_JOBS = {"tests (ubuntu-latest)", "tests (windows-latest)"}
 BRANCH_PREFIX = "engineering-validation-"
@@ -199,7 +191,7 @@ def bootstrap(root,repo,days,max_campaigns,max_seconds,ci_seconds,publish,instal
                 stream.write(b"\n/engineering/checks.json\n")
         cfg_path.parent.mkdir(exist_ok=True)
         config={"checks":[{"name":"runtime syntax","argv":[sys.executable,"-B","-c",
-                 "from pathlib import Path; files=list(Path('engineering-standards').glob('*.py')); assert files; [compile(p.read_bytes(), str(p), 'exec') for p in files]"]}],
+                 "from pathlib import Path; files=list(Path('engineering-standards').rglob('*.py')); assert files; [compile(p.read_bytes(), str(p), 'exec') for p in files]"]}],
                 "assurance":{"decision_records":records,"reviewer":proposer}}
         with cfg_path.open("x",encoding="utf-8") as stream:
             json.dump(config,stream,ensure_ascii=True)
@@ -326,11 +318,12 @@ def plan_for(root, repo, envelope, request):
 
 
 def gh_json(repo,p,path,timeout=30):
-    executable = improvement.pinned(p["gh"],repo)
-    r = subprocess.run([str(executable),"api","--method","GET",path],cwd=repo,
-                       stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                       timeout=timeout,check=False)
-    if r.returncode or len(r.stdout)>8*1024*1024:
+    if timeout<=0:
+        raise ValueError("CI deadline expired")
+    gh = improvement.pinned(p["gh"],repo)
+    r = subprocess.run([str(gh),"api","--method","GET",path],cwd=repo,timeout=timeout,
+                       stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    if r.returncode or len(r.stdout)>8*1024**2:
         raise ValueError("GitHub validation evidence unavailable")
     return json.loads(r.stdout.decode("utf-8"))
 
@@ -347,61 +340,78 @@ def remote_head(repo,p,ref):
     return oid
 
 
-def check_ci(repo,p,candidate,branch):
-    query = urlencode({"head_sha":candidate,"branch":branch,"event":"push","per_page":30})
+class CIRejected(ValueError):
+    """Conclusive rejection of the staged candidate."""
+
+
+def check_ci(repo,p,candidate,branch,deadline=float("inf")):
+    query = urlencode(dict(head_sha=candidate,branch=branch,event="push",per_page=30))
     endpoint = "repos/"+p["github_repository"]+"/actions/"
-    runs = gh_json(repo,p,endpoint+"workflows/test.yml/runs?"+query)["workflow_runs"]
-    matches = [r for r in runs if r.get("head_sha")==candidate and r.get("head_branch")==branch
-               and r.get("event")=="push"]
-    if not matches:
+
+    def read(path,key):
+        rows=gh_json(repo,p,endpoint+path,min(30,deadline-time.monotonic()))[key]
+        if not isinstance(rows,list):
+            raise ValueError("Invalid CI response")
+        return rows
+
+    runs = read("workflows/test.yml/runs?"+query,"workflow_runs")
+    matches = [r for r in runs if (r["head_sha"],r["head_branch"],r["event"])==(candidate,branch,"push")]
+    if any(type(r["id"]) is not int or r["id"]<1 for r in matches):
+        raise CIRejected("Invalid workflow identity")
+    run=max(matches,key=lambda r:r["id"],default=None)
+    if run is None or run["status"]!="completed":
         return None
-    run=max(matches,key=lambda x:x["id"])
-    if run.get("status")!="completed":
+    conclusion=run["conclusion"]
+    if not isinstance(conclusion,str) or not conclusion:
         return None
-    if run.get("conclusion")!="success":
-        raise ValueError("Candidate CI did not pass")
-    rid=run["id"]
-    if type(rid) is not int:
-        raise ValueError("Invalid workflow identity")
-    jobs=gh_json(repo,p,endpoint+f"runs/{rid}/jobs?per_page=100")["jobs"]
-    passed={j["name"] for j in jobs if j.get("status")=="completed" and j.get("conclusion")=="success"}
+    if conclusion!="success":
+        raise CIRejected("Candidate CI did not pass")
+    jobs=read(f"runs/{run['id']}/jobs?per_page=100","jobs")
+    checks=[(job["name"],job["status"],job["conclusion"]) for job in jobs]
+    if any(not all(isinstance(x,str) and x for x in check) for check in checks):
+        return None
+    passed={name for name,status,outcome in checks if (status,outcome)==("completed","success")}
     if not REQUIRED_JOBS<=passed:
-        raise ValueError("Required Windows and Ubuntu checks were not successful")
-    return {"run_id":rid,"head_sha":candidate,"branch":branch,"jobs":sorted(REQUIRED_JOBS)}
+        raise CIRejected("Required Windows and Ubuntu checks were not successful")
+    return {"run_id":run["id"],"head_sha":candidate,"branch":branch,"jobs":sorted(REQUIRED_JOBS)}
+
+
+def push_ref(repo,p,ref,old,new):
+    improvement.git(repo,"push",f"--force-with-lease={ref}:{old}",p["remote_url"],f"{new}:{ref}")
 
 
 def stage_ci(repo,p,baseline,candidate):
-    main="refs/heads/"+p["branch"]
-    if remote_head(repo,p,main) not in (baseline,candidate):
+    if remote_head(repo,p,"refs/heads/"+p["branch"]) not in (baseline,candidate):
         raise ValueError("Remote baseline changed; no publication")
     branch=BRANCH_PREFIX+candidate[:16]
     ref="refs/heads/"+branch
     old=remote_head(repo,p,ref)
     if old is None:
-        improvement.git(repo,"push","--force-with-lease="+ref+":",p["remote_url"],candidate+":"+ref)
+        push_ref(repo,p,ref,"",candidate)
     elif old!=candidate:
         raise ValueError("Validation branch belongs to another revision")
     if remote_head(repo,p,ref)!=candidate:
         raise ValueError("Candidate staging ref was not confirmed")
-    end=time.monotonic()+p["ci_seconds"]
+    end=time.monotonic()+min(p["ci_seconds"],p["expires_at"]-time.time())
     while time.monotonic()<end and time.time()<p["expires_at"]:
         try:
-            evidence=check_ci(repo,p,candidate,branch)
-        except ValueError as exc:
+            if evidence:=check_ci(repo,p,candidate,branch,end):
+                return evidence
+        except CIRejected as exc:
             try:
                 cleanup_validation_ref(repo,p,ref,candidate)
             except (OSError,ValueError,subprocess.TimeoutExpired):
                 raise ValueError(str(exc)+"; validation branch cleanup pending") from exc
             raise
-        if evidence:
-            return evidence
+        except (OSError,ValueError,TypeError,KeyError,subprocess.TimeoutExpired):
+            pass
         time.sleep(min(10,max(0,end-time.monotonic())))
     return None
 
 
 def cleanup_validation_ref(repo,p,ref,candidate):
     if remote_head(repo,p,ref)==candidate:
-        improvement.git(repo,"push","--force-with-lease="+ref+":"+candidate,p["remote_url"],":"+ref)
+        push_ref(repo,p,ref,candidate,"")
 
 
 def release_lock(root,repo):
@@ -426,8 +436,6 @@ def recorded_release(root,repo,cid):
 
 
 def _release(root,repo,cid):
-    if not isinstance(cid,str) or not re.fullmatch(r"[0-9a-f]{64}",cid):
-        raise ValueError("Invalid campaign identity")
     envelope=current(root,repo)
     p=envelope["policy"]
     area=life.campaign_area(root,repo)
@@ -458,8 +466,7 @@ def _release(root,repo,cid):
         return {"campaign_id":cid,"status":"ready_for_independent_review","published":False}
     if improvement.git(repo,"symbolic-ref","--short","HEAD").decode().strip()!=p["branch"]:
         raise ValueError("Wrong local publication branch")
-    # Run independent review before executing candidate code in remote CI.
-    # The adoption gate invokes this callback before touching the local branch.
+    # The adoption gate runs review before CI and CI before merge.
     evidence=None
     def validated(old,new):
         nonlocal evidence
@@ -473,23 +480,23 @@ def _release(root,repo,cid):
     head=improvement.head(repo)
     if head==baseline:
         receipt=life.adopt_campaign(root,repo,cid,before_merge=validated)
-        if receipt.get("status")=="validation_pending":
-            return {"campaign_id":cid,"status":"validation_pending","published":False}
+        ready=receipt.get("status")!="validation_pending"
     elif head==candidate:
         receipt=life.load(area/("adopted-"+cid+".json"))
         if (receipt.get("status")!="adopted_locally" or receipt.get("candidate")!=candidate
                 or receipt.get("result_sha256")!=life.sha(result_path.read_bytes())):
             raise ValueError("No matching local independent adoption receipt")
-        if not validated(baseline,candidate):
-            return {"campaign_id":cid,"status":"validation_pending","published":False}
+        ready=validated(baseline,candidate)
     else:
         raise ValueError("Local branch changed since campaign")
+    if not ready:
+        return {"campaign_id":cid,"status":"validation_pending","published":False}
     improvement.clean(repo,candidate)
     current(root,repo)
     main="refs/heads/"+p["branch"]
     remote=remote_head(repo,p,main)
     if remote==baseline:
-        improvement.git(repo,"push","--force-with-lease="+main+":"+baseline,p["remote_url"],candidate+":"+main)
+        push_ref(repo,p,main,baseline,candidate)
     elif remote!=candidate:
         raise ValueError("Remote baseline changed during independent review")
     if remote_head(repo,p,main)!=candidate:
@@ -499,10 +506,8 @@ def _release(root,repo,cid):
            "result_sha256":life.sha(result_path.read_bytes()),
            "adoption_sha256":life.sha((area/("adopted-"+cid+".json")).read_bytes())}
     life.save(path,state)
-    # Clean only our exact validation branch; no deletion of user branches.
-    ref="refs/heads/"+evidence["branch"]
     try:
-        cleanup_validation_ref(repo,p,ref,candidate)
+        cleanup_validation_ref(repo,p,"refs/heads/"+evidence["branch"],candidate)
     except (OSError,ValueError,subprocess.TimeoutExpired):
         state["validation_branch_cleanup_pending"]=True
     if p["install"]:
@@ -513,11 +518,8 @@ def _release(root,repo,cid):
             raise ValueError("Global installation root mismatch")
         improvement.clean(repo,candidate)
         from hook_runtime import read_text
-        previous_revision=life.sha(read_text(root/"engineering/manifest.json").encode())
-        install_started=time.time()
-        # Record the actual previous installed runtime, not an assumed Git baseline.
-        state["previous_manifest_sha256"]=previous_revision
-        state["install_started_at"]=install_started
+        state.update(previous_manifest_sha256=life.sha(read_text(root/"engineering/manifest.json").encode()),
+                     install_started_at=time.time())
         life.save(path,state)
         proc=subprocess.run([sys.executable,"-B",str(repo/"engineering-standards/install.py"),
                              "update","--global"],cwd=repo,stdin=subprocess.DEVNULL,
@@ -526,10 +528,8 @@ def _release(root,repo,cid):
             state["status"]="published_install_failed"
         else:
             installed(root)
-            state["installed_manifest_sha256"]=life.sha(read_text(root/"engineering/manifest.json").encode())
-            state["installed_at"]=time.time()
-            state["status"]="published_and_installed"
-            state["installed"]=True
+            state.update(installed_manifest_sha256=life.sha(read_text(root/"engineering/manifest.json").encode()),
+                         installed_at=time.time(), status="published_and_installed", installed=True)
     life.save(path,state)
     return state
 

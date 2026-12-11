@@ -1,10 +1,12 @@
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import patch
 
 import lifecycle as life
@@ -144,6 +146,14 @@ class EvaluationTests(fixture.LifecycleFixture):
             active = life.policy(self.root, self.repo)
             self.assertIsInstance(life.improvement_signals(self.root, self.repo, active)["signals"], list)
             self.assertEqual(len(list(life.project_samples(self.root))), 1)
+
+    def test_interruption_without_turn_leaves_no_record_or_lock(self):
+        life.enable(self.root, self.repo)
+        before = set(self.p.parent.iterdir())
+        with redirect_stderr(io.StringIO()) as errors:
+            self.assertEqual(self.event("Stop", cancelled=True), {})
+        self.assertEqual(errors.getvalue(), "")
+        self.assertEqual(set(self.p.parent.iterdir()), before)
 
     def test_evaluation_interrupted_and_unknown_observations(self):
         self.start()

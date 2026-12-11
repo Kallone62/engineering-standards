@@ -23,6 +23,11 @@ def selected_checks(checks, approved, scope):
     return selected
 
 
+def reportable_check_failure(scope, status, code):
+    # Direct subprocess exits: negative signals and Windows Ctrl-C are interruptions.
+    return scope is not None and status == "failed" and 0 < code != 0xC000013A
+
+
 def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, executed):
     """Project the trusted Stop hook's current observations, not producer claims.
 
@@ -50,7 +55,7 @@ def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, 
             [active["checks_sha256"], check["name"], check["argv"]]))
         code = row.get("returncode")
         completed = type(code) is int and (row.get("status") == "passed" and code == 0
-                                           or scope is not None and row.get("status") == "failed" and code != 0)
+                                           or reportable_check_failure(scope, row.get("status"), code))
         if row.get("check_id") != identity or row.get("version") != current or not completed:
             raise ValueError("Current approved check evidence invalid")
         receipts.append({"config_index":index, **{k:row[k] for k in
@@ -88,6 +93,11 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
     failures = []
     value = {}
     current = None
+
+    def superseded():
+        _evaluation.evaluation_finish(root, repo, value, interrupted=True)
+        return quiet
+
     try:
         from hook_runtime import documents, configured_checks
         value = _storage.load(p)
@@ -142,8 +152,8 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 if len(history) > 64:
                     del history[:-64]
                 failure = observations.check_failure(check, result, evidence)
-                if failure and not (task_scope is not None and evidence["status"] == "failed"
-                                    and result is not None and result.returncode != 0):
+                if failure and not (result is not None and reportable_check_failure(
+                        task_scope, evidence["status"], result.returncode)):
                     failures.append(failure)
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
@@ -190,7 +200,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if any(assurance.knowledge(_storage.note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
         if not _state_machine.current_turn(p, value):
-            return quiet
+            return superseded()
         if not failures and required:
             value["mechanical_evidence"] = mechanical_review_evidence(
                 root,repo,active,cfg,value,current,checks,executed_checks)
@@ -235,7 +245,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 if _storage.sha(_storage.note_path(vault, name).read_bytes()) != digest:
                     failures.append("Learning changed during independent review")
         if not _state_machine.current_turn(p, value):
-            return quiet
+            return superseded()
         if not failures:
             if required and "knowledge" in required:
                 _storage.record_knowledge_reviews(root,vault,cfg,request,value["independent_evidence"])
@@ -262,7 +272,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
     if value:
         with assurance.file_lock(p.with_suffix(".lock"), wait=True):
             if not _state_machine.current_turn(p, value):
-                return quiet
+                return superseded()
             if failures:
                 value["verified_version"] = None
             value["status"] = "unverified" if failures else "verified"

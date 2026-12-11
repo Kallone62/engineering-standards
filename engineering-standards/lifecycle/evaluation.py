@@ -17,7 +17,7 @@ def evaluation_folder(root, repo):
 
 
 def evaluation_start(root, repo, harness, active, value, started_at, payload):
-    """Persist a sanitized sample independently of the reused session state."""
+    """Store a sanitized sample per turn."""
     try:
         path = evaluation_folder(root, repo) / (value["nonce"] + ".json")
         from hook_runtime import read_text
@@ -149,23 +149,20 @@ def diagnostic_report(root, repo, turn=None):
 
 
 def evaluation_finish(root, repo, value, current=None, interrupted=False, active=None, payload=None):
-    """Measure closure evidence, not the semantic correctness of the task."""
+    """Measure closure evidence, not task correctness."""
     try:
         if not re.fullmatch(r"[0-9a-f]{64}", value["nonce"]):
             raise ValueError("Invalid evaluation identity")
         path = evaluation_folder(root, repo) / (value["nonce"] + ".json")
         if not path.exists():
-            return  # Old sessions predate evaluation; do not reconstruct invented samples.
+            return  # Skip legacy turns without a sample.
         sample = _storage.load(path)
         if sample.get("schema") != 1:
             raise ValueError("Unsupported evaluation schema")
-        if interrupted:
-            if sample["status"] in ("pending", "unverified"):
-                sample["status"] = "interrupted"
-                sample["elapsed_seconds"] = max(0, time.time() - sample["started_at"])
+        if interrupted or sample["status"] == "interrupted":
+            if interrupted and sample["status"] in ("pending", "unverified"):
+                sample.update(status="interrupted", elapsed_seconds=max(0, time.time() - sample["started_at"]))
                 _storage.save(path, sample)
-            return
-        if sample["status"] == "interrupted":
             return
         if value["status"] not in ("verified", "unverified"):
             return
@@ -232,9 +229,11 @@ def evaluation_finish(root, repo, value, current=None, interrupted=False, active
 
 def evaluation_interrupt(root, repo, path, payload):
     try:
+        if not path.exists():
+            return
         with assurance.file_lock(path.with_suffix(".lock"), wait=True):
             value = _storage.load(path)
-            if value.get("host_turn") and value["host_turn"] != payload.get("turn_id"):
+            if (host := value.get("host_turn")) and host != payload.get("turn_id"):
                 return
             if bound := value.get("goal_binding"):
                 import goal

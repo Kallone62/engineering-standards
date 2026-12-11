@@ -38,7 +38,7 @@ class GoalTests(unittest.TestCase):
                 "verified_version": self.version, "local_verified_version": self.version,
                 "sync": {"status": "synced"}, "failures": [] if status == "verified" else ["test failed"],
                 "independent_evidence": {"request_sha256": "e" * 64, "response_sha256": "f" * 64,
-                                         "evidence": {"independent": "fixture test"},
+                                         "evidence": {"independent": "fixture test", "learning": "fixture learning"},
                                          "goal_results": {
                                              "feature": {"status": "pass" if complete else "fail",
                                                          "evidence": "feature inspection"},
@@ -190,6 +190,19 @@ class GoalTests(unittest.TestCase):
                 receipt["independent_evidence"]["goal_results"]["feature"]["evidence"] = ""
             with self.subTest(change=change), self.assertRaises(ValueError):
                 goal.evaluate_receipt(self.state, receipt, self.version)
+
+    def test_complete_receipt_requires_valid_learning_when_goal_bound(self):
+        for learning in (None, "", " \t", True):
+            with self.subTest(learning=learning):
+                receipt = self.receipt(complete=True)
+                evidence = receipt["independent_evidence"]["evidence"]
+                evidence.pop("learning")
+                if learning is not None:
+                    evidence["learning"] = learning
+                with self.assertRaisesRegex(ValueError, "independent learning evidence"):
+                    goal.evaluate_receipt(self.state, receipt, self.version)
+                receipt.pop("goal_binding")
+                self.assertEqual(goal.evaluate_receipt(self.state, receipt, self.version)["status"], "completed")
 
     def test_stall_is_recurrence_not_total_attempt_count(self):
         for i in range(10):
