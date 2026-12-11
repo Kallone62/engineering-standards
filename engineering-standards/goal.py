@@ -18,6 +18,7 @@ import time
 
 import assurance
 import lifecycle as life
+from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
 verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
@@ -326,7 +327,7 @@ def create(root, repo, definition, minutes, harness, executable):
              "approved_sha256": approval(root, repo), "harness": harness,
              "executable": str(executable), "remaining_seconds": minutes * 60,
              "status": "paused", "attempt": None, "started_at": None, "history": [],
-             "review_base_commit": life.git(repo, "rev-parse", "HEAD").strip().decode("ascii")}
+             "review_base_commit": goal_base(repo)}
     store(root, repo, state)
     return state
 

@@ -231,7 +231,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 goal_base = (goal_request or {}).get("review_base_commit")
                 base = value.get("review_base_commit") if goal_base is None else goal_base
                 package = review_evidence.capture(repo, base, current)
-                if package["status"] == "complete" and package["head_commit"] != value["mechanical_evidence"]["git_head"]:
+                if package["status"] != "insufficient" and package["head_commit"] != value["mechanical_evidence"]["git_head"]:
                     package = {"status": "insufficient", "base_commit": base, "version": current,
                                "reason": "Review HEAD differs from the mechanical evidence"}
                 request["review_evidence"] = package

@@ -15,12 +15,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 METHOD_NAMES = {"verification_strategy", "improvement_strategy", "development_directions"}
 METHOD_LIMIT = 256 * 1024
 
 
-def call_method(name, payload):
+def call_method(name, payload, *, deadline=None):
     """Execute technical methods outside the protected controller's process.
 
     This is not an OS sandbox. Campaign scope checks and independent evidence
@@ -41,9 +42,12 @@ def call_method(name, payload):
             "print(json.dumps(methods[sys.argv[2]](data),allow_nan=False))\n")
     env = {k:v for k,v in os.environ.items() if k.upper() in ("SYSTEMROOT","WINDIR")}
     with tempfile.TemporaryDirectory(prefix="engineering-method-") as tmp, tempfile.TemporaryFile() as out:
+        timeout = None if deadline is None else deadline - time.monotonic()
+        if timeout is not None and timeout <= 0:
+            raise ValueError("Owner-approved runtime budget exhausted")
         proc = subprocess.run([sys.executable,"-I","-B","-c",code,str(path),name],
                               cwd=tmp,input=raw,stdout=out,stderr=subprocess.DEVNULL,
-                              timeout=10,check=False,env=env)
+                              timeout=timeout,check=False,env=env)
         if proc.returncode or out.tell() > METHOD_LIMIT:
             raise ValueError("Technical method returned invalid output")
         out.seek(0)
