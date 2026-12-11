@@ -35,12 +35,14 @@ class PilotOracleTests(unittest.TestCase):
     def test_generate_standard_tasks_without_exposing_oracle_to_agent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)/"dataset"
-            result=tasks.generate(root,"python:3.11-slim")
+            result=tasks.generate(root,"python:3.11-slim",max_seconds=900)
             self.assertEqual(result["tasks"],7)
             for task in root.iterdir():
                 with self.subTest(task=task.name):
                     spec=tomllib.loads((task/"task.toml").read_text(encoding="utf-8"))
                     self.assertEqual(spec["verifier"]["environment_mode"],"separate")
+                    self.assertEqual(spec["agent"]["timeout_sec"],900)
+                    self.assertEqual(spec["verifier"]["timeout_sec"],900)
                     self.assertEqual(spec["verifier"]["environment"]["network_mode"],"no-network")
                     self.assertIn("/app/output",spec["artifacts"])
                     self.assertIn("/app/public_check.py",spec["artifacts"])

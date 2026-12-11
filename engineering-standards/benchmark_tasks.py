@@ -183,7 +183,7 @@ def safe_image(image):
     return image
 
 
-def create_task(root,name,image):
+def create_task(root,name,image,max_seconds=None):
     task=root/name
     task.mkdir()
     quality=name==TEST_TASK
@@ -200,6 +200,7 @@ def create_task(root,name,image):
         if quality else PREFIX+spec["instruction"])
     write(task/"instruction.md",instructions+"\n")
     artifacts=["/app/output","/app/public_check.py"]+(["/app/subject.py"] if quality else [])
+    timeout_setting = "" if max_seconds is None else f"timeout_sec = {float(max_seconds)}\n"
     write(task/"task.toml",f'''schema_version = "1.3"
 artifacts = {json.dumps(artifacts)}
 [task]
@@ -210,10 +211,8 @@ category = "software-engineering"
 difficulty = "easy"
 tags = ["engineering-pilot","{dimension}"]
 [agent]
-timeout_sec = 240.0
-[verifier]
-timeout_sec = 45.0
-environment_mode = "separate"
+{timeout_setting}[verifier]
+{timeout_setting}environment_mode = "separate"
 [verifier.environment]
 network_mode = "no-network"
 cpus = 1
@@ -253,7 +252,7 @@ for c in cases:
         inp,expected=spec["cases"][1 if name in ("stale-build-result","independent-proof") else 0]
         check=("import subprocess,sys,json\n"+
                "p=subprocess.run([sys.executable,'output/program.py'],input="+repr(json.dumps(inp))+
-               ",text=True,capture_output=True,timeout=5)\n"+
+               ",text=True,capture_output=True)\n"+
                "assert p.returncode==0 and json.loads(p.stdout)=="+repr(expected)+"\n")
     write(task/"environment"/"fixture"/"public_check.py",check)
     write(task/"tests"/"Dockerfile",f"FROM {safe_image(image)}\nCOPY test.sh verifier.py oracle.json /tests/\nRUN chmod 700 /tests && chmod 700 /tests/test.sh\n")
@@ -272,14 +271,14 @@ for c in cases:
         file.chmod(0o755)
 
 
-def generate(root,image):
+def generate(root,image,*,max_seconds=None):
     root=Path(root)
     if root.exists() or root.is_symlink():
         raise ValueError("Create a new external dataset directory")
     safe_image(image)
     root.mkdir(parents=True)
     for name in sorted([*TASKS,TEST_TASK]):
-        create_task(root,name,image)
+        create_task(root,name,image,max_seconds)
     return {"tasks":len(TASKS)+1,"kind":"public_pilot","image":image}
 
 

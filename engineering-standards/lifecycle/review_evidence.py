@@ -42,16 +42,16 @@ def read_arguments(args, object_id):
     if args[:len(DIFF)] != DIFF or args[-1:] != ("--",):
         return False
     range_args = args[len(DIFF):-1]
-    return (len(range_args) == 2 and
+    return (range_args == ("--cached",) or len(range_args) == 2 and
             (range_args[0] == "--cached" or object_id(range_args[0])) and object_id(range_args[1]))
 
 
 def start_snapshot(repo):
-    base = storage.git(repo, "rev-parse", "HEAD")
-    version = storage.fingerprint(repo)
-    if storage.git(repo, "rev-parse", "HEAD") != base:
+    base = goal_base(repo)
+    version = fingerprint(repo, base)
+    if goal_base(repo) != base:
         raise ValueError("Git HEAD changed during the start snapshot")
-    return version, base.strip().decode("ascii")
+    return version, base
 
 
 def goal_base(repo):
@@ -60,7 +60,7 @@ def goal_base(repo):
         return head
     # A detached or unreadable HEAD is not an unborn branch.
     if head or not storage.git(repo, "symbolic-ref", "--quiet", "HEAD").startswith(b"refs/heads/"):
-        raise ValueError("Cannot establish a pinned Goal review base")
+        raise ValueError("Cannot establish a pinned review base")
     return NO_BASE_COMMIT
 
 
@@ -71,8 +71,7 @@ def checked_path(repo, name):
             or (os.name == "nt" and ("\\" in name or any(":" in part or part.rstrip(" .") != part for part in parts)))):
         raise ValueError("Unsupported Git path")
     path = repo / relative
-    # Inspect ancestors from the repository root outward. Never resolve the leaf,
-    # since a symlink is evidence about the link itself, including dangling links.
+    # Inspect ancestors from the repository root outward without following links.
     for parent in reversed(path.parents):
         if repo in parent.parents:
             try:
@@ -80,7 +79,7 @@ def checked_path(repo, name):
             except (FileNotFoundError, NotADirectoryError):
                 break
             if linked(observed):
-                raise ValueError("Linked project file ancestor")
+                raise ValueError("Linked or escaping project file ancestor")
     return path
 
 
@@ -93,16 +92,12 @@ def worktree_entry(path, old_mode, track_mode):
     try:
         observed = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
+        if old_mode == "160000":
+            raise ValueError("Submodule contents require separate verification")
         return WorktreeEntry()
-    if stat.S_ISLNK(observed.st_mode):
-        target = os.fsencode(os.readlink(path))
-        current = path.lstat()
-        if (not os.path.samestat(observed, current) or current.st_mode != observed.st_mode
-                or current.st_mtime_ns != observed.st_mtime_ns
-                or current.st_ctime_ns != observed.st_ctime_ns):
-            raise ValueError("Project link changed during verification")
-        return WorktreeEntry("120000", len(target), hashlib.sha256(target).digest())
-    if stat.S_ISDIR(observed.st_mode) and not linked(observed):
+    if linked(observed):
+        raise ValueError("Linked or escaping project file")
+    if stat.S_ISDIR(observed.st_mode):
         marker = path / ".git"
         try:
             marker_stat = marker.lstat()
@@ -115,20 +110,21 @@ def worktree_entry(path, old_mode, track_mode):
                 raise ValueError("Unsupported submodule Git metadata")
             if storage.project(path) != path:
                 raise ValueError("Submodule Git root does not match the project path")
-            head = storage.git(path, "rev-parse", "HEAD")
+            head = goal_base(path)
+            if head == NO_BASE_COMMIT:
+                raise ValueError("Submodule contents require separate verification")
             digest = bytes.fromhex(fingerprint(path, head))
-            if storage.git(path, "rev-parse", "HEAD") != head:
+            if goal_base(path) != head:
                 raise ValueError("Submodule HEAD changed during verification")
-            oid = head.strip().decode("ascii")
-            return WorktreeEntry("160000", len(oid) // 2, digest, gitlink=oid)
+            return WorktreeEntry("160000", len(head) // 2, digest, gitlink=head)
         # A tracked file may have been replaced by a directory. Its children
         # appear independently in the non-ignored untracked inventory.
-        return WorktreeEntry("160000") if old_mode == "160000" else WorktreeEntry()
-    if linked(observed) or not stat.S_ISREG(observed.st_mode):
-        identity = (observed.st_mode, observed.st_dev, observed.st_ino, observed.st_size,
-                    observed.st_mtime_ns, observed.st_ctime_ns)
-        mode = "reparse-point" if linked(observed) else f"{stat.S_IFMT(observed.st_mode):06o}"
-        return WorktreeEntry(mode, observed.st_size, hashlib.sha256(repr(identity).encode("ascii")).digest())
+        if old_mode != "160000":
+            return WorktreeEntry()
+    if old_mode == "160000":
+        raise ValueError("Submodule contents require separate verification")
+    if not stat.S_ISREG(observed.st_mode):
+        raise ValueError("Unsupported project file")
     if track_mode:
         mode = "100755" if observed.st_mode & stat.S_IXUSR else "100644"
     else:
@@ -275,12 +271,12 @@ def tracks_executable(repo):
 def fingerprint(repo, head=None):
     """Hash HEAD, index, file bytes and the working-tree executable bit when Git tracks it."""
     if head is None:
-        head = storage.git(repo, "rev-parse", "HEAD")
+        head = goal_base(repo)
     index = storage.git(repo, "ls-files", "--stage", "-z")
     tracked = index_entries(index)
     track_mode = tracks_executable(repo)
     # Version the representation so pre-upgrade receipts cannot certify current state.
-    h = hashlib.sha256(b"worktree-v2\0" + head + b"\0" + index)
+    h = hashlib.sha256(b"worktree-v2\0" + head.encode("ascii") + b"\n\0" + index)
     for name in workspace_names(repo, tracked):
         path = checked_path(repo, os.fsdecode(name))
         entry = worktree_entry(path, tracked.get(name, ("000000", ""))[0], track_mode)
@@ -292,7 +288,7 @@ def fingerprint(repo, head=None):
         elif entry.mode == "000000":
             h.update(b"missing")
         else:
-            h.update(b"special:" + entry.mode.encode("ascii") + b":" + entry.digest)
+            h.update(b"submodule:" + entry.digest)
     return h.hexdigest()
 
 
@@ -305,9 +301,12 @@ def workspace_changes(repo, head):
     if any(entry.startswith(b"S ") for entry in tags):
         raise ValueError("Skip-worktree or sparse paths require separate verification")
     tracked = index_entries(storage.git(repo, "ls-files", "--stage", "-z"))
-    zero = "0" * len(head)
+    if head == NO_BASE_COMMIT:
+        algorithm = storage.git(repo, "rev-parse", "--show-object-format").strip().decode("ascii")
+    else:
+        algorithm = object_algorithm(head)
+    zero = "0" * (hashlib.new(algorithm).digest_size * 2)
     track_mode = tracks_executable(repo)
-    algorithm = object_algorithm(head)
     auto_eol = storage.git(repo, "config", "--default", "false", "--get", "core.autocrlf").strip().lower()
     auto_eol = auto_eol in (b"true", b"yes", b"on", b"1", b"input")
     eol = None
@@ -329,8 +328,6 @@ def workspace_changes(repo, head):
             if raw_name not in tracked:
                 raise ValueError("Non-ignored untracked entry is missing or unsupported")
         elif entry.mode == old_mode == "160000":
-            if not entry.gitlink:
-                continue  # An unpopulated checkout still uses the indexed gitlink.
             if (entry.gitlink == old_id
                     and next(git_changes(path, ("--cached", entry.gitlink)), None) is None
                     and next(workspace_changes(path, entry.gitlink), None) is None):
@@ -367,11 +364,15 @@ def capture(repo, base, expected_version):
     try:
         if not isinstance(base, str) or (base != NO_BASE_COMMIT and not storage._git_object_id(base)):
             raise ValueError("Missing or invalid pinned review base commit")
-        head = storage.git(repo, "rev-parse", "HEAD").strip().decode("ascii")
+        head = goal_base(repo)
         package["head_commit"] = head
         if storage.fingerprint(repo) != expected_version:
             raise ValueError("Review evidence became stale before capture")
-        if base == NO_BASE_COMMIT:
+        if head == NO_BASE_COMMIT and base != NO_BASE_COMMIT:
+            raise ValueError("Pinned review base is not an ancestor of the current commit")
+        if head == NO_BASE_COMMIT:
+            revisions_by_layer = (("staged", ("--cached",)),)
+        elif base == NO_BASE_COMMIT:
             tree_base = hashlib.new(object_algorithm(head), b"tree 0\0").hexdigest()
         else:
             try:
@@ -381,6 +382,8 @@ def capture(repo, base, expected_version):
             if common != base:
                 raise ValueError("Pinned review base is not an ancestor of the current commit")
             tree_base = base
+        if head != NO_BASE_COMMIT:
+            revisions_by_layer = (("committed", (tree_base, head)), ("staged", ("--cached", head)))
         layers = {name: [] for name in ("committed", "staged", "unstaged", "untracked")}
         budget = MAX_PACKAGE_BYTES
         status = "complete"
@@ -422,12 +425,12 @@ def capture(repo, base, expected_version):
                 status = "complete_with_omissions"
             layers[layer].append(row)
 
-        for layer, revisions in (("committed", (tree_base, head)), ("staged", ("--cached", head))):
+        for layer, revisions in revisions_by_layer:
             for name, old_mode, mode, old_id, oid in git_changes(repo, revisions):
                 add(layer, name, old_mode, mode, old_id, oid=oid)
         for layer, name, old_mode, old_id, path, entry in workspace_changes(repo, head):
             add(layer, name, old_mode, entry.mode, old_id, path=path, entry=entry)
-        if storage.fingerprint(repo) != expected_version or storage.git(repo, "rev-parse", "HEAD").strip().decode("ascii") != head:
+        if storage.fingerprint(repo) != expected_version or goal_base(repo) != head:
             raise ValueError("Review evidence became stale during capture")
     except (OSError, ValueError, RuntimeError) as exc:
         return {**package, "reason": str(exc)}

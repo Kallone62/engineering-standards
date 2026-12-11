@@ -1,9 +1,9 @@
 {
   "schema": 2,
   "documents": {
-    "ai-muhendislik-ilkeleri.md": "d4f606cd8e920c24bf533154eac6e322157b03c5a855f80a123a20020d9b761c",
-    "kod-muhendisligi-ilkeleri.md": "afcfba95f5290bb602ec227a295bdc447ed9ec711ca1313efd40deca32a6b830",
-    "gorev-ajani-ilkeleri.md": "653ae6146ca2ad92df3c3c537bb5dfabc867b75fdecd5a05c72d197fdacef089"
+    "ai-muhendislik-ilkeleri.md": "807a4f0adff1f09595271a616849e5a8cf209e4dcfc7b7d564ddc2305402ce45",
+    "kod-muhendisligi-ilkeleri.md": "80212642e0b312217c4b9d6e44e9c537959a0b91b0a325daa48198ce91bb6ebd",
+    "gorev-ajani-ilkeleri.md": "1dc32ad50614bda9b8ca2b384c5b7d1c6a96bb5e9ab56e929ddb07b92bc0f291"
   },
   "cards": [
     [

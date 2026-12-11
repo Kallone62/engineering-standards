@@ -176,7 +176,7 @@ def install_engine(vault):
     with tempfile.TemporaryDirectory(prefix="engineering-memory-") as work:
         base = Path(work)
         archive = base / "engine.zip"
-        with urllib.request.urlopen(URL, timeout=60) as response, archive.open("wb") as handle:
+        with urllib.request.urlopen(URL) as response, archive.open("wb") as handle:
             shutil.copyfileobj(response, handle)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         if digest != SHA256:

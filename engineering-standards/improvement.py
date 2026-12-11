@@ -137,7 +137,7 @@ def remaining(deadline):
 def git(repo, *args, deadline=None):
     proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(repo), *args],
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          timeout=min(30, remaining(deadline)) if deadline is not None else 30, check=False)
+                          timeout=remaining(deadline) if deadline is not None else None, check=False)
     if proc.returncode:
         raise ValueError("Git operation failed: " + args[0])
     return proc.stdout

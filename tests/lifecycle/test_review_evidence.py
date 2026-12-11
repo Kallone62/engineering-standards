@@ -50,7 +50,9 @@ class ReviewEvidenceTests(LifecycleFixture):
         version, base = evidence.start_snapshot(self.repo)
         tree = self.fixture_git(self.repo, "write-tree").strip().decode()
         other = self.fixture_git(self.repo, "commit-tree", tree, "-m", "unrelated commit").strip().decode()
-        self.assertIn("ancestor", self.capture(other)["reason"])
+        unrelated = self.capture(other)
+        self.assertEqual(unrelated["status"], "insufficient", unrelated)
+        self.assertIn("ancestor", unrelated["reason"])
         self.assertIn("Missing or invalid pinned review base", self.capture(None)["reason"])
         original = evidence.git_changes
 
@@ -91,32 +93,62 @@ class ReviewEvidenceTests(LifecycleFixture):
         (self.repo / "linked.txt").write_bytes(b"app.txt")
         self.assertNotIn("linked.txt", {item["path"] for item in self.capture(base)["unstaged"]})
 
-    def test_live_symlink_hashes_the_link_without_following_its_target(self):
-        _, base = evidence.start_snapshot(self.repo)
-        target = self.repo.parent / "outside.txt"
-        target.write_bytes(b"outside contents")
+    def test_live_symlink_target_changes_remain_unverifiable(self):
+        version, base = evidence.start_snapshot(self.repo)
         link = self.repo / "linked.txt"
         try:
-            link.symlink_to(target)
+            link.symlink_to("app.txt")
         except (OSError, NotImplementedError):
             self.skipTest("OS symlink creation unavailable")
-        version = storage.fingerprint(self.repo)
-        target.write_bytes(b"changed outside contents")
-        self.assertEqual(storage.fingerprint(self.repo), version)
-        row = self.capture(base)["untracked"][0]
-        link_bytes = os.fsencode(os.readlink(link))
-        self.assertEqual((row["path"], row["after_mode"], row["after_size"]),
-                         ("linked.txt", "120000", len(link_bytes)))
-        self.assertEqual(row["after_sha256"], hashlib.sha256(link_bytes).hexdigest())
-        self.assertNotIn("patch", row)
+        for target in ("app.txt", "different.txt"):
+            with self.subTest(target=target):
+                self.assertEqual(os.readlink(link), target)
+                with self.assertRaisesRegex(ValueError, "Linked or escaping"):
+                    storage.fingerprint(self.repo)
+                self.assertEqual(evidence.capture(self.repo, base, version)["status"], "insufficient")
+                if target == "app.txt":
+                    link.unlink()
+                    link.symlink_to("different.txt")
+
+    def test_fingerprint_rejects_escaping_inventory_path(self):
+        git = storage.git
+
+        def inventory(repo, *args):
+            if args == ("ls-files", "--cached", "--others", "--exclude-standard", "-z"):
+                return git(repo, *args) + b"../outside.txt\0"
+            return git(repo, *args)
+
+        with patch.object(storage, "git", side_effect=inventory):
+            with self.assertRaisesRegex(ValueError, "Unsupported Git path"):
+                storage.fingerprint(self.repo)
+
+    def test_fingerprint_rejects_tracked_path_under_escaping_link(self):
+        tracked = self.repo / "tracked"
+        tracked.mkdir()
+        (tracked / "file.txt").write_bytes(b"original")
+        self.git("add", "tracked/file.txt")
+        outside = self.repo.parent / "outside"
+        tracked.rename(outside)
+        try:
+            tracked.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("OS symlink creation unavailable")
+        with self.assertRaisesRegex(ValueError, "Linked or escaping project file ancestor"):
+            evidence.checked_path(self.repo, "tracked/file.txt")
+        with self.assertRaisesRegex(ValueError, "Linked or escaping project file"):
+            storage.fingerprint(self.repo)
 
     def test_gitlink_lists_pointer_and_binds_nested_worktree_changes(self):
         _, base = evidence.start_snapshot(self.repo)
         nested = self.repo / "nested"
         nested.mkdir()
         for args in (("init",), ("config", "user.name", "Test"),
-                     ("config", "user.email", "test@example.invalid"), ("commit", "--allow-empty", "-m", "base")):
+                     ("config", "user.email", "test@example.invalid")):
             self.fixture_git(nested, *args)
+        nested_file = nested / "local.data"
+        nested_file.write_bytes(b"base contents")
+        self.fixture_git(nested, "add", "local.data")
+        self.fixture_git(nested, "commit", "-m", "base")
         oid = storage.git(nested, "rev-parse", "HEAD").strip().decode("ascii")
         self.git("update-index", "--add", "--cacheinfo", "160000," + oid + ",nested")
         package = self.capture(base)
@@ -126,12 +158,23 @@ class ReviewEvidenceTests(LifecycleFixture):
                          ("nested", "160000", oid, len(oid) // 2))
         self.assertFalse(package["unstaged"])
         before = storage.fingerprint(self.repo)
-        (nested / "local.data").write_bytes(b"nested work")
+        nested_file.write_bytes(b"nested work")
         self.assertNotEqual(storage.fingerprint(self.repo), before)
         row, = self.capture(base)["unstaged"]
         self.assertEqual((row["path"], row["before_object_id"], row["after_object_id"]), ("nested", oid, oid))
         self.assertTrue(row["after_sha256"])
         self.assertNotIn("patch", row)
+        nested_file.write_bytes(b"base contents")
+        self.assertEqual(storage.fingerprint(self.repo), before)
+
+    def test_gitlink_without_populated_worktree_is_unverifiable(self):
+        _, base = evidence.start_snapshot(self.repo)
+        self.git("update-index", "--add", "--cacheinfo", "160000," + base + ",nested")
+        with self.assertRaisesRegex(ValueError, "Submodule contents require separate verification"):
+            storage.fingerprint(self.repo)
+        (self.repo / "nested").mkdir()
+        with self.assertRaisesRegex(ValueError, "Submodule contents require separate verification"):
+            storage.fingerprint(self.repo)
 
     def test_linked_worktree_has_its_own_layers_and_preserves_main_index(self):
         _, base = evidence.start_snapshot(self.repo)
@@ -281,7 +324,7 @@ class ReviewEvidenceTests(LifecycleFixture):
                 self.assertIsNone(life.load(self.p)["verified_version"])
                 self.file.write_bytes(b"v1")
 
-    def test_unborn_repo_allows_goal_creation_but_turn_requires_first_commit(self):
+    def test_unborn_repo_allows_goal_creation_and_verified_turn(self):
         import goal
 
         self.repo = self.repo.parent / "new-project"
@@ -291,20 +334,37 @@ class ReviewEvidenceTests(LifecycleFixture):
             self.git(*args)
         self.payload["cwd"] = str(self.repo)
         self.p = life.session_path(self.root, self.repo, life.sha(b"claude\0session"))
-        (self.repo / "app.txt").write_bytes(b"initial content")
-        self.approve_review("assert package['status'] == 'complete'\n")
+        self.file = self.repo / "app.txt"
+        self.file.write_bytes(b"initial content")
+        self.approve_review(
+            "assert package['status'] == 'complete'\n"
+            "assert package['base_commit'] == package['head_commit'] == 'unborn'\n"
+            "assert request['mechanical_evidence']['git_head'] == 'unborn'\n"
+            "assert not package['committed']\n"
+            "staged, = package['staged']\n"
+            "unstaged, = package['unstaged']\n"
+            "assert staged['path'] == unstaged['path'] == 'app.txt'\n"
+            "assert '+initial content' in staged['patch']\n"
+            "assert '+working content' in unstaged['patch']\n"
+            "assert {r['path'] for r in package['untracked']} >= {'new.txt'}\n")
         definition = {"objective": "Inspect initial work", "constraints": ["Keep the fixture"],
                       "acceptance_criteria": {"initial": "Initial source is reviewed"}}
         state = goal.create(self.root, self.repo, definition, 1, "claude", sys.executable)
         self.assertEqual(state["review_base_commit"], evidence.NO_BASE_COMMIT)
         self.assertEqual(goal.load(self.root, self.repo), state)
-        self.assertIn("başlangıç denetimi doğrulanamadı", json.dumps(self.event("UserPromptSubmit"), ensure_ascii=False))
+        token = self.start()
         before = life.load(self.p)
-        self.assertFalse(before["recall_ok"])
-        self.assertNotIn("before", before)
-        stop = self.event("Stop")
-        self.assertEqual(stop["decision"], "block", stop)
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.assertTrue(before["recall_ok"])
+        self.assertEqual(before["review_base_commit"], evidence.NO_BASE_COMMIT)
+        self.assertEqual(before["before"], storage.fingerprint(self.repo))
+        self.git("add", "--", "app.txt")
+        self.file.write_bytes(b"working content")
+        (self.repo / "new.txt").write_bytes(b"untracked content")
+        self.reflect_for_stop(token)
+        self.event("Stop")
+        result = life.load(self.p)
+        self.assertEqual(result["status"], "verified", result)
+        self.assertEqual(result["verified_version"], storage.fingerprint(self.repo))
         self.git("add", "--", "app.txt", "decisions.md", "engineering/checks.json")
         self.git("commit", "-m", "first commit on branch")
         package = self.capture(state["review_base_commit"])
@@ -312,3 +372,10 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.assertEqual({row["path"] for row in package["committed"]},
                          {"app.txt", "decisions.md", "engineering/checks.json"})
         self.assertTrue(all(row["before_mode"] == "000000" for row in package["committed"]))
+
+    def test_directory_without_git_is_not_an_unborn_repository(self):
+        folder = self.repo.parent / "without-git"
+        folder.mkdir()
+        with self.assertRaises(ValueError):
+            evidence.start_snapshot(folder)
+        self.assertIsNone(self.event("UserPromptSubmit", cwd=str(folder)))

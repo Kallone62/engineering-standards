@@ -11,7 +11,7 @@ Bağımsız işler kendilerine özgü bağlamı alan alt ajanlara verilebilir. A
 
 Örneğin birden fazla bağımsız çıktı üretilecekse orkestratör her bir üretim görevini ayrı bir alt ajan bağlamına atayabilir. Her üretim ajanına yalnızca kendi çıktısını eksiksiz gerçekleştirmek için gereken amaç, kurallar, girdiler, araçlar ve erişim yolları sağlanır. Ajanın bütün projeyi veya diğer bağımsız görevlerin çalışma geçmişini bilmesi gerekmez.
 
-Birbirine bağlı işlerde hangi sonucun hangi işe girdi olduğunu, paylaşılan arayüzleri ve doğrulama koşullarını mevcut görev kaydına bağla. Paralel yürütmeden önce işlerin ortak yazma alanını ve değişebilecek önkoşullarını kontrol et. Bir işin çıktısına dayanan işi o çıktı doğrulanınca başlat.
+Bağımlı işlerin girdileri, arayüzleri ve doğrulama koşulları izlenebilir olmalı.
 
 
 <!-- end excerpt -->

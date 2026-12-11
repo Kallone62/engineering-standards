@@ -162,7 +162,7 @@ def trial(workspace, case, deadline):
     with tempfile.TemporaryDirectory(prefix="engineering-oracle-") as tmp:
         proc = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(runtime), CASES[case]],
                               cwd=tmp, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=min(15, remaining), check=False)
+                              stderr=subprocess.DEVNULL, timeout=remaining, check=False)
     if proc.returncode not in (0, 10):
         raise ValueError("Oracle execution unavailable")
     return proc.returncode == 0

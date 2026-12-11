@@ -511,7 +511,7 @@ def review(repo, config, request):
     return result
 
 
-def git(vault, *args, timeout=10):
+def git(vault, *args, timeout=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="Never", GH_PROMPT_DISABLED="1")
     proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(vault), *args],
@@ -553,7 +553,7 @@ def private_remote(vault, repo):
     proc = subprocess.run(["gh", "repo", "view", repo, "--json", "nameWithOwner,visibility"],
                           cwd=vault, env={**os.environ, "GH_PROMPT_DISABLED": "1"},
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, timeout=10, check=False)
+                          stderr=subprocess.PIPE, check=False)
     if proc.returncode:
         raise ValueError("Private memory repository could not be verified")
     data = json.loads(proc.stdout.decode("utf-8"))
@@ -699,7 +699,7 @@ def synchronize(vault, approved=None):
                     raise ValueError("Memory identity changed")
                 private_remote(vault, repo)
                 # Push exactly the inspected commit, not a mutable HEAD ref.
-                git(vault, "push", "origin", local + ":refs/heads/main", timeout=15)
+                git(vault, "push", "origin", local + ":refs/heads/main")
             actual = lines(git(vault, "ls-remote", "--heads", "origin", "refs/heads/main"))
             if actual != [local + "\trefs/heads/main"]:
                 raise ValueError("Remote memory head not confirmed")

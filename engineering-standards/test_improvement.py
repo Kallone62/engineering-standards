@@ -108,6 +108,20 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
                 methods.call_method("improvement_strategy", profile, deadline=100)
             self.assertEqual(process.call_count, 2)
 
+    def test_git_uses_only_the_callers_deadline(self):
+        from unittest.mock import patch
+
+        result = subprocess.CompletedProcess([], 0, b"output")
+        with patch.object(improvement.subprocess, "run", return_value=result) as process, \
+             patch.object(improvement.time, "monotonic", return_value=100):
+            self.assertEqual(improvement.git(self.repo, "status"), b"output")
+            self.assertIsNone(process.call_args.kwargs["timeout"])
+            self.assertEqual(improvement.git(self.repo, "status", deadline=175), b"output")
+            self.assertEqual(process.call_args.kwargs["timeout"], 75)
+            with self.assertRaises(TimeoutError):
+                improvement.git(self.repo, "status", deadline=100)
+            self.assertEqual(process.call_count, 2)
+
     def test_real_worktrees_stage_candidate_without_promotion(self):
         result = improvement.run(self.repo, self.plan, self.state)
         self.assertEqual(result["status"], "ready_for_independent_review")

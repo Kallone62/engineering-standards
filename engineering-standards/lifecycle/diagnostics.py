@@ -1,4 +1,6 @@
 """Local diagnostic evidence and limited observations about a turn."""
+import os
+
 import observations
 from . import storage as _storage
 

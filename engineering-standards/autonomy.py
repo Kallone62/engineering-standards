@@ -315,8 +315,8 @@ def plan_for(root, repo, envelope, request):
     return plan
 
 
-def gh_json(repo,p,path,timeout=30):
-    if timeout<=0:
+def gh_json(repo,p,path,timeout=None):
+    if timeout is not None and timeout<=0:
         raise ValueError("CI deadline expired")
     gh = improvement.pinned(p["gh"],repo)
     r = subprocess.run([str(gh),"api","--method","GET",path],cwd=repo,timeout=timeout,
@@ -347,7 +347,7 @@ def check_ci(repo,p,candidate,branch,deadline=float("inf")):
     endpoint = "repos/"+p["github_repository"]+"/actions/"
 
     def read(path,key):
-        rows=gh_json(repo,p,endpoint+path,min(30,deadline-time.monotonic()))[key]
+        rows=gh_json(repo,p,endpoint+path,None if deadline == float("inf") else deadline-time.monotonic())[key]
         if not isinstance(rows,list):
             raise ValueError("Invalid CI response")
         return rows
@@ -521,7 +521,7 @@ def _release(root,repo,cid):
         life.save(path,state)
         proc=subprocess.run([sys.executable,"-B",str(repo/"engineering-standards/install.py"),
                              "update","--global"],cwd=repo,stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180,check=False)
+                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=False)
         if proc.returncode:
             state["status"]="published_install_failed"
         else:
@@ -677,7 +677,7 @@ def context(root,repo):
                 'request with origin, objective, hypothesis, evidence and signal (null for research), '
                 'optional evaluation_kind, signal_scope and development_predictions (known development task hashes and expected directions). Available evaluation kinds: '+json.dumps(available)+'. '
                 + ('For method evolution set method_target to verification or improvement and choose Harbor. '
-                   if improvement.METHOD_PATH in envelope["policy"]["allowed_paths"] and "harbor" in available else '') +
+                   if "harbor" in available and improvement.METHOD_PATH in envelope["policy"]["allowed_paths"] else '') +
                 'Choose Harbor for real agent-performance hypotheses; never silently substitute a deterministic oracle. '
                 'For authorized cross-project signals use origin reactive and signal_scope cross_project. '
                 f'Run python -B "{cli}" improvement-auto REQUEST.json in this authorized source repo. '

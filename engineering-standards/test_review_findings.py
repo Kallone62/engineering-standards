@@ -20,6 +20,14 @@ def rejected(version, new=(), prior=(), verdict="fail", **extra):
 
 
 class FindingTests(unittest.TestCase):
+    def test_finding_id_binds_exact_source_receipt(self):
+        first = rejected("1" * 64, [finding("same defect")])
+        second = rejected("1" * 64, [finding("same defect")])
+        first["receipt_identity"] = {"nonce": "a" * 64}
+        second["receipt_identity"] = {"nonce": "b" * 64}
+        self.assertNotEqual(open_findings([first])[0]["id"], open_findings([second])[0]["id"])
+        self.assertEqual(open_findings([first, second]), open_findings([first]))
+
     def test_all_open_findings_keep_first_source_beyond_recent_attempts(self):
         version = "c" * 64
         history = [rejected(version, [finding("first defect")])]

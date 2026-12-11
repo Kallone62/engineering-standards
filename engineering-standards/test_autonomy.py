@@ -87,19 +87,22 @@ class AutonomyTests(unittest.TestCase):
             self.assertEqual(len(list(budget.iterdir())), 1)
 
     def test_failed_ci_cleans_only_exact_validation_ref(self):
-        import time
         baseline, candidate = "a"*40, "b"*40
         ref = "refs/heads/" + autonomy.BRANCH_PREFIX + candidate[:16]
         p = {"branch": "main", "remote_url": "fixture", "ci_seconds": 60, "github_repository": "owner/repo",
-             "expires_at": time.time()+60}
+             "expires_at": 60}
         run = {"id": 1, "head_sha": candidate, "head_branch": ref.removeprefix("refs/heads/"),
                "event": "push", "status": "completed", "conclusion": "failure"}
         for replacement in (candidate, "c"*40):
+            now = [0]
+            clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0],
+                                    sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
             with self.subTest(replacement=replacement), \
+                 patch.object(autonomy, "time", clock), \
                  patch.object(autonomy, "remote_head", side_effect=[baseline, candidate, candidate, replacement]), \
                  patch.object(autonomy, "gh_json", return_value={"workflow_runs": [run]}), \
                  patch.object(autonomy.improvement, "git") as git:
-                with self.assertRaisesRegex(ValueError, "did not pass"):
+                with self.assertRaisesRegex(autonomy.CIRejected, "did not pass"):
                     autonomy.stage_ci(None, p, baseline, candidate)
                 if replacement == candidate:
                     git.assert_called_once_with(None, "push", "--force-with-lease="+ref+":"+candidate, "fixture", ":"+ref)

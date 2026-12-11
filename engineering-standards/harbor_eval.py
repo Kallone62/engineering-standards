@@ -115,12 +115,12 @@ def export_source(workspace, revision, dest, deadline):
     if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
         raise ValueError("Invalid source revision")
     result = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"],
-                            capture_output=True, timeout=min(30, remaining(deadline)), check=True)
+                            capture_output=True, timeout=remaining(deadline), check=True)
     if result.stdout.decode().strip() != revision:
         raise ValueError("Workspace revision mismatch")
     with tempfile.TemporaryFile() as f:
         subprocess.run(["git", "-C", str(workspace), "archive", "--format=tar", revision],
-                       stdout=f, stderr=subprocess.DEVNULL, timeout=min(30, remaining(deadline)), check=True)
+                       stdout=f, stderr=subprocess.DEVNULL, timeout=remaining(deadline), check=True)
         if f.tell() > MAX_BYTES:
             raise ValueError("Source export too large")
         f.seek(0)
