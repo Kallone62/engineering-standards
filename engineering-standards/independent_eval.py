@@ -8,11 +8,18 @@ No transcript, user project, external AI call or arbitrary input script.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+
+# Match the Harbor suite manifest limit. These files contain only case digests.
+MAX_SUITE_BYTES = 128 * 1024
+SUITE_PREFIXES = {"development_suite": "dev-", "holdout_suite": "confirm-"}
 
 # Separate confirmation cases exercise related invariants with different inputs.
 # These are public regression oracles, not secret statistical holdout tasks.
@@ -118,7 +125,7 @@ def make_suites(folder):
     """Freeze the actual oracle content, not merely an editable list of IDs."""
     folder.mkdir(parents=True, exist_ok=True)
     result = {}
-    for split, prefix in (("development_suite", "dev-"), ("holdout_suite", "confirm-")):
+    for split, prefix in SUITE_PREFIXES.items():
         data = {"schema": 1, "kind": "deterministic",
                 "cases": {k: digest(v.encode()) for k, v in CASES.items() if k.startswith(prefix)}}
         raw = canonical(data)
@@ -132,9 +139,38 @@ def make_suites(folder):
     return result
 
 
-def read_suite(entry, prefix):
-    p = Path(entry["path"])
-    raw = p.read_bytes()
+def read_suite(entry, prefix, *, outside=None):
+    split = next((name for name, case_prefix in SUITE_PREFIXES.items() if case_prefix == prefix), None)
+    if (split is None or not isinstance(entry, dict) or not isinstance(entry.get("path"), str)
+            or not isinstance(entry.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])):
+        raise ValueError("Invalid oracle suite entry")
+    path = Path(entry["path"])
+    if path.name != f"{split}-{entry['sha256']}.json":
+        raise ValueError("Invalid oracle suite filename")
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Oracle suite path must be absolute and contain no '..' components")
+    outside_stat = Path(outside).stat() if outside is not None else None
+    # Walk from the root so lstat does not traverse a known linked parent.
+    for component in (*reversed(path.parents), path):
+        expected_file = component.lstat()
+        if (stat.S_ISLNK(expected_file.st_mode)
+                or getattr(expected_file, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("Oracle suite path must not contain links or reparse points")
+        # Compare identities so a Windows alias cannot hide a source ancestor.
+        if outside_stat is not None and os.path.samestat(outside_stat, expected_file):
+            raise ValueError("External file must be outside the source repository")
+    if not stat.S_ISREG(expected_file.st_mode) or expected_file.st_size > MAX_SUITE_BYTES:
+        raise ValueError("Oracle suite must be a small regular file")
+    # Check the opened file before reading in case the path was replaced after validation.
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0))
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        actual_file = os.fstat(stream.fileno())
+        if not stat.S_ISREG(actual_file.st_mode) or not os.path.samestat(expected_file, actual_file):
+            raise ValueError("Oracle suite file changed while opening")
+        raw = stream.read(MAX_SUITE_BYTES + 1)
+    if len(raw) > MAX_SUITE_BYTES:
+        raise ValueError("Oracle suite too large")
     if digest(raw) != entry["sha256"]:
         raise ValueError("Oracle suite changed")
     data = json.loads(raw)
@@ -173,8 +209,7 @@ def evaluate(request):
     k = request["minimum_repeats"]
     if type(k) is not int or not 3 <= k <= 100:
         raise ValueError("Invalid repeat budget")
-    suites = {name: read_suite(request[name], prefix) for name, prefix in
-              (("development_suite", "dev-"), ("holdout_suite", "confirm-"))}
+    suites = {name: read_suite(request[name], prefix) for name, prefix in SUITE_PREFIXES.items()}
     result = {}
     for label, suite, workspace in (
             ("dev_before", "development_suite", "baseline_workspace"),

@@ -61,6 +61,21 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'results':{'d
             v["kind"]=kind
         return v
 
+    def test_deterministic_plan_validates_frozen_suite_paths(self):
+        import independent_eval
+        suites = independent_eval.make_suites(self.root / "suites")
+        plan = {**self.plan, **suites, "evaluation_kind": "deterministic"}
+        _, _, dev, hold = improvement.validate(plan, self.repo)
+        self.assertEqual(str(dev), suites["development_suite"]["path"])
+        self.assertEqual(str(hold), suites["holdout_suite"]["path"])
+        renamed = dev.with_name("renamed.json")
+        renamed.write_bytes(dev.read_bytes())
+        with self.assertRaisesRegex(ValueError, "Invalid oracle suite filename"):
+            improvement.validate(dict(plan, development_suite=self.pin(renamed)), self.repo)
+        internal = independent_eval.make_suites(self.repo / "suites")
+        with self.assertRaisesRegex(ValueError, "outside the source repository"):
+            improvement.validate({**plan, **internal}, self.repo)
+
     def test_native_proposer_preserves_windows_sandbox_and_scope(self):
         from unittest.mock import patch
         plan = dict(self.plan, proposer={"kind":"codex"})

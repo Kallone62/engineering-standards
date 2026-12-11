@@ -56,13 +56,17 @@ def safe_path(name):
     return name
 
 
-def pinned(item, repo, kinds=None):
+def pinned(item, repo, kinds=None, *, oracle_prefix=None):
     fields = {"path", "sha256"} | ({"kind"} if kinds else set())
     if not isinstance(item, dict) or set(item) != fields:
         raise ValueError("Invalid pinned external file")
     kind = item.get("kind")
     if kinds and kind not in kinds:
         raise ValueError("Unsupported adapter kind")
+    if oracle_prefix is not None:
+        import independent_eval
+        independent_eval.read_suite(item, oracle_prefix, outside=repo)
+        return Path(item["path"])
     p = Path(item["path"])
     if not p.is_absolute() or any(x.is_symlink() for x in (p, *p.parents)):
         raise ValueError("External file must be absolute and unlinked")
@@ -118,8 +122,12 @@ def validate(plan, repo):
         raise ValueError("Explicit finite campaign budget and predeclared thresholds required")
     proposer = pinned(plan["proposer"], repo, {"python", "codex"})
     evaluator = pinned(plan["evaluator"], repo, {"python"})
-    dev = pinned(plan["development_suite"], repo)
-    hold = pinned(plan["holdout_suite"], repo)
+    if plan.get("evaluation_kind") == "deterministic":
+        dev = pinned(plan["development_suite"], repo, oracle_prefix="dev-")
+        hold = pinned(plan["holdout_suite"], repo, oracle_prefix="confirm-")
+    else:
+        dev = pinned(plan["development_suite"], repo)
+        hold = pinned(plan["holdout_suite"], repo)
     if (proposer == evaluator or plan["proposer"]["sha256"] == plan["evaluator"]["sha256"]
             or dev == hold or plan["development_suite"]["sha256"] == plan["holdout_suite"]["sha256"]):
         raise ValueError("Independent evaluator and separate suites required")
