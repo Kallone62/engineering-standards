@@ -393,10 +393,18 @@ def start_turn(root, repo, p, active, harness, event, payload, vault):
     prompt = payload.get("lastUserInput" if harness == "antigravity" else "prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
+    with assurance.file_lock(p.with_suffix(".lock"), wait=True):
+        host_turn = payload.get("turn_id") if harness == "codex" else None
+        if isinstance(host_turn, str) and host_turn and p.exists() and _storage.load(p).get("host_turn") == host_turn:
+            return {}  # Redelivery of the same native turn cannot reset its receipt.
+        return initialize_turn(root, repo, p, active, harness, event, payload, vault, prompt, host_turn)
+
+
+def initialize_turn(root, repo, p, active, harness, event, payload, vault, prompt, host_turn):
     nonce = secrets.token_hex(32)
     started_at = time.time()
     value = {"project": str(repo), "nonce": nonce, "status": "pending", "reflection": None,
-             "host_turn": payload.get("turn_id") if harness == "codex" else None}
+             "host_turn": host_turn}
     try:
         recall_input = prompt
         if os.environ.get("ENGINEERING_GOAL_ATTEMPT"):
@@ -405,9 +413,14 @@ def start_turn(root, repo, p, active, harness, event, payload, vault):
             if matched is not None:
                 bound, recall_input = matched
                 value["goal_binding"] = bound
-                goal.register_receipt(root, repo, bound, p, nonce)
+                if not goal.register_receipt(root, repo, bound, p, nonce):
+                    return _models.output(harness, event, "Yönetilen hedef denemesi başka bir tura bağlı.")
         _storage.submission_path(repo, nonce)
-        value["before"] = _storage.fingerprint(repo)
+        try:
+            value["before"], value["review_base_commit"] = _storage._review_evidence.start_snapshot(repo)
+        except (OSError, ValueError, RuntimeError) as exc:
+            value["review_scope"] = {"status": "insufficient", "reason": str(exc)}
+            raise ValueError(str(exc)) from exc
         # Checkpoint is best-effort; never force methods or invent a backup.
         try:
             value["checkpoint"] = observations.checkpoint(root, repo, nonce)
@@ -425,13 +438,11 @@ def start_turn(root, repo, p, active, harness, event, payload, vault):
         value["recall_ok"] = True
     except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
         value["recall_ok"] = False
-        with assurance.file_lock(p.with_suffix(".lock"), wait=True):
-            _storage.save(p, value)
-            _evaluation.evaluation_start(root, repo, harness, active, value, started_at, payload)
-        return _models.output(harness, event, "Mühendislik başlangıç denetimi doğrulanamadı: " + str(exc))
-    with assurance.file_lock(p.with_suffix(".lock"), wait=True):
         _storage.save(p, value)
         _evaluation.evaluation_start(root, repo, harness, active, value, started_at, payload)
+        return _models.output(harness, event, "Mühendislik başlangıç denetimi doğrulanamadı: " + str(exc))
+    _storage.save(p, value)
+    _evaluation.evaluation_start(root, repo, harness, active, value, started_at, payload)
     token = p.stem.removeprefix("turn-") + "." + nonce
     # Native prompt hooks can run at developer authority. Expose trusted search
     # metadata here; note filenames, titles and excerpts stay in tool results.

@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-9 Aralık 2026 · v0.20 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+11 Aralık 2026 · v0.21 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
@@ -25,6 +25,8 @@ Her görevde açıkça belirt:
 - **Neyi özellikle istemiyoruz?** Kaçınılacak uygulamaları ve vazgeçilmez sınırları belirt.
 
 Bunların dışında kalan çözüm yöntemini modelin muhakemesine ve özgünlüğüne bırak. Modelin yöntem seçme özgürlüğü, belirlenen üretim kurallarını değiştirme yetkisi değildir. Kesin bir yöntem, şablon veya işlem sırası gerçekten gerekli olduğunda bunu açıkça tarif et; aksi durumda sırf bizim aklımıza gelen yol olduğu için zorunlu kılma.
+
+Sonucu etkileyen bir belirsizlikte önce mevcut kaynakları ve karar kayıtlarını incele. Uygulamaya başlamadan önce gerekli girdi, erişim ve önkoşulları doğrula.
 
 ## 2. Üç soru
 
@@ -97,6 +99,8 @@ Orkestratör görevler arasındaki bağımlılıkları, bilgi ve bağlam aktarı
 Bağımsız işler kendilerine özgü bağlamı alan alt ajanlara verilebilir. Ajan sayısını, uzmanlıkları, görevlerin nasıl bölüneceğini veya birleştirileceğini ve hangi işin hangi ajana verileceğini orkestratör, projenin ihtiyaçları ve kullanıcı sınırları doğrultusunda belirler. Araştırma, gerçekleştirme ve denetim gibi işler sabit ajan kadroları değildir. Orkestratör gerektiğinde araştırmayı ayrı bir ajana verebilir veya bir gerçekleştirme görevine, o görevin gerektirdiği alternatif ve örnek araştırmasını da dahil edebilir. Maksimum uzmanlaşma ilkesi korunur; gereksiz ajanlar ve orkestrasyon katmanları oluşturulmaz.
 
 Örneğin birden fazla bağımsız çıktı üretilecekse orkestratör her bir üretim görevini ayrı bir alt ajan bağlamına atayabilir. Her üretim ajanına yalnızca kendi çıktısını eksiksiz gerçekleştirmek için gereken amaç, kurallar, girdiler, araçlar ve erişim yolları sağlanır. Ajanın bütün projeyi veya diğer bağımsız görevlerin çalışma geçmişini bilmesi gerekmez.
+
+Birbirine bağlı işlerde hangi sonucun hangi işe girdi olduğunu, paylaşılan arayüzleri ve doğrulama koşullarını mevcut görev kaydına bağla. Paralel yürütmeden önce işlerin ortak yazma alanını ve değişebilecek önkoşullarını kontrol et. Bir işin çıktısına dayanan işi o çıktı doğrulanınca başlat.
 
 ### Bütünsel uyum ve çalışma bütünlüğü
 

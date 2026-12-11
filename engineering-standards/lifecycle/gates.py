@@ -8,6 +8,7 @@ from . import storage as _storage
 from . import state_machine as _state_machine
 from . import evaluation as _evaluation
 from . import campaigns as _campaigns
+from . import review_evidence
 
 
 def selected_checks(checks, approved, scope):
@@ -113,8 +114,13 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         standards = documents(root)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
+        value.pop("review_scope", None)
         _storage.memory_engine(vault)
-        current = _storage.fingerprint(repo)
+        try:
+            current = _storage.fingerprint(repo)
+        except (OSError, ValueError, RuntimeError) as exc:
+            value["review_scope"] = {"status": "insufficient", "reason": str(exc)}
+            raise ValueError(str(exc)) from exc
         task_scope = value.get("task_scope")
         if task_scope:
             if task_scope["approved_config_sha256"] != active["checks_sha256"]:
@@ -179,7 +185,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         goal_request = None
         if value.get("goal_binding") is not None:
             import goal
-            goal_request = goal.review_request(root, repo, value["goal_binding"])
+            goal_request = goal.review_request(root, repo, value["goal_binding"], turn=value)
             required.extend(("independent", "learning"))
         if changed:
             if not cfg["decision_records"]:
@@ -221,14 +227,36 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             if goal_request is not None:
                 request["goal_review"] = goal_request
             assurance.bind_acceptance(request, cfg)
+            if "independent" in required:
+                goal_base = (goal_request or {}).get("review_base_commit")
+                base = value.get("review_base_commit") if goal_base is None else goal_base
+                package = review_evidence.capture(repo, base, current)
+                if package["status"] == "complete" and package["head_commit"] != value["mechanical_evidence"]["git_head"]:
+                    package = {"status": "insufficient", "base_commit": base, "version": current,
+                               "reason": "Review HEAD differs from the mechanical evidence"}
+                request["review_evidence"] = package
+                value["review_scope"] = {key: item for key, item in package.items()
+                                         if key not in ("committed", "staged", "unstaged", "untracked")}
             value.pop("rejected_process_review", None)
             try:
-                value["independent_evidence"] = assurance.review(repo, cfg, request)
-                reviewed = value["independent_evidence"]
+                reviewed = assurance.review(repo, cfg, request)
+                if value.get("review_scope", {}).get("status") == "insufficient":
+                    raise ValueError("Insufficient independent review scope: " + value["review_scope"]["reason"])
+                value["independent_evidence"] = reviewed
                 _evaluation.retain_process_review(value, reviewed.get("process_quality"), "pass", current,
                                       reviewed.get("request_sha256"),reviewed.get("response_sha256"))
             except assurance.ReviewRejected as exc:
+                if (_storage.fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot
+                        or _storage.policy(root, repo) != active
+                        or assurance.settings(repo, active["checks_sha256"]) != cfg):
+                    raise ValueError("Rejected review evidence became stale") from exc
                 value["rejected_review"] = exc.diagnostic()
+                if goal_request is not None:
+                    from review_findings import feedback
+                    rejection = feedback(value["rejected_review"], current)
+                    history = value.setdefault("review_feedback_history", [])
+                    if not history or history[-1] != rejection:
+                        history.append(rejection)
                 if exc.quality is not None:
                     value["rejected_process_review"] = {"quality": exc.quality, "verdict": exc.verdict}
                     _evaluation.retain_process_review(value,exc.quality,exc.verdict,current,

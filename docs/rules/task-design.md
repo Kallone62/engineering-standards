@@ -17,5 +17,7 @@ Her görevde açıkça belirt:
 
 Bunların dışında kalan çözüm yöntemini modelin muhakemesine ve özgünlüğüne bırak. Modelin yöntem seçme özgürlüğü, belirlenen üretim kurallarını değiştirme yetkisi değildir. Kesin bir yöntem, şablon veya işlem sırası gerçekten gerekli olduğunda bunu açıkça tarif et; aksi durumda sırf bizim aklımıza gelen yol olduğu için zorunlu kılma.
 
+Sonucu etkileyen bir belirsizlikte önce mevcut kaynakları ve karar kayıtlarını incele. Uygulamaya başlamadan önce gerekli girdi, erişim ve önkoşulları doğrula.
+
 
 <!-- end excerpt -->

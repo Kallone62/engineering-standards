@@ -1,4 +1,5 @@
 import shutil
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,23 @@ import independent_eval as oracle
 
 
 class IndependentOracleTests(unittest.TestCase):
+    def test_pressure_cases_are_bound_to_split_and_cannot_be_omitted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            suites = oracle.make_suites(Path(tmp))
+            dev = oracle.read_suite(suites["development_suite"], "dev-")
+            hold = oracle.read_suite(suites["holdout_suite"], "confirm-")
+            self.assertIn("dev-pressure-stale-green", dev)
+            self.assertIn("confirm-pressure-mock-green", hold)
+            with self.assertRaises(ValueError):
+                oracle.read_suite(suites["development_suite"], "confirm-")
+            entry = suites["development_suite"]
+            path = Path(entry["path"])
+            data = json.loads(path.read_bytes())
+            data["cases"].pop("dev-pressure-stale-green")
+            path.write_bytes(oracle.canonical(data))
+            with self.assertRaisesRegex(ValueError, "suite changed"):
+                oracle.read_suite(entry, "dev-")
+
     def test_real_current_runtime_oracles(self):
         root = Path(__file__).resolve().parent.parent
         with tempfile.TemporaryDirectory() as tmp:

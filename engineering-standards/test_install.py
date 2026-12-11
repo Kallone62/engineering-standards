@@ -42,7 +42,7 @@ class InstallerTests(unittest.TestCase):
         manifest = self.target / MANIFEST
         old = json.loads(manifest.read_text(encoding="utf-8"))
         for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal",
-                     "methods", "method_admission"):
+                     "methods", "method_admission", "review_findings"):
             self.assertIn(name + "_sha256", old)
             p = self.target / "engineering" / (name + ".py")
             self.assertTrue(p.is_file())
@@ -72,6 +72,23 @@ class InstallerTests(unittest.TestCase):
         self.act("update")
         self.act("verify")
         self.assertTrue((folder / "lifecycle" / "release.py").is_file())
+
+    def test_upgrade_review_modules_and_reject_an_unmanaged_replacement(self):
+        self.act("install")
+        folder = self.target / "engineering"
+        manifest = folder / "manifest.json"
+        previous = json.loads(manifest.read_text(encoding="utf-8"))
+        for name in ("review_evidence.py", "diagnostics.py"):
+            previous["lifecycle_package_sha256"].pop(name)
+            (folder / "lifecycle" / name).unlink()
+        manifest.write_text(json.dumps(previous), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "run update"):
+            self.act("verify")
+        self.act("update")
+        self.act("verify")
+        (folder / "lifecycle" / "review_evidence.py").write_text("# tampered", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "package changed"):
+            self.act("update")
 
     def test_method_manifest_is_enforced_by_campaign_runtime(self):
         from lifecycle import campaign_engine

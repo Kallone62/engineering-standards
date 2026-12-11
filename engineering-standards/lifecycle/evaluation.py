@@ -10,6 +10,7 @@ import time
 import assurance
 import observations
 from . import storage as _storage
+from .diagnostics import diagnostic_record
 
 
 def evaluation_folder(root, repo):
@@ -40,8 +41,8 @@ EVALUATION_FAILURES = {
     "reflection": ("Learning reflection missing", "Learning note changed"),
     "decision": ("Decision review missing", "Changed project has no approved decision record paths"),
     "checks": ("Project changed but no approved technical checks",),
-    "stale_evidence": ("Project changed during", "Learning changed during"),
-    "independent_review": ("Independent reviewer", "Independent evidence"),
+    "stale_evidence": ("Project changed during", "Learning changed during", "Rejected review evidence became stale"),
+    "independent_review": ("Independent reviewer", "Independent evidence", "Insufficient independent review scope"),
     "memory_sync": ("Memory synchronization pending",),
     "improvement_learning": ("Improvement outcome requires learning reflection",),
     "hook_execution": ("Engineering hook execution failed",),
@@ -72,35 +73,6 @@ def retain_process_review(value, quality, verdict, version, request_hash=None, r
             entry[key] = val
     history.append(entry)
     del history[:-16]
-
-
-def diagnostic_record(root, repo, value, sample):
-    """Keep detailed but projected evidence separately from aggregate telemetry."""
-    folder = observations.area(root, value["nonce"], "diagnostics")
-    observed = value.get("observations") or {}
-    data = {"schema": 1, "turn_id": value["nonce"],
-            "project_id": _storage.sha(os.fsencode(str(repo))), "revision": sample["revision"],
-            "policy": sample["policy"], "harness": sample["harness"], "status": sample["status"],
-            "checks": value.get("check_diagnostics", [])[-64:],
-            "check_attempt_count": value.get("check_attempt_count", 0),
-            "tool_failures": observed.get("failure_details", []),
-            "source_read_coverage": observed.get("source_read_coverage"),
-            "failure_sequence": observed.get("failure_sequence"),
-            "native_failure_evidence": observed.get("native_failure_evidence"),
-            "mechanical_evidence": value.get("mechanical_evidence"),
-            "task_scope": value.get("task_scope"),
-            "review_findings": (value.get("independent_evidence") or {}).get("findings"),
-            "rejected_review": value.get("rejected_review"),
-            "process_reviews": value.get("process_review_history", [])[-16:],
-            "process_review_count": value.get("process_review_count",0),
-            "observation_coverage": observed.get("coverage", "unknown"),
-            "limits": ["Structural error evidence and reviewer assessments, not root-cause proof.",
-                       "Reviewer reasons are bounded local project data, not shared memory.",
-                       "Only supported output formats and bounded excerpts were inspected.",
-                       "Project-relative file/test identifiers are local diagnostic data, not shared memory."]}
-    path = folder / "record.json"
-    _storage.save(path,data)
-    return _storage.sha(path.read_bytes())
 
 
 def recent_paths(folder, limit):

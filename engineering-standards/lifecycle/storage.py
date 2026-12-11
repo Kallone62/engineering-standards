@@ -12,6 +12,7 @@ import time
 import assurance
 import observations
 from . import models as _models
+from . import review_evidence as _review_evidence
 
 
 def sha(data):
@@ -44,7 +45,7 @@ def _relative_git_path(value):
 
 
 def _git_read_arguments(args):
-    if args in _GIT_FIXED_ARGS:
+    if args in _GIT_FIXED_ARGS or _review_evidence.read_arguments(args, _git_object_id):
         return True
     if len(args) == 3 and args[:2] in (("merge-base", "HEAD"), ("cat-file", "blob")):
         return _git_object_id(args[2])
@@ -98,6 +99,7 @@ def command(argv, cwd, timeout=None):
     # Reconstruct the executable and fixed prefix at the execution boundary.
     # The remaining operands have already matched one of the exact schemas.
     if approved[0] == "git":
+        options["env"].update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")
         result = subprocess.run(["git", "-c", "core.fsmonitor=false",
                                  "-C", str(cwd), *approved[5:]], **options)
     else:

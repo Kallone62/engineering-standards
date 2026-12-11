@@ -241,13 +241,19 @@ class HookTests(unittest.TestCase):
             self.skipTest("Native Windows PowerShell execution")
         powershell=shutil.which("pwsh") or shutil.which("powershell")
         self.assertIsNotNone(powershell, "Windows PowerShell required for native hook test")
-        root=self.root/"path with spaces O'Neil"
+        root=self.root/"path with spaces O'Neil Türkçe"
         root.mkdir()
+        config = root / CONFIGS["claude"]
+        config.parent.mkdir()
+        config.write_bytes(b'\xef\xbb\xbf{\r\n"userSetting": "unchanged"\r\n}\r\n')
         run("install",root,self.source)
-        handler=json.loads((root/CONFIGS["claude"]).read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]
+        installed = json.loads(config.read_text(encoding="utf-8"))
+        self.assertEqual(installed["userSetting"], "unchanged")
+        handler=installed["hooks"]["SessionStart"][0]["hooks"][0]
         self.assertEqual(handler["shell"],"powershell")
         proc=subprocess.run([powershell,"-NoProfile","-NonInteractive","-Command",handler["command"]],
-                            input=b"{}",stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+                            input=b'\xef\xbb\xbf{\r\n"source": "startup"\r\n}\r\n',
+                            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
         self.assertEqual(proc.returncode,0,proc.stderr)
         output=json.loads(proc.stdout)
         self.assertTrue(all(name in json.dumps(output) for name in NAMES))

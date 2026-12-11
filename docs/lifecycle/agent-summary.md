@@ -32,9 +32,10 @@ Repo köküne göre kod `engineering-standards/lifecycle/`, test `tests/lifecycl
 | Git, state, hafıza | storage.py | test_storage.py, test_memory.py | assurance.md |
 | Tur, teslim, devam | state_machine.py | test_state_machine.py, test_memory.py | assurance.md, verification.md |
 | Kapanış | gates.py | test_gates.py | verification.md |
+| Bağımsız inceleme kanıtı ve bulgular | review_evidence.py, E/review_findings.py | test_review_evidence.py, E/test_review_findings.py | assurance.md, ../goal-engine.md |
 | Hook olayları | runner.py, E/hook_runtime.py | test_state_machine.py, test_gates.py, E/test_hooks.py | docs/hook-kaynaklari.md |
 | CLI/API, kurulum | cli.py, __init__.py, E/install.py | E/test_lifecycle_facade.py, E/test_install.py | docs/lifecycle.md |
-| Ölçüm/teşhis | evaluation.py | test_evaluation.py | evaluation.md |
+| Ölçüm/teşhis | evaluation.py, diagnostics.py | test_evaluation.py, test_diagnostics.py | evaluation.md |
 | Kampanya/yayın | campaigns.py, release.py, E/method_admission.py | test_campaigns.py, E/test_improvement.py, E/test_method_review.py | improvement.md, autonomy.md |
 | Goal Engine | E/goal.py | E/test_goal.py | docs/goal-engine.md |
 

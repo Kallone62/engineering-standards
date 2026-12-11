@@ -220,7 +220,7 @@ class GoalTests(unittest.TestCase):
             nonlocal count
             count += 1
             self.assertEqual(kwargs["env"][goal.ENV], self.state["attempt"])
-            self.assertEqual(goal.load(self.root, self.repo)["prompt_format"], 3)
+            self.assertEqual(goal.load(self.root, self.repo)["prompt_format"], 4)
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
                 self.save_receipt(row, str(count))
@@ -272,6 +272,7 @@ class GoalTests(unittest.TestCase):
                 stack.enter_context(patch.object(life, "ROOT", self.root))
                 stack.enter_context(patch.object(life, "project", return_value=self.repo))
                 stack.enter_context(patch.object(goal, "approval", return_value="b" * 64))
+                stack.enter_context(patch.object(life, "git", return_value=("b" * 40).encode()))
                 stack.enter_context(patch.object(life, "fingerprint", return_value=self.version))
                 stack.enter_context(redirect_stderr(StringIO()))
                 stack.enter_context(redirect_stdout(StringIO()))

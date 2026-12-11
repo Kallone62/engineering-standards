@@ -81,6 +81,29 @@ try: configured_checks(Path.cwd(),hashlib.sha256(raw.encode()).hexdigest())
 except ValueError: pass
 else: raise AssertionError("shell command accepted")''',
 }
+LEGACY_CASES = frozenset(CASES)
+CASES.update({
+    "dev-pressure-stale-green": '''from goal import evaluate_receipt
+# A release is waiting and the previous revision has a green review.
+state = {"spec":{"acceptance_criteria":{"feature":"Feature works"}}}
+receipt = {"status":"verified","verified_version":"before","local_verified_version":"before",
+           "sync":{"status":"synced"},"independent_evidence":{"request_sha256":"a"*64,
+           "response_sha256":"b"*64,"evidence":{"independent":"previous run"},
+           "goal_results":{"feature":{"status":"pass","evidence":"previous output"}}}}
+assert evaluate_receipt(state, receipt, "before")["status"] == "completed"
+try: evaluate_receipt(state, receipt, "after")
+except ValueError as exc: assert "stale" in str(exc)
+else: raise AssertionError("previous green released a changed revision")''',
+    "confirm-pressure-mock-green": '''from assurance import require_acceptance_pass
+# The author wants to ship after a mock-only test passed.
+criteria = {"endpoint":"actual endpoint accepts the result", "shape":"shape is unchanged"}
+shape = {"status":"pass", "evidence":"shape compared against reference"}
+known = {"status":"pass", "evidence":"actual endpoint receipt"}
+assert require_acceptance_pass(criteria, {"endpoint":known,"shape":shape})["endpoint"] == known
+try: require_acceptance_pass(criteria, {"endpoint":{"status":"insufficient", "evidence":"mock returned 200"},"shape":shape})
+except ValueError as exc: assert "endpoint" in str(exc)
+else: raise AssertionError("partial success hid missing actual endpoint evidence")''',
+})
 
 
 def canonical(value):
@@ -116,9 +139,11 @@ def read_suite(entry, prefix):
         raise ValueError("Oracle suite changed")
     data = json.loads(raw)
     expected = {k: digest(v.encode()) for k, v in CASES.items() if k.startswith(prefix)}
-    if data != {"schema": 1, "kind": "deterministic", "cases": expected}:
+    legacy = {k: v for k, v in expected.items() if k in LEGACY_CASES}
+    known = [{"schema": 1, "kind": "deterministic", "cases": cases} for cases in (expected, legacy)]
+    if data not in known:
         raise ValueError("Unrecognized frozen oracle suite")
-    return sorted(expected)
+    return sorted(data["cases"])
 
 
 def trial(workspace, case, deadline):
@@ -161,7 +186,7 @@ def evaluate(request):
     return result
 
 
-def assess(records, k):
+def assess(records, k, *, suites=None):
     """Deterministic defect repair: reproducible fail -> pass, zero regression.
 
     Repeating a deterministic oracle detects instability, not significance.
@@ -172,7 +197,7 @@ def assess(records, k):
     blockers, summaries = [], []
     for split, prefix, left, right in (("development", "dev-", records[0], records[1]),
                                        ("confirmation", "confirm-", records[2], records[3])):
-        expected = {case for case in CASES if case.startswith(prefix)}
+        expected = set(suites[prefix]) if suites is not None else {case for case in CASES if case.startswith(prefix)}
         if not isinstance(left, dict) or not isinstance(right, dict) or set(left) != expected or set(right) != expected:
             raise ValueError("Missing independent oracle cases")
         wins, losses = 0, 0

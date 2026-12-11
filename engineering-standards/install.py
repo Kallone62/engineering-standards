@@ -175,7 +175,9 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     if previous is not None and "lifecycle_package_sha256" in previous:
         installed_hashes = previous["lifecycle_package_sha256"]
         before_release = "release.py" not in installed_hashes
-        if lifecycle_package_hashes(root / "engineering", before_release_module=before_release) != installed_hashes:
+        before_review = "review_evidence.py" not in installed_hashes
+        if lifecycle_package_hashes(root / "engineering", before_release_module=before_release,
+                                    before_review_modules=before_review) != installed_hashes:
             raise ValueError("Local lifecycle package changed or missing")
     elif package.exists() or package.is_symlink():
         # Old single-file installations did not manage this directory. Preserve
@@ -209,7 +211,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
         raise ValueError("Unmanaged observation runtime preserved")
     improvement_modules = {}
     for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal",
-                 "methods", "method_admission"):
+                 "methods", "method_admission", "review_findings"):
         dest = root / "engineering" / (name + ".py")
         content = read(Path(__file__).resolve().parent / (name + ".py"))
         if not content:
@@ -246,7 +248,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
             raise ValueError("Legacy installation; run update to install hooks")
         if "lifecycle_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install lifecycle runtime")
-        if "lifecycle_package_sha256" not in previous or before_release:
+        if "lifecycle_package_sha256" not in previous or before_release or before_review:
             raise ValueError("Legacy installation; run update to install lifecycle package")
         if "assurance_sha256" not in previous:
             raise ValueError("Legacy installation; run update to install assurance runtime")

@@ -14,6 +14,23 @@ from . import fixture
 
 
 class StateMachineTests(fixture.LifecycleFixture):
+    def test_codex_duplicate_start_and_missing_tool_identity_keep_owned_turn(self):
+        life.enable(self.root, self.repo)
+        payload = dict(self.payload, turn_id="native-turn-1")
+        path = life.session_path(self.root, self.repo, life.sha(b"codex\0session"))
+        with patch.object(life, "recall", return_value=[]) as recall:
+            opened = life.dispatch(self.root, "codex", "UserPromptSubmit", payload, self.vault)
+            self.assertIn("hookSpecificOutput", opened)
+            first = path.read_bytes()
+            self.assertEqual(life.dispatch(self.root, "codex", "UserPromptSubmit", payload, self.vault), {})
+            self.assertEqual(path.read_bytes(), first)
+            recall.assert_called_once()
+        missing = dict(payload)
+        missing.pop("turn_id")
+        life.dispatch(self.root, "codex", "PostToolUse", missing, self.vault)
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual(life.observations.summary(self.root, life.load(path))["coverage"], "incomplete")
+
     def test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands(self):
         self.assertEqual(life.session_guidance(self.root, "claude", self.payload), "")
         life.enable(self.root, self.repo)
