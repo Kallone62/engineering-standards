@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-11 Aralık 2026 · v0.22 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+11 Aralık 2026 · v0.23 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
@@ -26,7 +26,7 @@ Her görevde açıkça belirt:
 
 Bunların dışında kalan çözüm yöntemini modelin muhakemesine ve özgünlüğüne bırak. Modelin yöntem seçme özgürlüğü, belirlenen üretim kurallarını değiştirme yetkisi değildir. Kesin bir yöntem, şablon veya işlem sırası gerçekten gerekli olduğunda bunu açıkça tarif et; aksi durumda sırf bizim aklımıza gelen yol olduğu için zorunlu kılma.
 
-Önemli belirsizlikleri mevcut kanıt ve kararlar ışığında değerlendir.
+Sonucu etkileyen bir belirsizlikte mevcut kaynaklar ve karar kayıtları bağlam sağlayabilir. Uygulamaya başlamadan önce gerekli girdi, erişim ve önkoşulları doğrula.
 
 ## 2. Üç soru
 
@@ -100,7 +100,7 @@ Bağımsız işler kendilerine özgü bağlamı alan alt ajanlara verilebilir. A
 
 Örneğin birden fazla bağımsız çıktı üretilecekse orkestratör her bir üretim görevini ayrı bir alt ajan bağlamına atayabilir. Her üretim ajanına yalnızca kendi çıktısını eksiksiz gerçekleştirmek için gereken amaç, kurallar, girdiler, araçlar ve erişim yolları sağlanır. Ajanın bütün projeyi veya diğer bağımsız görevlerin çalışma geçmişini bilmesi gerekmez.
 
-Bağımlı işlerin girdileri, arayüzleri ve doğrulama koşulları izlenebilir olmalı.
+Birbirine bağlı işlerde hangi sonucun hangi işe girdi olduğunu, paylaşılan arayüzleri ve doğrulama koşullarını mevcut görev kaydına bağla. Paralel yürütmeden önce işlerin ortak yazma alanını ve değişebilecek önkoşullarını kontrol et. Bir işin çıktısına dayanan işi o çıktı doğrulanınca başlat.
 
 ### Bütünsel uyum ve çalışma bütünlüğü
 
