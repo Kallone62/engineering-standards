@@ -34,26 +34,29 @@ class ReviewEvidenceTests(LifecycleFixture):
         (self.repo / "new.txt").write_bytes(b"untracked contents")
         (self.repo / "ignored.txt").write_bytes(b"never send this")
         package = self.capture(base)
-        self.assertEqual(package["status"], "complete", package)
-        self.assertEqual((package["base_commit"], package["head_commit"]), (base, head))
-        self.assertEqual(package["committed"][0]["path"], "app.txt")
+        self.assertEqual(package.get("status"), "complete", package)
+        self.assertEqual((package.get("base_commit"), package.get("head_commit")), (base, head))
+        committed = package.get("committed")
+        self.assertTrue(committed, "Expected a committed change in the pinned range")
+        self.assertEqual(committed[0].get("path"), "app.txt")
         for layer, lines in {"committed": ("-v1", "+second commit"),
                              "staged": ("-second commit", "+index version"),
                              "unstaged": ("-index version", "+working version"),
                              "untracked": ("+untracked contents", "No newline at end of file")}.items():
-            self.assertEqual(len(package[layer]), 1, layer)
-            self.assertTrue(all(line in package[layer][0]["patch"] for line in lines), package)
+            rows = package.get(layer, [])
+            self.assertEqual(len(rows), 1, layer)
+            self.assertTrue(all(line in rows[0].get("patch", "") for line in lines), package)
         self.assertNotIn("never send this", str(package))
-        self.assertEqual(self.capture("moving-base")["status"], "insufficient")
+        self.assertEqual(self.capture("moving-base").get("status"), "insufficient")
 
     def test_nonancestor_and_stale_collection_are_insufficient(self):
         version, base = evidence.start_snapshot(self.repo)
         tree = self.fixture_git(self.repo, "write-tree").strip().decode()
         other = self.fixture_git(self.repo, "commit-tree", tree, "-m", "unrelated commit").strip().decode()
         unrelated = self.capture(other)
-        self.assertEqual(unrelated["status"], "insufficient", unrelated)
-        self.assertIn("ancestor", unrelated["reason"])
-        self.assertIn("Missing or invalid pinned review base", self.capture(None)["reason"])
+        self.assertEqual(unrelated.get("status"), "insufficient", unrelated)
+        self.assertIn("ancestor", unrelated.get("reason", ""))
+        self.assertIn("Missing or invalid pinned review base", self.capture(None).get("reason", ""))
         original = evidence.git_changes
 
         def dirty_during_capture(*args):
@@ -62,36 +65,42 @@ class ReviewEvidenceTests(LifecycleFixture):
 
         with patch.object(evidence, "git_changes", side_effect=dirty_during_capture):
             package = evidence.capture(self.repo, base, version)
-        self.assertEqual(package["status"], "insufficient")
-        self.assertIn("stale during", package["reason"])
+        self.assertEqual(package.get("status"), "insufficient")
+        self.assertIn("stale during", package.get("reason", ""))
         self.assertNotIn("unstaged", package)
-        self.assertIn("stale before", evidence.capture(self.repo, base, version)["reason"])
+        self.assertIn("stale before", evidence.capture(self.repo, base, version).get("reason", ""))
 
     def test_mode_changes_and_index_only_links_are_inventoried(self):
         _, base = evidence.start_snapshot(self.repo)
         self.git("update-index", "--chmod=+x", "app.txt")
         package = self.capture(base)
-        self.assertEqual(package["status"], "complete", package)
-        mode = package["staged"][0]
-        self.assertEqual((mode["before_mode"], mode["after_mode"], mode["patch"]), ("100644", "100755", ""))
+        self.assertEqual(package.get("status"), "complete", package)
+        staged = package.get("staged")
+        self.assertTrue(staged, "Expected a staged mode change")
+        mode = staged[0]
+        self.assertEqual((mode.get("before_mode"), mode.get("after_mode"), mode.get("patch")), ("100644", "100755", ""))
         # Index-only link works on Windows without OS symlink privileges.
         link_blob = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"],
                                    capture_output=True, input=b"app.txt", check=True).stdout.strip().decode()
         self.git("update-index", "--add", "--cacheinfo", "120000," + link_blob + ",linked.txt")
         package = self.capture(base)
-        self.assertEqual(package["status"], "complete_with_omissions", package)
-        row = next(row for row in package["staged"] if row["path"] == "linked.txt")
-        self.assertEqual((row["layer"], row["before_mode"], row["after_mode"]),
+        self.assertEqual(package.get("status"), "complete_with_omissions", package)
+        row = next((row for row in package.get("staged", []) if row.get("path") == "linked.txt"), None)
+        self.assertIsNotNone(row, "Expected the staged symlink in the review inventory")
+        self.assertEqual((row.get("layer"), row.get("before_mode"), row.get("after_mode")),
                          ("staged", "000000", "120000"))
-        self.assertEqual((row["after_object_id"], row["after_size"]), (link_blob, len(b"app.txt")))
-        self.assertIn("symlink", row["content_omitted"])
+        self.assertEqual((row.get("after_object_id"), row.get("after_size")), (link_blob, len(b"app.txt")))
+        self.assertIn("symlink", row.get("content_omitted", ""))
         self.assertNotIn("patch", row)
         guidance = evidence.review_guidance({"review_evidence": package})
         self.assertIn("existing read permissions", guidance)
         self.assertIn("Return insufficient", guidance)
         self.git("config", "core.symlinks", "false")
         (self.repo / "linked.txt").write_bytes(b"app.txt")
-        self.assertNotIn("linked.txt", {item["path"] for item in self.capture(base)["unstaged"]})
+        unstaged = self.capture(base).get("unstaged")
+        self.assertIsInstance(unstaged, list)
+        self.assertTrue(all("path" in item for item in unstaged), unstaged)
+        self.assertNotIn("linked.txt", {item["path"] for item in unstaged})
 
     def test_live_symlink_target_changes_remain_unverifiable(self):
         version, base = evidence.start_snapshot(self.repo)
@@ -105,7 +114,7 @@ class ReviewEvidenceTests(LifecycleFixture):
                 self.assertEqual(os.readlink(link), target)
                 with self.assertRaisesRegex(ValueError, "Linked or escaping"):
                     storage.fingerprint(self.repo)
-                self.assertEqual(evidence.capture(self.repo, base, version)["status"], "insufficient")
+                self.assertEqual(evidence.capture(self.repo, base, version).get("status"), "insufficient")
                 if target == "app.txt":
                     link.unlink()
                     link.symlink_to("different.txt")
@@ -152,17 +161,22 @@ class ReviewEvidenceTests(LifecycleFixture):
         oid = storage.git(nested, "rev-parse", "HEAD").strip().decode("ascii")
         self.git("update-index", "--add", "--cacheinfo", "160000," + oid + ",nested")
         package = self.capture(base)
-        self.assertEqual(package["status"], "complete_with_omissions", package)
-        row, = package["staged"]
-        self.assertEqual((row["path"], row["after_mode"], row["after_object_id"], row["after_size"]),
+        self.assertEqual(package.get("status"), "complete_with_omissions", package)
+        staged = package.get("staged", [])
+        self.assertEqual(len(staged), 1)
+        row = staged[0]
+        self.assertEqual((row.get("path"), row.get("after_mode"), row.get("after_object_id"), row.get("after_size")),
                          ("nested", "160000", oid, len(oid) // 2))
+        self.assertIn("unstaged", package)
         self.assertFalse(package["unstaged"])
         before = storage.fingerprint(self.repo)
         nested_file.write_bytes(b"nested work")
         self.assertNotEqual(storage.fingerprint(self.repo), before)
-        row, = self.capture(base)["unstaged"]
-        self.assertEqual((row["path"], row["before_object_id"], row["after_object_id"]), ("nested", oid, oid))
-        self.assertTrue(row["after_sha256"])
+        unstaged = self.capture(base).get("unstaged", [])
+        self.assertEqual(len(unstaged), 1)
+        row = unstaged[0]
+        self.assertEqual((row.get("path"), row.get("before_object_id"), row.get("after_object_id")), ("nested", oid, oid))
+        self.assertTrue(row.get("after_sha256"))
         self.assertNotIn("patch", row)
         nested_file.write_bytes(b"base contents")
         self.assertEqual(storage.fingerprint(self.repo), before)
@@ -185,9 +199,10 @@ class ReviewEvidenceTests(LifecycleFixture):
         index = storage.git(self.repo, "ls-files", "--stage", "-z")
         (linked / "linked-only.txt").write_bytes(b"linked worktree bytes")
         package = evidence.capture(linked, base, storage.fingerprint(linked))
-        self.assertEqual(package["status"], "complete", package)
+        self.assertEqual(package.get("status"), "complete", package)
+        self.assertIn("staged", package)
         self.assertFalse(package["staged"])
-        self.assertEqual([row["path"] for row in package["untracked"]], ["linked-only.txt"])
+        self.assertEqual([row.get("path") for row in package.get("untracked", [])], ["linked-only.txt"])
         self.assertEqual(storage.git(self.repo, "ls-files", "--stage", "-z"), index)
 
     def test_git_checkout_crlf_and_sparse_paths(self):
@@ -198,12 +213,13 @@ class ReviewEvidenceTests(LifecycleFixture):
         _, base = evidence.start_snapshot(self.repo)
         self.file.write_bytes(b"clean\r\nlines\r\n")
         package = self.capture(base)
-        self.assertEqual(package["status"], "complete", package)
+        self.assertEqual(package.get("status"), "complete", package)
+        self.assertIn("unstaged", package)
         self.assertFalse(package["unstaged"])
         self.file.write_bytes(b"changed\r\nlines\r\n")
-        self.assertEqual(len(self.capture(base)["unstaged"]), 1)
+        self.assertEqual(len(self.capture(base).get("unstaged", [])), 1)
         self.git("update-index", "--skip-worktree", "app.txt")
-        self.assertIn("Skip-worktree", self.capture(base)["reason"])
+        self.assertIn("Skip-worktree", self.capture(base).get("reason", ""))
 
     def test_rejects_external_diff_textconv_flags_and_revision_expressions(self):
         _, base = evidence.start_snapshot(self.repo)
@@ -218,8 +234,9 @@ class ReviewEvidenceTests(LifecycleFixture):
         adapter.write_text(
             "import hashlib, json, sys\nfrom pathlib import Path\n"
             "raw = sys.stdin.buffer.read(); request = json.loads(raw)\n"
+            "assert {'review_evidence', 'version', 'required'} <= request.keys()\n"
             "package = request['review_evidence']\n"
-            "assert package['version'] == request['version']\n"
+            "assert 'version' in package and package['version'] == request['version']\n"
             + assertions +
             "print(json.dumps({'request_sha256': hashlib.sha256(raw).hexdigest(), 'verdict': 'pass',\n"
             " 'evidence': {name: 'legacy evidence' for name in request['required']}}))\n", encoding="utf-8")
@@ -238,14 +255,18 @@ class ReviewEvidenceTests(LifecycleFixture):
 
     def test_stop_verifies_binary_with_metadata_and_independent_source_evidence(self):
         self.approve_review(
-            "assert package['status'] == 'complete_with_omissions'\n"
-            "row, = package['staged']\n"
-            "assert row['path'] == 'changed.data' and 'Binary' in row['content_omitted']\n"
-            "assert row['layer'] == 'staged' and row['before_mode'] == '000000'\n"
-            "assert row['after_mode'] == '100644' and row['before_size'] == 0\n"
+            "assert package.get('status') == 'complete_with_omissions'\n"
+            "staged = package.get('staged', [])\n"
+            "assert len(staged) == 1\n"
+            "row = staged[0]\n"
+            "assert row.get('path') == 'changed.data' and 'Binary' in row.get('content_omitted', '')\n"
+            "assert row.get('layer') == 'staged' and row.get('before_mode') == '000000'\n"
+            "assert row.get('after_mode') == '100644' and row.get('before_size') == 0\n"
+            "assert 'project' in request\n"
             "raw_file = (Path(request['project']) / row['path']).read_bytes()\n"
-            "assert row['after_size'] == len(raw_file) and row['before_object_id'] is None\n"
+            "assert row.get('after_size') == len(raw_file) and 'before_object_id' in row and row['before_object_id'] is None\n"
             "git_blob = b'blob %d\\x00' % len(raw_file) + raw_file\n"
+            "assert 'after_object_id' in row\n"
             "algorithm = 'sha1' if len(row['after_object_id']) == 40 else 'sha256'\n"
             "assert row['after_object_id'] == hashlib.new(algorithm, git_blob).hexdigest()\n"
             "assert 'patch' not in row\n")
@@ -255,20 +276,21 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.reflect_for_stop(token)
         self.event("Stop")
         record = life.load(self.p)
-        self.assertEqual(record["status"], "verified", record["failures"])
-        self.assertEqual(record["review_scope"]["status"], "complete_with_omissions")
-        self.assertEqual(record["verified_version"], storage.fingerprint(self.repo))
+        self.assertEqual(record.get("status"), "verified", record.get("failures"))
+        self.assertEqual(record.get("review_scope", {}).get("status"), "complete_with_omissions")
+        self.assertEqual(record.get("verified_version"), storage.fingerprint(self.repo))
 
     def test_stop_verifies_over_budget_layers_without_losing_later_paths(self):
         self.approve_review(
-            "assert package['status'] == 'complete_with_omissions'\n"
-            "rows = package['untracked']\n"
-            "assert [r['path'] for r in rows] == ['a.txt', 'b.txt', 'c.txt', 'd.txt']\n"
-            "assert 'patch' in rows[0] and all('budget' in r['content_omitted'] for r in rows[1:])\n"
+            "assert package.get('status') == 'complete_with_omissions'\n"
+            "rows = package.get('untracked', [])\n"
+            "assert [r.get('path') for r in rows] == ['a.txt', 'b.txt', 'c.txt', 'd.txt']\n"
+            "assert 'patch' in rows[0] and all('budget' in r.get('content_omitted', '') for r in rows[1:])\n"
+            "assert 'project' in request\n"
             "for row in rows[1:]:\n"
             "    data = (Path(request['project']) / row['path']).read_bytes()\n"
-            "    assert row['after_size'] == len(data)\n"
-            "    assert row['after_sha256'] == hashlib.sha256(data).hexdigest()\n")
+            "    assert row.get('after_size') == len(data)\n"
+            "    assert row.get('after_sha256') == hashlib.sha256(data).hexdigest()\n")
         self.git("add", "decisions.md", "engineering/checks.json")
         self.git("commit", "-m", "review setup")
         token = self.start()
@@ -279,25 +301,26 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.reflect_for_stop(token)
         self.event("Stop")
         record = life.load(self.p)
-        self.assertEqual(record["status"], "verified", record["failures"])
-        self.assertEqual(record["review_scope"]["status"], "complete_with_omissions")
+        self.assertEqual(record.get("status"), "verified", record.get("failures"))
+        self.assertEqual(record.get("review_scope", {}).get("status"), "complete_with_omissions")
 
     def test_stop_rejects_legacy_pass_when_change_inventory_cannot_be_read(self):
-        self.approve_review("assert package['status'] == 'insufficient'\n")
+        self.approve_review("assert package.get('status') == 'insufficient'\n")
         token = self.start()
         self.file.write_bytes(b"changed")
         self.reflect_for_stop(token)
         with patch.object(evidence, "git_changes", side_effect=OSError("inventory unreadable")):
             stop = self.event("Stop")
-        self.assertEqual(stop["decision"], "block", stop)
-        self.assertIn("Insufficient independent review scope: inventory unreadable", stop["reason"])
+        self.assertEqual(stop.get("decision"), "block", stop)
+        self.assertIn("Insufficient independent review scope: inventory unreadable", stop.get("reason", ""))
         record = life.load(self.p)
-        self.assertEqual(record["review_scope"]["status"], "insufficient")
+        self.assertEqual(record.get("review_scope", {}).get("status"), "insufficient")
         self.assertNotIn("independent_evidence", record)
+        self.assertIn("verified_version", record)
         self.assertIsNone(record["verified_version"])
 
     def test_stop_rejects_legacy_pass_for_wrong_base_or_stale_package(self):
-        self.approve_review("assert package['status'] == 'insufficient'\n")
+        self.approve_review("assert package.get('status') == 'insufficient'\n")
         tree = self.fixture_git(self.repo, "write-tree").strip().decode()
         wrong = self.fixture_git(self.repo, "commit-tree", tree, "-m", "unrelated commit").strip().decode()
         for failure in ("ancestor", "stale during"):
@@ -319,9 +342,11 @@ class ReviewEvidenceTests(LifecycleFixture):
 
                     with patch.object(evidence, "git_changes", side_effect=change_while_reading):
                         stop = self.event("Stop")
-                self.assertEqual(stop["decision"], "block", stop)
-                self.assertIn(failure, stop["reason"])
-                self.assertIsNone(life.load(self.p)["verified_version"])
+                self.assertEqual(stop.get("decision"), "block", stop)
+                self.assertIn(failure, stop.get("reason", ""))
+                state = life.load(self.p)
+                self.assertIn("verified_version", state)
+                self.assertIsNone(state["verified_version"])
                 self.file.write_bytes(b"v1")
 
     def test_unborn_repo_allows_goal_creation_and_verified_turn(self):
@@ -337,41 +362,45 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.file = self.repo / "app.txt"
         self.file.write_bytes(b"initial content")
         self.approve_review(
-            "assert package['status'] == 'complete'\n"
-            "assert package['base_commit'] == package['head_commit'] == 'unborn'\n"
-            "assert request['mechanical_evidence']['git_head'] == 'unborn'\n"
-            "assert not package['committed']\n"
-            "staged, = package['staged']\n"
-            "unstaged, = package['unstaged']\n"
-            "assert staged['path'] == unstaged['path'] == 'app.txt'\n"
-            "assert '+initial content' in staged['patch']\n"
-            "assert '+working content' in unstaged['patch']\n"
-            "assert {r['path'] for r in package['untracked']} >= {'new.txt'}\n")
+            "assert package.get('status') == 'complete'\n"
+            "assert package.get('base_commit') == package.get('head_commit') == 'unborn'\n"
+            "assert request.get('mechanical_evidence', {}).get('git_head') == 'unborn'\n"
+            "assert 'committed' in package and not package['committed']\n"
+            "staged = package.get('staged', [])\n"
+            "unstaged = package.get('unstaged', [])\n"
+            "assert len(staged) == len(unstaged) == 1\n"
+            "assert staged[0].get('path') == unstaged[0].get('path') == 'app.txt'\n"
+            "assert '+initial content' in staged[0].get('patch', '')\n"
+            "assert '+working content' in unstaged[0].get('patch', '')\n"
+            "untracked = package.get('untracked', [])\n"
+            "assert all('path' in r for r in untracked)\n"
+            "assert {r['path'] for r in untracked} >= {'new.txt'}\n")
         definition = {"objective": "Inspect initial work", "constraints": ["Keep the fixture"],
                       "acceptance_criteria": {"initial": "Initial source is reviewed"}}
         state = goal.create(self.root, self.repo, definition, 1, "claude", sys.executable)
-        self.assertEqual(state["review_base_commit"], evidence.NO_BASE_COMMIT)
+        self.assertEqual(state.get("review_base_commit"), evidence.NO_BASE_COMMIT)
         self.assertEqual(goal.load(self.root, self.repo), state)
         token = self.start()
         before = life.load(self.p)
-        self.assertTrue(before["recall_ok"])
-        self.assertEqual(before["review_base_commit"], evidence.NO_BASE_COMMIT)
-        self.assertEqual(before["before"], storage.fingerprint(self.repo))
+        self.assertTrue(before.get("recall_ok"))
+        self.assertEqual(before.get("review_base_commit"), evidence.NO_BASE_COMMIT)
+        self.assertEqual(before.get("before"), storage.fingerprint(self.repo))
         self.git("add", "--", "app.txt")
         self.file.write_bytes(b"working content")
         (self.repo / "new.txt").write_bytes(b"untracked content")
         self.reflect_for_stop(token)
         self.event("Stop")
         result = life.load(self.p)
-        self.assertEqual(result["status"], "verified", result)
-        self.assertEqual(result["verified_version"], storage.fingerprint(self.repo))
+        self.assertEqual(result.get("status"), "verified", result)
+        self.assertEqual(result.get("verified_version"), storage.fingerprint(self.repo))
         self.git("add", "--", "app.txt", "decisions.md", "engineering/checks.json")
         self.git("commit", "-m", "first commit on branch")
         package = self.capture(state["review_base_commit"])
-        self.assertEqual(package["status"], "complete", package)
-        self.assertEqual({row["path"] for row in package["committed"]},
+        self.assertEqual(package.get("status"), "complete", package)
+        committed = package.get("committed", [])
+        self.assertEqual({row.get("path") for row in committed},
                          {"app.txt", "decisions.md", "engineering/checks.json"})
-        self.assertTrue(all(row["before_mode"] == "000000" for row in package["committed"]))
+        self.assertTrue(all(row.get("before_mode") == "000000" for row in committed))
 
     def test_directory_without_git_is_not_an_unborn_repository(self):
         folder = self.repo.parent / "without-git"

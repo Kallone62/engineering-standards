@@ -20,7 +20,9 @@ class AutonomyTests(unittest.TestCase):
         jobs={"jobs":[{"name":name,"status":"completed","conclusion":"success"}
                       for name in autonomy.REQUIRED_JOBS]}
         with patch.object(autonomy,"gh_json",side_effect=[{"workflow_runs":[row]},jobs]):
-            self.assertEqual(autonomy.check_ci(Path.cwd(),p,sha,"validation")["head_sha"],sha)
+            evidence = autonomy.check_ci(Path.cwd(),p,sha,"validation")
+            self.assertIsNotNone(evidence, "Expected successful CI evidence")
+            self.assertEqual(evidence.get("head_sha"),sha)
         with patch.object(autonomy,"gh_json",return_value={"workflow_runs":[{**row,"head_sha":"b"*40}]}):
             self.assertIsNone(autonomy.check_ci(Path.cwd(),p,sha,"validation"))
         with patch.object(autonomy,"gh_json",side_effect=[{"workflow_runs":[row]},{"jobs":jobs["jobs"][:1]}]):
@@ -80,10 +82,11 @@ class AutonomyTests(unittest.TestCase):
                     autonomy.run(None, None, request)
             self.assertEqual(list(budget.iterdir()), [])
             def approved(*args, **kwargs):
+                self.assertIn("before_approval", kwargs)
                 kwargs["before_approval"]()
             with patch.object(autonomy.life, "approve_campaign", side_effect=approved), \
                  patch.object(autonomy.life, "run_approved_campaign", return_value={"status": "blocked"}):
-                self.assertEqual(autonomy.run(None, None, request)["status"], "blocked")
+                self.assertEqual(autonomy.run(None, None, request).get("status"), "blocked")
             self.assertEqual(len(list(budget.iterdir())), 1)
 
     def test_failed_ci_cleans_only_exact_validation_ref(self):
@@ -145,7 +148,7 @@ class AutonomyTests(unittest.TestCase):
                          patch.object(autonomy.improvement, "pinned", return_value="gh"), \
                          patch.object(autonomy.subprocess, "run", side_effect=reads):
                         evidence = autonomy.stage_ci(Path.cwd(), p, baseline, candidate)
-                    self.assertEqual(refs[ref], candidate)
+                    self.assertEqual(refs.get(ref), candidate)
                     if recovers:
                         self.assertEqual(evidence, {"run_id": 1, "head_sha": candidate, "branch": branch,
                                                     "jobs": sorted(autonomy.REQUIRED_JOBS)})
@@ -180,7 +183,10 @@ class AutonomyTests(unittest.TestCase):
                                                          os.fsencode(common / "info/exclude"), b"ignored"]))
             autonomy.bootstrap(repo, repo, 1, 1, 60, 60, False, False)
             config = json.loads((repo / "engineering/checks.json").read_text(encoding="utf-8"))
-            argv = config["checks"][0]["argv"]
+            checks = config.get("checks")
+            self.assertTrue(checks, "Bootstrap must configure a syntax check")
+            argv = checks[0].get("argv")
+            self.assertTrue(argv, "Bootstrap syntax check must have a command")
             failed = subprocess.run(argv, cwd=repo, capture_output=True)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn(b"broken.py", failed.stderr)
@@ -219,10 +225,10 @@ class AutonomyTests(unittest.TestCase):
             with patch.object(autonomy.improvement,"head",return_value="f"*40), \
                  patch.object(autonomy.improvement,"validate"), \
                  patch.object(autonomy,"harbor_holdout",return_value=path):
-                self.assertEqual(autonomy.plan_for(None,None,envelope,req)["evaluation_kind"],"deterministic")
+                self.assertEqual(autonomy.plan_for(None,None,envelope,req).get("evaluation_kind"),"deterministic")
                 plan=autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"harbor"})
-                self.assertEqual(plan["evaluation_kind"],"harbor")
-                self.assertEqual(plan["evaluator"],envelope["harbor_evaluator"])
+                self.assertEqual(plan.get("evaluation_kind"),"harbor")
+                self.assertEqual(plan.get("evaluator"),envelope["harbor_evaluator"])
                 path.mkdir()
                 with self.assertRaisesRegex(ValueError,"No authorized unused Harbor holdout"):
                     autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"harbor"})
@@ -251,19 +257,20 @@ class AutonomyTests(unittest.TestCase):
             second = record("Improve unrelated code", "no_candidate")
             with patch.object(autonomy.life, "campaign_area", return_value=area):
                 result = autonomy.campaign_history(None,None)
-                self.assertEqual({r["campaign_id"] for r in result["records"]},{first,second})
+                self.assertEqual({r.get("campaign_id") for r in result.get("records", [])},{first,second})
                 matched = autonomy.campaign_history(None,None,"  IMPROVE diagnostics ")
-                self.assertEqual([r["campaign_id"] for r in matched["records"]],[first])
-                self.assertEqual(matched["records"][0]["status"],"blocked")
-                self.assertEqual(matched["records"][0]["objective"], "Improve  Diagnostics")
-                self.assertEqual(matched["records"][0]["hypothesis"], "test a different mechanism")
+                records = matched.get("records", [])
+                self.assertEqual([r.get("campaign_id") for r in records],[first])
+                self.assertEqual(records[0].get("status"),"blocked")
+                self.assertEqual(records[0].get("objective"), "Improve  Diagnostics")
+                self.assertEqual(records[0].get("hypothesis"), "test a different mechanism")
                 self.assertNotIn("never expose",json.dumps(result))
-                self.assertEqual(len(autonomy.campaign_history(None,None,limit=1)["records"]),1)
+                self.assertEqual(len(autonomy.campaign_history(None,None,limit=1).get("records", [])),1)
                 with self.assertRaises(ValueError):
                     autonomy.campaign_history(None,None,limit=0)
                 # A corrupted result must not become reusable history.
                 (area / "runs" / first / "result.json").write_text("{}",encoding="utf-8")
-                self.assertEqual(autonomy.campaign_history(None,None,"Improve diagnostics")["records"],[])
+                self.assertEqual(autonomy.campaign_history(None,None,"Improve diagnostics").get("records"),[])
 
     def test_standing_hook_exposes_only_campaign_ids_and_outcomes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -281,8 +288,11 @@ class AutonomyTests(unittest.TestCase):
                  patch.object(autonomy,"budget_folder",return_value=folder), \
                  patch.object(autonomy,"campaign_history",return_value=history):
                 context = autonomy.context(root,root)
-                records = next(line for line in context.splitlines() if line.startswith("Recent campaign IDs"))
-                self.assertEqual(json.loads(records.split(": ", 1)[1]), [{"campaign_id":cid, "status":"blocked"}])
+                records = next((line for line in context.splitlines() if line.startswith("Recent campaign IDs")), None)
+                self.assertIsNotNone(records, "Standing context must expose recent campaign IDs")
+                _, separator, payload = records.partition(": ")
+                self.assertEqual(separator, ": ", records)
+                self.assertEqual(json.loads(payload), [{"campaign_id":cid, "status":"blocked"}])
                 for field in ("old objective", "old hypothesis", "old observation"):
                     self.assertNotIn(field, context)
                 self.assertIn(f'python -B "{(root / "engineering/lifecycle.py").as_posix()}" improvement-history --limit 6',
@@ -310,10 +320,10 @@ class AutonomyTests(unittest.TestCase):
                     autonomy.plan_for(None,None,envelope,req)
                 envelope["policy"]["allowed_paths"].append(METHOD_PATH)
                 plan=autonomy.plan_for(None,None,envelope,req)
-                self.assertEqual(plan["allowed_paths"],[METHOD_PATH])
-                self.assertEqual(plan["method_target"],"verification")
+                self.assertEqual(plan.get("allowed_paths"),[METHOD_PATH])
+                self.assertEqual(plan.get("method_target"),"verification")
                 with self.assertRaises(ValueError):
                     autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"deterministic"})
                 ordinary={k:v for k,v in req.items() if k not in ("method_target","evaluation_kind")}
-                self.assertEqual(autonomy.plan_for(None,None,envelope,ordinary)["allowed_paths"],
+                self.assertEqual(autonomy.plan_for(None,None,envelope,ordinary).get("allowed_paths"),
                                  ["engineering-standards/observations.py"])

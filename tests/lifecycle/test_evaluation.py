@@ -30,23 +30,29 @@ class EvaluationTests(fixture.LifecycleFixture):
             life.reflect(self.root,token,none="fixture",vault=self.vault,cwd=self.repo,
                          decision_review="reviewed")
             result=self.event("Stop")
-            self.assertEqual(result["decision"],"block")
-            self.assertIn("AssertionError",result["reason"])
-            self.assertNotIn("PRIVATE_SENTINEL",result["reason"])
-            turns.append(life.load(self.p)["nonce"])
+            self.assertEqual(result.get("decision"),"block")
+            self.assertIn("AssertionError",result.get("reason", ""))
+            self.assertNotIn("PRIVATE_SENTINEL",result.get("reason", ""))
+            state = life.load(self.p)
+            self.assertIn("nonce", state)
+            turns.append(state["nonce"])
         report=life.diagnostic_report(self.root,self.repo,turns[0])
-        self.assertEqual(report["unavailable"],0)
-        self.assertEqual(report["records"][0]["checks"][0]["status"],"failed")
+        self.assertEqual(report.get("unavailable"),0)
+        records = report.get("records")
+        self.assertTrue(records, "Expected a record for the failed check")
+        checks = records[0].get("checks")
+        self.assertTrue(checks, "Expected failed check diagnostics")
+        self.assertEqual(checks[0].get("status"),"failed")
         self.assertNotIn("PRIVATE_SENTINEL",json.dumps(report))
         active=life.policy(self.root,self.repo)
-        signals=life.improvement_signals(self.root,self.repo,active)["signals"]
-        specific=[s for s in signals if s["category"]=="diagnostic_pattern"]
+        signals=life.improvement_signals(self.root,self.repo,active).get("signals", [])
+        specific=[s for s in signals if s.get("category")=="diagnostic_pattern"]
         self.assertEqual(len(specific),1)
-        self.assertEqual(set(specific[0]["sample_ids"]),set(turns))
+        self.assertEqual(set(specific[0].get("sample_ids", [])),set(turns))
         # A turn id from this project is not visible through another project.
         other=self.repo.parent/"other"
         other.mkdir()
-        self.assertEqual(life.diagnostic_report(self.root,other,turns[0])["records"],[])
+        self.assertEqual(life.diagnostic_report(self.root,other,turns[0]).get("records"),[])
 
     def test_process_evidence_reaches_evaluation_without_averaging(self):
         token=self.start()
@@ -58,13 +64,18 @@ class EvaluationTests(fixture.LifecycleFixture):
         with patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture"},
                          "process_quality":quality}) as review:
             self.assertEqual(self.event("Stop"),{})
-            self.assertTrue(review.call_args.args[2]["process_evaluation"])
-        group=life.evaluation_report(self.root,self.repo)["groups"][0]
-        self.assertEqual(group["process_review_samples"],1)
-        self.assertEqual(group["process_quality"]["tool_use"]["deficient"],1)
-        self.assertEqual(group["process_quality"]["harness_reliability"]["insufficient"],1)
-        self.assertEqual(group["verified_duration_samples"],1)
-        self.assertEqual(group["process_review_verdicts"]["pass"],1)
+            review.assert_called()
+            self.assertGreaterEqual(len(review.call_args.args), 3)
+            self.assertTrue(review.call_args.args[2].get("process_evaluation"))
+        groups = life.evaluation_report(self.root,self.repo).get("groups")
+        self.assertTrue(groups, "Expected an evaluation group")
+        group = groups[0]
+        self.assertEqual(group.get("process_review_samples"),1)
+        quality_counts = group.get("process_quality", {})
+        self.assertEqual(quality_counts.get("tool_use", {}).get("deficient"),1)
+        self.assertEqual(quality_counts.get("harness_reliability", {}).get("insufficient"),1)
+        self.assertEqual(group.get("verified_duration_samples"),1)
+        self.assertEqual(group.get("process_review_verdicts", {}).get("pass"),1)
 
     def test_rejected_process_review_remains_evidence_not_acceptance(self):
         token=self.start()
@@ -77,42 +88,51 @@ class EvaluationTests(fixture.LifecycleFixture):
                          "Independent reviewer did not pass",quality,"fail",
                          blocking_reason="learning evidence missing",findings="Tests passed",
                          evidence={"learning":"Not established"})):
-            self.assertEqual(self.event("Stop")["decision"],"block")
+            self.assertEqual(self.event("Stop").get("decision"),"block")
         state=life.load(self.p)
-        self.assertEqual(state["rejected_review"]["blocking_reason"],"learning evidence missing")
-        self.assertEqual(state["rejected_review"]["findings"],"Tests passed")
+        rejected = state.get("rejected_review", {})
+        self.assertEqual(rejected.get("blocking_reason"),"learning evidence missing")
+        self.assertEqual(rejected.get("findings"),"Tests passed")
         self.assertNotIn("independent_evidence",state)
+        self.assertIn("verified_version", state)
         self.assertIsNone(state["verified_version"])
-        record=life.diagnostic_report(self.root,self.repo,state["nonce"])["records"][0]
-        self.assertEqual(record["rejected_review"],state["rejected_review"])
-        group=life.evaluation_report(self.root,self.repo)["groups"][0]
-        self.assertEqual(group["unverified"],1)
-        self.assertEqual(group["accepted_learning"],0)
-        self.assertEqual(group["process_review_verdicts"]["fail"],1)
-        self.assertEqual(group["process_quality"]["verification_quality"]["deficient"],1)
+        self.assertIn("nonce", state)
+        records = life.diagnostic_report(self.root,self.repo,state["nonce"]).get("records")
+        self.assertTrue(records, "Expected a diagnostic record for the rejected review")
+        self.assertEqual(records[0].get("rejected_review"),rejected)
+        groups = life.evaluation_report(self.root,self.repo).get("groups")
+        self.assertTrue(groups, "Expected an evaluation group")
+        group = groups[0]
+        self.assertEqual(group.get("unverified"),1)
+        self.assertEqual(group.get("accepted_learning"),0)
+        self.assertEqual(group.get("process_review_verdicts", {}).get("fail"),1)
+        quality_counts = group.get("process_quality", {})
+        self.assertEqual(quality_counts.get("verification_quality", {}).get("deficient"),1)
 
     def test_evaluation_retains_turns_and_first_close(self):
         token = self.start()
-        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.assertEqual(self.event("Stop").get("decision"), "block")
         life.reflect(self.root, token, none="routine check", vault=self.vault,
                      cwd=self.repo, decision_review="reviewed project decisions")
         self.assertEqual(self.event("Stop"), {})
         self.start()
         report = life.evaluation_report(self.root, self.repo)
-        self.assertEqual(len(report["groups"]), 1)
-        group = report["groups"][0]
-        self.assertEqual(group["samples"], 2)
-        self.assertEqual(group["verified"], 1)
-        self.assertEqual(group["pending"], 1)
-        self.assertEqual(group["first_close_verified"], 0)
-        self.assertEqual(group["recovered_after_unverified"], 1)
-        self.assertEqual(group["verified_duration_samples"], 1)
+        groups = report.get("groups", [])
+        self.assertEqual(len(groups), 1)
+        group = groups[0]
+        self.assertEqual(group.get("samples"), 2)
+        self.assertEqual(group.get("verified"), 1)
+        self.assertEqual(group.get("pending"), 1)
+        self.assertEqual(group.get("first_close_verified"), 0)
+        self.assertEqual(group.get("recovered_after_unverified"), 1)
+        self.assertEqual(group.get("verified_duration_samples"), 1)
+        self.assertIn("mean_verified_wall_seconds", group)
         self.assertGreaterEqual(group["mean_verified_wall_seconds"], 0)
-        self.assertEqual(group["configuration_changed"], 0)
-        self.assertEqual(group["recall_verified"], 2)
-        self.assertEqual(group["local_verified"], 1)
-        self.assertEqual(group["first_failure_categories"], {"reflection": 1, "decision": 1})
-        self.assertEqual(group["final_failure_categories"], {})
+        self.assertEqual(group.get("configuration_changed"), 0)
+        self.assertEqual(group.get("recall_verified"), 2)
+        self.assertEqual(group.get("local_verified"), 1)
+        self.assertEqual(group.get("first_failure_categories"), {"reflection": 1, "decision": 1})
+        self.assertEqual(group.get("final_failure_categories"), {})
         folder = life.evaluation_folder(self.root, self.repo)
         self.assertEqual(len(list(folder.glob("*.json"))), 2)
         for p in folder.glob("*.json"):
@@ -141,10 +161,10 @@ class EvaluationTests(fixture.LifecycleFixture):
                 raise FileNotFoundError("fixture disappeared")
             return original_stat(path, *args, **kwargs)
         with patch.object(Path, "stat", stat):
-            records = life.diagnostic_report(self.root, self.repo)["records"]
+            records = life.diagnostic_report(self.root, self.repo).get("records", [])
             self.assertEqual(len(records), 1)
             active = life.policy(self.root, self.repo)
-            self.assertIsInstance(life.improvement_signals(self.root, self.repo, active)["signals"], list)
+            self.assertIsInstance(life.improvement_signals(self.root, self.repo, active).get("signals"), list)
             self.assertEqual(len(list(life.project_samples(self.root))), 1)
 
     def test_interruption_without_turn_leaves_no_record_or_lock(self):
@@ -158,27 +178,39 @@ class EvaluationTests(fixture.LifecycleFixture):
     def test_evaluation_interrupted_and_unknown_observations(self):
         self.start()
         self.event("Stop", cancelled=True)
-        group = life.evaluation_report(self.root, self.repo)["groups"][0]
-        self.assertEqual(group["interrupted"], 1)
-        self.assertEqual(group["verified"], 0)
-        self.assertEqual(group["observed_samples"], 0)
-        self.assertEqual(group["observed_calls"], 0)
+        groups = life.evaluation_report(self.root, self.repo).get("groups")
+        self.assertTrue(groups, "Expected an evaluation group for the interruption")
+        group = groups[0]
+        self.assertEqual(group.get("interrupted"), 1)
+        self.assertEqual(group.get("verified"), 0)
+        self.assertEqual(group.get("observed_samples"), 0)
+        self.assertEqual(group.get("observed_calls"), 0)
+        self.assertIn("observed_token_totals", group)
         self.assertIsNone(group["observed_token_totals"])
+        self.assertIn("mean_verified_wall_seconds", group)
         self.assertIsNone(group["mean_verified_wall_seconds"])
         folder = life.evaluation_folder(self.root, self.repo)
         (folder / "invalid.json").write_text('{"schema":1}', encoding="utf-8")
         report = life.evaluation_report(self.root, self.repo)
-        self.assertEqual(report["unreadable_samples"], 1)
-        self.assertEqual(report["groups"][0]["samples"], 1)
-        self.assertEqual(life.evaluation_all(self.root)["projects"][0]["groups"][0]["interrupted"], 1)
+        self.assertEqual(report.get("unreadable_samples"), 1)
+        groups = report.get("groups")
+        self.assertTrue(groups, "Expected an evaluation group despite the unreadable sample")
+        self.assertEqual(groups[0].get("samples"), 1)
+        projects = life.evaluation_all(self.root).get("projects")
+        self.assertTrue(projects, "Expected a project in the evaluation summary")
+        groups = projects[0].get("groups")
+        self.assertTrue(groups, "Expected a project evaluation group")
+        self.assertEqual(groups[0].get("interrupted"), 1)
 
     def test_evaluation_records_document_integrity_failure(self):
         self.start()
         (self.root / "engineering" / NAMES[0]).write_text("# changed", encoding="utf-8")
-        self.assertEqual(self.event("Stop")["decision"], "block")
-        group = life.evaluation_report(self.root, self.repo)["groups"][0]
-        self.assertEqual(group["unverified"], 1)
-        self.assertEqual(group["verified"], 0)
+        self.assertEqual(self.event("Stop").get("decision"), "block")
+        groups = life.evaluation_report(self.root, self.repo).get("groups")
+        self.assertTrue(groups, "Expected an evaluation group")
+        group = groups[0]
+        self.assertEqual(group.get("unverified"), 1)
+        self.assertEqual(group.get("verified"), 0)
 
     def test_process_review_history_retains_rejected_and_successful_reasons(self):
         token=self.start()
@@ -188,21 +220,27 @@ class EvaluationTests(fixture.LifecycleFixture):
         first["tool_use"]={"status":"deficient","evidence":"first diagnostic reason"}
         with patch.object(life.assurance,"review",side_effect=life.assurance.ReviewRejected(
                           "Independent reviewer did not pass",first,"fail","1"*64,"2"*64)):
-            self.assertEqual(self.event("Stop")["decision"],"block")
+            self.assertEqual(self.event("Stop").get("decision"),"block")
         second={**first,"tool_use":{"status":"adequate","evidence":"later correction"}}
         with patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture"},
                          "process_quality":second,"request_sha256":"3"*64,"response_sha256":"4"*64}):
             self.assertEqual(self.event("Stop"),{})
-        turn=life.load(self.p)["nonce"]
-        record=life.diagnostic_report(self.root,self.repo,turn)["records"][0]
-        self.assertEqual([p["verdict"] for p in record["process_reviews"]],["fail","pass"])
-        self.assertEqual(record["process_reviews"][0]["quality"]["tool_use"]["evidence"],"first diagnostic reason")
-        self.assertEqual(record["process_reviews"][1]["quality"]["tool_use"]["evidence"],"later correction")
-        self.assertEqual(record["process_reviews"][0]["request_sha256"],"1"*64)
+        state = life.load(self.p)
+        self.assertIn("nonce", state)
+        turn = state["nonce"]
+        records = life.diagnostic_report(self.root,self.repo,turn).get("records")
+        self.assertTrue(records, "Expected a diagnostic record for the review history")
+        record = records[0]
+        reviews = record.get("process_reviews", [])
+        self.assertEqual([p.get("verdict") for p in reviews],["fail","pass"])
+        first_tool = reviews[0].get("quality", {}).get("tool_use", {})
+        self.assertEqual(first_tool.get("evidence"),"first diagnostic reason")
+        self.assertEqual(reviews[1].get("quality", {}).get("tool_use", {}).get("evidence"),"later correction")
+        self.assertEqual(reviews[0].get("request_sha256"),"1"*64)
         path=self.root/"engineering-state"/"diagnostics"/turn/"record.json"
-        record["process_reviews"][0]["quality"]["tool_use"]["evidence"]="changed"
+        first_tool["evidence"]="changed"
         life.save(path,record)
-        self.assertEqual(life.diagnostic_report(self.root,self.repo,turn)["unavailable"],1)
+        self.assertEqual(life.diagnostic_report(self.root,self.repo,turn).get("unavailable"),1)
 
     def test_native_error_with_missing_hook_post_reaches_learning_review(self):
         # Run the real native reader on a disposable, session-bound fixture.
@@ -231,19 +269,26 @@ class EvaluationTests(fixture.LifecycleFixture):
              patch.object(life.assurance,"review",return_value={"evidence":{"learning":"fixture matched native error"}}) as review:
             self.assertEqual(self.event("Stop",transcript_path=str(log)),{})
             review.assert_called_once()
+            self.assertGreaterEqual(len(review.call_args.args), 3)
             req = review.call_args.args[2]
-        self.assertEqual(req["required"],["learning"])
-        observed = req["observations"]
-        self.assertEqual(observed["coverage"],"incomplete")
-        self.assertEqual(observed["observed_failures"],0)
-        self.assertEqual(observed["pending"],1)
-        row = observed["native_failure_evidence"]["records"][0]
-        self.assertEqual(row["status"],"native_error")
-        self.assertEqual(row["diagnostic"]["error_types"],["PermissionError"])
+        self.assertEqual(req.get("required"),["learning"])
+        observed = req.get("observations", {})
+        self.assertEqual(observed.get("coverage"),"incomplete")
+        self.assertEqual(observed.get("observed_failures"),0)
+        self.assertEqual(observed.get("pending"),1)
+        native_records = observed.get("native_failure_evidence", {}).get("records")
+        self.assertTrue(native_records, "Expected native failure evidence for the missing hook post")
+        row = native_records[0]
+        self.assertEqual(row.get("status"),"native_error")
+        self.assertEqual(row.get("diagnostic", {}).get("error_types"),["PermissionError"])
         self.assertNotIn("PRIVATE_NATIVE",json.dumps(req))
         value = life.load(self.p)
-        record = life.diagnostic_report(self.root,self.repo,value["nonce"])["records"][0]
-        self.assertEqual(record["native_failure_evidence"]["records"][0],row)
+        self.assertIn("nonce", value)
+        records = life.diagnostic_report(self.root,self.repo,value["nonce"]).get("records")
+        self.assertTrue(records, "Expected a diagnostic record for the native failure")
+        native_records = records[0].get("native_failure_evidence", {}).get("records")
+        self.assertTrue(native_records, "Expected the diagnostic record to retain native failure evidence")
+        self.assertEqual(native_records[0],row)
 
 
 if __name__ == "__main__":

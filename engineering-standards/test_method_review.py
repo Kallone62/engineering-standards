@@ -13,7 +13,9 @@ class MethodReviewTests(unittest.TestCase):
         valid = {"verdict":"pass","evidence":{"independent":"fixture"},"findings":""}
         with patch.object(a,"codex_call",return_value=valid) as call:
             result = a.codex_review(None,request,"key")
-            self.assertEqual(result["verdict"],"pass")
+            self.assertEqual(result.get("verdict"),"pass")
+            call.assert_called()
+            self.assertGreaterEqual(len(call.call_args.args), 2)
             self.assertIn("indices in suggested order: [1, 0]",call.call_args.args[1])
             self.assertIn('"status": "passed"',call.call_args.args[1])
             self.assertIn('"status": "failed"',call.call_args.args[1])
@@ -38,14 +40,17 @@ class MethodReviewTests(unittest.TestCase):
         with patch.object(experiments,"call_method",side_effect=AssertionError("mutable strategy called")), \
              patch.object(a,"codex_call",return_value=answer) as call:
             result = a.codex_review(None,request,"key")
-            self.assertEqual(result["evidence"]["method_independence"],answer["evidence"]["method_independence"])
+            self.assertEqual(result.get("evidence", {}).get("method_independence"),
+                             answer["evidence"]["method_independence"])
+            call.assert_called()
+            self.assertGreaterEqual(len(call.call_args.args), 2)
             self.assertIn("no acceptance rule, authority, or evidence was weakened",call.call_args.args[1])
             self.assertIn("frozen task verifiers",call.call_args.args[1])
         with patch.object(experiments, "call_method", side_effect=AssertionError("mutable strategy called")), \
              patch.object(a, "codex_call", return_value={"verdict": "pass", "evidence": {"independent": "fixture"},
                                                         "findings": ""}):
             ordinary_release = {**request, "required": ["independent"], "campaign": {}}
-            self.assertEqual(a.codex_review(None, ordinary_release, "key")["verdict"], "pass")
+            self.assertEqual(a.codex_review(None, ordinary_release, "key").get("verdict"), "pass")
         request["campaign"].pop("method_suites")
         with patch.object(a,"codex_call") as call:
             with self.assertRaisesRegex(ValueError,"lacks frozen benchmark evidence"):
