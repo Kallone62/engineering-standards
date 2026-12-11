@@ -14,8 +14,8 @@ import improvement
 import independent_eval
 import lifecycle as life
 
-# Unattended changes are limited to observations.
-AUTONOMOUS_PATHS = {"engineering-standards/observations.py"}
+# Unattended changes require explicit standing scope and independent evaluation.
+AUTONOMOUS_PATHS = {"engineering-standards/observations.py", improvement.METHOD_PATH}
 REQUIRED_JOBS = {"tests (ubuntu-latest)", "tests (windows-latest)"}
 BRANCH_PREFIX = "engineering-validation-"
 
@@ -154,7 +154,7 @@ def bootstrap(root,repo,days,max_campaigns,max_seconds,ci_seconds,publish,instal
         raise ValueError("Expected an authorized GitHub origin")
     proposer=executable_pin("codex",codex,"codex")
     p={"schema":1,"expires_at":int(time.time())+days*86400,"max_campaigns":max_campaigns,
-       "max_seconds":max_seconds,"ci_seconds":ci_seconds,"allowed_paths":sorted(AUTONOMOUS_PATHS),
+       "max_seconds":max_seconds,"ci_seconds":ci_seconds,"allowed_paths":["engineering-standards/observations.py"],
        "proposer":proposer,"gh":executable_pin("gh",gh),"github_repository":match.group(1),
        "remote_url":origin,"branch":"main","publish":publish,"install":install,
        "cross_project":cross_project,"harbor_suites":harbor_suites or [],
@@ -286,10 +286,8 @@ def reserve(root, repo, envelope, cid):
 
 
 def plan_for(root, repo, envelope, request):
-    required = {"origin","objective","hypothesis","evidence","signal"}
-    if not isinstance(request,dict) or not required <= set(request) or set(request)-required-{"evaluation_kind","signal_scope","development_predictions"}:
-        raise ValueError("Only sanitized objective and evidence data are accepted")
     p = envelope["policy"]
+    selection = improvement.standing_scope(p, request)
     kind = request.get("evaluation_kind","deterministic")
     scope = request.get("signal_scope","project")
     if scope not in ("project","cross_project") or (scope == "cross_project" and
@@ -307,7 +305,7 @@ def plan_for(root, repo, envelope, request):
         raise ValueError("Evaluation kind is not authorized")
     plan = {"schema":1,"origin":request["origin"],"objective":request["objective"],
             "hypothesis":request["hypothesis"],"evidence":request["evidence"],
-            "allowed_paths":p["allowed_paths"],"baseline":improvement.head(repo),
+            **selection,"baseline":improvement.head(repo),
             "proposer":p["proposer"],"evaluator":evaluator,**suites,
             "max_seconds":p["max_seconds"],"minimum_repeats":3,"minimum_gain":0.01,
             "alpha":0.05,"evaluation_kind":kind}
@@ -678,6 +676,8 @@ def context(root,repo):
                 'On a relevant verified problem or research opportunity, prepare only a sanitized '
                 'request with origin, objective, hypothesis, evidence and signal (null for research), '
                 'optional evaluation_kind, signal_scope and development_predictions (known development task hashes and expected directions). Available evaluation kinds: '+json.dumps(available)+'. '
+                + ('For method evolution set method_target to verification or improvement and choose Harbor. '
+                   if improvement.METHOD_PATH in envelope["policy"]["allowed_paths"] and "harbor" in available else '') +
                 'Choose Harbor for real agent-performance hypotheses; never silently substitute a deterministic oracle. '
                 'For authorized cross-project signals use origin reactive and signal_scope cross_project. '
                 f'Run python -B "{cli}" improvement-auto REQUEST.json in this authorized source repo. '

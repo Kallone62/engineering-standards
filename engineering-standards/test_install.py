@@ -41,7 +41,8 @@ class InstallerTests(unittest.TestCase):
         self.act("install")
         manifest = self.target / MANIFEST
         old = json.loads(manifest.read_text(encoding="utf-8"))
-        for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal"):
+        for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal",
+                     "methods", "method_admission"):
             self.assertIn(name + "_sha256", old)
             p = self.target / "engineering" / (name + ".py")
             self.assertTrue(p.is_file())
@@ -57,6 +58,30 @@ class InstallerTests(unittest.TestCase):
             self.act("verify")
         with self.assertRaises(ValueError):
             self.act("update")
+
+    def test_upgrade_lifecycle_package_before_release_module(self):
+        self.act("install")
+        folder = self.target / "engineering"
+        manifest = folder / "manifest.json"
+        previous = json.loads(manifest.read_text(encoding="utf-8"))
+        previous["lifecycle_package_sha256"].pop("release.py")
+        (folder / "lifecycle" / "release.py").unlink()
+        manifest.write_text(json.dumps(previous), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "run update"):
+            self.act("verify")
+        self.act("update")
+        self.act("verify")
+        self.assertTrue((folder / "lifecycle" / "release.py").is_file())
+
+    def test_method_manifest_is_enforced_by_campaign_runtime(self):
+        from lifecycle import campaign_engine
+        self.act("install")
+        campaign_engine(self.target)
+        (self.target / "engineering" / "methods.py").write_text("# changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing or changed: methods"):
+            campaign_engine(self.target)
+        with self.assertRaisesRegex(ValueError, "changed or missing: methods"):
+            self.act("verify")
 
     def test_legacy_monolith_migrates_without_losing_state_or_user_rules(self):
         import install

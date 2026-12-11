@@ -35,7 +35,7 @@ Repo köküne göre kod `engineering-standards/lifecycle/`, test `tests/lifecycl
 | Hook olayları | runner.py, E/hook_runtime.py | test_state_machine.py, test_gates.py, E/test_hooks.py | docs/hook-kaynaklari.md |
 | CLI/API, kurulum | cli.py, __init__.py, E/install.py | E/test_lifecycle_facade.py, E/test_install.py | docs/lifecycle.md |
 | Ölçüm/teşhis | evaluation.py | test_evaluation.py | evaluation.md |
-| Kampanya/yayın | campaigns.py | test_campaigns.py | improvement.md, autonomy.md |
+| Kampanya/yayın | campaigns.py, release.py, E/method_admission.py | test_campaigns.py, E/test_improvement.py, E/test_method_review.py | improvement.md, autonomy.md |
 | Goal Engine | E/goal.py | E/test_goal.py | docs/goal-engine.md |
 
 Odaklı test: `python -m unittest tests.lifecycle.test_gates -v` (örnek).

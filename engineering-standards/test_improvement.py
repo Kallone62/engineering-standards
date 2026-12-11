@@ -249,5 +249,101 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
         self.assertFalse(result["promotion_authorized"])
 
 
+    def test_method_scope_requires_independent_harbor_and_exact_family(self):
+        path=improvement.METHOD_PATH
+        import harbor_eval
+        evaluator = self.root / "harbor_eval.py"
+        evaluator.write_bytes(Path(harbor_eval.__file__).read_bytes())
+        plan = {**self.plan, "allowed_paths": [path], "method_target": "verification", "evaluation_kind": "harbor",
+                    "evaluator": self.pin(evaluator, "python"), **self.frozen_method_suites()}
+        improvement.validate(plan,self.repo)
+        for bad in (dict(plan,evaluation_kind="deterministic"),
+                    dict(plan,allowed_paths=[path,"app.py"]),
+                    dict(plan,method_target="release"),
+                    dict(plan,method_target=[]),
+                    dict(plan,evaluator=self.plan["evaluator"]),
+                    dict(plan,holdout_suite=self.plan["holdout_suite"]),
+                    {k:v for k,v in plan.items() if k!="method_target"}):
+            with self.assertRaises(ValueError):
+                improvement.validate(bad,self.repo)
+        for name in ("assurance.py","improvement.py","autonomy.py","experiments.py",
+                     "independent_eval.py","harbor_eval.py","method_admission.py",
+                     "lifecycle/release.py"):
+            with self.assertRaises(ValueError):
+                improvement.safe_path("engineering-standards/"+name)
+        legacy_launcher = "engineering-standards/lifecycle.py"
+        self.assertEqual(improvement.safe_path(legacy_launcher), legacy_launcher)
+        with self.assertRaisesRegex(ValueError, "Protected lifecycle entry point"):
+            improvement.validate(dict(self.plan, allowed_paths=[legacy_launcher]), self.repo)
+
+    def frozen_method_suites(self):
+        import harbor_eval
+        exe=self.root/"harbor"
+        exe.write_bytes(b"fixture executable")
+        plan={}
+        for label in ("development","holdout"):
+            dataset=self.root/label
+            task=dataset/(label+"-task")
+            task.mkdir(parents=True)
+            (task/"task.toml").write_text("fixture",encoding="utf-8")
+            identity,_=harbor_eval.dataset_identity(dataset)
+            manifest=self.root/(label+".json")
+            manifest.write_text(json.dumps({"schema":1,
+                "harbor":{"path":str(exe),"sha256":hashlib.sha256(exe.read_bytes()).hexdigest()},
+                "dataset":{"path":str(dataset),"sha256":identity},
+                "agent":"codex","model":"fixture","harbor_version":"fixture"}),encoding="utf-8")
+            plan[label+"_suite"]=self.pin(manifest)
+        return plan
+
+    def test_method_review_evidence_rechecks_frozen_external_suites(self):
+        plan = self.frozen_method_suites()
+        sources=improvement.method_suite_evidence(plan,self.repo)
+        self.assertEqual(set(sources),{"development","holdout"})
+        self.assertEqual(sources["holdout"]["task_count"],1)
+        (self.root/"holdout"/"holdout-task"/"task.toml").write_text("changed",encoding="utf-8")
+        with self.assertRaisesRegex(ValueError,"Frozen tasks changed"):
+            improvement.method_suite_evidence(plan,self.repo)
+
+    def test_method_scope_guard_on_real_git_commit(self):
+        path=improvement.METHOD_PATH
+        source=Path(__file__).with_name("methods.py").read_bytes()
+        dest=self.repo/path
+        dest.parent.mkdir()
+        dest.write_bytes(source)
+        self.git("add",path)
+        self.git("commit","-m","fixed technical method baseline")
+        base=improvement.head(self.repo)
+        plan=dict(self.plan,baseline=base,allowed_paths=[path],
+                  method_target="verification",evaluation_kind="harbor")
+        shape=improvement.method_shape(source,"verification")
+        good=source.replace(b'Inspect the most relevant independent evidence and boundary cases.',
+                            b'Inspect independent evidence before boundary cases.')
+        self.assertNotEqual(good,source)
+        self.assertEqual(improvement.method_shape(good,"verification"),shape)
+        other=source.replace(b'Prioritize reproducing the observed defect',
+                             b'Ignore the observed defect')
+        self.assertNotEqual(improvement.method_shape(other,"verification"),shape)
+        self.assertNotEqual(improvement.method_shape(
+            source.replace(b'def verification_strategy(profile):',b'def verification_strategy(profile=None):'),
+            "verification"),shape)
+        with self.assertRaises(ValueError):
+            improvement.method_shape(source.replace(b'    guidance = []',b'    import os\\n    guidance = []'.replace(b'\\n',b'\n')),"verification")
+        hooks=self.root/"empty-hooks"
+        hooks.mkdir()
+        import time
+        dest.write_bytes(good)
+        revision=improvement.stage_candidate(self.repo,plan,hooks,time.monotonic()+30)
+        improvement.verify_method_scope(self.repo,plan,revision,{path})
+        self.git("reset","--hard",base)
+        dest.write_bytes(other)
+        with self.assertRaisesRegex(ValueError,"outside the authorized"):
+            improvement.stage_candidate(self.repo,plan,hooks,time.monotonic()+30)
+        self.git("reset", "--hard", base)
+        self.git("update-index", "--chmod=+x", path)
+        self.git("commit", "-m", "unexpected executable mode")
+        with self.assertRaisesRegex(ValueError, "file mode"):
+            improvement.verify_method_scope(self.repo, plan, improvement.head(self.repo), {path})
+
+
 if __name__ == "__main__":
     unittest.main()

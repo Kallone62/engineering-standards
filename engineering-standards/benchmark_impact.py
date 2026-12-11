@@ -33,11 +33,15 @@ DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-aj
 def export_runtime(repo,revision,folder):
     """Export only exact runtime and binding documents; never tasks/oracles."""
     files=["engineering-standards/"+name for name in RUNTIME]
-    goal_module="engineering-standards/goal.py"
-    tree_entry=subprocess.run(["git","-C",str(repo),"ls-tree","--name-only",revision,"--",goal_module],
-                              capture_output=True,check=True,timeout=15)
-    if tree_entry.stdout.strip():  # Previous installer revisions had no goal module.
-        files.append(goal_module)
+    goal_module = "engineering-standards/goal.py"
+    method_modules = {"engineering-standards/methods.py", "engineering-standards/method_admission.py"}
+    tree_entry = subprocess.run(["git", "-C", str(repo), "ls-tree", "--name-only",
+                                 revision, "--", goal_module, *sorted(method_modules)],
+                                capture_output=True, check=True, timeout=15)
+    optional = set(tree_entry.stdout.decode("utf-8").splitlines())
+    if optional & method_modules and not method_modules <= optional:
+        raise ValueError("Frozen method runtime missing files")
+    files.extend(sorted(optional))
     # Read the requested revision, not the currently installed package. Legacy
     # monolithic revisions contain no package; packaged revisions export all parts.
     package = "engineering-standards/lifecycle/"
@@ -46,6 +50,8 @@ def export_runtime(repo,revision,folder):
     package_files = set(tree.stdout.decode("utf-8").splitlines())
     if package_files:
         expected = {package + name for name in LIFECYCLE_PACKAGE_FILES}
+        if not method_modules <= optional:
+            expected.remove(package + "release.py")
         if package_files != expected:
             raise ValueError("Frozen lifecycle package missing or unexpected files")
         files.extend(sorted(package_files))

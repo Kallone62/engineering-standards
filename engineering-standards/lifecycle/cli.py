@@ -16,6 +16,7 @@ from . import storage as _storage
 from . import state_machine as _state_machine
 from . import evaluation as _evaluation
 from . import campaigns as _campaigns
+from . import release as _release
 
 
 def main():
@@ -192,7 +193,7 @@ def main():
             if result["status"] != "ready_for_independent_review":
                 raise SystemExit(1)
         elif args.action == "improvement-adopt":
-            result = _campaigns.adopt_campaign(_models.ROOT, _storage.project(Path.cwd()), args.id)
+            result = _release.adopt_campaign(_models.ROOT, _storage.project(Path.cwd()), args.id)
             print(json.dumps(result, ensure_ascii=True))
         elif args.action == "improvement-setup":
             import autonomy

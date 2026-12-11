@@ -25,6 +25,7 @@ from . import models
 from . import storage
 from . import evaluation
 from . import campaigns
+from . import release
 from . import state_machine
 from . import gates
 from . import runner
@@ -34,7 +35,8 @@ _OWNERS = {
     **dict.fromkeys(("ROOT", "MAX_BYTES", "MAX_FILES", "SUBMISSIONS", "MAX_SUBMISSION_BYTES", "RECALL_CHARS", "approved_check_only", "task_scope_context", "validate_existing_note", "proposal_fields", "LIFECYCLE_GUIDANCE", "submission_instructions", "output", "acceptance_context", "GoalResumeError",), models),
     **dict.fromkeys(("sha", "command", "git", "project", "state_dir", "load", "save", "policy_path", "enable", "policy", "fingerprint", "vault_path", "memory_engine", "memory", "note_path", "notes", "knowledge_receipt_path", "knowledge_verification", "record_knowledge_reviews", "excerpt_span", "recall", "session_path", "prepare_submissions", "submission_path", "existing_note_evidence", "receipt_snapshot",), storage),
     **dict.fromkeys(("evaluation_folder", "evaluation_start", "EVALUATION_FAILURES", "evaluation_failure_categories", "retain_process_review", "diagnostic_record", "diagnostic_report", "evaluation_finish", "evaluation_interrupt", "evaluation_report", "evaluation_all", "process_deficiencies", "project_samples", "cross_project_signals", "cross_project_evidence",), evaluation),
-    **dict.fromkeys(("improvement_signals", "improvement_context", "campaign_area", "campaign_engine", "campaign_approval", "approve_campaign", "campaign_result_path", "run_approved_campaign", "adopt_campaign", "campaign_context", "campaign_receipt", "DEPLOYMENT_WINDOW", "DEPLOYMENT_MIN_TURNS", "deployment_groups", "deployment_observations", "deployment_signals", "campaign_receipts", "acknowledge_campaigns", "standing_context",), campaigns),
+    **dict.fromkeys(("improvement_signals", "improvement_context", "campaign_area", "campaign_engine", "campaign_approval", "approve_campaign", "campaign_result_path", "run_approved_campaign", "campaign_context", "campaign_receipt", "DEPLOYMENT_WINDOW", "DEPLOYMENT_MIN_TURNS", "deployment_groups", "deployment_observations", "deployment_signals", "campaign_receipts", "acknowledge_campaigns", "standing_context",), campaigns),
+    "adopt_campaign": release,
     **dict.fromkeys(("scope", "active_turn", "turn_notes", "submit", "apply_submission", "session_guidance", "reflect", "resume_context", "restored_turn", "check_unresolved_stop_scope", "invalidate_failed_stop",), state_machine),
     **dict.fromkeys(("mechanical_review_evidence",), gates),
     **dict.fromkeys(("dispatch",), runner),

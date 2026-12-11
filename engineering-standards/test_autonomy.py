@@ -286,3 +286,31 @@ class AutonomyTests(unittest.TestCase):
                               context.splitlines())
                 self.assertIn("2 campaigns remain",context)
                 self.assertNotIn("Pending approved release candidates",context)
+
+    def test_method_authority_is_explicit_and_never_uses_deterministic_fallback(self):
+        from improvement import METHOD_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"hold"
+            pair={"development_suite":{"path":"dev","sha256":"a"*64},
+                  "holdout_suite":{"path":"hold","sha256":"b"*64}}
+            envelope={"policy":{"allowed_paths":["engineering-standards/observations.py"],
+                                "proposer":{},"max_seconds":60,"harbor_suites":[pair]},
+                      "oracle":{},"harbor_evaluator":{"kind":"python","path":"harbor"},
+                      "suites":pair}
+            req={"origin":"research","objective":"fixture","hypothesis":"fixture",
+                 "evidence":["fixture"],"signal":None,"evaluation_kind":"harbor",
+                 "method_target":"verification"}
+            with patch.object(autonomy.improvement,"head",return_value="f"*40), \
+                 patch.object(autonomy.improvement,"validate"), \
+                 patch.object(autonomy,"harbor_holdout",return_value=path):
+                with self.assertRaisesRegex(ValueError,"not authorized"):
+                    autonomy.plan_for(None,None,envelope,req)
+                envelope["policy"]["allowed_paths"].append(METHOD_PATH)
+                plan=autonomy.plan_for(None,None,envelope,req)
+                self.assertEqual(plan["allowed_paths"],[METHOD_PATH])
+                self.assertEqual(plan["method_target"],"verification")
+                with self.assertRaises(ValueError):
+                    autonomy.plan_for(None,None,envelope,{**req,"evaluation_kind":"deterministic"})
+                ordinary={k:v for k,v in req.items() if k not in ("method_target","evaluation_kind")}
+                self.assertEqual(autonomy.plan_for(None,None,envelope,ordinary)["allowed_paths"],
+                                 ["engineering-standards/observations.py"])

@@ -29,6 +29,12 @@ class ImpactTests(unittest.TestCase):
             b.export_runtime(repo, baseline, base / "old")
             self.assertFalse((base / "old" / "engineering-standards" / "goal.py").exists())
             self.assertFalse((base / "old" / "docs" / "rules").exists())
+            git("rm", "--cached", "-q", "engineering-standards/methods.py",
+                "engineering-standards/method_admission.py", "engineering-standards/lifecycle/release.py")
+            before_methods = base / "before-methods"
+            b.export_runtime(repo, git("write-tree"), before_methods)
+            self.assertFalse((before_methods / "engineering-standards" / "methods.py").exists())
+            self.assertFalse((before_methods / "engineering-standards" / "lifecycle" / "release.py").exists())
             exported = base / "new"
             b.export_runtime(repo, candidate, exported)
             installer = exported / "engineering-standards" / "install.py"
@@ -43,6 +49,8 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn("Belgeler", child.stdout)
             self.assertEqual((project / "engineering" / "goal.py").read_text(encoding="utf-8"),
                              (engine / "goal.py").read_text(encoding="utf-8"))
+            self.assertTrue((project / "engineering" / "methods.py").is_file())
+            self.assertTrue((project / "engineering" / "method_admission.py").is_file())
             from hook_runtime import LIFECYCLE_PACKAGE_FILES
             for name in LIFECYCLE_PACKAGE_FILES:
                 self.assertEqual((project / "engineering" / "lifecycle" / name).read_text(encoding="utf-8"),
