@@ -309,7 +309,8 @@ class ProjectRun(ProjectFixture):
         first, second = read_json(self.repo, SYSTEM)
         updated = {**first, "id": "K3", "karar": "Belgeleri ayır.", "gecersiz_kildigi": ["K1"]}
         write_json(self.repo, SYSTEM, [first, second, updated])
-        self.assertEqual(project.check_command(self.repo, state=state), 0)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(project.check_command(self.repo, state=state), 0)
         sync_plan(self.root, self.repo, state)
         for entries in ([{**first, "gerekce": "Başka neden"}, second, updated], [first, second],
                         [second, first, updated]):
@@ -325,7 +326,8 @@ class ProjectRun(ProjectFixture):
         state = load(self.root, self.repo)
         state.update(inputs=goal.json_hash(decision_rows(self.repo)), paths=locations,
                      plan=project_runtime.contracts(self.repo, {row["id"]: row for row in rows}, locations))
-        self.assertEqual(project.check_command(self.repo, state=state), 0)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(project.check_command(self.repo, state=state), 0)
         self.assertEqual(len(project.snapshot(self.repo, state)["sira"]), len(rows))
         self.assertEqual(self.run_queue(state)["status"], "ready")
 
