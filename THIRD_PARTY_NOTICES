@@ -1,0 +1,56 @@
+Superpowers (obra/superpowers)
+Source: https://github.com/obra/superpowers
+Revision: 22f0b463e7a5e579904dd6211a520321035526f7
+
+Adaptations in this repository:
+- lifecycle/review_evidence.py, capture and review_guidance:
+  skills/subagent-driven-development/scripts/review-package,
+  skills/subagent-driven-development/task-reviewer-prompt.md,
+  skills/brainstorming/builder-check-prompt.md.
+- review_findings.py and lifecycle/review_evidence.py, finding review:
+  skills/subagent-driven-development/re-review-prompt.md,
+  skills/subagent-driven-development/references/fix-loop.md.
+- docs/ai-muhendislik-ilkeleri.md and its orchestration card:
+  skills/writing-plans/SKILL.md, skills/dispatching-parallel-agents/SKILL.md.
+- docs/kod-muhendisligi-ilkeleri.md and its testing and error-handling cards:
+  skills/systematic-debugging/SKILL.md,
+  skills/systematic-debugging/root-cause-tracing.md,
+  skills/systematic-debugging/condition-based-waiting.md,
+  skills/systematic-debugging/find-polluter.sh,
+  skills/test-driven-development/SKILL.md,
+  skills/verification-before-completion/SKILL.md.
+- lifecycle/diagnostics.py and lifecycle/review_evidence.py, diagnostic lenses:
+  skills/diagnosing-superpowers/prompts/{plan-adherence,repeated-work,quality-evidence,request-conflicts}.md.
+- independent_eval.py, pressure cases:
+  skills/writing-skills/references/testing-skills-with-subagents.md.
+- test_hooks.py and tests/lifecycle/test_state_machine.py, delivery fixtures:
+  tests/hooks/test-run-hook-cmd-windows.sh, tests/hooks/test-session-start.sh,
+  hooks/session-start.
+- goal.py and lifecycle/state_machine.py, owned receipt and retry behavior:
+  skills/subagent-driven-development/scripts/{sdd-repo,sdd-workspace}.
+
+Runtime paths above are relative to engineering-standards/ unless indicated.
+The implementations and fixtures use Engineering Standards data contracts and
+Python tooling. No third-party component distributed by Superpowers is included.
+
+MIT License
+
+Copyright (c) 2025 Jesse Vincent
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

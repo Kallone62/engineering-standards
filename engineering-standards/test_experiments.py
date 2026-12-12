@@ -91,3 +91,13 @@ class ExperimentTests(unittest.TestCase):
         report = development_feedback({key:"improve"},{},
             [{"dev-one":[False]*3},{"dev-one":[True,False,True]}])
         self.assertEqual(report["unknown"],1)
+
+    def test_method_feedback_cannot_invent_or_hide_measured_results(self):
+        from unittest.mock import patch
+        import experiments
+        key = hashlib.sha256(b"t1").hexdigest()
+        evaluation = {"development":compare(fixture(),fixture(wins=3))}
+        for fake in ({}, {key:"regress"}, {"f"*64:"improve"}):
+            with patch.object(experiments,"call_method",return_value=fake):
+                with self.assertRaisesRegex(ValueError,"contradicted measured evidence"):
+                    development_feedback({key:"improve"},evaluation)

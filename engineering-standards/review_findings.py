@@ -1,0 +1,209 @@
+"""Project independent finding evidence through the existing review receipts."""
+import hashlib
+import json
+import re
+
+
+def _hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+
+
+def _digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _key(criterion, lens, description):
+    return _hash([criterion, lens, " ".join(description.split())])
+
+
+def response_schema():
+    def item(fields):
+        return {"type": "object", "properties": {
+            key: {"type": "string", **({"enum": values} if values else {})}
+            for key, values in fields.items()}, "required": list(fields), "additionalProperties": False}
+
+    new = item({"criterion": (), "lens": ("spec", "quality"), "description": (), "evidence": (),
+                "kind": ("finding", "regression")})
+    prior = item({"id": (), "status": ("addressed", "not_addressed", "insufficient"), "evidence": ()})
+    return {"type": "object", "properties": {
+        "new": {"type": "array", "items": new}, "prior": {"type": "array", "items": prior}},
+        "required": ["new", "prior"], "additionalProperties": False}
+
+
+def normalize(data, request):
+    """Validate opt-in data from the approved adapter, never a producer assertion."""
+    if "finding_review" not in data:
+        return None
+    value = data["finding_review"]
+    goal = request.get("goal_review", {})
+    criteria = {"scope", *goal.get("acceptance_criteria", {}), *request.get("acceptance_criteria", {})}
+    known = {row["id"] for row in goal.get("open_findings", [])}
+    if not isinstance(value, dict) or set(value) != {"new", "prior"}:
+        raise ValueError("Invalid independent finding review")
+    schema = response_schema()["properties"]
+    seen = set()
+    for group, rows in value.items():
+        if not isinstance(rows, list):
+            raise ValueError("Invalid independent finding list")
+        fields = schema[group]["items"]["properties"]
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != set(fields) or any(
+                    not isinstance(row[key], str) or not row[key].strip()
+                    or ("enum" in rule and row[key] not in rule["enum"]) for key, rule in fields.items()):
+                raise ValueError("Invalid independent finding evidence")
+            if group == "prior":
+                if row["id"] not in known or row["id"] in seen:
+                    raise ValueError("Unknown or duplicate prior finding identity")
+                seen.add(row["id"])
+            elif row["criterion"] not in criteria:
+                raise ValueError("Unknown finding criterion")
+    if request.get("review_evidence", {}).get("status") == "insufficient":
+        return None
+    if seen != known:
+        raise ValueError("Incomplete coverage of open independent findings")
+    return value
+
+
+def feedback(rejected, version):
+    result = {"blocking_reason": rejected.get("blocking_reason") or "",
+              "findings": rejected.get("findings") or "", "evidence": rejected.get("evidence") or {}}
+    for field in ("verdict", "request_sha256", "response_sha256", "finding_review"):
+        if rejected.get(field) is not None:
+            result[field] = rejected[field]
+    result["version"] = version
+    return result
+
+
+def turn_history(receipt):
+    """Use the same turn identity for earlier Stop rejections in this receipt."""
+    source = {**(receipt.get("goal_binding") or {}), "nonce": receipt.get("nonce")}
+    return [{"status": "unverified", "version": entry["version"], "receipt_identity": source,
+             "review_feedback": entry} for entry in receipt.get("review_feedback_history", [])]
+
+
+def open_findings(history):
+    """Reconstruct open findings from receipts in order, retaining first-source identity."""
+    active = {}
+    by_id = {}
+    for row in (entry for attempt in history for entry in (*attempt.get("stop_rejections", []), attempt)):
+        rejected = row.get("review_feedback") or {}
+        current = row.get("independent_findings") or rejected
+        version = current.get("version", row.get("version"))
+        if version != row.get("version"):
+            continue
+        review = current.get("finding_review") or {}
+        # A fresh rejection can confirm the old fix while identifying a different
+        # defect. Insufficient and legacy responses do not clear findings.
+        if current.get("verdict") in ("pass", "fail"):
+            for assessment in review.get("prior", []):
+                finding_id = assessment["id"]
+                if assessment["status"] == "addressed" and finding_id in by_id:
+                    active.pop(by_id.pop(finding_id))
+        new = review.get("new", [])
+        if rejected and not new:
+            description = "\n".join(dict.fromkeys(
+                text for text in (rejected.get("blocking_reason"), rejected.get("findings")) if text))
+            unresolved = any(item["status"] != "addressed" for item in review.get("prior", []))
+            if description and not unresolved:
+                new = [{"criterion": "scope", "lens": "spec", "description": description,
+                        "evidence": (rejected.get("evidence") or {}).get("independent") or description,
+                        "kind": "finding"}]
+        for finding in new:
+            key = _key(finding["criterion"], finding["lens"], finding["description"])
+            if key in active:
+                continue
+            hashes = {field: current[field] for field in ("request_sha256", "response_sha256")
+                      if _digest(current.get(field))}
+            source = {**row.get("receipt_identity", {}), **hashes, "version": version}
+            identity = _hash([key, source])
+            active[key] = {**finding, "id": identity, "source_receipt": source}
+            by_id[identity] = key
+    return list(active.values())
+
+
+class ReviewRejected(ValueError):
+    """Rejected review can still supply independently produced process observations."""
+    def __init__(self, message, quality=None, verdict=None, request_sha256=None, response_sha256=None,
+                 blocking_reason=None, findings=None, evidence=None, finding_review=None, version=None):
+        super().__init__(message)
+        self.quality = quality
+        self.verdict = verdict
+        self.request_sha256 = request_sha256
+        self.response_sha256 = response_sha256
+        self.blocking_reason = blocking_reason
+        self.findings = findings
+        self.evidence = evidence
+        self.finding_review = finding_review
+        self.version = version
+
+    def diagnostic(self):
+        """Bounded local evidence only; a rejected response never becomes an accepted receipt."""
+        result = {"verdict": self.verdict, "request_sha256": self.request_sha256,
+                  "response_sha256": self.response_sha256, "blocking_reason": self.blocking_reason,
+                  "findings": self.findings, "evidence": self.evidence,
+                  "process_quality": self.quality}
+        if self.finding_review is not None:
+            result["finding_review"] = self.finding_review
+        if self.version is not None:
+            result["version"] = self.version
+        return result
+
+
+def rejection(data, request, key, response_hash):
+    """Keep the exact review's diagnostics available for a later repair."""
+    from assurance import process_quality
+
+    findings = data.get("findings")
+    findings = findings if isinstance(findings, str) else ""
+    blocker = data.get("blocking_reason")
+    if not isinstance(blocker, str) or not blocker.strip():
+        blocker = ("Reviewer did not identify a concrete blocking requirement; review remains unverified"
+                   if request.get("process_evaluation") else findings)
+    proofs = data.get("evidence")
+    evidence = ({name: proofs[name] for name in request["required"]
+                 if isinstance(proofs.get(name), str)} if isinstance(proofs, dict) else {})
+    return ReviewRejected("Independent reviewer did not pass (" + data["verdict"] + "): " + blocker,
+                          process_quality(data.get("process_quality")), data["verdict"], key,
+                          response_hash, blocking_reason=blocker, findings=findings, evidence=evidence,
+                          finding_review=normalize(data, request), version=request.get("version"))
+
+
+def evaluate_receipt(state, receipt, version):
+    """The goal is finished only on current, independently verified evidence."""
+    from assurance import acceptance_results
+
+    result = {"status": receipt["status"], "version": version,
+              "failures": receipt.get("failures", []), "results": {}}
+    previous = turn_history(receipt)
+    if previous:
+        result["stop_rejections"] = previous
+    if receipt["status"] != "verified":
+        rejected = receipt.get("rejected_review")
+        if rejected and rejected.get("version", version) == version:
+            result["review_feedback"] = feedback(rejected, version)
+        return result
+    if (receipt.get("verified_version") != version
+            or receipt.get("local_verified_version") != version
+            or receipt.get("sync", {}).get("status") != "synced"):
+        raise ValueError("Lifecycle receipt is stale or sharing is not verified")
+    proof = receipt.get("independent_evidence") or {}
+    for key in ("request_sha256", "response_sha256"):
+        if not re.fullmatch(r"[0-9a-f]{64}", proof.get(key, "")):
+            raise ValueError("Missing independently bound goal proof")
+    evidence = proof.get("evidence", {})
+    if not evidence.get("independent"):
+        raise ValueError("Goal has no independent task evidence")
+    if receipt.get("goal_binding") is not None:
+        learning = evidence.get("learning")
+        if not isinstance(learning, str) or not learning.strip():
+            raise ValueError("Goal has no independent learning evidence")
+    criteria = state["spec"]["acceptance_criteria"]
+    results = acceptance_results(criteria, proof.get("goal_results"))
+    result["results"] = {k: v["status"] for k, v in results.items()}
+    result["goal_evidence"] = {k: v["evidence"] for k, v in results.items()}
+    result["review_sha256"] = proof["response_sha256"]
+    if proof.get("finding_review") is not None:
+        result["independent_findings"] = feedback({**proof, "verdict": "pass"}, version)
+    result["status"] = ("completed" if all(v == "pass" for v in result["results"].values())
+                        else "verified_increment")
+    return result

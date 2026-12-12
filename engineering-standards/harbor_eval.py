@@ -14,13 +14,17 @@ import math
 import os
 from pathlib import Path, PurePosixPath
 import re
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
 
+from suite_paths import suite_path
+
 MAX_BYTES = 64 * 1024 * 1024
+MAX_SUITE_BYTES = 128 * 1024
 MAX_FILES = 10000
 SOURCE_TARGET = "/engineering-under-test"
 USAGE = ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd")
@@ -80,10 +84,31 @@ def pin(path, sha256):
 
 
 def suite(entry):
+    if (not isinstance(entry, dict) or not isinstance(entry.get("path"), str)
+            or not isinstance(entry.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])):
+        raise ValueError("Invalid Harbor suite entry")
     path = Path(entry["path"])
-    if path.is_symlink() or path.stat().st_size > 128 * 1024:
-        raise ValueError("Invalid Harbor suite")
-    raw = path.read_bytes()
+    # Harbor manifests are owner-named; their identity is pinned by the digest.
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("Harbor suite path must be absolute and contain no '..' components")
+    # Walk from the root so lstat does not traverse a known linked parent.
+    for component in (*reversed(path.parents), path):
+        expected_file = component.lstat()
+        if (stat.S_ISLNK(expected_file.st_mode)
+                or getattr(expected_file, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("Harbor suite path must not contain links or reparse points")
+    if not stat.S_ISREG(expected_file.st_mode) or expected_file.st_size > MAX_SUITE_BYTES:
+        raise ValueError("Harbor suite must be a small regular file")
+    real = suite_path(path)
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+             | getattr(os, "O_BINARY", 0))
+    with os.fdopen(os.open(real, flags), "rb") as stream:
+        actual_file = os.fstat(stream.fileno())
+        if not stat.S_ISREG(actual_file.st_mode) or not os.path.samestat(expected_file, actual_file):
+            raise ValueError("Harbor suite file changed while opening")
+        raw = stream.read(MAX_SUITE_BYTES + 1)
+    if len(raw) > MAX_SUITE_BYTES:
+        raise ValueError("Harbor suite too large")
     if digest(raw) != entry["sha256"]:
         raise ValueError("Frozen suite changed")
     s = json.loads(raw)
@@ -115,12 +140,12 @@ def export_source(workspace, revision, dest, deadline):
     if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
         raise ValueError("Invalid source revision")
     result = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"],
-                            capture_output=True, timeout=min(30, remaining(deadline)), check=True)
+                            capture_output=True, timeout=remaining(deadline), check=True)
     if result.stdout.decode().strip() != revision:
         raise ValueError("Workspace revision mismatch")
     with tempfile.TemporaryFile() as f:
         subprocess.run(["git", "-C", str(workspace), "archive", "--format=tar", revision],
-                       stdout=f, stderr=subprocess.DEVNULL, timeout=min(30, remaining(deadline)), check=True)
+                       stdout=f, stderr=subprocess.DEVNULL, timeout=remaining(deadline), check=True)
         if f.tell() > MAX_BYTES:
             raise ValueError("Source export too large")
         f.seek(0)

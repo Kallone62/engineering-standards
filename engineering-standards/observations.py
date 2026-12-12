@@ -706,7 +706,7 @@ def summary(root, state):
             "duration_samples": len(durations), "observed_call_duration_ms": sum(durations)}
     
 
-def git(cwd, *args, input=None, gitdir=None, index=None, timeout=20):
+def git(cwd, *args, input=None, gitdir=None, index=None, timeout=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull)
@@ -716,7 +716,7 @@ def git(cwd, *args, input=None, gitdir=None, index=None, timeout=20):
         env["GIT_INDEX_FILE"] = str(index)
     proc = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull,
                            "-C", str(cwd), *args], input=input, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, env=env, timeout=timeout, check=False)
+                          stderr=subprocess.PIPE, env=env, timeout=timeout)
     if proc.returncode:
         raise ValueError("Checkpoint Git operation failed: " + args[0])
     return proc.stdout

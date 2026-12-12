@@ -125,12 +125,12 @@ def plan(root, approved_sha256=None, global_home=None, hook_timeout=None):
         path = checked_path(path, global_home if dirs is not None else root)
         if path in changes:
             raise ValueError(f"Conflicting harness hook configurations: {path}")
-        existing = path.read_bytes().decode("utf-8") if path.exists() else None
+        existing = path.read_bytes().decode("utf-8-sig") if path.exists() else None
         changes[path] = render(root, harness, existing, approved_sha256, global_home is not None, hook_timeout)
     return changes
 
 
 def verify(root, approved_sha256=None, global_home=None, hook_timeout=None):
     for path, expected in plan(root, approved_sha256, global_home, hook_timeout).items():
-        if not path.is_file() or json.loads(path.read_text(encoding="utf-8")) != json.loads(expected):
+        if not path.is_file() or json.loads(path.read_text(encoding="utf-8-sig")) != json.loads(expected):
             raise ValueError(f"Missing or outdated hook configuration: {path.name}; run update")

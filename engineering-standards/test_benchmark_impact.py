@@ -29,6 +29,20 @@ class ImpactTests(unittest.TestCase):
             b.export_runtime(repo, baseline, base / "old")
             self.assertFalse((base / "old" / "engineering-standards" / "goal.py").exists())
             self.assertFalse((base / "old" / "docs" / "rules").exists())
+            git("rm", "--cached", "-q", "engineering-standards/methods.py",
+                "engineering-standards/method_admission.py", "engineering-standards/lifecycle/release.py")
+            before_methods = base / "before-methods"
+            b.export_runtime(repo, git("write-tree"), before_methods)
+            self.assertFalse((before_methods / "engineering-standards" / "methods.py").exists())
+            self.assertFalse((before_methods / "engineering-standards" / "lifecycle" / "release.py").exists())
+            git("rm", "--cached", "-q", "engineering-standards/review_findings.py")
+            with self.assertRaisesRegex(ValueError, "Frozen review runtime missing files"):
+                b.export_runtime(repo, git("write-tree"), base / "partial-review")
+            git("rm", "--cached", "-q", "engineering-standards/lifecycle/review_evidence.py",
+                "engineering-standards/lifecycle/diagnostics.py")
+            before_review = base / "before-review"
+            b.export_runtime(repo, git("write-tree"), before_review)
+            self.assertFalse((before_review / "engineering-standards" / "review_findings.py").exists())
             exported = base / "new"
             b.export_runtime(repo, candidate, exported)
             installer = exported / "engineering-standards" / "install.py"
@@ -43,6 +57,10 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn("Belgeler", child.stdout)
             self.assertEqual((project / "engineering" / "goal.py").read_text(encoding="utf-8"),
                              (engine / "goal.py").read_text(encoding="utf-8"))
+            self.assertTrue((project / "engineering" / "methods.py").is_file())
+            self.assertTrue((project / "engineering" / "method_admission.py").is_file())
+            self.assertEqual((project / "engineering" / "review_findings.py").read_text(encoding="utf-8"),
+                             (engine / "review_findings.py").read_text(encoding="utf-8"))
             from hook_runtime import LIFECYCLE_PACKAGE_FILES
             for name in LIFECYCLE_PACKAGE_FILES:
                 self.assertEqual((project / "engineering" / "lifecycle" / name).read_text(encoding="utf-8"),

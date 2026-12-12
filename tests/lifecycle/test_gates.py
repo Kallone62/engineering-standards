@@ -34,7 +34,8 @@ class GatesTests(fixture.LifecycleFixture):
         self.assertEqual(result.get("decision"), "block", result)
         self.assertIn("Project changed but no approved technical checks", result.get("reason", ""))
         state = life.load(self.p)
-        self.assertEqual(state["status"], "unverified")
+        self.assertEqual(state.get("status"), "unverified")
+        self.assertIn("verified_version", state)
         self.assertIsNone(state["verified_version"])
 
     def test_stale_reflection_rejected_even_with_valid_checks_and_review(self):
@@ -57,7 +58,9 @@ class GatesTests(fixture.LifecycleFixture):
             self.assertEqual(result.get("decision"), "block", result)
             self.assertIn("older version", result.get("reason", ""))
             review.assert_not_called()
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        state = life.load(self.p)
+        self.assertIn("verified_version", state)
+        self.assertIsNone(state["verified_version"])
 
     def test_verified_learning_requires_independent_evidence(self):
         token = self.start()
@@ -66,7 +69,7 @@ class GatesTests(fixture.LifecycleFixture):
         with patch.object(life, "memory", return_value={"source": source}):
             life.reflect(self.root, token, sources=[source], vault=self.vault, cwd=self.repo,
                          decision_review="no change", experience="user fixture claim")
-        self.assertIn("Independent reviewer is not configured", self.event("Stop")["reason"])
+        self.assertIn("Independent reviewer is not configured", self.event("Stop").get("reason", ""))
 
     def test_decision_and_independent_review_bound_to_version(self):
         record = self.repo / "decisions.md"
@@ -77,11 +80,12 @@ class GatesTests(fixture.LifecycleFixture):
         reviewer.write_text(
             "import sys,json,hashlib,pathlib\n"
             "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            "assert {'project','required','decisions'} <= req.keys()\n"
             "project=pathlib.Path(req['project'])\n"
             "assert (project/'app.txt').read_text() == 'v2'\n"
             "assert (project/'decisions.md').read_text() == 'Decision: updated'\n"
             "assert set(req['required']) == {'independent','handoff','learning'}\n"
-            "assert hashlib.sha256((project/'decisions.md').read_bytes()).hexdigest() == req['decisions']['decisions.md']\n"
+            "assert hashlib.sha256((project/'decisions.md').read_bytes()).hexdigest() == req['decisions'].get('decisions.md')\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
             "'evidence':{'independent':'external fixture oracle','handoff':'external fixture decision check','learning':'external fixture learning check'}}))\n",
             encoding="utf-8")
@@ -95,10 +99,13 @@ class GatesTests(fixture.LifecycleFixture):
         life.reflect(self.root, token, none="no new learning", vault=self.vault, cwd=self.repo,
                      decision_review="updated decision record", experience="fixture outcome v2")
         self.assertEqual(self.event("Stop"), {})
-        self.assertIn("handoff", life.load(self.p)["independent_evidence"]["evidence"])
+        evidence = life.load(self.p).get("independent_evidence", {})
+        self.assertIn("handoff", evidence.get("evidence", {}))
         reviewer.write_text("print('tampered')")
-        self.assertEqual(self.event("Stop")["decision"], "block")
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.assertEqual(self.event("Stop").get("decision"), "block")
+        state = life.load(self.p)
+        self.assertIn("verified_version", state)
+        self.assertIsNone(state["verified_version"])
 
 
     def test_acceptance_contract_visible_and_enforced_through_lifecycle(self):
@@ -110,15 +117,17 @@ class GatesTests(fixture.LifecycleFixture):
         reviewer.write_text(
             "import sys,json,hashlib,pathlib\n"
             "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
-            "assert req['acceptance_criteria']=={'deliverable':'app.txt must contain v2'}\n"
+            "assert req.get('acceptance_criteria')=={'deliverable':'app.txt must contain v2'}\n"
+            "assert {'project','mechanical_evidence','version','nonce','required'} <= req.keys()\n"
             "project=pathlib.Path(req['project']); mech=req['mechanical_evidence']\n"
-            "assert mech['source']=='local_stop_hook' and mech['scope']=='current_turn'\n"
-            "assert mech['project_enabled'] and mech['assurance_settings_validated']\n"
-            "assert mech['approved_config_sha256']==mech['observed_config_sha256']==hashlib.sha256((project/'engineering/checks.json').read_text(encoding='utf-8').encode()).hexdigest()\n"
-            "assert mech['version']==req['version']==mech['reflection_version']\n"
-            "assert mech['turn_id']==req['nonce'] and mech['decision_snapshot_matches']\n"
-            "assert mech['configured_check_count']==len(mech['executed_checks'])==1\n"
-            "assert mech['executed_checks'][0]['returncode']==0 and mech['executed_checks'][0]['version']==req['version']\n"
+            "assert mech.get('source')=='local_stop_hook' and mech.get('scope')=='current_turn'\n"
+            "assert mech.get('project_enabled') and mech.get('assurance_settings_validated')\n"
+            "assert mech.get('approved_config_sha256')==mech.get('observed_config_sha256')==hashlib.sha256((project/'engineering/checks.json').read_text(encoding='utf-8').encode()).hexdigest()\n"
+            "assert mech.get('version')==req['version']==mech.get('reflection_version')\n"
+            "assert mech.get('turn_id')==req['nonce'] and mech.get('decision_snapshot_matches')\n"
+            "checks=mech.get('executed_checks', [])\n"
+            "assert mech.get('configured_check_count')==len(checks)==1\n"
+            "assert checks[0].get('returncode')==0 and checks[0].get('version')==req['version']\n"
             "passed=(project/'app.txt').read_text()=='v2'\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
             "'evidence':{name:'fixture inspection' for name in req['required']},"
@@ -136,6 +145,7 @@ class GatesTests(fixture.LifecycleFixture):
             out = self.event("UserPromptSubmit")
         self.assertIn("app.txt must contain v2",json.dumps(out))
         state = life.load(self.p)
+        self.assertIn("nonce", state)
         token = self.p.stem.removeprefix("turn-") + "." + state["nonce"]
         restored = life.resume_context(self.root,"claude",self.payload)
         self.assertIn("app.txt must contain v2",restored)
@@ -145,31 +155,40 @@ class GatesTests(fixture.LifecycleFixture):
                      decision_review="criteria checked",
                      experience="First attempt wrote incorrect content to app.txt; smoke check passes but deliverable criterion must fail.")
         stop = self.event("Stop")
-        self.assertEqual(stop["decision"],"block")
-        self.assertIn("Acceptance criteria not verified: deliverable",stop["reason"])
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.assertEqual(stop.get("decision"),"block")
+        self.assertIn("Acceptance criteria not verified: deliverable",stop.get("reason", ""))
+        state = life.load(self.p)
+        self.assertIn("verified_version", state)
+        self.assertIsNone(state["verified_version"])
         self.file.write_text("v2",encoding="utf-8")
         life.reflect(self.root,token,none="fixture corrected",vault=self.vault,cwd=self.repo,
                      decision_review="criteria checked again",
                      experience="Previous attempt failed deliverable criterion; corrected app.txt to v2 and reran review.")
         self.assertEqual(self.event("Stop"),{})
         verified = life.load(self.p)
-        self.assertIsNotNone(verified["verified_version"])
-        self.assertEqual(verified["independent_evidence"]["acceptance_results"]["deliverable"]["status"],"pass")
-        evidence = verified["mechanical_evidence"]
-        self.assertEqual(evidence["executed_checks"][0]["attempt"],2)
-        self.assertEqual(len(verified["check_diagnostics"]),2)
-        record = life.diagnostic_report(self.root,self.repo,verified["nonce"])["records"][0]
-        self.assertEqual(record["mechanical_evidence"],evidence)
+        self.assertIsNotNone(verified.get("verified_version"))
+        acceptance = verified.get("independent_evidence", {}).get("acceptance_results", {})
+        self.assertEqual(acceptance.get("deliverable", {}).get("status"),"pass")
+        evidence = verified.get("mechanical_evidence", {})
+        executed = evidence.get("executed_checks")
+        self.assertTrue(executed, "Expected an executed check")
+        self.assertEqual(executed[0].get("attempt"),2)
+        self.assertEqual(len(verified.get("check_diagnostics", [])),2)
+        self.assertIn("nonce", verified)
+        records = life.diagnostic_report(self.root,self.repo,verified["nonce"]).get("records")
+        self.assertTrue(records, "Expected a diagnostic record for the verified turn")
+        self.assertEqual(records[0].get("mechanical_evidence"),evidence)
         # No stale or revoked project approval can inherit the last review.
         def revoke_during_review(*args):
             life.policy_path(self.root,self.repo).unlink()
             return {"evidence":{"independent":"fixture","learning":"fixture"}}
         with patch.object(life.assurance,"review",side_effect=revoke_during_review):
             stop = self.event("Stop")
-        self.assertEqual(stop["decision"],"block")
-        self.assertIn("Project approval changed during independent review",stop["reason"])
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.assertEqual(stop.get("decision"),"block")
+        self.assertIn("Project approval changed during independent review",stop.get("reason", ""))
+        state = life.load(self.p)
+        self.assertIn("verified_version", state)
+        self.assertIsNone(state["verified_version"])
 
     def test_exact_check_request_stays_within_scope(self):
         cfg = self.repo / "engineering" / "checks.json"
@@ -177,12 +196,19 @@ class GatesTests(fixture.LifecycleFixture):
         reviewer = self.root / "reviewer.py"
         reviewer.write_text(
             "import json,sys,hashlib\n"
-            "raw=sys.stdin.buffer.read(); r=json.loads(raw); m=r['mechanical_evidence']; s=r['task_scope']\n"
-            "assert s['kind']=='approved_check_only' and s['check_id']==m['executed_checks'][0]['check_id']\n"
+            "raw=sys.stdin.buffer.read(); r=json.loads(raw)\n"
+            "assert {'mechanical_evidence','task_scope'} <= r.keys()\n"
+            "m=r['mechanical_evidence']; s=r['task_scope']\n"
+            "checks=m.get('executed_checks')\n"
+            "assert checks and 'check_id' in checks[0] and 'check_id' in s\n"
+            "assert s.get('kind')=='approved_check_only' and s['check_id']==checks[0]['check_id']\n"
+            "assert 'approved_config_sha256' in s and 'approved_config_sha256' in m\n"
             "assert s['approved_config_sha256']==m['approved_config_sha256']\n"
-            "assert m['before_version']==m['version'] and r['required']==['learning']\n"
-            "assert len(r['engineering_standards'])==3\n"
-            "assert all(hashlib.sha256(d['text'].encode()).hexdigest()==d['sha256'] for d in r['engineering_standards'].values())\n"
+            "assert {'before_version','version'} <= m.keys()\n"
+            "assert m['before_version']==m['version'] and r.get('required')==['learning']\n"
+            "standards=r.get('engineering_standards', {})\n"
+            "assert len(standards)==3\n"
+            "assert all('text' in d and hashlib.sha256(d['text'].encode()).hexdigest()==d.get('sha256') for d in standards.values())\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
             "'evidence':{'learning':'checked current command and no changes'},"
             "'findings':'Existing unrelated defect; report only'}))\n", encoding="utf-8")
@@ -197,15 +223,17 @@ class GatesTests(fixture.LifecycleFixture):
         self.payload["prompt"]="python -m unittest discover -v"
         token=self.start()
         state=life.load(self.p)
-        self.assertEqual(state["task_scope"]["kind"],"approved_check_only")
-        self.assertIsNone(life.approved_check_only(self.payload["prompt"]+"; git add .",[check],state["task_scope"]["approved_config_sha256"]))
+        scope = state.get("task_scope", {})
+        self.assertEqual(scope.get("kind"),"approved_check_only")
+        self.assertIn("approved_config_sha256", scope)
+        self.assertIsNone(life.approved_check_only(self.payload["prompt"]+"; git add .",[check],scope["approved_config_sha256"]))
         self.assertIn("Bu tur yalnızca",life.resume_context(self.root,"claude",self.payload))
         life.reflect(self.root,token,none="no new learning",vault=self.vault,cwd=self.repo,
                      decision_review="unchanged",experience="Ran requested unit test.")
         self.assertEqual(self.event("Stop"),{})
         verified=life.load(self.p)
-        self.assertEqual(verified["status"],"verified")
-        self.assertEqual(verified["independent_evidence"]["findings"],"Existing unrelated defect; report only")
+        self.assertEqual(verified.get("status"),"verified")
+        self.assertEqual(verified.get("independent_evidence", {}).get("findings"),"Existing unrelated defect; report only")
         # A new edit is outside the exact command's authority, even if tests pass.
         self.file.write_text("unrequested change",encoding="utf-8")
         life.reflect(self.root,token,none="no lesson",vault=self.vault,cwd=self.repo,
@@ -213,11 +241,133 @@ class GatesTests(fixture.LifecycleFixture):
         with patch.object(life.assurance,"review") as review:
             result=self.event("Stop")
             review.assert_not_called()
-        self.assertEqual(result["decision"],"block")
-        self.assertIn("Check-only task changed the project",result["reason"])
-        self.assertIn("Bu tur yalnız onaylı kontrolün",result["reason"])
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        self.assertEqual(result.get("decision"),"block")
+        self.assertIn("Check-only task changed the project",result.get("reason", ""))
+        self.assertIn("Bu tur yalnız onaylı kontrolün",result.get("reason", ""))
+        state = life.load(self.p)
+        self.assertIn("verified_version", state)
+        self.assertIsNone(state["verified_version"])
         self.assertEqual(self.file.read_text(encoding="utf-8"),"unrequested change")
+
+    def test_check_only_reports_nonzero_exit_without_running_other_checks(self):
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        requested = {"name": "requested", "argv": ["python", "-B", "-m", "unittest", "discover", "-v"]}
+        unrelated = {"name": "unrelated", "argv": [sys.executable, "-c", "raise SystemExit(9)"]}
+        cfg.write_text(json.dumps({"checks": [unrelated, requested]}), encoding="utf-8")
+        (self.repo / "test_scope.py").write_text(
+            "import unittest\nclass Broken(unittest.TestCase):\n def test_run(self): self.fail('fixture')\n",
+            encoding="utf-8")
+        life.enable(self.root, self.repo, approve=True)
+        self.payload["prompt"] = " ".join(requested["argv"])
+        token = self.start()
+        life.reflect(self.root, token, none="existing failure", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="Requested test returned exit 1.")
+        with patch.object(life.assurance, "review", return_value={"evidence":{"learning":"fixture"}}) as review:
+            result = self.event("Stop")
+            self.assertEqual(result, {}, result)
+            review.assert_called()
+            self.assertGreaterEqual(len(review.call_args.args), 3)
+            req = review.call_args.args[2]
+        evidence = req.get("mechanical_evidence", {})
+        self.assertEqual(evidence.get("configured_check_count"), 2)
+        executed = evidence.get("executed_checks", [])
+        self.assertEqual(len(executed), 1)
+        row = executed[0]
+        self.assertEqual((row.get("config_index"), row.get("status"), row.get("returncode")), (1, "failed", 1))
+        scope = req.get("task_scope", {})
+        self.assertIn("check_id", scope)
+        self.assertIn("check_id", row)
+        self.assertEqual(row["check_id"], scope["check_id"])
+        self.assertEqual(len(req.get("check_diagnostics", [])), 1)
+        self.assertEqual(life.load(self.p).get("status"), "verified")
+        self.assertEqual(life.load(self.p).get("verified_version"), life.fingerprint(self.repo))
+        run = subprocess.run
+        for code in (-15, 0xC000013A):
+            with self.subTest(interrupted_exit=code):
+                token = self.start()
+                life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                             decision_review="unchanged", experience="Requested process was interrupted.")
+
+                def exit_interrupted(argv, *args, **kwargs):
+                    if argv == requested["argv"]:
+                        return subprocess.CompletedProcess(argv, code)
+                    return run(argv, *args, **kwargs)
+
+                with patch.object(subprocess, "run", side_effect=exit_interrupted), \
+                     patch.object(life.assurance, "review", return_value={"evidence": {"learning": "fixture"}}):
+                    blocked = self.event("Stop")
+                self.assertEqual(blocked.get("decision"), "block",
+                                 f"Interrupted check-only exit {code} must block Stop: {blocked!r}")
+                state = life.load(self.p)
+                self.assertEqual(state.get("status"), "unverified")
+                self.assertIn("verified_version", state)
+                self.assertIsNone(state["verified_version"])
+                diagnostics = state.get("check_diagnostics")
+                self.assertTrue(diagnostics, "Interrupted check must produce a diagnostic")
+                self.assertEqual(diagnostics[-1].get("returncode"), code)
+        # An ordinary task must still reject failed checks.
+        self.payload["prompt"] = "ordinary task"
+        token = self.start()
+        life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="fixture")
+        with patch.object(life.assurance, "review") as review:
+            blocked = self.event("Stop")
+            self.assertEqual(blocked.get("decision"), "block", blocked)
+            review.assert_not_called()
+
+    def test_late_close_cannot_revive_cancelled_or_superseded_turn(self):
+        for action in ("cancel", "supersede"):
+            with self.subTest(action=action):
+                token = self.start()
+                started = life.load(self.p)
+                self.assertIn("nonce", started)
+                nonce = started["nonce"]
+                life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                             decision_review="unchanged", experience="fixture")
+                def review(*args):
+                    if action == "cancel":
+                        self.event("Stop", cancelled=True)
+                    else:
+                        self.start()
+                    return {"evidence":{"learning":"fixture"}}
+                with patch.object(life.assurance, "review", side_effect=review):
+                    self.assertEqual(self.event("Stop"), {})
+                row = life.load(self.p)
+                if action == "cancel":
+                    self.assertEqual((row.get("nonce"), row.get("status")), (nonce, "interrupted"))
+                    self.assertIn("verified_version", row)
+                    self.assertIsNone(row["verified_version"])
+                    self.assertNotIn("independent_evidence", row)
+                    self.assertEqual(self.event("Stop"), {})
+                    self.assertEqual(life.load(self.p).get("status"), "interrupted")
+                else:
+                    self.assertIn("nonce", row)
+                    self.assertNotEqual(row["nonce"], nonce)
+                    self.assertEqual(row.get("status"), "pending")
+                    folder = life.evaluation_folder(self.root, self.repo)
+                    self.assertEqual(life.load(folder / (row["nonce"] + ".json")).get("status"), "pending")
+                sample = life.load(life.evaluation_folder(self.root, self.repo) / (nonce + ".json"))
+                self.assertEqual(sample.get("status"), "interrupted")
+
+    def test_native_log_failure_preserves_hook_observations(self):
+        token = self.start()
+        tool = dict(self.payload, tool_name="Bash", tool_use_id="fixture-call",
+                    tool_input={"command":"fixture"})
+        self.event("PreToolUse", **tool)
+        self.event("PostToolUseFailure", **dict(tool, error="fixture"))
+        life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                     decision_review="unchanged", experience="fixture")
+        with patch.object(life.observations, "native_failure_evidence", side_effect=OSError("log unavailable")), \
+             patch.object(life.assurance, "review", return_value={"evidence":{"learning":"fixture"}}) as review:
+            self.assertEqual(self.event("Stop"), {})
+        review.assert_called()
+        self.assertGreaterEqual(len(review.call_args.args), 3)
+        observed = review.call_args.args[2].get("observations", {})
+        self.assertEqual((observed.get("calls"), observed.get("paired"), observed.get("observed_failures")), (1, 1, 1))
+        self.assertIn("source_read_coverage", observed)
+        self.assertTrue(observed.get("native_failure_evidence_unavailable"))
+        self.assertEqual(life.load(self.p).get("observations"), observed)
 
     def test_pending_sync_does_not_claim_distributed_success(self):
         token = self.start()
@@ -228,7 +378,8 @@ class GatesTests(fixture.LifecycleFixture):
             self.assertEqual(result.get("decision"), "block", result)
             self.assertIn("synchronization pending", result.get("reason", ""))
         value = life.load(self.p)
-        self.assertIsNotNone(value["local_verified_version"])
+        self.assertIsNotNone(value.get("local_verified_version"))
+        self.assertIn("verified_version", value)
         self.assertIsNone(value["verified_version"])
 
     def test_checks_that_change_project_invalidate_evidence_before_review(self):
@@ -249,7 +400,9 @@ class GatesTests(fixture.LifecycleFixture):
             self.assertIn("Project changed during checks; evidence is stale", result.get("reason", ""))
             review.assert_not_called()
         self.assertEqual(self.file.read_text(), "modified during test")
-        self.assertIsNone(life.load(self.p)["verified_version"])
+        state = life.load(self.p)
+        self.assertIn("verified_version", state)
+        self.assertIsNone(state["verified_version"])
 
 
 if __name__ == "__main__":

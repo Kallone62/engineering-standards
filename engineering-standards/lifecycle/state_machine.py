@@ -33,6 +33,18 @@ def scope(harness, payload):
         return None
 
 
+def current_turn(path, value):
+    latest = _storage.load(path)
+    return latest.get("nonce") == value.get("nonce") and latest.get("status") != "interrupted"
+
+
+def save_current_turn(path, value):
+    with assurance.file_lock(path.with_suffix(".lock"), wait=True):
+        if not current_turn(path, value):
+            raise ValueError("Turn interrupted or superseded")
+        _storage.save(path, value)
+
+
 def active_turn(root, token, cwd=None):
     """Resolve only this project's pending turn; never create external state from an agent CLI."""
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}\.[0-9a-f]{64}", token):
@@ -63,12 +75,12 @@ def turn_notes(root, token, cwd=None, vault=None):
         item = {"source": source, "source_id": _storage.sha(source.encode("utf-8")), "note_sha256": revision}
         try:
             raw = _storage.note_path(vault, source).read_bytes()
+            text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         except (OSError, ValueError):
             raw = None
         if raw is None or _storage.sha(raw) != revision:
             item["availability"] = "missing_or_changed"
         else:
-            text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
             span = entry.get("excerpt_span")
             start, length = _storage.excerpt_span(text) if span is None else span
             if (type(start) is not int or type(length) is not int or start < 0
@@ -171,14 +183,17 @@ def apply_submission(root, repo, p, value, vault, current):
         note = _storage.note_path(vault, item["source"])
         assurance.knowledge(note)
         applied[op] = _storage.sha(note.read_bytes())
-        _storage.save(p, value)  # retain successful operations for a Stop retry
+        save_current_turn(p, value)  # retain successful operations for a Stop retry
     if _storage.fingerprint(repo) != current or _storage.sha(path.read_bytes()) != key:
         raise ValueError("Project or submission changed while learning was applied")
     reflect(root, token, none, [i["source"] for i in entries], vault, repo, decision, experience,
             existing_note=envelope["proposal"].get("existing_note"))
-    value = _storage.load(p)
+    updated = _storage.load(p)
+    if updated.get("nonce") != value["nonce"] or updated.get("status") == "interrupted":
+        raise ValueError("Turn interrupted or superseded")
+    value = updated
     value["submission_sha256"] = key
-    _storage.save(p, value)
+    save_current_turn(p, value)
     return value
 
 
@@ -243,7 +258,7 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
     value["reflection_version"] = _storage.fingerprint(repo)
     if (sources or value["reflection_version"] != value["before"]) and not experience:
         raise ValueError("Summarize actual attempts, outcomes and user corrections with evidence references")
-    _storage.save(p, value)
+    save_current_turn(p, value)
 
 
 def resume_context(root, harness, payload, *, max_chars=None):
@@ -361,14 +376,15 @@ def invalidate_failed_stop(root,harness,payload):
     if active is None:
         return
     p = _storage.session_path(root,repo,sid)
-    value = _storage.load(p)
-    if value.get("host_turn") and value["host_turn"] != payload.get("turn_id"):
-        return
-    value.update(status="unverified",verified_version=None,local_verified_version=None,
-                 failures=["Engineering hook execution failed"])
-    value.pop("independent_evidence",None)
-    _storage.save(p,value)
-    _evaluation.evaluation_finish(root,repo,value,active=active,payload=payload)
+    with assurance.file_lock(p.with_suffix(".lock"), wait=True):
+        value = _storage.load(p)
+        if value.get("status") == "interrupted" or (value.get("host_turn") and value["host_turn"] != payload.get("turn_id")):
+            return
+        value.update(status="unverified",verified_version=None,local_verified_version=None,
+                     failures=["Engineering hook execution failed"])
+        value.pop("independent_evidence",None)
+        _storage.save(p,value)
+        _evaluation.evaluation_finish(root,repo,value,active=active,payload=payload)
 
 
 def start_turn(root, repo, p, active, harness, event, payload, vault):
@@ -377,10 +393,18 @@ def start_turn(root, repo, p, active, harness, event, payload, vault):
     prompt = payload.get("lastUserInput" if harness == "antigravity" else "prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
+    with assurance.file_lock(p.with_suffix(".lock"), wait=True):
+        host_turn = payload.get("turn_id") if harness == "codex" else None
+        if isinstance(host_turn, str) and host_turn and p.exists() and _storage.load(p).get("host_turn") == host_turn:
+            return {}  # Redelivery of the same native turn cannot reset its receipt.
+        return initialize_turn(root, repo, p, active, harness, event, payload, vault, prompt, host_turn)
+
+
+def initialize_turn(root, repo, p, active, harness, event, payload, vault, prompt, host_turn):
     nonce = secrets.token_hex(32)
     started_at = time.time()
     value = {"project": str(repo), "nonce": nonce, "status": "pending", "reflection": None,
-             "host_turn": payload.get("turn_id") if harness == "codex" else None}
+             "host_turn": host_turn}
     try:
         recall_input = prompt
         if os.environ.get("ENGINEERING_GOAL_ATTEMPT"):
@@ -389,9 +413,14 @@ def start_turn(root, repo, p, active, harness, event, payload, vault):
             if matched is not None:
                 bound, recall_input = matched
                 value["goal_binding"] = bound
-                goal.register_receipt(root, repo, bound, p, nonce)
+                if not goal.register_receipt(root, repo, bound, p, nonce):
+                    return _models.output(harness, event, "Yönetilen hedef denemesi başka bir tura bağlı.")
         _storage.submission_path(repo, nonce)
-        value["before"] = _storage.fingerprint(repo)
+        try:
+            value["before"], value["review_base_commit"] = _storage._review_evidence.start_snapshot(repo)
+        except (OSError, ValueError, RuntimeError) as exc:
+            value["review_scope"] = {"status": "insufficient", "reason": str(exc)}
+            raise ValueError(str(exc)) from exc
         # Checkpoint is best-effort; never force methods or invent a backup.
         try:
             value["checkpoint"] = observations.checkpoint(root, repo, nonce)

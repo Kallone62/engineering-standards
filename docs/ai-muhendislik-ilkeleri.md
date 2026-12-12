@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-9 Aralık 2026 · v0.20 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+11 Aralık 2026 · v0.23 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
@@ -12,7 +12,7 @@ Modelin görevi, ilgili kurallar, erişim imkânları ve başarı koşulları a�
 
 ### İnsan ve AI arasındaki sorumluluk ayrımı
 
-İnsan (kullanıcı) amacı, gereksinimleri, değişmez kuralları ve kabul kriterlerini belirler. AI, bunlar doğrultusunda işin nasıl gerçekleştirileceğini yönetir: planlama, görev dağılımı, bağlam mühendisliği, araç ve yöntem seçimi, gerçekleştirme, test ve hata giderme. Ajanların ihtiyaç duyduğu erişim ve yetkileri de kullanıcı isteği ve belirlediği sınırlar doğrultusunda AI düzenler. AI, kendisine verilmemiş bir yetkiyi genişletemez veya kullanıcının belirlediği koşulları kendiliğinden değiştiremez.
+Kullanıcı amacı, ürün tercihlerini ve bağlayıcı sınırları belirler. AI teknik gereksinimleri ve doğrulanabilir kabul kriterlerini hazırlar, anlamlı alternatifleri kendiliğinden araştırıp gerekçeli öneriler sunar ve gerçekleştirmeyi yönetir. Ajanların ihtiyaç duyduğu erişim ve yetkileri de kullanıcı isteği ve belirlediği sınırlar doğrultusunda AI düzenler. AI, kendisine verilmemiş bir yetkiyi genişletemez veya kullanıcının belirlediği koşulları kendiliğinden değiştiremez.
 
 ### Yöntemi değil, amacı ve sınırları tarif et
 
@@ -25,6 +25,8 @@ Her görevde açıkça belirt:
 - **Neyi özellikle istemiyoruz?** Kaçınılacak uygulamaları ve vazgeçilmez sınırları belirt.
 
 Bunların dışında kalan çözüm yöntemini modelin muhakemesine ve özgünlüğüne bırak. Modelin yöntem seçme özgürlüğü, belirlenen üretim kurallarını değiştirme yetkisi değildir. Kesin bir yöntem, şablon veya işlem sırası gerçekten gerekli olduğunda bunu açıkça tarif et; aksi durumda sırf bizim aklımıza gelen yol olduğu için zorunlu kılma.
+
+Sonucu etkileyen bir belirsizlikte mevcut kaynaklar ve karar kayıtları bağlam sağlayabilir. Uygulamaya başlamadan önce gerekli girdi, erişim ve önkoşulları doğrula.
 
 ## 2. Üç soru
 
@@ -98,6 +100,8 @@ Bağımsız işler kendilerine özgü bağlamı alan alt ajanlara verilebilir. A
 
 Örneğin birden fazla bağımsız çıktı üretilecekse orkestratör her bir üretim görevini ayrı bir alt ajan bağlamına atayabilir. Her üretim ajanına yalnızca kendi çıktısını eksiksiz gerçekleştirmek için gereken amaç, kurallar, girdiler, araçlar ve erişim yolları sağlanır. Ajanın bütün projeyi veya diğer bağımsız görevlerin çalışma geçmişini bilmesi gerekmez.
 
+Birbirine bağlı işlerde hangi sonucun hangi işe girdi olduğunu, paylaşılan arayüzleri ve doğrulama koşullarını mevcut görev kaydına bağla. Paralel yürütmeden önce işlerin ortak yazma alanını ve değişebilecek önkoşullarını kontrol et. Bir işin çıktısına dayanan işi o çıktı doğrulanınca başlat.
+
 ### Bütünsel uyum ve çalışma bütünlüğü
 
 Orkestratör, amaç, tasarım, gerçekleştirilen sistem ve gerçek çalışma davranışı arasındaki uyumdan sorumludur. Ayrı görevlerin veya bileşenlerin başarılı olması bütün sistemin başarılı olduğunu göstermez; ortak sonucun kullanıcının amacını ve geçerli gereksinimleri karşıladığı doğrulanmalıdır. Eşzamanlı çalışmaların birbirinin geçerli değişikliklerini, verilerini ve doğrulama koşullarını bozmaması; kesintiye uğrayan çalışmaların kaybolmadan ve doğrulanmış işlerle karıştırılmadan devralınabilmesi sağlanmalıdır. Bu koşulların nasıl karşılanacağını orkestratör belirler.
@@ -133,7 +137,7 @@ Aşağıdaki ihtiyaçlar, önceki ilkelerin somut karşılıklarıdır; yeni aja
 
 - **Başarısız görevlerin toparlanması — kök nedene dayalı problem çözme:** [Üç soru](#2-üç-soru) ve [orkestrasyon](#4-orkestrasyon) ilkeleri hata giderme için de geçerlidir. Amacımız yalnızca başarısız olan görevi tamamlamak değil, başarısızlığa neden olan koşulları anlamak ve ortadan kaldırmaktır. Aynı sorunun tekrar yaşanma ihtimali mümkün olduğunca azaltılmalı, mevcut sistemin geçerli özellikleri korunmalı ve çözümün yeterliliği kanıtlarla doğrulanmalıdır. Başarısızlık nedeninin anlaşılması ve giderilmesi için kullanılacak yöntemi AI belirler. Giderilemeyen veya doğrulanamayan sorunlar açıkça belirtilir. Kod geliştirmede bu yaklaşım [gerçekleştirme ve doğrulama döngüsünde](kod-muhendisligi-ilkeleri.md#e--gerçekleştir-doğrula-ve-yeniden-karşılaştır) zaten tanımlanmıştır.
 
-- **Sınırlandırılmış maksimum otonomi:** [İnsan ve AI arasındaki sorumluluk ayrımı](#insan-ve-ai-arasındaki-sorumluluk-ayrımı), [yöntem özgürlüğü](#yöntemi-değil-amacı-ve-sınırları-tarif-et) ve [sınırlar](#5-sınırlar) ilkeleri gereğince AI, belirlenen amaç, gereksinimler, değişmez kurallar, kabul kriterleri ve yetkiler dahilinde gereksiz kullanıcı onayı istemeden ilerler. Kullanıcı koşullarının değiştirilmesi veya yetki genişletilmesi gerekiyorsa, belirlenmiş kaynak/maliyet sınırları tükenirse ya da bağımsız olarak giderilemeyen bir engel varsa durumu kullanıcıya bildir ve gerekli kararı al. Kabul kriterleri sağlandığında sonucu doğrula, kaydet ve görevi tamamla.
+- **Sınırlandırılmış maksimum otonomi:** [İnsan ve AI arasındaki sorumluluk ayrımı](#insan-ve-ai-arasındaki-sorumluluk-ayrımı), [yöntem özgürlüğü](#yöntemi-değil-amacı-ve-sınırları-tarif-et) ve [sınırlar](#5-sınırlar) ilkeleri gereğince AI, belirlenen amaç, gereksinimler, değişmez kurallar, kabul kriterleri ve yetkiler dahilinde gereksiz kullanıcı onayı istemeden ilerler. Ürün tercihleri ve birlikte tartışılan kararlar kullanıcıya aittir. Birbirini tamamlayan seçenekleri birlikte değerlendir. Kullanıcı koşullarının değiştirilmesi veya yetki genişletilmesi gerekiyorsa, belirlenmiş kaynak/maliyet sınırları tükenirse ya da bağımsız olarak giderilemeyen bir engel varsa durumu kullanıcıya bildir ve gerekli kararı al. Kabul kriterleri sağlandığında sonucu doğrula, kaydet ve görevi tamamla.
 - **Mühendislik ilkelerinin sistematik aktarılması:** [Üç soru](#2-üç-soru), [ajanın bilmesi gerekenler](#ajanın-bilmesi-gerekenler) ve [orkestrasyon](#4-orkestrasyon) ilkeleri, mühendislik kurallarının kendisi için de geçerlidir. Projenin başlangıç talimatlarında geçerli mühendislik belgelerini, proje gereksinimlerini ve güncel takip kayıtlarını işaret et; ana ajanın çalışmaya başlamadan önce bunları okuyabilmesini ve bağlayıcı ilkeleri bilmesini sağla. Orkestratör alt ajanlara kendi görevlerine ilişkin ilkeleri, kuralları ve bağlamı eksiksiz aktarır. Kullanılan harness'ın başlangıç talimatlarını gerçekten yüklediğini ve gerekli bağlamın ajanlara ulaştığını doğrula. Belirli bir harness veya dosya biçimi zorunlu değildir.
 
   **Role göre otomatik bağlam yükleme:** [Maksimum uzmanlaşma](#maksimum-uzmanlaşma) ve [farklı bakış açıları](#uzmanlaşmanın-gerekçesi-farklı-bakış-açıları) ilkeleri uyarınca ana ajan/orkestratör her oturum başlangıcında üç ortak belgeyi de ([AI Mühendislik İlkeleri](ai-muhendislik-ilkeleri.md), [Kod Mühendisliği İlkeleri](kod-muhendisligi-ilkeleri.md) ve [Görev Ajanı İlkeleri](gorev-ajani-ilkeleri.md)), gerekli proje bağlamını ve güncel takip kayıtlarını otomatik yükler ve okur. Her alt ajana Görev Ajanı İlkeleri ile kendi görevine ilişkin amaç, inceleme açısı, gereksinimler, kurallar, kabul kriterleri, girdiler, yetkiler ve gerekli erişim yolları otomatik aktarılır. Kod mühendisliği görevlerinde Kod Mühendisliği İlkelerinin göreve uygulanabilir hükümleri alt ajana eksiksiz aktarılır. Belgenin tamamının mı yoksa yalnızca ilgili bölümlerinin mi yükleneceğini, görevin ihtiyaçları ve uzmanlaşmış muhakeme açısının korunması doğrultusunda orkestratör belirler. Alt ajan bu ilkeleri yalnızca kendisine atanan görevin kapsamı içinde uygular. AI Mühendislik İlkeleri belgesinin tamamı alt ajanlara varsayılan olarak yüklenmez. Göreve uygulanabilir ek kuralları ana ajan görev bağlamına dahil eder. Araştırma, seçim ve gerçekleştirme arasındaki bütünsel muhakemeyi orkestratör yönetir. Bu işlerin ayrı veya birleşik görevler olarak atanmasına kendisi karar verir. Başka bir görevde üretilmiş araştırma sonuçları kullanıldığında bütün araştırma geçmişi yerine ilgili bulguları, gerekçeleri, kaynak referanslarını ve gerekli uygulama bağlamını aktar. Ana ajanın bütün bağlamını, diğer uzmanların görevlerini, muhakemelerini veya sonuçlarını görev gerektirmedikçe alt ajana yükleme. Gereksiz farkındalık ajanın dikkatini ve değerlendirme açısını kaydırabilir; bu nedenle izolasyon yalnızca bağlam maliyetini azaltmak için değil, uzmanlaşmış bakış açısını korumak için de kullanılır. Görevin doğruluğu veya güvenliği için gerekli bilgi ve kurallar bundan dolayı gizlenmez. Bağlam paketlerini rol bazında hazırla; ana ajan ve alt ajan başlangıcında gerçekten yüklenen bağlamı, ilgili kuralların eksiksizliği ve ilgisiz bağlamın aktarılmaması açısından doğrula.

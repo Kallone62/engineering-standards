@@ -12,6 +12,7 @@ import time
 import assurance
 import observations
 from . import models as _models
+from . import review_evidence as _review_evidence
 
 
 def sha(data):
@@ -23,9 +24,11 @@ def sha(data):
 _GIT_FIXED_ARGS = frozenset({
     ("rev-parse", "--show-toplevel"),
     ("rev-parse", "HEAD"),
+    ("rev-parse", "--show-object-format"),
     ("ls-files", "--stage", "-z"),
     ("ls-files", "--cached", "--others", "--exclude-standard", "-z"),
     ("config", "--type=bool", "--default=true", "--get", "core.filemode"),
+    ("config", "--type=bool", "--default=true", "--get", "core.symlinks"),
     ("rev-parse", "--path-format=absolute", "--git-common-dir"),
     ("rev-parse", "--path-format=absolute", "--git-path", "info/exclude"),
     ("config", "--default", "false", "--get", "core.autocrlf"),
@@ -44,7 +47,7 @@ def _relative_git_path(value):
 
 
 def _git_read_arguments(args):
-    if args in _GIT_FIXED_ARGS:
+    if args in _GIT_FIXED_ARGS or _review_evidence.read_arguments(args, _git_object_id):
         return True
     if len(args) == 3 and args[:2] in (("merge-base", "HEAD"), ("cat-file", "blob")):
         return _git_object_id(args[2])
@@ -98,11 +101,17 @@ def command(argv, cwd, timeout=None):
     # Reconstruct the executable and fixed prefix at the execution boundary.
     # The remaining operands have already matched one of the exact schemas.
     if approved[0] == "git":
+        options["env"].update(GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")
         result = subprocess.run(["git", "-c", "core.fsmonitor=false",
                                  "-C", str(cwd), *approved[5:]], **options)
     else:
         engine = memory_engine(Path(cwd))
         result = subprocess.run([sys.executable, str(engine), *approved[2:]], **options)
+    # A quiet HEAD probe uses exit 1 for an unresolved reference. This
+    # exception applies only to the fixed probe, never the regular HEAD read.
+    if (approved[0] == "git" and tuple(approved[5:]) == _review_evidence.VERIFY_HEAD
+            and result.returncode == 1 and not result.stderr):
+        return b""
     if result.returncode:
         raise ValueError("Command failed (exit %s): %s" % (result.returncode, Path(approved[0]).name))
     return result.stdout
@@ -207,49 +216,7 @@ def policy(root, repo):
 
 
 def fingerprint(repo):
-    """Hash HEAD, index, file bytes and the working-tree executable bit when Git tracks it."""
-    head = git(repo, "rev-parse", "HEAD")
-    index = git(repo, "ls-files", "--stage", "-z")
-    if any(line.split(b"\t", 1)[0].endswith((b" 1", b" 2", b" 3")) for line in index.split(b"\0")):
-        raise ValueError("Unmerged index requires conflict resolution")
-    if any(line.startswith(b"160000 ") for line in index.split(b"\0")):
-        raise ValueError("Submodule contents require separate verification")
-    names = sorted(set(git(repo, "ls-files", "--cached", "--others",
-                            "--exclude-standard", "-z").split(b"\0")) - {b""})
-    track_mode = (os.name != "nt"
-                  and git(repo, "config", "--type=bool", "--default=true", "--get", "core.filemode").strip() == b"true")
-    # Version the representation so pre-upgrade receipts cannot certify current state.
-    h = hashlib.sha256(b"worktree-v2\0" + head + b"\0" + index)
-    for name in names:
-        path = repo / os.fsdecode(name)
-        if not path.resolve().is_relative_to(repo) or any(p.is_symlink() for p in (path, *path.parents) if repo in p.parents):
-            raise ValueError("Linked or escaping project file")
-        h.update(len(name).to_bytes(8, "big") + name)
-        if not path.exists():
-            h.update(b"missing")
-            continue
-        if not path.is_file():
-            raise ValueError("Unsupported project file")
-        file_stat = path.stat()
-        size = file_stat.st_size
-        if track_mode:
-            h.update(b"x" if file_stat.st_mode & stat.S_IXUSR else b"-")
-        content = hashlib.sha256()
-        remaining = size
-        with path.open("rb") as handle:
-            opened = os.fstat(handle.fileno())
-            if not os.path.samestat(opened, file_stat) or opened.st_size != size:
-                raise ValueError("Project file changed before verification")
-            while remaining:
-                chunk = handle.read(min(remaining, 1024 * 1024))
-                if not chunk:
-                    raise ValueError("Project file changed during verification")
-                content.update(chunk)
-                remaining -= len(chunk)
-            if handle.read(1) or os.fstat(handle.fileno()).st_mtime_ns != file_stat.st_mtime_ns:
-                raise ValueError("Project file changed during verification")
-        h.update(b"file" + content.digest())
-    return h.hexdigest()
+    return _review_evidence.fingerprint(repo)
 
 
 def vault_path():

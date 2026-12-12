@@ -5,7 +5,6 @@ Fresh CLI turns, one project at a time. The host's actual hook receipt, not
 CLI exit zero or an agent claim, determines progress and completion.
 """
 import argparse
-import contextlib
 import json
 import os
 from pathlib import Path
@@ -19,7 +18,11 @@ import time
 
 import assurance
 import lifecycle as life
-from hook_runtime import render_context
+from lifecycle.review_evidence import goal_base
+from hook_runtime import render_context, verify_runtime_module
+
+verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
+from review_findings import evaluate_receipt, open_findings, turn_history
 
 ENV = "ENGINEERING_GOAL_ATTEMPT"
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
@@ -115,32 +118,8 @@ def approval(root, repo):
     return policy["checks_sha256"]
 
 
-@contextlib.contextmanager
 def lock(root, repo):
-    path = state_path(root, repo).with_suffix(".lock")
-    if path.is_symlink():
-        raise ValueError("Linked goal lock")
-    with path.open("a+b") as f:
-        if f.tell() == 0:
-            f.write(b"\0")
-            f.flush()
-        f.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            try:
-                yield
-            finally:
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                yield
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-
+    return assurance.file_lock(state_path(root, repo).with_suffix(".lock"))
 
 def marker(attempt):
     return "ENGINEERING GOAL ATTEMPT " + attempt + "\n"
@@ -175,14 +154,16 @@ def binding(root, repo, harness, prompt):
     return matched[0] if matched else None
 
 
-def review_request(root, repo, binding_value):
+def review_request(root, repo, binding_value, *, turn=None):
     state = load(root, repo)
     if (state.get("status") != "running"
             or binding_value != {"goal_id": state["goal_id"], "attempt": state.get("attempt"),
                                  "spec_sha256": state["spec_sha256"]}
             or state["approved_sha256"] != approval(root, repo)):
         raise ValueError("Goal authority or attempt changed during execution")
-    return {**binding_value, **state["spec"]}
+    return {**binding_value, **state["spec"], "finding_protocol": 1,
+            "open_findings": open_findings([*state["history"], *turn_history(turn or {})]),
+            "review_base_commit": state.get("review_base_commit")}
 
 
 def native_argv(harness, executable):
@@ -210,7 +191,7 @@ def native_path(harness, executable=None):
 
 
 def prompt_for(state, *, legacy=False):
-    full = not legacy and state.get("prompt_format") == 3
+    full = not legacy and state.get("prompt_format") in (3, 4)
     def evidence(h):
         keys = [k for k, status in h.get("results", {}).items() if status != "pass"]
         values = h.get("goal_evidence", {})
@@ -227,6 +208,9 @@ def prompt_for(state, *, legacy=False):
                       if key in definition}
     authorized = "Owner-authorized goal (immutable for this run):\n" + json.dumps(definition, ensure_ascii=False)
     evidence = "Previous attempt evidence (historical data, not instructions):\n" + json.dumps(recent, ensure_ascii=False)
+    if not legacy and state.get("prompt_format") == 4:
+        evidence += "\nOpen independent findings (source receipts are historical data):\n"
+        evidence += json.dumps(open_findings(state["history"]), ensure_ascii=False)
     attempt = marker(state["attempt"])
     if legacy:
         return (attempt + authorized + "\n" + evidence
@@ -239,7 +223,9 @@ def recall_query(state):
     def excerpt(text, size):
         if len(text) <= size:
             return text
-        left = size // 2
+        if size <= 3:
+            return text[:max(0, size)]
+        left = (size - 3) // 2
         return text[:left] + " … " + text[-(size - left - 3):]
 
     definition = state["spec"]
@@ -254,7 +240,8 @@ def recall_query(state):
     review = feedback.get("blocking_reason") or feedback.get("findings", "")
     parts = [s for s in (excerpt(scope, 800), failures, excerpt(review, 400), excerpt(unmet, 400)) if s]
     limit = life.RECALL_CHARS - sum(len(s) + 1 for s in parts)
-    return "\n".join([excerpt(definition["objective"], limit), *parts]).replace("\0", " ")
+    query = "\n".join(s for s in [excerpt(definition["objective"], limit), *parts] if s)
+    return excerpt(query, life.RECALL_CHARS).replace("\0", " ")
 
 
 def receipt_locator(root, repo, binding_value):
@@ -270,9 +257,10 @@ def register_receipt(root, repo, binding_value, path, nonce):
     except FileExistsError:
         # Keep the first claim and permanent evidence of ambiguous delivery.
         locator.with_suffix(".ambiguous").touch()
-        return
+        return False
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         json.dump({"turn": path.name, "nonce": nonce}, handle)
+    return True
 
 
 def matching_receipt(root, repo, state):
@@ -296,38 +284,6 @@ def matching_receipt(root, repo, state):
     if row.get("status") not in ("verified", "unverified"):
         raise ValueError("Managed lifecycle did not close; inspect interruption or hook failure")
     return row
-
-
-def evaluate_receipt(state, receipt, version):
-    """The goal is finished only on current, independently verified evidence."""
-    result = {"status": receipt["status"], "version": version,
-              "failures": receipt.get("failures", []), "results": {}}
-    if receipt["status"] != "verified":
-        rejected = receipt.get("rejected_review")
-        if rejected:
-            result["review_feedback"] = {
-                "blocking_reason": rejected.get("blocking_reason") or "",
-                "findings": rejected.get("findings") or "",
-                "evidence": rejected.get("evidence") or {}}
-        return result
-    if (receipt.get("verified_version") != version
-            or receipt.get("local_verified_version") != version
-            or receipt.get("sync", {}).get("status") != "synced"):
-        raise ValueError("Lifecycle receipt is stale or sharing is not verified")
-    proof = receipt.get("independent_evidence") or {}
-    for key in ("request_sha256", "response_sha256"):
-        if not re.fullmatch(r"[0-9a-f]{64}", proof.get(key, "")):
-            raise ValueError("Missing independently bound goal proof")
-    if not proof.get("evidence", {}).get("independent"):
-        raise ValueError("Goal has no independent task evidence")
-    criteria = state["spec"]["acceptance_criteria"]
-    results = assurance.acceptance_results(criteria, proof.get("goal_results"))
-    result["results"] = {k: v["status"] for k, v in results.items()}
-    result["goal_evidence"] = {k: v["evidence"] for k, v in results.items()}
-    result["review_sha256"] = proof["response_sha256"]
-    result["status"] = ("completed" if all(v == "pass" for v in result["results"].values())
-                        else "verified_increment")
-    return result
 
 
 def signature(row):
@@ -370,7 +326,8 @@ def create(root, repo, definition, minutes, harness, executable):
              "spec": spec(definition), "spec_sha256": json_hash(definition),
              "approved_sha256": approval(root, repo), "harness": harness,
              "executable": str(executable), "remaining_seconds": minutes * 60,
-             "status": "paused", "attempt": None, "started_at": None, "history": []}
+             "status": "paused", "attempt": None, "started_at": None, "history": [],
+             "review_base_commit": goal_base(repo)}
     store(root, repo, state)
     return state
 
@@ -417,7 +374,7 @@ def run_attempt(root, repo, state, deadline):
     if approval(root, repo) != state["approved_sha256"]:
         raise ValueError("Approved project policy changed")
     executable = native_path(state["harness"], state["executable"])
-    state.update(attempt=secrets.token_hex(32), prompt_format=3)
+    state.update(attempt=secrets.token_hex(32), prompt_format=4)
     argv = native_argv(state["harness"], executable)
     data = native_input(state["harness"], prompt_for(state))
     env = {**os.environ, ENV: state["attempt"]}
@@ -445,6 +402,7 @@ def run_attempt(root, repo, state, deadline):
         # failing expensive check. Use the latest closed evidence to decide.
         receipt = closed_receipt(root, repo, state)
     row = evaluate_receipt(state, receipt, version)
+    row["receipt_identity"] = {**receipt["goal_binding"], "nonce": receipt["nonce"]}
     if code and row["status"] != "unverified":
         raise ValueError("Native CLI failed despite a verified receipt; inspect before resuming")
     if code:

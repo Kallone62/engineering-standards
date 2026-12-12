@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 NAMES = ("ai-muhendislik-ilkeleri.md", "kod-muhendisligi-ilkeleri.md",
          "gorev-ajani-ilkeleri.md")
-LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py")
+LIFECYCLE_PACKAGE_FILES = ("__init__.py", "__main__.py", "models.py", "storage.py", "state_machine.py", "gates.py", "runner.py", "cli.py", "evaluation.py", "campaigns.py", "release.py", "review_evidence.py", "diagnostics.py")
 CLAUDE_CONTEXT_LIMIT = 10000
 CONTEXT_END = "<!-- engineering-standards:context-complete -->"
 WORKER_BASE_END = "<!-- engineering-standards:worker-base-complete -->"
@@ -34,15 +34,31 @@ def read_text(path):
     return path.read_bytes().decode("utf-8").replace("\r\n", "\n")
 
 
-def lifecycle_package_hashes(folder):
+def lifecycle_package_hashes(folder, *, before_release_module=False, before_review_modules=False):
     """Hash the complete owned package; missing, linked and extra source files are invalid."""
     package = folder / "lifecycle"
     if folder.is_symlink() or package.is_symlink() or not package.is_dir():
         raise ValueError("Missing or linked lifecycle package")
-    if {p.name for p in package.iterdir() if p.name != "__pycache__"} != set(LIFECYCLE_PACKAGE_FILES):
+    expected = set(LIFECYCLE_PACKAGE_FILES)
+    if before_release_module:
+        expected.remove("release.py")
+    if before_review_modules:
+        expected.difference_update(("review_evidence.py", "diagnostics.py"))
+    if {p.name for p in package.iterdir() if p.name != "__pycache__"} != expected:
         raise ValueError("Unexpected or missing lifecycle package files")
     return {name: hashlib.sha256(read_text(package / name).encode("utf-8")).hexdigest()
-            for name in LIFECYCLE_PACKAGE_FILES}
+            for name in sorted(expected)}
+
+
+def verify_runtime_module(folder, name, manifest=None):
+    if manifest is None:
+        path = folder / "manifest.json"
+        if not path.exists() and not path.is_symlink():
+            return  # Source checkout, without an installed manifest.
+        manifest = json.loads(read_text(path))
+    digest = hashlib.sha256(read_text(folder / (name + ".py")).encode("utf-8")).hexdigest()
+    if digest != manifest.get(name + "_sha256"):
+        raise ValueError("Improvement runtime missing or changed: " + name)
 
 
 def documents(root):

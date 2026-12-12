@@ -3,7 +3,7 @@
 <!-- excerpt: ai-muhendislik-ilkeleri.md -->
 # AI Mühendislik İlkeleri
 
-9 Aralık 2026 · v0.20 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+11 Aralık 2026 · v0.23 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 

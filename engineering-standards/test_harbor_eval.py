@@ -3,11 +3,14 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import experiments
 import harbor_eval as harbor
+import independent_eval as oracle
 
 
 def native(reward=1):
@@ -35,7 +38,126 @@ def fixture(split, revision, wins):
             "task_digests":{name:"digest-"+name for name in tasks},"tasks":tasks}
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows path aliases require Windows")
+class WindowsSuitePathTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name).resolve() / "long evaluation suite directory"
+        self.oracle_entry = oracle.make_suites(self.folder)["development_suite"]
+
+        exe = self.folder / "harbor"
+        exe.write_bytes(b"fixture executable")
+        dataset = self.folder / "dataset"
+        task = dataset / "task"
+        task.mkdir(parents=True)
+        (task / "task.toml").write_text("fixture", encoding="utf-8")
+        identity, _ = harbor.dataset_identity(dataset)
+        raw = harbor.canonical({
+            "schema": 1, "harbor": {"path": str(exe), "sha256": harbor.digest(exe.read_bytes())},
+            "dataset": {"path": str(dataset), "sha256": identity},
+            "agent": "codex", "model": "fixture", "harbor_version": "fixture",
+        })
+        manifest = self.folder / "owner-named.json"
+        manifest.write_bytes(raw)
+        self.harbor_entry = {"path": str(manifest), "sha256": harbor.digest(raw)}
+
+    def assert_suite_folder_alias(self, alias):
+        oracle_path = alias / Path(self.oracle_entry["path"]).name
+        oracle_entry = {**self.oracle_entry, "path": str(oracle_path)}
+        self.assertTrue(oracle_path.samefile(self.oracle_entry["path"]))
+        self.assertEqual(oracle.read_suite(oracle_entry, "dev-"), oracle.read_suite(self.oracle_entry, "dev-"))
+        with self.assertRaisesRegex(ValueError, "outside the source repository"):
+            oracle.read_suite(oracle_entry, "dev-", outside=self.folder)
+
+        harbor_path = alias / Path(self.harbor_entry["path"]).name
+        self.assertTrue(harbor_path.samefile(self.harbor_entry["path"]))
+        harbor_entry = {**self.harbor_entry, "path": str(harbor_path)}
+        self.assertEqual(harbor.suite(harbor_entry), harbor.suite(self.harbor_entry))
+
+    def test_manifest_accepts_real_short_directory_name(self):
+        import ctypes
+        from ctypes import wintypes
+
+        short_name = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+        short_name.argtypes = (wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD)
+        short_name.restype = wintypes.DWORD
+        size = short_name(str(self.folder), None, 0)
+        if not size:
+            self.skipTest(f"GetShortPathNameW could not query the suite directory (WinError {ctypes.get_last_error()})")
+        buffer = ctypes.create_unicode_buffer(size)
+        written = short_name(str(self.folder), buffer, size)
+        if not written:
+            self.skipTest(f"GetShortPathNameW could not obtain the suite directory alias (WinError {ctypes.get_last_error()})")
+        self.assertLess(written, size, "GetShortPathNameW reported a larger buffer after the size query")
+        alias = Path(buffer.value)
+        if alias == self.folder:
+            self.skipTest("GetShortPathNameW returned the long path because no distinct 8.3 name is available")
+        self.assert_suite_folder_alias(alias)
+
+    def test_manifest_accepts_different_drive_letter_case(self):
+        drive = self.folder.drive
+        if len(drive) != 2 or drive[1] != ":":
+            self.skipTest("The temporary directory does not have a drive letter")
+        alias = Path(drive.swapcase() + str(self.folder)[len(drive):])
+        self.assertNotEqual(str(alias), str(self.folder))
+        self.assert_suite_folder_alias(alias)
+
+    def test_manifest_accepts_extended_length_prefix(self):
+        if len(self.folder.drive) != 2 or self.folder.drive[1] != ":":
+            self.skipTest("The temporary directory does not have a drive letter")
+        self.assert_suite_folder_alias(Path("\\\\?\\" + str(self.folder)))
+
+
 class HarborTests(unittest.TestCase):
+    def test_suite_outside_home_and_temp_is_rejected_before_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            home, temp = folder / "home", folder / "temp"
+            home.mkdir()
+            temp.mkdir()
+            exe = folder / "harbor"
+            exe.write_bytes(b"fixture executable")
+            dataset = folder / "dataset"
+            task = dataset / "task"
+            task.mkdir(parents=True)
+            (task / "task.toml").write_text("fixture", encoding="utf-8")
+            identity, _ = harbor.dataset_identity(dataset)
+            raw = harbor.canonical({
+                "schema": 1, "harbor": {"path": str(exe), "sha256": harbor.digest(exe.read_bytes())},
+                "dataset": {"path": str(dataset), "sha256": identity},
+                "agent": "codex", "model": "fixture", "harbor_version": "fixture",
+            })
+            manifest = folder / "home-other" / "owner-named.json"
+            manifest.parent.mkdir()
+            manifest.write_bytes(raw)
+            entry = {"path": str(manifest), "sha256": harbor.digest(raw)}
+            with (patch.object(Path, "home", return_value=home),
+                  patch.object(tempfile, "gettempdir", return_value=str(temp)),
+                  patch.object(harbor.os, "open", wraps=harbor.os.open) as open_file):
+                with self.assertRaisesRegex(ValueError, "home or temporary directory"):
+                    harbor.suite(entry)
+                open_file.assert_not_called()
+
+    def test_suite_path_must_be_absolute_regular_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            manifest = folder / "owner-named.json"
+            manifest.write_bytes(b"{}")
+            directory = folder / "directory"
+            directory.mkdir()
+            large = folder / "large.json"
+            large.write_bytes(b" " * (harbor.MAX_SUITE_BYTES + 1))
+            for path, error in (
+                    (Path(manifest.name), "must be absolute"),
+                    (directory / ".." / manifest.name, "contain no '..' components"),
+                    (directory, "small regular file"), (large, "small regular file")):
+                entry = {"path": str(path), "sha256": "a" * 64}
+                with self.subTest(path=path), patch.object(harbor.os, "open") as open_file:
+                    with self.assertRaisesRegex(ValueError, error):
+                        harbor.suite(entry)
+                    open_file.assert_not_called()
+
     def test_reward_execution_and_usage_are_independent(self):
         row=harbor.trial(native(0))
         self.assertEqual(row["outcome"],"task_fail")

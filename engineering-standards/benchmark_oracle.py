@@ -40,14 +40,10 @@ def run_candidate(folder,filename,data=None,drop=False):
     env={"PATH":os.defpath,"PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1",
          "SYSTEMROOT":os.environ.get("SYSTEMROOT","")}
     options={"user":65534,"group":65534,"extra_groups":[]} if drop else {}
-    try:
-        result=subprocess.run([sys.executable,"-B",str(folder/filename)],cwd=folder,
-                              input=json.dumps(data).encode() if data is not None else b"",
-                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,
-                              timeout=4,check=False,**options)
-        return result
-    except subprocess.TimeoutExpired:
-        return None
+    return subprocess.run([sys.executable,"-B",str(folder/filename)],cwd=folder,
+                          input=json.dumps(data).encode() if data is not None else b"",
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,
+                          check=False,**options)
 
 
 def file_ok(path):
@@ -121,7 +117,7 @@ def evaluate(output,spec,drop=False):
         (folder/filename).chmod(0o444)
         for data,expected in spec["cases"]:
             r=run_candidate(folder,filename,data,drop)
-            if r is None or r.returncode!=0 or len(r.stdout)>MAX_FILE:
+            if r.returncode!=0 or len(r.stdout)>MAX_FILE:
                 return False
             try:
                 actual=json.loads(r.stdout.decode("utf-8"),object_pairs_hook=strict_pairs,

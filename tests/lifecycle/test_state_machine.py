@@ -14,6 +14,23 @@ from . import fixture
 
 
 class StateMachineTests(fixture.LifecycleFixture):
+    def test_codex_duplicate_start_and_missing_tool_identity_keep_owned_turn(self):
+        life.enable(self.root, self.repo)
+        payload = dict(self.payload, turn_id="native-turn-1")
+        path = life.session_path(self.root, self.repo, life.sha(b"codex\0session"))
+        with patch.object(life, "recall", return_value=[]) as recall:
+            opened = life.dispatch(self.root, "codex", "UserPromptSubmit", payload, self.vault)
+            self.assertIn("hookSpecificOutput", opened)
+            first = path.read_bytes()
+            self.assertEqual(life.dispatch(self.root, "codex", "UserPromptSubmit", payload, self.vault), {})
+            self.assertEqual(path.read_bytes(), first)
+            recall.assert_called_once()
+        missing = dict(payload)
+        missing.pop("turn_id")
+        life.dispatch(self.root, "codex", "PostToolUse", missing, self.vault)
+        self.assertEqual(path.read_bytes(), first)
+        self.assertEqual(life.observations.summary(self.root, life.load(path))["coverage"], "incomplete")
+
     def test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands(self):
         self.assertEqual(life.session_guidance(self.root, "claude", self.payload), "")
         life.enable(self.root, self.repo)
@@ -248,6 +265,35 @@ class StateMachineTests(fixture.LifecycleFixture):
         cfg.write_text("{}",encoding="utf-8")
         with self.assertRaises(ValueError):
             goal.review_request(self.root,self.repo,receipt["goal_binding"])
+
+    def test_late_codex_tool_event_does_not_poison_new_turn(self):
+        life.enable(self.root, self.repo)
+        payload = dict(self.payload, turn_id="old")
+        p = life.session_path(self.root, self.repo, life.sha(b"codex\0session"))
+        with patch.object(life, "memory", return_value={"records": []}):
+            life.dispatch(self.root, "codex", "UserPromptSubmit", payload, self.vault)
+            old = life.load(p)
+            current_payload = dict(payload, turn_id="current")
+            life.dispatch(self.root, "codex", "UserPromptSubmit", current_payload, self.vault)
+        state = life.load(p)
+        self.assertNotEqual(old["nonce"], state["nonce"])
+        self.assertEqual(state["host_turn"], "current")
+        tool = dict(current_payload, tool_name="exec_command", tool_use_id="current-call",
+                    tool_input={"cmd": "fixture"}, tool_response={"exit_code": 0})
+        for event in ("PreToolUse", "PostToolUse"):
+            self.assertEqual(life.dispatch(self.root, "codex", event, tool, self.vault), {})
+        before = life.observations.summary(self.root, state)
+        self.assertEqual(before["coverage"], "observed_only")
+        self.assertEqual(before["paired"], 1)
+        for event in life.observations.TOOL_EVENTS:
+            late = dict(tool, turn_id="old", tool_use_id="old-call")
+            self.assertEqual(life.dispatch(self.root, "codex", event, late, self.vault), {})
+        self.assertEqual(life.observations.summary(self.root, state), before)
+        self.assertEqual(life.load(p), state)
+        # An event lacking a usable turn identity still signals unknown coverage.
+        missing = {k: v for k, v in tool.items() if k != "turn_id"}
+        life.dispatch(self.root, "codex", "PostToolUse", missing, self.vault)
+        self.assertEqual(life.observations.summary(self.root, state)["coverage"], "incomplete")
 
     def test_host_observations_and_compaction_keep_current_turn(self):
         from hook_runtime import dispatch

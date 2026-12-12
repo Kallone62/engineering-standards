@@ -30,33 +30,46 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 
 
-def export_runtime(repo,revision,folder):
+def export_runtime(repo,revision,folder,deadline=None):
     """Export only exact runtime and binding documents; never tasks/oracles."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=True,
+                              timeout=harbor.remaining(deadline) if deadline is not None else None).stdout
+
     files=["engineering-standards/"+name for name in RUNTIME]
-    goal_module="engineering-standards/goal.py"
-    tree_entry=subprocess.run(["git","-C",str(repo),"ls-tree","--name-only",revision,"--",goal_module],
-                              capture_output=True,check=True,timeout=15)
-    if tree_entry.stdout.strip():  # Previous installer revisions had no goal module.
-        files.append(goal_module)
+    goal_module = "engineering-standards/goal.py"
+    method_modules = {"engineering-standards/methods.py", "engineering-standards/method_admission.py"}
+    findings_module = "engineering-standards/review_findings.py"
+    suite_module = "engineering-standards/suite_paths.py"
+    optional = set(git("ls-tree", "--name-only", revision, "--", goal_module,
+                       findings_module, suite_module, *sorted(method_modules)).decode("utf-8").splitlines())
+    if optional & method_modules and not method_modules <= optional:
+        raise ValueError("Frozen method runtime missing files")
+    files.extend(sorted(optional))
     # Read the requested revision, not the currently installed package. Legacy
     # monolithic revisions contain no package; packaged revisions export all parts.
     package = "engineering-standards/lifecycle/"
-    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only",
-                           revision, "--", package], capture_output=True, check=True, timeout=15)
-    package_files = set(tree.stdout.decode("utf-8").splitlines())
+    package_files = set(git("ls-tree", "-r", "--name-only", revision, "--", package)
+                        .decode("utf-8").splitlines())
+    review_modules = {package + name for name in ("review_evidence.py", "diagnostics.py")}
+    review_runtime = review_modules | {findings_module}
+    present = (package_files | optional) & review_runtime
+    if present and present != review_runtime:
+        raise ValueError("Frozen review runtime missing files")
     if package_files:
         expected = {package + name for name in LIFECYCLE_PACKAGE_FILES}
+        if not method_modules <= optional:
+            expected.remove(package + "release.py")
+        if not present:
+            expected.difference_update(review_modules)
         if package_files != expected:
             raise ValueError("Frozen lifecycle package missing or unexpected files")
         files.extend(sorted(package_files))
     files.extend("docs/"+name for name in DOCUMENTS)
-    rule_tree = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only",
-                                revision, "--", "docs/rules/"], capture_output=True, check=True, timeout=15)
-    rule_files = set(rule_tree.stdout.decode("utf-8").splitlines())
+    rule_files = set(git("ls-tree", "-r", "--name-only", revision, "--", "docs/rules/")
+                     .decode("utf-8").splitlines())
     if rule_files:
-        source = subprocess.run(["git", "-C", str(repo), "show", revision + ":docs/rules/sources.json"],
-                                capture_output=True, check=True, timeout=15)
-        catalog = json.loads(source.stdout)
+        catalog = json.loads(git("show", revision + ":docs/rules/sources.json"))
         if catalog.get("schema") == 1:  # Preserve export of the earlier draft pack.
             names = {"architecture.md", "testing.md", "error-handling.md", "source-research.md",
                      "prompt-and-eval.md", "agent-safety.md", "memory.md", "memory-learning.md",
@@ -69,11 +82,10 @@ def export_runtime(repo,revision,folder):
     for name in files:
         p=folder/name
         p.parent.mkdir(parents=True,exist_ok=True)
-        result=subprocess.run(["git","-C",str(repo),"show",revision+":"+name],
-                              capture_output=True,check=True,timeout=15)
-        if not result.stdout or len(result.stdout)>harbor.MAX_BYTES:
+        content = git("show", revision + ":" + name)
+        if not content or len(content)>harbor.MAX_BYTES:
             raise ValueError("Missing or oversized frozen runtime")
-        p.write_bytes(result.stdout)
+        p.write_bytes(content)
     return harbor.digest(harbor.canonical([[n,harbor.digest((folder/n).read_bytes())] for n in files]))
 
 
@@ -232,7 +244,7 @@ def run(plan,repo,out):
     if not isinstance(plan,dict) or set(plan)!=required or plan["schema"]!=1:
         raise ValueError("Explicit pilot plan required")
     if (type(plan["repeats"]) is not int or not 2<=plan["repeats"]<=20
-            or type(plan["max_seconds"]) is not int or not 60<=plan["max_seconds"]<=86400
+            or type(plan["max_seconds"]) is not int or plan["max_seconds"]<=0
             or type(plan["seed"]) is not int or plan["seed"] not in (0,1)
             or plan["effort"] not in ("low","medium","high","xhigh")
             or not re.fullmatch(r"[0-9a-f]{40,64}",plan["source_revision"])
@@ -250,9 +262,9 @@ def run(plan,repo,out):
     with tempfile.TemporaryDirectory(prefix="engineering-impact-") as tmp:
         work=Path(tmp).resolve()
         dataset,export,jobs=work/"dataset",work/"source",work/"jobs"
-        task_pack.generate(dataset,plan["image"])
+        task_pack.generate(dataset,plan["image"],max_seconds=plan["max_seconds"])
         digest,tasks=harbor.dataset_identity(dataset)
-        runtime=export_runtime(repo,plan["source_revision"],export)
+        runtime=export_runtime(repo,plan["source_revision"],export,deadline)
         order=ARMS if plan["seed"]==0 else tuple(reversed(ARMS))
         records={}
         # Use a dedicated provider API credential, not the user's native

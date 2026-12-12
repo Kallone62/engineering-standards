@@ -26,7 +26,9 @@ def dispatch(root, harness, event, payload, vault=None):
                 state = _storage.load(p)
                 # Codex exposes a stable turn_id. Never attach a late event to a newer turn.
                 if state.get("host_turn") and payload.get("turn_id") != state["host_turn"]:
-                    raise ValueError("Tool event belongs to a different host turn")
+                    if isinstance(payload.get("turn_id"), str) and payload["turn_id"]:
+                        return {}  # Known different Codex turn; leave current coverage untouched.
+                    raise ValueError("Missing or invalid host turn identity")
                 observations.observe(root, state, harness, event, payload)
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 print("Engineering observation unavailable: " + type(exc).__name__, file=sys.stderr)

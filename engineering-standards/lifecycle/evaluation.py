@@ -1,4 +1,5 @@
 """Local observation, diagnosis and evaluation reports."""
+import heapq
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import time
 import assurance
 import observations
 from . import storage as _storage
+from .diagnostics import diagnostic_record
 
 
 def evaluation_folder(root, repo):
@@ -16,7 +18,7 @@ def evaluation_folder(root, repo):
 
 
 def evaluation_start(root, repo, harness, active, value, started_at, payload):
-    """Persist a sanitized sample independently of the reused session state."""
+    """Store a sanitized sample per turn."""
     try:
         path = evaluation_folder(root, repo) / (value["nonce"] + ".json")
         from hook_runtime import read_text
@@ -34,15 +36,13 @@ def evaluation_start(root, repo, harness, active, value, started_at, payload):
 
 
 # Fixed, non-sensitive diagnostic categories; not a root-cause diagnosis.
-
-
 EVALUATION_FAILURES = {
     "recall": ("Memory retrieval was not verified",),
     "reflection": ("Learning reflection missing", "Learning note changed"),
     "decision": ("Decision review missing", "Changed project has no approved decision record paths"),
     "checks": ("Project changed but no approved technical checks",),
-    "stale_evidence": ("Project changed during", "Learning changed during"),
-    "independent_review": ("Independent reviewer", "Independent evidence"),
+    "stale_evidence": ("Project changed during", "Learning changed during", "Rejected review evidence became stale"),
+    "independent_review": ("Independent reviewer", "Independent evidence", "Insufficient independent review scope"),
     "memory_sync": ("Memory synchronization pending",),
     "improvement_learning": ("Improvement outcome requires learning reflection",),
     "hook_execution": ("Engineering hook execution failed",),
@@ -54,7 +54,7 @@ def evaluation_failure_categories(failures):
     for reason in failures:
         category = next((key for key, prefixes in EVALUATION_FAILURES.items()
                          if isinstance(reason, str) and reason.startswith(prefixes)), None)
-        if category is None and isinstance(reason, str) and re.search(r": exit -?\d+$", reason):
+        if category is None and isinstance(reason, str) and re.search(r": (?:exit -?\d+|TimeoutExpired|OSError)$", reason):
             category = "checks"
         result.add(category or "other")
     return sorted(result)
@@ -75,48 +75,25 @@ def retain_process_review(value, quality, verdict, version, request_hash=None, r
     del history[:-16]
 
 
-def diagnostic_record(root, repo, value, sample):
-    """Keep detailed but projected evidence separately from aggregate telemetry."""
-    folder = observations.area(root, value["nonce"], "diagnostics")
-    observed = value.get("observations") or {}
-    data = {"schema": 1, "turn_id": value["nonce"],
-            "project_id": _storage.sha(os.fsencode(str(repo))), "revision": sample["revision"],
-            "policy": sample["policy"], "harness": sample["harness"], "status": sample["status"],
-            "checks": value.get("check_diagnostics", [])[-64:],
-            "check_attempt_count": value.get("check_attempt_count", 0),
-            "tool_failures": observed.get("failure_details", []),
-            "source_read_coverage": observed.get("source_read_coverage"),
-            "failure_sequence": observed.get("failure_sequence"),
-            "native_failure_evidence": observed.get("native_failure_evidence"),
-            "mechanical_evidence": value.get("mechanical_evidence"),
-            "task_scope": value.get("task_scope"),
-            "review_findings": (value.get("independent_evidence") or {}).get("findings"),
-            "rejected_review": value.get("rejected_review"),
-            "process_reviews": value.get("process_review_history", [])[-16:],
-            "process_review_count": value.get("process_review_count",0),
-            "observation_coverage": observed.get("coverage", "unknown"),
-            "limits": ["Structural error evidence and reviewer assessments, not root-cause proof.",
-                       "Reviewer reasons are bounded local project data, not shared memory.",
-                       "Only supported output formats and bounded excerpts were inspected.",
-                       "Project-relative file/test identifiers are local diagnostic data, not shared memory."]}
-    path = folder / "record.json"
-    _storage.save(path,data)
-    return _storage.sha(path.read_bytes())
+def recent_paths(folder, limit):
+    def dated():
+        for path in folder.glob("*.json"):
+            try:
+                info = path.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode):
+                    yield info.st_mtime, path
+            except OSError:
+                continue
+    return [path for _, path in heapq.nlargest(limit, dated())]
 
 
 def diagnostic_report(root, repo, turn=None):
     """Read only this project's diagnostic records, never raw transcripts."""
     folder = evaluation_folder(root, repo)
-    if turn is not None:
-        if not re.fullmatch(r"[0-9a-f]{64}", turn):
-            raise ValueError("Invalid diagnostic turn id")
-        paths = [folder / (turn + ".json")]
-    else:
-        import heapq
-        paths = heapq.nlargest(20, (p for p in folder.glob("*.json") if not p.is_symlink()),
-                               key=lambda p: p.stat().st_mtime)
+    if turn is not None and not re.fullmatch(r"[0-9a-f]{64}", turn):
+        raise ValueError("Invalid diagnostic turn id")
     records, unavailable = [], 0
-    for p in paths:
+    for p in ([folder / (turn + ".json")] if turn is not None else recent_paths(folder, 20)):
         try:
             sample = _storage.load(p)
             if not re.fullmatch(r"[0-9a-f]{64}", p.stem) or sample.get("schema") != 1:
@@ -144,23 +121,20 @@ def diagnostic_report(root, repo, turn=None):
 
 
 def evaluation_finish(root, repo, value, current=None, interrupted=False, active=None, payload=None):
-    """Measure closure evidence, not the semantic correctness of the task."""
+    """Measure closure evidence, not task correctness."""
     try:
         if not re.fullmatch(r"[0-9a-f]{64}", value["nonce"]):
             raise ValueError("Invalid evaluation identity")
         path = evaluation_folder(root, repo) / (value["nonce"] + ".json")
         if not path.exists():
-            return  # Old sessions predate evaluation; do not reconstruct invented samples.
+            return  # Skip legacy turns without a sample.
         sample = _storage.load(path)
         if sample.get("schema") != 1:
             raise ValueError("Unsupported evaluation schema")
-        if interrupted:
-            if sample["status"] in ("pending", "unverified"):
-                sample["status"] = "interrupted"
-                sample["elapsed_seconds"] = max(0, time.time() - sample["started_at"])
+        if interrupted or sample["status"] == "interrupted":
+            if interrupted and sample["status"] in ("pending", "unverified"):
+                sample.update(status="interrupted", elapsed_seconds=max(0, time.time() - sample["started_at"]))
                 _storage.save(path, sample)
-            return
-        if sample["status"] == "interrupted":
             return
         if value["status"] not in ("verified", "unverified"):
             return
@@ -227,21 +201,22 @@ def evaluation_finish(root, repo, value, current=None, interrupted=False, active
 
 def evaluation_interrupt(root, repo, path, payload):
     try:
-        if path.exists():
+        if not path.exists():
+            return
+        with assurance.file_lock(path.with_suffix(".lock"), wait=True):
             value = _storage.load(path)
-            if not value.get("host_turn") or value["host_turn"] == payload.get("turn_id"):
-                bound = value.get("goal_binding")
-                if bound is not None:
-                    import goal
-                    # An overlapping or late ordinary Stop must not erase cancellation.
-                    goal.receipt_locator(root, repo, bound).with_suffix(".interrupted").touch()
-                    value.update(status="interrupted", verified_version=None, local_verified_version=None)
-                    value.pop("independent_evidence", None)
-                    _storage.save(path, value)
-                evaluation_finish(root, repo, value, interrupted=True)
+            if (host := value.get("host_turn")) and host != payload.get("turn_id"):
+                return
+            if bound := value.get("goal_binding"):
+                import goal
+                goal.receipt_locator(root, repo, bound).with_suffix(".interrupted").touch()
+            if bound or value.get("status") in ("pending", "unverified"):
+                value.update(status="interrupted", verified_version=None, local_verified_version=None)
+                value.pop("independent_evidence", None)
+                _storage.save(path, value)
+            evaluation_finish(root, repo, value, interrupted=True)
     except (OSError, ValueError, TypeError, KeyError):
         print("Engineering interruption measurement unavailable", file=sys.stderr)
-
 
 def evaluation_report(root, repo, folder=None):
     """Group observed turns by harness, installed revision and approved policy."""
@@ -396,7 +371,6 @@ def process_deficiencies(item):
 
 def project_samples(root, limit=60):
     """Read bounded samples for currently enabled projects, without exposing paths."""
-    import heapq
     state = _storage.state_dir(root)
     folder = state / "evaluation"
     if folder.is_symlink():
@@ -410,12 +384,9 @@ def project_samples(root, limit=60):
             if (set(active) != {"project", "checks_sha256"} or not isinstance(active["project"], str)
                     or _storage.sha(os.fsencode(active["project"])) != pid):
                 continue
-            sub = folder / pid
-            if sub.is_symlink():
+            if (folder / pid).is_symlink():
                 continue
-            paths = heapq.nlargest(limit, (f for f in sub.glob("*.json") if not f.is_symlink()),
-                                   key=lambda f: f.stat().st_mtime)
-            for f in paths:
+            for f in recent_paths(folder / pid, limit):
                 try:
                     item = _storage.load(f)
                     if (re.fullmatch(r"[0-9a-f]{64}", f.stem) and item.get("schema") == 1

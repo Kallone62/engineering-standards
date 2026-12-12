@@ -14,6 +14,30 @@ from . import fixture
 
 
 class StorageTests(fixture.LifecycleFixture):
+    def test_status_retains_valid_turns_when_other_records_are_unreadable(self):
+        import contextlib
+        import io
+
+        self.start()
+        state = life.load(self.p)
+        folder = life.state_dir(self.root)
+        (folder / "turn-broken.json").write_text("{", encoding="utf-8")
+        (folder / "turn-not-object.json").write_text("[]", encoding="utf-8")
+        life.save(folder / "turn-invalid-fields.json",
+                  dict(state, check_diagnostics=None))
+        life.save(folder / "turn-other.json",
+                  dict(state, project=str(self.repo.parent / "other"), status="other-project"))
+        stdout = io.StringIO()
+        with patch.object(life, "ROOT", self.root), \
+             patch.object(sys, "argv", ["lifecycle.py", "status", str(self.repo)]), \
+             contextlib.redirect_stdout(stdout):
+            life.main()
+        report = json.loads(stdout.getvalue())
+        self.assertTrue(report["enabled"])
+        self.assertEqual(report["unreadable_turn_records"], 3)
+        self.assertEqual(len(report["recent"]), 1)
+        self.assertEqual(report["recent"][0]["status"], state["status"])
+
     def test_approved_checks_and_deleted_config(self):
         cfg = self.repo / "engineering" / "checks.json"
         cfg.parent.mkdir()

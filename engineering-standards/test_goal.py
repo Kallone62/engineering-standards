@@ -38,7 +38,7 @@ class GoalTests(unittest.TestCase):
                 "verified_version": self.version, "local_verified_version": self.version,
                 "sync": {"status": "synced"}, "failures": [] if status == "verified" else ["test failed"],
                 "independent_evidence": {"request_sha256": "e" * 64, "response_sha256": "f" * 64,
-                                         "evidence": {"independent": "fixture test"},
+                                         "evidence": {"independent": "fixture test", "learning": "fixture learning"},
                                          "goal_results": {
                                              "feature": {"status": "pass" if complete else "fail",
                                                          "evidence": "feature inspection"},
@@ -77,7 +77,8 @@ class GoalTests(unittest.TestCase):
                 goal.binding(self.root, self.repo, "claude", prompt)
             binding = goal.binding(self.root, self.repo, "codex", prompt)
             self.assertEqual(binding, self.receipt()["goal_binding"])
-            self.assertEqual(goal.review_request(self.root, self.repo, binding)["acceptance_criteria"],
+            request = goal.review_request(self.root, self.repo, binding)
+            self.assertEqual(request.get("acceptance_criteria"),
                              self.spec["acceptance_criteria"])
             self.state["spec"]["objective"] = "unauthorized change"
             goal.store(self.root, self.repo, self.state)
@@ -95,8 +96,14 @@ class GoalTests(unittest.TestCase):
             with self.subTest(harness=harness):
                 self.state["harness"] = harness
                 wire = goal.native_input(harness, goal.prompt_for(self.state)).decode()
-                prompt = json.loads(wire)["message"]["content"] if harness == "antigravity" else wire
-                prefix, evidence = prompt.split(goal.marker(self.state["attempt"]))
+                if harness == "antigravity":
+                    prompt = json.loads(wire).get("message", {}).get("content")
+                    self.assertIsInstance(prompt, str)
+                else:
+                    prompt = wire
+                parts = prompt.split(goal.marker(self.state["attempt"]))
+                self.assertEqual(len(parts), 2, "Expected one attempt marker in the native prompt")
+                prefix, evidence = parts
                 self.assertEqual(prefix, prior_prefix)
                 self.assertIn("last check failed", evidence)
                 self.assertNotIn("last check failed", prefix)
@@ -116,14 +123,22 @@ class GoalTests(unittest.TestCase):
         with patch.dict(os.environ, {goal.ENV: self.state["attempt"]}), \
              patch.object(goal, "approval", return_value=self.state["approved_sha256"]):
             for legacy in (False, True):
-                identity, query = goal.bound_turn(self.root, self.repo, "codex",
-                                                  goal.prompt_for(self.state, legacy=legacy))
-                self.assertEqual(identity["spec_sha256"], self.state["spec_sha256"])
+                bound = goal.bound_turn(self.root, self.repo, "codex",
+                                        goal.prompt_for(self.state, legacy=legacy))
+                self.assertIsNotNone(bound, "Expected the current goal prompt to bind")
+                identity, query = bound
+                self.assertEqual(identity.get("spec_sha256"), self.state["spec_sha256"])
                 self.assertLessEqual(len(query), life.RECALL_CHARS)
                 for term in ("GOAL_START", "GOAL_END", "CSV_READ_ERROR", "UNCOVERED_CASE", "REVIEW_GAP"):
                     self.assertIn(term, query)
                 self.assertNotIn("OLD_DETAIL", query)
                 self.assertNotIn(self.state["attempt"], query)
+
+    def test_recall_query_handles_tiny_remaining_budget(self):
+        self.state["spec"] = {"objective": "x"*500, "constraints": [], "acceptance_criteria": {"a": "y"*200}}
+        for size in range(0, 8):
+            with self.subTest(size=size), patch.object(life, "RECALL_CHARS", size):
+                self.assertLessEqual(len(goal.recall_query(self.state)), size)
 
     def test_only_exact_current_prompt_binds_and_legacy_only_while_in_flight(self):
         current = goal.prompt_for(self.state)
@@ -160,18 +175,20 @@ class GoalTests(unittest.TestCase):
             goal.matching_receipt(self.root, self.repo, self.state)
         self.save_receipt(self.receipt(), "current")
         (life.state_dir(self.root) / "turn-unrelated.json").write_text("{", encoding="utf-8")
-        self.assertEqual(goal.matching_receipt(self.root, self.repo, self.state)["status"], "verified")
+        receipt = goal.matching_receipt(self.root, self.repo, self.state)
+        self.assertIsNotNone(receipt, "Expected a matching receipt")
+        self.assertEqual(receipt.get("status"), "verified")
         self.save_receipt(self.receipt(), "duplicate")
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             goal.matching_receipt(self.root, self.repo, self.state)
 
     def test_verified_increment_not_completed_and_unverified_never_completed(self):
-        self.assertEqual(goal.evaluate_receipt(self.state, self.receipt(), self.version)["status"],
+        self.assertEqual(goal.evaluate_receipt(self.state, self.receipt(), self.version).get("status"),
                          "verified_increment")
         self.assertEqual(goal.evaluate_receipt(self.state, self.receipt("unverified", True),
-                                               self.version)["status"], "unverified")
+                                               self.version).get("status"), "unverified")
         self.assertEqual(goal.evaluate_receipt(self.state, self.receipt(complete=True),
-                                               self.version)["status"], "completed")
+                                               self.version).get("status"), "completed")
         for change in ("version", "sync", "missing", "evidence"):
             receipt = self.receipt(complete=True)
             if change == "version":
@@ -184,6 +201,19 @@ class GoalTests(unittest.TestCase):
                 receipt["independent_evidence"]["goal_results"]["feature"]["evidence"] = ""
             with self.subTest(change=change), self.assertRaises(ValueError):
                 goal.evaluate_receipt(self.state, receipt, self.version)
+
+    def test_complete_receipt_requires_valid_learning_when_goal_bound(self):
+        for learning in (None, "", " \t", True):
+            with self.subTest(learning=learning):
+                receipt = self.receipt(complete=True)
+                evidence = receipt["independent_evidence"]["evidence"]
+                evidence.pop("learning")
+                if learning is not None:
+                    evidence["learning"] = learning
+                with self.assertRaisesRegex(ValueError, "independent learning evidence"):
+                    goal.evaluate_receipt(self.state, receipt, self.version)
+                receipt.pop("goal_binding")
+                self.assertEqual(goal.evaluate_receipt(self.state, receipt, self.version).get("status"), "completed")
 
     def test_stall_is_recurrence_not_total_attempt_count(self):
         for i in range(10):
@@ -200,8 +230,8 @@ class GoalTests(unittest.TestCase):
         def launch(argv, **kwargs):
             nonlocal count
             count += 1
-            self.assertEqual(kwargs["env"][goal.ENV], self.state["attempt"])
-            self.assertEqual(goal.load(self.root, self.repo)["prompt_format"], 3)
+            self.assertEqual(kwargs.get("env", {}).get(goal.ENV), self.state["attempt"])
+            self.assertEqual(goal.load(self.root, self.repo).get("prompt_format"), 4)
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
                 self.save_receipt(row, str(count))
@@ -217,9 +247,9 @@ class GoalTests(unittest.TestCase):
     def test_loop_automatically_starts_next_turn_until_complete(self):
         result, count = self.execute([False, False, True])
         self.assertEqual(count, 3)
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(goal.load(self.root, self.repo)["status"], "completed")
-        self.assertEqual([r["status"] for r in result["history"]],
+        self.assertEqual(result.get("status"), "completed")
+        self.assertEqual(goal.load(self.root, self.repo).get("status"), "completed")
+        self.assertEqual([r.get("status") for r in result.get("history", [])],
                          ["verified_increment", "verified_increment", "completed"])
 
     def test_rejected_turn_retries_automatically_without_counting_exit_zero_as_proof(self):
@@ -236,13 +266,13 @@ class GoalTests(unittest.TestCase):
              patch.object(goal.subprocess, "run", side_effect=launch):
             result = goal.run(self.root, self.repo, self.state)
         self.assertEqual(len(set(calls)), 2)
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual([row["status"] for row in result["history"]], ["unverified", "completed"])
+        self.assertEqual(result.get("status"), "completed")
+        self.assertEqual([row.get("status") for row in result.get("history", [])], ["unverified", "completed"])
 
     def test_zero_exit_without_hook_receipt_requires_idle_confirmation(self):
         result, count = self.execute([True], missing_hook=True)
         self.assertEqual(count, 1)
-        self.assertEqual(result["status"], "interrupted")
+        self.assertEqual(result.get("status"), "interrupted")
 
     def test_uncertain_or_cancelled_start_cannot_relaunch_without_confirming_idle(self):
         definition = self.root / "definition.json"
@@ -253,6 +283,7 @@ class GoalTests(unittest.TestCase):
                 stack.enter_context(patch.object(life, "ROOT", self.root))
                 stack.enter_context(patch.object(life, "project", return_value=self.repo))
                 stack.enter_context(patch.object(goal, "approval", return_value="b" * 64))
+                stack.enter_context(patch.object(life, "git", return_value=("b" * 40).encode()))
                 stack.enter_context(patch.object(life, "fingerprint", return_value=self.version))
                 stack.enter_context(redirect_stderr(StringIO()))
                 stack.enter_context(redirect_stdout(StringIO()))
@@ -269,7 +300,7 @@ class GoalTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     cli("start", "--goal-file", str(definition), "--minutes", "1",
                         "--harness", "codex", "--executable", sys.executable)
-                self.assertEqual(goal.load(self.root, self.repo)["status"], "interrupted")
+                self.assertEqual(goal.load(self.root, self.repo).get("status"), "interrupted")
                 for command in ("resume", "abandon"):
                     with self.assertRaises(SystemExit):
                         cli(command)
@@ -277,7 +308,7 @@ class GoalTests(unittest.TestCase):
                 cli("resume", "--confirm-idle", "--harness", "claude", "--executable", sys.executable)
                 self.assertEqual(child.call_count, 2)
                 resumed = goal.load(self.root, self.repo)
-                self.assertEqual((resumed["harness"], resumed["status"]), ("claude", "completed"))
+                self.assertEqual((resumed.get("harness"), resumed.get("status")), ("claude", "completed"))
 
     def test_late_interruption_or_duplicate_during_final_check_requires_idle_confirmation(self):
         for event, failed_check in (("interrupted", False), ("duplicate", False), ("interrupted", True)):
@@ -300,7 +331,7 @@ class GoalTests(unittest.TestCase):
                 stack.enter_context(patch.object(life, "fingerprint", side_effect=fingerprint))
                 result = goal.run(self.root, self.repo, self.state)
                 child.assert_called_once()
-                self.assertEqual((result["status"], result["history"]), ("interrupted", []))
+                self.assertEqual((result.get("status"), result.get("history")), ("interrupted", []))
                 with self.assertRaisesRegex(ValueError, "confirm-idle"):
                     goal.recover(result, False)
 
@@ -325,7 +356,7 @@ class GoalTests(unittest.TestCase):
                 child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
                 state = goal.run(self.root, self.repo, self.state)
                 self.assertEqual(child.call_count, int(phase == "verification"))
-                self.assertEqual((state["status"], state["remaining_seconds"], state["history"]),
+                self.assertEqual((state.get("status"), state.get("remaining_seconds"), state.get("history")),
                                  ("budget_exhausted", 0, []))
 
     def test_owner_goal_file_is_regular_without_arbitrary_scope_caps(self):
@@ -351,13 +382,13 @@ class GoalTests(unittest.TestCase):
     def test_unchanged_goal_stalls(self):
         result, count = self.execute([False])
         self.assertEqual(count, goal.STALL_LIMIT)
-        self.assertEqual(result["status"], "stalled")
+        self.assertEqual(result.get("status"), "stalled")
 
     def test_pause_and_recovery_do_not_launch_another_process(self):
         goal.store(self.root, self.repo, self.state)
         life.save(goal.pause_path(self.root, self.repo), {"goal_id": self.state["goal_id"]})
         with patch.object(goal.subprocess, "run") as child:
-            self.assertEqual(goal.run(self.root, self.repo, self.state)["status"], "paused")
+            self.assertEqual(goal.run(self.root, self.repo, self.state).get("status"), "paused")
             child.assert_not_called()
         for status in ("interrupted", "blocked"):
             self.state["status"] = status
@@ -370,26 +401,36 @@ class GoalTests(unittest.TestCase):
 class ReviewBudgetTests(unittest.TestCase):
     def test_review_budget_is_explicit_not_prompt_size_dependent(self):
         def launch(argv, **kwargs):
-            result = Path(argv[argv.index("--output-last-message")+1])
+            self.assertIn("--output-last-message", argv)
+            output_index = argv.index("--output-last-message") + 1
+            self.assertGreater(len(argv), output_index)
+            result = Path(argv[output_index])
             result.write_text('{"new":"evidence"}', encoding="utf-8")
             return subprocess.CompletedProcess(argv, 0, b"", b"")
         with patch.object(assurance.subprocess, "run", side_effect=launch) as child:
             for prompt, budget in (("x", None), ("x" * 17000, None), ("x", 9000)):
                 self.assertEqual(assurance.codex_call(Path("codex"), prompt,
                                  assurance.string_schema(["new"]), timeout=budget), {"new": "evidence"})
+                child.assert_called()
+                self.assertIn("timeout", child.call_args.kwargs)
                 self.assertEqual(child.call_args.kwargs["timeout"], budget)
+                self.assertTrue(child.call_args.args, "Expected a subprocess command")
                 self.assertIn("read-only", child.call_args.args[0])
             self.assertEqual(child.call_count, 3)
 
     def test_explicit_timeout_cannot_accept_partial_evidence_or_retry(self):
         def launch(argv, **kwargs):
-            Path(argv[argv.index("--output-last-message")+1]).write_text('{"new":"partial"}')
+            self.assertIn("--output-last-message", argv)
+            output_index = argv.index("--output-last-message") + 1
+            self.assertGreater(len(argv), output_index)
+            self.assertIn("timeout", kwargs)
+            Path(argv[output_index]).write_text('{"new":"partial"}')
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
         with patch.object(assurance.subprocess, "run", side_effect=launch) as child:
             with self.assertRaisesRegex(ValueError, "timed out"):
                 assurance.codex_call(Path("codex"), "x" * 17000, assurance.string_schema(["new"]), timeout=9000)
             child.assert_called_once()
-            self.assertEqual(child.call_args.kwargs["timeout"], 9000)
+            self.assertEqual(child.call_args.kwargs.get("timeout"), 9000)
 
     def test_nonzero_exit_does_not_retry(self):
         with patch.object(assurance.subprocess, "run",
@@ -408,8 +449,10 @@ class ReviewBudgetTests(unittest.TestCase):
                   "goal_results": {"whole": {"status": "fail", "evidence": "missing work"}}}
         with patch.object(assurance, "codex_call", return_value=result) as call:
             actual = assurance.codex_review(Path("codex"), request, "bound")
-            self.assertEqual(actual["goal_results"], result["goal_results"])
-            self.assertIn("goal_results", call.call_args.args[2]["required"])
+            self.assertEqual(actual.get("goal_results"), result["goal_results"])
+            call.assert_called()
+            self.assertGreaterEqual(len(call.call_args.args), 3)
+            self.assertIn("goal_results", call.call_args.args[2].get("required", []))
         missing = {key: value for key, value in result.items() if key != "goal_results"}
         with patch.object(assurance, "codex_call", return_value=missing), self.assertRaises(ValueError):
             assurance.codex_review(Path("codex"), request, "bound")
