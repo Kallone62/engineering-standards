@@ -1,6 +1,6 @@
 """Project approvals using real lifecycle policy state and fake Goal Engine turns."""
-from contextlib import ExitStack, redirect_stdout
-from io import StringIO
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import BytesIO, StringIO, TextIOWrapper
 import json
 import os
 import sys
@@ -8,11 +8,12 @@ import time
 from unittest.mock import patch
 
 import goal
+import goal_cli
 from hook_runtime import configured_checks
 import lifecycle as life
 import project
 from project_inputs import write_json
-from project_plan import QUEUE, registry, sha_file
+from project_plan import QUEUE, document, registry, sha_file
 from project_policy import CHECKS, config_hash
 from project_runtime import contract_hash
 import test_project as fixtures
@@ -22,12 +23,10 @@ class ProjectApprovals(fixtures.ProjectFixture):
     def setUp(self):
         super().setUp()
         self.calls = []
-        self.reviewer = self.root / "reviewer.py"
-        self.reviewer.write_text("# Fake reviewer path; no harness is run.", encoding="utf-8")
         self.decision = self.write(fixtures.DECISION, "Ürün özet göstersin.\n")
         self.decisions = [self.decision]
         stack = self.enterContext(ExitStack())
-        stack.enter_context(patch.object(goal, "native_path", return_value=self.reviewer))
+        stack.enter_context(patch.object(goal, "native_path", return_value=self.native_executable))
         stack.enter_context(patch.object(goal, "goal_base", return_value="b" * 40))
         stack.enter_context(patch.object(goal, "approval", side_effect=self.approved_policy))
         stack.enter_context(patch.object(life, "project", return_value=self.repo))
@@ -184,6 +183,21 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(self.calls, [])
         self.assertIsNone(life.policy(self.root, self.repo))
 
+    def test_missing_native_codex_for_default_reviewer_explains_the_option(self):
+        args = project.parser().parse_args(["init", "--decisions", str(self.decision),
+                                           "--harness", "codex", "--minutes", "2"])
+        output = StringIO()
+        with patch.object(goal, "native_path", side_effect=ValueError("Native CLI not found: codex")), \
+             patch.object(goal, "run_attempt") as attempt, redirect_stdout(output):
+            code = project.execute(self.root, self.repo, args, time.monotonic())
+        report = self.status_report(output.getvalue())
+        self.assertEqual(code, 1, output.getvalue())
+        self.assertEqual(report["status"], "blocked")
+        self.assertIn("Bağımsız inceleyici için native Codex", report["reason"])
+        self.assertIn("--reviewer", report["reason"])
+        self.assertIsNone(life.policy(self.root, self.repo))
+        attempt.assert_not_called()
+
     def final_decision_attempt(self, mark):
         extra = "ikinci karar.md"
         excluded = "gelecek sürüm.md"
@@ -285,3 +299,40 @@ class ProjectApprovals(fixtures.ProjectFixture):
             self.invoke(self.attempt)
         self.assertFalse((self.repo / QUEUE).exists())
         self.assertEqual(self.calls, [])
+
+
+class ProjectPortability(fixtures.ProjectFixture):
+    def test_project_cli_preserves_turkish_output_on_cp1252_streams(self):
+        rows = self.make_plan()
+        self.question()
+        stdout, stderr = BytesIO(), BytesIO()
+        with TextIOWrapper(stdout, encoding="cp1252", errors="strict") as out, \
+             TextIOWrapper(stderr, encoding="cp1252", errors="strict") as err, \
+             patch.object(life, "ROOT", self.root), patch.object(life, "project", return_value=self.repo), \
+             redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(project.main(["check"]), 2)
+            self.set_rows([{**rows[0], "spec": "eksik-çağrı-şablonu.md"}, *rows[1:]])
+            self.assertEqual(project.main(["check"]), 1)
+            out.flush()
+            err.flush()
+            self.assertIn("Sahibe soru var. sahip/Sorularım.data", stdout.getvalue().decode("utf-8"))
+            self.assertIn("Eksik proje dosyası: eksik-çağrı-şablonu.md", stderr.getvalue().decode("utf-8"))
+
+    def test_goal_cli_preserves_turkish_errors_on_cp1252_stream(self):
+        stderr = BytesIO()
+        with TextIOWrapper(stderr, encoding="cp1252", errors="strict") as err, \
+             patch.object(life, "project", return_value=self.repo), \
+             patch.object(goal, "load", side_effect=ValueError("Bağımsız doğrulama başarısız.")), \
+             patch.object(sys, "argv", ["goal.py", "status"]), redirect_stderr(err):
+            with self.assertRaises(SystemExit) as result:
+                goal_cli.main(goal)
+            self.assertEqual(result.exception.code, 1)
+            err.flush()
+            self.assertIn("Bağımsız doğrulama başarısız.", stderr.getvalue().decode("utf-8"))
+
+    def test_section_lookup_ignores_fenced_headings_and_keeps_literal_hash(self):
+        name = "başlık.md"
+        fence = chr(96) * 4
+        self.write(name, f"{fence}markdown\n## C#\nGizli\n~~~\n{fence[:-1]}\n## C#\n"
+                   f"{fence}\n   ## C#" + " " * 3000 + "###  \nGörünen içerik.\n## Sonraki\n")
+        self.assertEqual(document(self.repo, name, "C#"), "Görünen içerik.")

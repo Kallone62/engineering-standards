@@ -7,6 +7,7 @@ import time
 
 
 def main(engine):
+    engine.configure_cli_output()
     parser = argparse.ArgumentParser(description=engine.__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     start = sub.add_parser("start")

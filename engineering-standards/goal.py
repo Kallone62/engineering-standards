@@ -127,6 +127,12 @@ def check_controller_entry():
         raise ValueError("An active managed goal cannot start another Goal Engine controller")
 
 
+def configure_cli_output():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def marker(attempt):
     return "ENGINEERING GOAL ATTEMPT " + attempt + "\n"
 

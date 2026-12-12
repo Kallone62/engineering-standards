@@ -1,4 +1,5 @@
 """Targeted mutation tests of critical gates; not a full mutation score."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -48,7 +49,10 @@ class MutationControls(unittest.TestCase):
                 self.assertEqual(original.count(old), 1)
                 target.write_text(original.replace(old, new), encoding="utf-8")
                 run = subprocess.run([sys.executable, "-m", "unittest", test],
-                                     cwd=root, capture_output=True, encoding="utf-8", timeout=45)
+                                     cwd=root, capture_output=True, encoding="utf-8", timeout=45,
+                                     env={**os.environ, "PYTHONIOENCODING": "utf-8:backslashreplace"})
+                self.assertIsNotNone(run.stdout, f"Missing UTF-8 stdout from mutation target: {test}")
+                self.assertIsNotNone(run.stderr, f"Missing UTF-8 stderr from mutation target: {test}")
                 output = run.stdout + run.stderr
                 self.assertNotEqual(run.returncode, 0, "Surviving mutation: " + test)
                 self.assertIn("FAIL:", output, "Mutation must fail a test assertion, not crash: " + output)

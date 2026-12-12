@@ -12,6 +12,8 @@ from project_inputs import RUNTIME, write_once
 from project_plan import QUEUE, path_in, registry, sha_file
 
 CHECKS = "engineering/checks.json"
+CONTROL_LIST_CHANGED = "Kontrol listesi doğrulanmış kurulum makbuzundan sonra değişti. revise gerekir."
+REVIEWER_HINT = "init çağrısında --reviewer ile proje dışındaki uygun inceleyiciyi belirtebilirsin."
 
 
 def policy_hash(root, repo):
@@ -37,7 +39,7 @@ def replay(root, repo, state, persist):
     if current not in (before, after) or approved not in (before, after):
         raise ValueError("Lifecycle politikası onay işlemi sırasında değişti")
     if pending["receipt"] is not None and sha_file(path_in(repo, QUEUE)) != pending["registry_sha256"]:
-        raise ValueError("Kontrol listesi doğrulanmış kurulum makbuzundan sonra değişti. revise gerekir.")
+        raise ValueError(CONTROL_LIST_CHANGED)
     if current != after:
         if current is None:
             write_once(repo, CHECKS, pending["config"])
@@ -77,12 +79,20 @@ def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
         return
     if reviewer is None:
         if harness != "codex":
-            raise ValueError("Bağımsız inceleyici gerekli. init çağrısına --reviewer ile mevcut inceleyiciyi ver.")
-        reviewer = goal.native_path("codex")
+            raise ValueError(f"Bağımsız inceleyici gerekli. {REVIEWER_HINT}")
+        try:
+            reviewer = goal.native_path("codex")
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Bağımsız inceleyici için native Codex çalıştırılabilir dosyası gerekli. "
+                             f"{REVIEWER_HINT} Ayrıntı: {exc}") from exc
     reviewer = Path(reviewer).absolute()
-    pinned = {"kind": "python" if reviewer.suffix.lower() == ".py" else "codex",
-              "path": str(reviewer), "sha256": sha_file(reviewer)}
-    assurance.reviewer_path(repo, pinned)
+    try:
+        pinned = {"kind": "python" if reviewer.suffix.lower() == ".py" else "codex",
+                  "path": str(reviewer), "sha256": sha_file(reviewer)}
+        assurance.reviewer_path(repo, pinned)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Bağımsız inceleyici doğrulanamadı: {reviewer}. "
+                         f"{REVIEWER_HINT} Ayrıntı: {exc}") from exc
     config = {"checks": [{"name": "Project Engine sözleşmesi",
                           "argv": [sys.executable, "-B", str(RUNTIME / "project.py"), "check", "--lifecycle"]}],
               "assurance": {"decision_records": [QUEUE], "reviewer": pinned}}
@@ -104,14 +114,14 @@ def approve_product(root, repo, state, native, persist, deadline):
     for event in state["approvals"]:
         if event["receipt"] == receipt and event["owner_call"] == call:
             if observed != event["registry_sha256"]:
-                raise ValueError("Kontrol listesi doğrulanmış kurulum makbuzundan sonra değişti. revise gerekir.")
+                raise ValueError(CONTROL_LIST_CHANGED)
             state["reviewed_checks"] = digest
             return
     names = life.git(repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", QUEUE)
     if os.fsencode(QUEUE) not in names.split(b"\0"):
         raise ValueError("Kurulum kaydı lifecycle makbuzunun Git kapsamına girmiyor")
     if life.fingerprint(repo) != receipt["version"]:
-        raise ValueError("Kontrol listesi doğrulanmış kurulum makbuzundan sonra değişti. revise gerekir.")
+        raise ValueError(CONTROL_LIST_CHANGED)
     if sha_file(path) != observed:
         raise ValueError("Kurulum kaydı kontrol listesi doğrulanırken değişti")
     approved = policy_hash(root, repo)

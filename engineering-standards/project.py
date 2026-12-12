@@ -75,7 +75,7 @@ def execute(root, repo, args, started):
     if args.action == "check":
         return check_command(repo, args.lifecycle, load(root, repo))
     if args.action == "status":
-        print(json.dumps(snapshot(root, repo, load(root, repo)), ensure_ascii=True, indent=2))
+        print(json.dumps(snapshot(repo, load(root, repo)), ensure_ascii=True, indent=2))
         return 0
     goal.check_controller_entry()
     if args.minutes is not None and args.minutes <= 0:
@@ -138,6 +138,7 @@ def execute(root, repo, args, started):
 
 
 def main(argv=None):
+    goal.configure_cli_output()
     cli = parser()
     args = cli.parse_args(argv)
     started = time.monotonic()

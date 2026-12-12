@@ -1,4 +1,5 @@
 """Sequence Project Engine work around the existing single Goal Engine slot."""
+from functools import partial
 import os
 import secrets
 import time
@@ -167,7 +168,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     return {row["id"]: row for row in queued}, final, opened
 
 
-def snapshot(root, repo, state):
+def snapshot(repo, state):
     if state["setup"] is not None:
         setup = state["setup"]["action"]
     else:
@@ -324,6 +325,14 @@ def drive(root, repo, state, harness, deadline, *, confirm_idle=False):
         return stop_status(root, repo, load(root, repo), deadline, "blocked", str(exc))
 
 
+def stop_for_project_wait(root, repo, state, key, current):
+    if key == SETUP:
+        return False
+    rows, _, opened = sync_plan(root, repo, state, history=current["history"])
+    blocked = blocked_targets(rows, opened)
+    return key in blocked or waiting_for_repairs(state, key, rows, blocked)
+
+
 def drive_queue(root, repo, state, harness, deadline, confirm_idle):
     state["harness"] = harness
     store(root, repo, state)
@@ -375,14 +384,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline))
             goal.store(root, repo, native)
 
-            def stop_for_project_wait(current):
-                if key == SETUP:
-                    return False
-                updated, _, opened = sync_plan(root, repo, state, history=current["history"])
-                blocked = blocked_targets(updated, opened)
-                return key in blocked or waiting_for_repairs(state, key, updated, blocked)
-
-            native = goal.run(root, repo, native, started=started, stop=stop_for_project_wait)
+            stop = partial(stop_for_project_wait, root, repo, state, key)
+            native = goal.run(root, repo, native, started=started, stop=stop)
         job.update(status=native["status"], reason=native.get("reason", ""))
         store(root, repo, state)
         requested_pause = goal.pause_requested(root, repo, native)

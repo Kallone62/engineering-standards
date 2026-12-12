@@ -1,11 +1,21 @@
 """Shared test support for Project Engine commands and fake Goal Engine receipts."""
 import json
+import os
+from unittest.mock import patch
 
 import goal
 from project_plan import sha_file
 
 
 class ProjectTestSupport:
+    def isolate_harness_fixture(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop(goal.ENV, None)
+        self.reviewer = self.root / "reviewer.py"
+        self.reviewer.write_text("# Independent reviewer fixture, not executed.\n", encoding="utf-8")
+        self.native_executable = self.root / ("codex.exe" if os.name == "nt" else "codex")
+        self.native_executable.write_bytes(b"Native harness fixture, not executed.\n")
+
     def status_report(self, output):
         for line in reversed(output.splitlines()):
             if not line.lstrip().startswith("{"):

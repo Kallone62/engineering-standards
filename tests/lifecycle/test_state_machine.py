@@ -100,7 +100,8 @@ class StateMachineTests(fixture.LifecycleFixture):
 
     def test_scoped_managed_child_keeps_parent_turn_when_host_reuses_session(self):
         import goal
-        self.start()
+        with patch.dict(os.environ, {goal.ENV: ""}):
+            self.start()
         parent = self.p.read_bytes()
         binding = {"goal_id": "a" * 64, "attempt": "b" * 64, "spec_sha256": "c" * 64}
         child_sid = life.sha(("goal\0" + binding["attempt"] + "\0claude\0session").encode())

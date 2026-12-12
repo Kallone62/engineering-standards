@@ -36,6 +36,7 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.repo = self.root / "sandbox"
         self.repo.mkdir()
+        self.isolate_harness_fixture()
 
     def write(self, name, body):
         path = self.repo / name
@@ -206,7 +207,7 @@ class ProjectRun(ProjectFixture):
         super().setUp()
         self.calls = []
         self.addCleanup(patch.stopall)
-        patch.object(goal, "native_path", return_value=Path(sys.executable).resolve()).start()
+        patch.object(goal, "native_path", return_value=self.native_executable).start()
         patch.object(goal, "approval", side_effect=lambda root, repo:
                      (life.policy(root, repo) or {"checks_sha256": "a" * 64})["checks_sha256"]).start()
         patch.object(goal, "goal_base", return_value="b" * 40).start()

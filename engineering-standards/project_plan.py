@@ -141,18 +141,38 @@ def markdown_lines(text):
     fence = None
     for line in text.splitlines():
         # Markdown sections are an optional selector; ignore examples in fences.
-        marker = re.match(r"^\s*(\x60{3,}|~{3,})(.*)$", line)
-        if marker:
-            mark, rest = marker.groups()
+        stripped = line.lstrip()
+        if stripped.startswith(("\x60\x60\x60", "~~~")):
+            mark = stripped[0]
+            rest = stripped.lstrip(mark)
+            width = len(stripped) - len(rest)
             if fence is None:
-                fence = mark
+                fence = (mark, width)
                 yield line, False
                 continue
-            if mark[0] == fence[0] and len(mark) >= len(fence) and not rest.strip():
+            if mark == fence[0] and width >= fence[1] and not rest.strip():
                 fence = None
                 yield line, False
                 continue
         yield line, fence is None
+
+
+def markdown_heading(line):
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) > 3:
+        return None
+    tail = stripped.lstrip("#")
+    depth = len(stripped) - len(tail)
+    if not 1 <= depth <= 6 or not tail.startswith((" ", "\t")):
+        return None
+    title = tail.strip(" \t")
+    if not title:
+        # Preserve a whitespace-only ATX marker as a section boundary.
+        return (depth, tail[-1]) if len(tail) > 1 else None
+    before_closing = title.rstrip("#")
+    if before_closing.endswith((" ", "\t")):
+        title = before_closing.rstrip(" \t")
+    return depth, title
 
 
 def document(repo, name, section=None):
@@ -163,14 +183,13 @@ def document(repo, name, section=None):
             raise ValueError(f"Geçersiz belge bölümü: {name}")
         lines, found, depth = [], False, None
         for line, outside_fence in markdown_lines(visible):
-            heading = (re.match(r"^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$", line)
-                       if outside_fence else None)
-            if heading and heading[2] == section:
+            heading = markdown_heading(line) if outside_fence else None
+            if heading and heading[1] == section:
                 if found:
                     raise ValueError(f"Belge bölümü birden fazla: {name} — {section}")
-                found, depth = True, len(heading[1])
+                found, depth = True, heading[0]
             elif depth is not None:
-                if heading and len(heading[1]) <= depth:
+                if heading and heading[0] <= depth:
                     depth = None
                 else:
                     lines.append(line)
