@@ -1,4 +1,5 @@
 """Targeted mutation tests of critical gates; not a full mutation score."""
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +20,18 @@ MUTANTS = [
      "test_lifecycle.LifecycleTests.test_stale_token"),
     ("assurance.py", 'if not set(outgoing) <= set(pending):', 'if False:',
      "test_assurance.SyncTests.test_unreviewed_commit_and_stale_note_never_pushed"),
+    ("project_runtime.py", 'or identity.get("goal_id") != job["goal_id"]', 'or False',
+     "test_project.ProjectRun.test_forged_receipt_identity_never_advances"),
+    ("project_plan.py", 'if key in owners:', 'if False:',
+     "test_project.ProjectChecks.test_duplicate_ownership_including_windows_case"),
+    ("project_inputs.py", 'if not unchanged:', 'if False:',
+     "test_project.ProjectRun.test_init_rejects_moved_or_rewritten_existing_files"),
+    ("project_policy.py", 'if life.fingerprint(repo) != receipt["version"]:', 'if False:',
+     "test_project_policy.ProjectApprovals.test_post_receipt_control_change_cannot_be_approved"),
+    ("project_runtime.py", 'if goal.json_hash(proposals(record)) != state["reviewed_checks"]:', 'if False:',
+     "test_project_policy.ProjectApprovals.test_changed_list_after_release_requires_revision"),
+    ("project_repairs.py", 'if row.get("tur") == "son-denetim":', 'if False:',
+     "test_project_policy.ProjectApprovals.test_final_audit_requires_every_in_scope_decision"),
 ]
 
 
@@ -36,7 +49,10 @@ class MutationControls(unittest.TestCase):
                 self.assertEqual(original.count(old), 1)
                 target.write_text(original.replace(old, new), encoding="utf-8")
                 run = subprocess.run([sys.executable, "-m", "unittest", test],
-                                     cwd=root, capture_output=True, encoding="utf-8", timeout=45)
+                                     cwd=root, capture_output=True, encoding="utf-8", timeout=45,
+                                     env={**os.environ, "PYTHONIOENCODING": "utf-8:backslashreplace"})
+                self.assertIsNotNone(run.stdout, f"Missing UTF-8 stdout from mutation target: {test}")
+                self.assertIsNotNone(run.stderr, f"Missing UTF-8 stderr from mutation target: {test}")
                 output = run.stdout + run.stderr
                 self.assertNotEqual(run.returncode, 0, "Surviving mutation: " + test)
                 self.assertIn("FAIL:", output, "Mutation must fail a test assertion, not crash: " + output)

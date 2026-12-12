@@ -1,0 +1,352 @@
+"""Validate the project registry and its relationships."""
+from graphlib import CycleError, TopologicalSorter
+import hashlib
+import json
+import ntpath
+from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
+
+import goal
+
+QUEUE = ".engineering-project.json"
+DIGEST = r"[0-9a-f]{64}"
+KINDS = ("urun", "ara-denetim", "son-denetim", "duzeltme")
+STATUSES = ("bekliyor", "suruyor", "tamamlandi")
+CHECK_ERROR, OWNER_QUESTION, STALE_DECISIONS = 1, 2, 3
+
+
+class StaleDecisions(ValueError):
+    """The approved inputs changed after the project plan was generated."""
+
+
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and re.fullmatch(pattern, value) is not None
+
+
+def windows_name_reserved(name):
+    if hasattr(ntpath, "isreserved"):
+        return ntpath.isreserved(name)
+    return PureWindowsPath(name).is_reserved()
+
+
+def path_in(repo, name):
+    if not nonempty(name) or re.search(r'[\\:<>"|?*\x00-\x1f]', name):
+        raise ValueError(f"Geçersiz proje yolu: {name!r}")
+    relative = PurePosixPath(name)
+    if (relative.is_absolute() or relative.as_posix() != name or not relative.parts
+            or any(part in (".", "..") or part.endswith((" ", "."))
+                   or windows_name_reserved(part) or part.casefold() == ".git"
+                   for part in relative.parts)):
+        raise ValueError(f"Geçersiz proje yolu: {name!r}")
+    path = repo.joinpath(*relative.parts)
+    if path.resolve() != path or any(repo.joinpath(*relative.parts[:end]).is_symlink()
+                                    for end in range(1, len(relative.parts) + 1)):
+        raise ValueError(f"Bağlantılı proje yolu: {name}")
+    return path
+
+
+def read(repo, name):
+    path = path_in(repo, name)
+    if not path.is_file():
+        raise ValueError(f"Eksik proje dosyası: {name}")
+    return path.read_text(encoding="utf-8-sig")
+
+
+def unique_fields(pairs):
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError(f"Yinelenen JSON alanı: {key}")
+        value[key] = item
+    return value
+
+
+def read_json(repo, name):
+    try:
+        return json.loads(read(repo, name), object_pairs_hook=unique_fields)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Geçersiz JSON: {name}: {exc.msg}") from exc
+
+
+def sha_file(path, *, prefix=None):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while prefix is None or prefix > 0:
+            block = source.read(65536 if prefix is None else min(65536, prefix))
+            if not block:
+                break
+            digest.update(block)
+            if prefix is not None:
+                prefix -= len(block)
+    return digest.hexdigest()
+
+
+def registry(repo):
+    value = read_json(repo, QUEUE)
+    if not isinstance(value, dict):
+        raise ValueError("Proje kayıt dosyası bir nesne olmalı")
+    return value
+
+
+def record_paths(repo, record=None):
+    record = registry(repo) if record is None else record
+    locations = record.get("kayitlar")
+    if not isinstance(locations, dict):
+        raise ValueError("Proje kayıt yolları eksik")
+    reserved = {QUEUE.casefold()}
+    for key in ("sorular", "bulgular", "bulgu_girdileri", "devir"):
+        name = locations.get(key)
+        path_in(repo, name)
+        if name.casefold() in reserved:
+            raise ValueError(f"Proje kayıt yolları çakışıyor: {name}")
+        reserved.add(name.casefold())
+    if "duzeltmeler" in locations:
+        folder = path_in(repo, locations["duzeltmeler"])
+        if folder.exists() and not folder.is_dir():
+            raise ValueError(f"Düzeltme kayıt konumu bir dizin olmalı: {locations['duzeltmeler']}")
+    return locations
+
+
+def decision_rows(repo, *, verify=True, record=None):
+    record = registry(repo) if record is None else record
+    values = record.get("kararlar")
+    if not isinstance(values, list) or not values:
+        raise ValueError("En az bir kayıtlı karar dosyası gerekli")
+    seen, stale = set(), []
+    for row in values:
+        if (not isinstance(row, dict) or not nonempty(row.get("path"))
+                or not matches(DIGEST, row.get("sha256"))):
+            raise ValueError("Geçersiz kayıtlı karar dosyası")
+        source = row.get("source")
+        if source is not None and (not nonempty(source)
+                                  or not (Path(source).is_absolute() or PureWindowsPath(source).is_absolute())):
+            raise ValueError("Geçersiz karar kaynak yolu")
+        path = path_in(repo, row["path"])
+        key = row["path"].casefold()
+        if key in seen:
+            raise ValueError(f"Yinelenen karar yolu: {row['path']}")
+        seen.add(key)
+        if verify and (not path.is_file() or sha_file(path) != row["sha256"]):
+            stale.append(row["path"])
+    if stale:
+        raise StaleDecisions("Kararlar değişti, revise gerekir: " + ", ".join(stale))
+    return values
+
+
+def markdown_lines(text):
+    fence = None
+    for line in text.splitlines():
+        # Markdown sections are an optional selector; ignore examples in fences.
+        stripped = line.lstrip()
+        if stripped.startswith(("\x60\x60\x60", "~~~")):
+            mark = stripped[0]
+            rest = stripped.lstrip(mark)
+            width = len(stripped) - len(rest)
+            if fence is None:
+                fence = (mark, width)
+                yield line, False
+                continue
+            if mark == fence[0] and width >= fence[1] and not rest.strip():
+                fence = None
+                yield line, False
+                continue
+        yield line, fence is None
+
+
+def markdown_heading(line):
+    stripped = line.lstrip(" ")
+    if len(line) - len(stripped) > 3:
+        return None
+    tail = stripped.lstrip("#")
+    depth = len(stripped) - len(tail)
+    if not 1 <= depth <= 6 or not tail.startswith((" ", "\t")):
+        return None
+    title = tail.strip(" \t")
+    if not title:
+        # Preserve a whitespace-only ATX marker as a section boundary.
+        return (depth, tail[-1]) if len(tail) > 1 else None
+    before_closing = title.rstrip("#")
+    if before_closing.endswith((" ", "\t")):
+        title = before_closing.rstrip(" \t")
+    return depth, title
+
+
+def document(repo, name, section=None):
+    body = read(repo, name)
+    visible = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    if section is not None:
+        if not nonempty(section):
+            raise ValueError(f"Geçersiz belge bölümü: {name}")
+        lines, found, depth = [], False, None
+        for line, outside_fence in markdown_lines(visible):
+            heading = markdown_heading(line) if outside_fence else None
+            if heading and heading[1] == section:
+                if found:
+                    raise ValueError(f"Belge bölümü birden fazla: {name} — {section}")
+                found, depth = True, heading[0]
+            elif depth is not None:
+                if heading and heading[0] <= depth:
+                    depth = None
+                else:
+                    lines.append(line)
+        if not found:
+            raise ValueError(f"Belge bölümü bulunamadı: {name} — {section}")
+        body = visible = "\n".join(lines)
+    # Only explicit template markers, including a bare TODO/TBD, are rejected.
+    if not visible.strip():
+        raise ValueError(f"Boş belge veya bölüm: {name}" + (f" — {section}" if section else ""))
+    prose = "\n".join(line for line, outside_fence in markdown_lines(visible) if outside_fence)
+    if re.search(r"\{\{[^{}]+\}\}|<doldur[^>]*>|^\s*(?:[-*]\s*)?(?:TODO|TBD)\s*$", prose, re.I | re.M):
+        raise ValueError(f"Şablon yer tutucusu: {name}")
+    return body
+
+
+def string_list(value):
+    return (isinstance(value, list) and all(nonempty(item) for item in value)
+            and len(value) == len(set(value)))
+
+
+def queue_rows(repo, record=None):
+    record = registry(repo) if record is None else record
+    value = record.get("sira")
+    if not isinstance(value, list) or not value:
+        raise ValueError("Geçersiz sıra: boş olmayan hedef listesi gerekli")
+    rows = {}
+    for row in value:
+        if (not isinstance(row, dict) or not nonempty(row.get("id")) or row["id"] == "@kurulum"
+                or not string_list(row.get("depends_on", []))
+                or row.get("durum", "bekliyor") not in STATUSES or row.get("tur", "urun") not in KINDS):
+            raise ValueError("Geçersiz sıra kaydı")
+        name = row["id"]
+        if name in rows:
+            raise ValueError(f"Yinelenen sıra kimliği: {name}")
+        if row.get("denetim", "standart") not in ("standart", "tam"):
+            raise ValueError(f"Geçersiz denetim alanı: {name}")
+        if row.get("tur") in ("ara-denetim", "son-denetim") and row.get("denetim") != "tam":
+            raise ValueError(f"Bütünsel denetim tam olmalı: {name}")
+        path_in(repo, row.get("spec"))
+        path_in(repo, row.get("hedef"))
+        rows[name] = row
+    graph = {key: set(row.get("depends_on", [])) for key, row in rows.items()}
+    for name, deps in graph.items():
+        if deps - rows.keys():
+            raise ValueError(f"Bilinmeyen bağımlılık: {name}: {', '.join(sorted(deps - rows.keys()))}")
+    finals = [name for name, row in rows.items() if row.get("tur") == "son-denetim"]
+    if len(finals) != 1:
+        raise ValueError("Ürün teslimi için bir son denetim hedefi gerekli")
+    # The scheduler always waits for all work before running the final audit.
+    graph[finals[0]].update(rows.keys() - {finals[0]})
+    try:
+        list(TopologicalSorter(graph).static_order())
+    except CycleError as exc:
+        raise ValueError("Hedef bağımlılıklarında döngü: " + " -> ".join(exc.args[1])) from exc
+    return rows, finals[0]
+
+
+def check_specs(repo, rows, decisions, record):
+    owners, linked = {}, set()
+    known = {row["path"] for row in decisions}
+    for name, row in rows.items():
+        try:
+            goal.spec(read_json(repo, row["hedef"]))
+        except ValueError as exc:
+            raise ValueError(f"Geçersiz Goal Engine hedefi: {name}: {exc}") from exc
+        document(repo, row["spec"], row.get("bolum"))
+        owned, cited = row.get("sahiplik", []), row.get("karar_atiflari", [])
+        if not string_list(owned) or not string_list(cited):
+            raise ValueError(f"Geçersiz sahiplik veya karar atfı: {name}")
+        for item in owned:
+            path = path_in(repo, item)
+            if path.exists() and not path.is_file():
+                raise ValueError(f"Sahip olunan yol bir dosya olmalı: {item}")
+            key = item.casefold()
+            if key in owners:
+                raise ValueError(f"Dosya sahipliği çakışıyor: {item}: {owners[key]} ve {name}")
+            owners[key] = name
+        linked.update(cited)
+    exclusions = record.get("kapsam_disi", {})
+    if not isinstance(exclusions, dict) or any(not nonempty(reason) for reason in exclusions.values()):
+        raise ValueError("Kapsam dışı kararların gerekçesi eksik")
+    linked.update(exclusions)
+    if linked - known:
+        raise ValueError("Kayıtsız karar atfı: " + ", ".join(sorted(linked - known)))
+    if known - linked:
+        raise ValueError("Atıfsız karar dosyası: " + ", ".join(sorted(known - linked)))
+
+
+def questions(repo, rows, locations=None):
+    locations = record_paths(repo) if locations is None else locations
+    value = read_json(repo, locations["sorular"])
+    if not isinstance(value, list):
+        raise ValueError("Geçersiz soru kayıt listesi")
+    result, seen = {}, set()
+    for row in value:
+        if (not isinstance(row, dict) or not nonempty(row.get("id"))
+                or not string_list(row.get("hedefler", [])) or type(row.get("engelleyici", False)) is not bool
+                or not isinstance(row.get("secenekler"), dict) or len(row["secenekler"]) < 2
+                or any(not nonempty(option) for option in row["secenekler"].values())
+                or (row.get("yanit") is not None and not nonempty(row["yanit"]))):
+            raise ValueError("Geçersiz soru kaydı")
+        key = row["id"]
+        if key in seen:
+            raise ValueError(f"Yinelenen soru kimliği: {key}")
+        seen.add(key)
+        targets = row.get("hedefler", [])
+        blocking = row.get("engelleyici", False)
+        if set(targets) - rows.keys() or (blocking and not targets):
+            raise ValueError(f"Soru için geçersiz hedef bağı: {key}")
+        if row.get("yanit") is None:
+            result[key] = {**row, "hedefler": targets, "engelleyici": blocking}
+        elif row["yanit"] not in row["secenekler"]:
+            raise ValueError(f"Soru yanıtı kayıtlı seçenekle eşleşmiyor: {key}")
+    return result
+
+
+def finding_rows(repo, rows, locations, *, inbox=False):
+    name = locations["bulgu_girdileri" if inbox else "bulgular"]
+    value = read_json(repo, name)
+    if not isinstance(value, list):
+        raise ValueError(f"Geçersiz bulgu kayıt listesi: {name}")
+    found = {}
+    for row in value:
+        if (not isinstance(row, dict) or any(not nonempty(row.get(key))
+                for key in ("id", "spec", "kusur", "kanit")) or row["spec"] not in rows):
+            raise ValueError(f"Geçersiz bulgu kaydı: {name}")
+        if row["id"] in found:
+            raise ValueError(f"Yinelenen bulgu kimliği: {row['id']}")
+        if not inbox:
+            if row.get("durum") not in ("acik", "kapali"):
+                raise ValueError(f"Geçersiz bulgu durumu: {row['id']}")
+            target = rows.get(row["duzeltme"]) if nonempty(row.get("duzeltme")) else None
+            if (not target or target.get("tur") != "duzeltme"
+                    or row["spec"] not in target.get("depends_on", [])):
+                raise ValueError(f"Bulgunun geçerli düzeltme hedefi yok: {row['id']}")
+            if (row["durum"] == "kapali") != (target.get("durum") == "tamamlandi"):
+                raise ValueError(f"Bulgu ve düzeltme durumu uyuşmuyor: {row['id']}")
+        found[row["id"]] = row
+    if not inbox:
+        corrections = [row["duzeltme"] for row in found.values()]
+        if len(corrections) != len(set(corrections)) or set(corrections) != {
+                key for key, row in rows.items() if row.get("tur") == "duzeltme"}:
+            raise ValueError("Düzeltme hedefleri bulgularla bire bir eşleşmeli")
+    return found
+
+
+def check(repo, record=None):
+    record = registry(repo) if record is None else record
+    decisions = decision_rows(repo, record=record)
+    locations = record_paths(repo, record)
+    rows, final = queue_rows(repo, record)
+    document(repo, locations["devir"], locations.get("devir_bolumu"))
+    check_specs(repo, rows, decisions, record)
+    opened = questions(repo, rows, locations)
+    found = finding_rows(repo, rows, locations)
+    intake = finding_rows(repo, rows, locations, inbox=True)
+    for key in intake.keys() & found.keys():
+        if any(found[key][field] != intake[key][field] for field in ("spec", "kusur", "kanit")):
+            raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
+    return rows, final, opened, found, intake

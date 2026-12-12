@@ -4,7 +4,6 @@
 Fresh CLI turns, one project at a time. The host's actual hook receipt, not
 CLI exit zero or an agent claim, determines progress and completion.
 """
-import argparse
 import json
 import os
 from pathlib import Path
@@ -18,13 +17,14 @@ import time
 
 import assurance
 import lifecycle as life
+from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
 verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
 from review_findings import evaluate_receipt, open_findings, turn_history
 
-ENV = "ENGINEERING_GOAL_ATTEMPT"
+ENV = GOAL_ATTEMPT_ENV
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
 STALL_LIMIT = 3
 HISTORY_LIMIT = 12
@@ -121,13 +121,25 @@ def approval(root, repo):
 def lock(root, repo):
     return assurance.file_lock(state_path(root, repo).with_suffix(".lock"))
 
+
+def check_controller_entry():
+    if os.environ.get(ENV):
+        raise ValueError("An active managed goal cannot start another Goal Engine controller")
+
+
+def configure_cli_output():
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def marker(attempt):
     return "ENGINEERING GOAL ATTEMPT " + attempt + "\n"
 
 
 def bound_turn(root, repo, harness, prompt):
     """Derive the receipt identity and search terms from the same authorized snapshot."""
-    attempt = os.environ.get(ENV)
+    attempt = os.environ.get(ENV, "").removeprefix(GOAL_SESSION_SCOPE)
     if not attempt or not isinstance(prompt, str):
         return None
     # Accept transport newline normalization, not changes to the authorized content.
@@ -313,7 +325,7 @@ def pause_requested(root, repo, state):
     return p.exists() and life.load(p).get("goal_id") == state["goal_id"]
 
 
-def create(root, repo, definition, minutes, harness, executable):
+def create(root, repo, definition, minutes, harness, executable, *, goal_id=None):
     if minutes <= 0:
         raise ValueError("Positive owner-approved time budget required")
     p = state_path(root, repo)
@@ -322,7 +334,7 @@ def create(root, repo, definition, minutes, harness, executable):
         if old["status"] not in TERMINAL:
             raise ValueError("An unfinished goal already exists; resume or abandon it")
         life.save(p.with_name("goal-history-" + old["goal_id"] + ".json"), old)
-    state = {"schema": 1, "project": str(repo), "goal_id": secrets.token_hex(32),
+    state = {"schema": 1, "project": str(repo), "goal_id": goal_id or secrets.token_hex(32),
              "spec": spec(definition), "spec_sha256": json_hash(definition),
              "approved_sha256": approval(root, repo), "harness": harness,
              "executable": str(executable), "remaining_seconds": minutes * 60,
@@ -377,7 +389,7 @@ def run_attempt(root, repo, state, deadline):
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
     argv = native_argv(state["harness"], executable)
     data = native_input(state["harness"], prompt_for(state))
-    env = {**os.environ, ENV: state["attempt"]}
+    env = {**os.environ, ENV: GOAL_SESSION_SCOPE + state["attempt"]}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", state["harness"], flush=True)
@@ -410,13 +422,12 @@ def run_attempt(root, repo, state, deadline):
     return row
 
 
-def run(root, repo, state, *, started=None):
-    # One deadline includes preparation, all attempts, checks and backoff.
+def run(root, repo, state, *, started=None, stop=None):
     deadline = (time.monotonic() if started is None else started) + state["remaining_seconds"]
     try:
         while True:
             time_left(deadline)
-            if pause_requested(root, repo, state):
+            if pause_requested(root, repo, state) or (stop and stop(state)):
                 state.update(status="paused", reason="")
                 break
             row = run_attempt(root, repo, state, deadline)
@@ -468,61 +479,9 @@ def resume_goal(root, repo, args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest="action", required=True)
-    start = sub.add_parser("start")
-    start.add_argument("--goal-file", type=Path, required=True)
-    start.add_argument("--minutes", type=int, required=True)
-    start.add_argument("--harness", choices=HARNESSES, required=True)
-    start.add_argument("--executable")
-    resume = sub.add_parser("resume")
-    resume.add_argument("--minutes", type=int, default=0, help="Additional owner-approved runtime budget")
-    resume.add_argument("--harness", choices=HARNESSES)
-    resume.add_argument("--executable")
-    resume.add_argument("--confirm-idle", action="store_true")
-    for action in ("status", "pause"):
-        sub.add_parser(action)
-    abandon = sub.add_parser("abandon")
-    abandon.add_argument("--confirm-idle", action="store_true")
-    args = parser.parse_args()
-    root = life.ROOT
-    started = time.monotonic()
-    try:
-        repo = life.project(Path.cwd())
-        if args.action == "status":
-            print(json.dumps(load(root, repo), ensure_ascii=True))
-            return
-        if args.action == "pause":
-            state = load(root, repo)
-            if state["status"] in TERMINAL:
-                raise ValueError("Goal already closed")
-            life.save(pause_path(root, repo), {"goal_id": state["goal_id"]})
-            print("Pause requested; the current turn may finish.")
-            return
-        with lock(root, repo):
-            if args.action == "abandon":
-                state = load(root, repo)
-                if state["status"] in TERMINAL:
-                    raise ValueError("Goal already closed")
-                recover(state, args.confirm_idle)
-                state["status"] = "abandoned"
-                store(root, repo, state)
-                print("Goal abandoned without reverting project files")
-                return
-            if args.action == "start":
-                definition = read_definition(args.goal_file, repo)
-                state = create(root, repo, definition, args.minutes, args.harness,
-                               native_path(args.harness, args.executable))
-            else:
-                state = resume_goal(root, repo, args)
-            state = run(root, repo, state, started=started)
-            print(json.dumps({"goal_id": state["goal_id"], "status": state["status"],
-                              "reason": state.get("reason", ""), "remaining_seconds": state["remaining_seconds"]},
-                             ensure_ascii=True))
-            if state["status"] not in ("completed", "paused"):
-                raise SystemExit(1)
-    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
-        parser.exit(1, "ERROR: " + str(exc) + "\n")
+    verify_runtime_module(Path(__file__).resolve().parent, "goal_cli")
+    from goal_cli import main as run_cli
+    run_cli(sys.modules[__name__])
 
 
 if __name__ == "__main__":

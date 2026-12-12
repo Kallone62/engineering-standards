@@ -1,0 +1,162 @@
+"""Turn product defects into ordinary Goal Engine work and reopen the final audit."""
+from string import Template
+from pathlib import PurePosixPath
+import re
+
+import goal
+from project_inputs import REVIEW, RISK, template, write_json, write_once
+from project_plan import QUEUE, decision_rows, path_in, read, read_json, registry
+
+
+def decision_audit(repo, locations):
+    record = registry(repo)
+    criteria = {}
+    handoff = locations["devir"]
+    if locations.get("devir_bolumu"):
+        handoff += f" — bölüm: {locations['devir_bolumu']}"
+    for decision in decision_rows(repo, record=record):
+        path = decision["path"]
+        if path in record.get("kapsam_disi", {}):
+            continue
+        key = "karar_" + goal.json_hash(path)[:58]
+        if key in criteria:
+            raise ValueError(f"Son denetim karar ölçütü çakışıyor: {path}")
+        criteria[key] = (
+            f"{path} içindeki tüm geçerli ürün kararları, gerçek ürün çalıştırılarak veya kullanılacağı "
+            "biçimde gözlenerek karşılaştırıldı. Her kararın karşılığı gözlenen kanıtla gösterildi. "
+            f"Uyumsuz veya eksik her sonuç {locations['bulgu_girdileri']} kaydına ilgili tamamlanmış iş "
+            f"kimliği, kusur ve kanıtıyla yazıldı. Açık uyumsuzlukta fail, yetersiz kanıtta insufficient. "
+            f"Sonuç ve ürünü açma yolu {handoff} kaydında özetlendi.")
+    criteria["urun_denetime_devir"] = (
+        f"{handoff} kaydı, karar karşılaştırmasının sonucunu, açık sınırları ve sahibin gerçek ürünü "
+        "nerede, nasıl açıp görebileceğini özetliyor.")
+    return criteria
+
+
+def definition(repo, row, locations, *, include_decisions=True):
+    spec = goal.spec(read_json(repo, row["hedef"]))
+    contract = row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")
+    criteria = dict(spec["acceptance_criteria"])
+    criteria["project_lifecycle"] = (
+        f"İş sözleşmesi {contract} ve kabul ölçütleri güncel kanıtlarla tamamlandı. "
+        "Geçerli davranış, ilgili bir teknik kontrolle sınandı. Devir kaydı güncel.")
+    if row["denetim"] == "tam":
+        criteria["full_assurance"] = "Spec ve hedefte tarif edilen ağır doğrulamaların ayrı kanıtları geçerli."
+    if row.get("tur") == "son-denetim":
+        audit = decision_audit(repo, locations) if include_decisions else {}
+        if criteria.keys() & audit.keys():
+            raise ValueError("Son denetim için ayrılmış ölçüt adı hedef dosyasında yeniden kullanılmış")
+        criteria.update(audit)
+    return goal.spec({
+        "objective": spec["objective"],
+        "constraints": [
+            *spec["constraints"],
+            f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
+            f"Sahip soruları {locations['sorular']}. Kayıt {QUEUE}.",
+            RISK, REVIEW,
+            "Ürün sonucunu değiştiren soru dışında teknik kararları kendin ver ve devir kaydına yaz.",
+            f"Önceki bir spec'te kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
+            "alanlarıyla ekle. Yeni veya tekrar eden bir kusur için benzersiz kimlik kullan. "
+            "Sırayı ve bulgu sicilini değiştirme.",
+        ],
+        "acceptance_criteria": criteria,
+    })
+
+
+def independent(history, completed):
+    """Read existing bound evidence, including earlier rejections of the same turn."""
+    records = {}
+    for attempt in history:
+        for row in (*attempt.get("stop_rejections", []), attempt):
+            proof = row.get("independent_findings") or row.get("review_feedback") or {}
+            identity = row.get("receipt_identity") or {}
+            if (proof.get("version") != row.get("version")
+                    or not all(re.fullmatch(r"[0-9a-f]{64}", identity.get(key) or "")
+                               for key in ("goal_id", "attempt", "nonce", "spec_sha256"))
+                    or not all(re.fullmatch(r"[0-9a-f]{64}", proof.get(key) or "")
+                               for key in ("request_sha256", "response_sha256"))):
+                continue
+            for finding in (proof.get("finding_review") or {}).get("new", []):
+                description = finding["description"]
+                if not description.startswith("[spec:"):
+                    continue
+                targets = [key for key in completed if description.startswith(f"[spec:{key}]")]
+                key = max(targets, key=len, default=None)
+                if key is None or not description[len(f"[spec:{key}]"):].strip():
+                    raise ValueError(f"Bağımsız bulgunun tamamlanmış spec bağı geçersiz: {description}")
+                defect = description[len(f"[spec:{key}]"):].strip()
+                name = "review-" + goal.json_hash([identity["goal_id"], key, " ".join(defect.split())])
+                records.setdefault(name, {"id": name, "spec": key, "kusur": defect,
+                                          "kanit": finding["evidence"],
+                                          "kaynak": "review:" + proof["response_sha256"]})
+    return records
+
+
+def repair_row(finding, locations):
+    name = "duzeltme-" + goal.json_hash(finding["id"])
+    folder = PurePosixPath(locations.get("duzeltmeler", PurePosixPath(locations["bulgular"]).parent))
+    return {
+        "id": name, "spec": (folder / f"{name}.md").as_posix(),
+        "hedef": (folder / f"{name}.json").as_posix(), "depends_on": [finding["spec"]],
+        "sahiplik": [(folder / f"{name}-kanit.md").as_posix()],
+        "durum": "bekliyor", "denetim": "standart", "tur": "duzeltme",
+    }
+
+
+def repair_files(repo, row, finding, original, locations):
+    evidence = row["sahiplik"][0]
+    contract = original["spec"] + (f" — bölüm: {original['bolum']}" if original.get("bolum") else "")
+    body = Template(template("project-repair.md")).substitute(
+        finding=finding["id"], spec=contract, evidence=evidence, findings=locations["bulgular"])
+    spec = goal.spec({
+        "objective": f"{finding['id']} bulgusunu gider: {finding['kusur']}",
+        "constraints": [
+            RISK,
+            f"İlgili iş sözleşmesi {contract}. Bulgunun kanıtı: {finding['kanit']}",
+            "İlgili spec'in sahip olduğu kodu bu bulgu kapsamında düzelt. Yeni ürün tercihi yapma.",
+            f"Başarısız ve başarılı çalıştırmaların komutunu ve gözlenen sonucu {evidence} dosyasına yaz.",
+        ],
+        "acceptance_criteria": {
+            "red_green": ("Aynı yeniden üretim testi düzeltmeden önce kusur nedeniyle kırmızı, "
+                          "düzeltmeden sonra yeşil. Her iki çalışma bağımsız kanıtla değerlendirildi."),
+            "regression": "İlgili sözleşme ve onaylı kontroller geçiyor.",
+        },
+    })
+    for name, value in ((row["spec"], body), (row["hedef"], spec)):
+        if not path_in(repo, name).exists():
+            if isinstance(value, str):
+                write_once(repo, name, value)
+            else:
+                write_json(repo, name, value)
+        elif (read(repo, name) if isinstance(value, str) else read_json(repo, name)) != value:
+            raise ValueError(f"Düzeltme dosyasında yönetilmeyen değişiklik: {name}")
+
+
+def reconcile(repo, rows, final, found, intake, reviewed, completed, locations):
+    merged = {key: dict(value) for key, value in found.items()}
+    entries = {key: dict(value) for key, value in rows.items()}
+    fresh = False
+    if reviewed.keys() & intake.keys():
+        raise ValueError("Ajan ve bağımsız inceleme bulgularının kimliği çakışıyor")
+    for key, finding in {**intake, **reviewed}.items():
+        if key in merged:
+            if any(merged[key][field] != finding[field] for field in ("spec", "kusur", "kanit")):
+                raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
+            continue
+        if finding["spec"] not in completed:
+            raise ValueError(f"Bulgu daha önce doğrulanmış bir spec'e bağlı olmalı: {key}")
+        row = repair_row(finding, locations)
+        if row["id"] in entries:
+            raise ValueError(f"Düzeltme hedefi kimliği çakışıyor: {row['id']}")
+        repair_files(repo, row, finding, rows[finding["spec"]], locations)
+        entries[row["id"]] = row
+        merged[key] = {**finding, "durum": "acik", "duzeltme": row["id"],
+                       "kaynak": finding.get("kaynak", "proje denetimi")}
+        fresh = True
+    for finding in merged.values():
+        finding["durum"] = "kapali" if finding["duzeltme"] in completed else "acik"
+    # The first eligible row is a repair when a previous spec has an open defect.
+    ordered = [row for row in entries.values() if row.get("tur") == "duzeltme"]
+    ordered.extend(row for key, row in entries.items() if key != final and row.get("tur") != "duzeltme")
+    ordered.append(entries[final])
+    return ordered, list(merged.values()), fresh

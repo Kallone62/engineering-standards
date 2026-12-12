@@ -23,6 +23,12 @@ class ImpactTests(unittest.TestCase):
             git("init", "-q")
             git("add", ".")
             candidate = git("write-tree")
+            git("rm", "--cached", "-q", "engineering-standards/goal_cli.py",
+                *(f"engineering-standards/{name}" for name in b.PROJECT_RUNTIME))
+            pre_cli = base / "before-goal-cli"
+            b.export_runtime(repo, git("write-tree"), pre_cli)
+            self.assertTrue((pre_cli / "engineering-standards" / "goal.py").exists())
+            self.assertFalse((pre_cli / "engineering-standards" / "goal_cli.py").exists())
             git("rm", "--cached", "-q", "engineering-standards/goal.py")
             git("rm", "--cached", "-r", "-q", "docs/rules")
             baseline = git("write-tree")
@@ -57,6 +63,11 @@ class ImpactTests(unittest.TestCase):
                 self.assertIn("Belgeler", child.stdout)
             self.assertEqual((project / "engineering" / "goal.py").read_text(encoding="utf-8"),
                              (engine / "goal.py").read_text(encoding="utf-8"))
+            for name in ("goal_cli.py", *b.PROJECT_RUNTIME):
+                self.assertEqual((project / "engineering" / name).read_text(encoding="utf-8"),
+                                 (exported / "engineering-standards" / name).read_text(encoding="utf-8"))
+            self.assertEqual((project / "engineering" / "project-engine.md").read_text(encoding="utf-8"),
+                             (exported / "docs" / "project-engine.md").read_text(encoding="utf-8"))
             self.assertTrue((project / "engineering" / "methods.py").is_file())
             self.assertTrue((project / "engineering" / "method_admission.py").is_file())
             self.assertEqual((project / "engineering" / "review_findings.py").read_text(encoding="utf-8"),

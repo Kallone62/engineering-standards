@@ -1,0 +1,432 @@
+"""Sequence Project Engine work around the existing single Goal Engine slot."""
+from functools import partial
+import os
+import secrets
+import time
+
+import goal
+import lifecycle as life
+from hook_runtime import configured_checks
+from project_inputs import verify_existing, write_json
+from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
+                          questions, queue_rows, read_json, record_paths, registry)
+from project_policy import approve_product, prepare_bootstrap, proposals
+from project_repairs import definition, independent, reconcile
+
+SETUP = "@kurulum"
+POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
+
+
+def journal_path(root, repo):
+    base = goal.state_path(root, repo)
+    return base.with_name("project-engine-" + base.name)
+
+
+def load(root, repo):
+    folder = root / "engineering-state"
+    path = journal_path(root, repo) if folder.exists() or folder.is_symlink() else None
+    if path is None or (not path.exists() and not path.is_symlink()):
+        return {**POLICY_STATE, "approvals": [], "schema": 1, "project": str(repo), "setup": None, "jobs": {}, "done": {},
+                "plan": {}, "paths": {}, "findings": [], "inputs": None, "original_files": None,
+                "release_version": None,
+                "remaining_seconds": 0, "harness": None,
+                "last": {"status": "pending", "reason": ""}, "publish": None}
+    state = life.load(path)
+    if state.get("schema") != 1 or state.get("project") != str(repo):
+        raise ValueError("Geçersiz Project Engine çalışma kaydı")
+    state.setdefault("approvals", [])
+    for key, value in POLICY_STATE.items():
+        state.setdefault(key, value)
+    return state
+
+
+def store(root, repo, state):
+    life.save(journal_path(root, repo), state)
+
+
+def restore_publish(root, repo, state):
+    pending = state["publish"]
+    if pending is None:
+        return
+    changes = ((QUEUE, pending["old_record"], pending["record"]),
+               (pending["findings_path"], pending["old_findings"], pending["findings"]))
+    actual = {name: read_json(repo, name) for name, _, _ in changes}
+    for name, before, after in changes:
+        if actual[name] not in (before, after):
+            raise ValueError(f"Bekleyen sıra güncellemesiyle eşzamanlı değişiklik: {name}")
+    for name, _, after in changes:
+        if actual[name] != after:
+            write_json(repo, name, after)
+    state["publish"] = None
+    store(root, repo, state)
+
+
+def contract_hash(repo, row, locations, *, include_decisions=True):
+    return goal.json_hash([{k: v for k, v in row.items() if k != "durum"},
+                           document(repo, row["spec"], row.get("bolum")),
+                           definition(repo, row, locations, include_decisions=include_decisions)])
+
+
+def contracts(repo, rows, locations):
+    return {name: contract_hash(repo, row, locations) for name, row in rows.items()}
+
+
+def blocked_targets(rows, opened):
+    blocked = {name for value in opened.values() if value["engelleyici"] for name in value["hedefler"]}
+    while True:
+        extra = {name for name, row in rows.items() if blocked.intersection(row.get("depends_on", []))}
+        if extra <= blocked:
+            return blocked
+        blocked.update(extra)
+
+
+def eligible(rows, final, blocked, done):
+    for name, row in rows.items():
+        if name in done or name in blocked or not set(row.get("depends_on", [])) <= done.keys():
+            continue
+        if name != final or set(rows) - {final} <= done.keys():
+            return name
+    return None
+
+
+def queue_status(row, state, *, finishing=None):
+    key = row["id"]
+    if key in state["done"]:
+        return "tamamlandi"
+    return "suruyor" if key in state["jobs"] and key != finishing else "bekliyor"
+
+
+def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
+    restore_publish(root, repo, state)
+    if state["original_files"] is not None:
+        verify_existing(repo, state["original_files"])
+    record = registry(repo)
+    if not setup and state["reviewed_checks"] is not None:
+        if goal.json_hash(proposals(record)) != state["reviewed_checks"]:
+            raise ValueError("Ürün kontrol listesi değişti. revise ile yeniden doğrula.")
+    locations = record_paths(repo, record)
+    rows, final, opened, found, intake = check(repo, record)
+    if goal.json_hash(decision_rows(repo, record=record)) != state["inputs"]:
+        raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
+    current = contracts(repo, rows, locations)
+    if list(found.values()) != state["findings"]:
+        raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
+    if setup:
+        state["done"] = {key: proof for key, proof in state["done"].items()
+                         if key != final and proof["contract"] == current.get(key)}
+        while True:
+            invalid = {key for key in state["done"] if set(rows[key].get("depends_on", [])) - state["done"].keys()}
+            if not invalid:
+                break
+            for key in invalid:
+                del state["done"][key]
+    elif locations != state["paths"] or list(current.items()) != list(state["plan"].items()):
+        legacy = {**current, final: contract_hash(repo, rows[final], locations, include_decisions=False)}
+        if locations != state["paths"] or list(legacy.items()) != list(state["plan"].items()):
+            raise ValueError("Doğrulanmış sıra veya spec değişti. revise gerekir.")
+        if final in state["jobs"]:
+            job_id = state["jobs"][final]["goal_id"]
+            active_path = goal.state_path(root, repo)
+            active = goal.load(root, repo) if active_path.exists() else None
+            if not active or active["goal_id"] != job_id or active["status"] not in goal.TERMINAL:
+                raise ValueError("Önce eski son denetimi Goal Engine üzerinden güvenli biçimde kapat.")
+            state["jobs"].pop(final)
+        state["done"].pop(final, None)
+    already_done = set(state["done"])
+    if finished and finished != SETUP:
+        state["done"][finished] = {"contract": current[finished],
+                                    "goal_id": state["jobs"][finished]["goal_id"]}
+    reviewed = independent(history, already_done)
+    queued, findings, fresh = reconcile(repo, rows, final, found, intake, reviewed, already_done, locations)
+    # A verified correction may close its finding; a newly discovered defect reopens the audit.
+    for finding in findings:
+        finding["durum"] = "kapali" if finding["duzeltme"] in state["done"] else "acik"
+    if fresh:
+        state["done"].pop(final, None)
+    if final not in state["done"] or finished == final:
+        state["release_version"] = None
+    for row in queued:
+        status = queue_status(row, state, finishing=finished)
+        if "durum" in row or status != "bekliyor":
+            row["durum"] = status
+    state["plan"] = contracts(repo, {row["id"]: row for row in queued}, locations)
+    state["paths"] = locations
+    state["findings"] = findings
+    if finished:
+        state["jobs"].pop(finished)
+    if setup:
+        state["setup"] = None
+        state["original_files"] = None
+    state["publish"] = {"old_record": record, "old_findings": list(found.values()),
+                        "record": {**record, "sira": queued}, "findings": findings,
+                        "findings_path": locations["bulgular"]}
+    store(root, repo, state)
+    restore_publish(root, repo, state)
+    if finished == final and final in state["done"]:
+        state["release_version"] = life.fingerprint(repo)
+        store(root, repo, state)
+    return {row["id"]: row for row in queued}, final, opened
+
+
+def snapshot(repo, state):
+    if state["setup"] is not None:
+        setup = state["setup"]["action"]
+    else:
+        setup = None
+    rows, opened = {}, {}
+    if path_in(repo, QUEUE).exists():
+        record = registry(repo)
+        if record.get("sira"):
+            rows, _ = queue_rows(repo, record)
+            opened = questions(repo, rows)
+    return {"kurulum": setup, "sira": [{**row, "durum": queue_status(row, state)}
+                                      for row in rows.values()],
+            "acik_sorular": opened,
+            "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
+            "hedef_durumlari": state["jobs"], "son_durum": state["last"],
+            "onaylar": state["approvals"],
+            "kalan_saniye": state["remaining_seconds"]}
+
+
+def parked_path(root, repo, identity):
+    return goal.state_path(root, repo).with_name("project-parked-" + identity + ".json")
+
+
+def verify_completion(native, job):
+    if native["status"] != "completed":
+        return False
+    last = native["history"][-1] if native["history"] else {}
+    identity = last.get("receipt_identity", {})
+    results = last.get("results", {})
+    if (last.get("status") != "completed" or native["goal_id"] != job["goal_id"]
+            or native["spec_sha256"] != job["spec_sha256"]
+            or identity.get("goal_id") != job["goal_id"]
+            or identity.get("spec_sha256") != job["spec_sha256"]
+            or identity.get("attempt") != native.get("attempt")
+            or not matches(DIGEST, identity.get("nonce")) or not matches(DIGEST, last.get("review_sha256"))
+            or results != dict.fromkeys(native["spec"]["acceptance_criteria"], "pass")):
+        raise ValueError("Goal Engine tamamlanma makbuzu hedef veya kabul ölçütleriyle eşleşmiyor")
+    return True
+
+
+def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle):
+    active = goal.state_path(root, repo)
+    current = goal.load(root, repo) if active.exists() or active.is_symlink() else None
+    job = state["jobs"].get(key)
+    expected = goal.json_hash(spec)
+    if job and job["spec_sha256"] != expected:
+        raise ValueError(f"Başlamış hedefin sözleşmesi değiştirildi: {key}")
+    if job and current and current["goal_id"] == job["goal_id"] and current["status"] == "abandoned":
+        state["jobs"].pop(key)
+        job = None
+    if current and current["status"] not in goal.TERMINAL and (
+            job is None or current["goal_id"] != job["goal_id"]):
+        raise ValueError("Başka bir Goal Engine hedefi çalışıyor. Önce onu güvenli biçimde kapat.")
+    if job is None:
+        job = {"goal_id": secrets.token_hex(32), "spec_sha256": expected,
+               "status": "pending", "reason": ""}
+        state["jobs"][key] = job
+        store(root, repo, state)
+    if current is None or current["goal_id"] != job["goal_id"]:
+        parked = parked_path(root, repo, job["goal_id"])
+        if parked.exists() or parked.is_symlink():
+            if parked.is_symlink():
+                raise ValueError("Bağlantılı bekleyen Goal Engine kaydı")
+            if current is not None:
+                life.save(active.with_name("goal-history-" + current["goal_id"] + ".json"), current)
+            os.replace(parked, active)
+            current = goal.load(root, repo)
+        elif job["status"] == "pending":
+            current = goal.create(root, repo, spec, goal.time_left(deadline) / 60, harness,
+                                  goal.native_path(harness), goal_id=job["goal_id"])
+        else:
+            raise ValueError("Sıradaki işe bağlı Goal Engine durumu bulunamadı")
+    if current["goal_id"] != job["goal_id"] or current["spec_sha256"] != expected:
+        raise ValueError("Sıradaki iş ve Goal Engine kimliği uyuşmuyor")
+    if verify_completion(current, job):
+        return current
+    goal.recover(current, confirm_idle)
+    if goal.approval(root, repo) != current["approved_sha256"]:
+        raise ValueError("Onaylı lifecycle politikası değişti. Hedefi kapatıp yeniden başlat.")
+    if harness != current["harness"]:
+        current.update(harness=harness, executable=str(goal.native_path(harness)))
+    goal.pause_path(root, repo).unlink(missing_ok=True)
+    return current
+
+
+def stop_status(root, repo, state, deadline, status, reason=""):
+    state["remaining_seconds"] = max(0, deadline - time.monotonic())
+    state["last"] = {"status": status, "reason": reason}
+    store(root, repo, state)
+    return state["last"]
+
+
+def park_goal(root, repo, job, native=None, *, confirm_idle=False):
+    """Release the shared slot only after a safe, closed Goal Engine pause."""
+    active = goal.state_path(root, repo)
+    if not active.exists() or not job:
+        return
+    native = goal.load(root, repo) if native is None else native
+    if native["goal_id"] != job["goal_id"]:
+        return
+    if native["status"] not in goal.TERMINAL:
+        goal.recover(native, confirm_idle)
+        if native.get("started_at") is not None:
+            raise ValueError("Bekleyen Goal Engine turu güvenli biçimde kapanmadı")
+        parked = parked_path(root, repo, job["goal_id"])
+        if parked.exists() or parked.is_symlink():
+            raise ValueError("Bekleyen hedefin yinelenen durum kaydı")
+        native["status"] = "paused"
+        goal.store(root, repo, native)
+        os.replace(active, parked)
+
+
+def waiting_for_repairs(state, key, rows, blocked):
+    return rows[key].get("tur") != "duzeltme" and any(
+        item["durum"] == "acik" and item["spec"] in state["done"] and item["duzeltme"] not in blocked
+        for item in state["findings"])
+
+
+def retire_parked_jobs(root, repo, state):
+    active = goal.state_path(root, repo)
+    native = goal.load(root, repo) if active.exists() else None
+    for key, job in state["jobs"].items():
+        if key == SETUP:
+            continue
+        if native and native["goal_id"] == job["goal_id"] and native["status"] == "abandoned":
+            continue
+        path = parked_path(root, repo, job["goal_id"])
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("Başlamış ürün hedefi var. Önce etkin işi güvenli biçimde kapat.")
+        parked = life.load(path)
+        if (parked.get("status") != "paused" or parked.get("started_at") is not None
+                or parked.get("goal_id") != job["goal_id"] or parked.get("spec_sha256") != job["spec_sha256"]):
+            raise ValueError("Başlamış ürün hedefi var. Önce etkin işi güvenli biçimde kapat.")
+    state["jobs"] = {key: job for key, job in state["jobs"].items() if key == SETUP}
+
+
+def approved_product_checks(root, repo):
+    approved = goal.approval(root, repo)
+    checks = configured_checks(repo, approved)
+    if not any(not (check["argv"][-2:] == ["check", "--lifecycle"]
+                    and any(os.path.basename(arg).casefold() == "project.py" for arg in check["argv"][:-2]))
+               for check in checks):
+        raise ValueError("Ürün hedefleri için lifecycle'da onaylı bir ürün testi gerekli. "
+                         "Proje kaydındaki urun_kontrolleri alanını ve mevcut politikayı incele.")
+
+
+def drive(root, repo, state, harness, deadline, *, confirm_idle=False):
+    try:
+        return drive_queue(root, repo, state, harness, deadline, confirm_idle)
+    except goal.BudgetExhausted as exc:
+        return stop_status(root, repo, state, deadline, "budget_exhausted", str(exc))
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        # Reload the durable record if a partially prepared change raised an error.
+        return stop_status(root, repo, load(root, repo), deadline, "blocked", str(exc))
+
+
+def stop_for_project_wait(root, repo, state, key, current):
+    if key == SETUP:
+        return False
+    rows, _, opened = sync_plan(root, repo, state, history=current["history"])
+    blocked = blocked_targets(rows, opened)
+    return key in blocked or waiting_for_repairs(state, key, rows, blocked)
+
+
+def drive_queue(root, repo, state, harness, deadline, confirm_idle):
+    state["harness"] = harness
+    store(root, repo, state)
+    while True:
+        restore_publish(root, repo, state)
+        if state["setup"] is not None:
+            setup = state["setup"]
+            key, spec = SETUP, setup["definition"]
+            if "owner_call" not in setup:
+                raise ValueError("Bekleyen kurulumun kayıtlı sahip çağrısı yok")
+            goal.time_left(deadline)
+            if setup["action"] == "init":
+                prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
+        else:
+            rows, final, opened = sync_plan(root, repo, state)
+            blocked = blocked_targets(rows, opened)
+            if final in state["done"] and state["release_version"] != life.fingerprint(repo):
+                state["done"].pop(final)
+                rows, final, opened = sync_plan(root, repo, state)
+            key = eligible(rows, final, blocked, state["done"])
+            for job_key in state["jobs"].keys() & rows.keys():
+                if job_key in blocked or waiting_for_repairs(state, job_key, rows, blocked):
+                    park_goal(root, repo, state["jobs"][job_key], confirm_idle=confirm_idle)
+            active = goal.state_path(root, repo)
+            if active.exists():
+                loaded = goal.load(root, repo)
+                running = next((name for name, job in state["jobs"].items()
+                                if job["goal_id"] == loaded["goal_id"]), None)
+                if (running in rows and running not in blocked and running not in state["done"]
+                        and loaded["status"] != "abandoned"):
+                    key = running
+            if key is None:
+                if blocked:
+                    return stop_status(root, repo, state, deadline, "owner_question", state["paths"]["sorular"])
+                if set(rows) != state["done"].keys() or any(
+                        item["durum"] == "acik" for item in state["findings"]):
+                    raise ValueError("Sıra veya açık bulgular doğrulanmış tamamlanma bekliyor")
+                goal.time_left(deadline)
+                return stop_status(root, repo, state, deadline, "ready")
+            goal.time_left(deadline)
+            approved_product_checks(root, repo)
+            spec = definition(repo, rows[key], state["paths"])
+        native = native_state(root, repo, state, key, spec, harness, deadline, confirm_idle)
+        job = state["jobs"][key]
+        if not verify_completion(native, job):
+            if key != SETUP:
+                rows, _, _ = sync_plan(root, repo, state)
+            started = time.monotonic()
+            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline))
+            goal.store(root, repo, native)
+
+            stop = partial(stop_for_project_wait, root, repo, state, key)
+            native = goal.run(root, repo, native, started=started, stop=stop)
+        job.update(status=native["status"], reason=native.get("reason", ""))
+        store(root, repo, state)
+        requested_pause = goal.pause_requested(root, repo, native)
+        if verify_completion(native, job):
+            if key != SETUP and key in blocked_targets(rows, questions(repo, rows)):
+                sync_plan(root, repo, state, history=native["history"])
+                state["jobs"].pop(key)
+                store(root, repo, state)
+                if requested_pause:
+                    return stop_status(root, repo, state, deadline, "paused")
+                continue
+            if key == SETUP:
+                if state["original_files"] is not None:
+                    verify_existing(repo, state["original_files"])
+                check(repo)
+                goal.time_left(deadline)
+                approve_product(root, repo, state, native, store, deadline)
+            sync_plan(root, repo, state, finished=key, history=native["history"], setup=key == SETUP)
+            if requested_pause:
+                return stop_status(root, repo, state, deadline, "paused")
+            continue
+        if key != SETUP:
+            rows, _, opened = sync_plan(root, repo, state, history=native["history"])
+            blocked = blocked_targets(rows, opened)
+            if native["status"] == "paused" and (key in blocked or waiting_for_repairs(state, key, rows, blocked)):
+                if not requested_pause:
+                    park_goal(root, repo, job, native)
+                    continue
+        return stop_status(root, repo, state, deadline, native["status"], job["reason"])
+
+
+def ready_summary(repo, state):
+    rows, _, opened, found, intake = check(repo)
+    if (state["last"]["status"] != "ready" or set(rows) != state["done"].keys()
+            or blocked_targets(rows, opened) or intake.keys() - found.keys()
+            or any(item["durum"] == "acik" for item in found.values())):
+        raise ValueError("Ürün özeti için sıra, bulgular ve son denetim kapanmış olmalı")
+    locations = record_paths(repo)
+    result = ["Ürün hazır, geri bildirim bekleniyor.", "", "Tamamlanan işler"]
+    result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}" for name in state["done"])
+    result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
+    if opened:
+        result.extend(("", f"Açık ürün soruları {locations['sorular']} dosyasında."))
+    return "\n".join(result)

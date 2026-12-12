@@ -1,6 +1,6 @@
 # AI Mühendislik İlkeleri
 
-11 Aralık 2026 · v0.23 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
+12 Aralık 2026 · v0.24 — Farklı projelerde yeniden kullanılabilir tasarım ilkeleri.
 
 ## 1. Temel yaklaşım
 
@@ -91,6 +91,8 @@ Bir modelin muhakemesi, kendisine verilen görevin amacına ve hangi açıdan in
 Üretim sırasında kullanılan muhakeme açısı, ortaya çıkan sonucun bütün eksikliklerini tespit etmek için yeterli olmayabilir. Amacımız, çıktının ilgili tüm açılardan bağımsız ve kanıta dayalı olarak değerlendirilmesini sağlamak, böylece tek bir muhakeme odağından kaynaklanabilecek kör noktaları azaltmaktır. Her değerlendirme açısı kendi amacı doğrultusunda korunmalıdır. Bu ihtiyacın nasıl karşılanacağını orkestratör belirler. Denetim ajanının görevi mutlaka hata bulmak değil, hata olup olmadığını kanıta dayanarak belirlemektir. Ayrı bakış açıları hatasızlığı garanti etmez; bulunan sorunlar ve kabul kararları gerçek kanıtlar ve uygulanabilir testlerle doğrulanır. Bu ilke yalnızca kod mühendisliğine değil, AI ile gerçekleştirilen diğer işlere de uygulanır.
 
 ## 4. Orkestrasyon
+
+**Proje yürütme imkânı:** Kurulu `project.py`, sohbetten verilen karar dosyalarıyla `init` üzerinden projeyi kurup hedefleri sırayla çalıştırabilir, `run` ile sürdürebilir ve sahibin geri bildirim metnini `revise --feedback-text` ile yeni hedeflere çevirebilir. Komutlar [Project Engine kılavuzunda](project-engine.md) açıklanır.
 
 Orkestratör sistemin bütününe ilişkin muhakemeden sorumludur. Uzman ajanlar kendi görevleri üzerinde eksiksiz muhakeme yürütürken orkestratör, kullanıcının amacı, gereksinimleri, değişmez kuralları ve kabul kriterleri doğrultusunda bütünsel planlama ve karar verme, işlerin seçilmesi ve atanması, sonuçlarının alınması ve ortak operasyonun yönetilmesini sağlar.
 
