@@ -81,7 +81,7 @@ def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
         if harness != "codex":
             raise ValueError(f"Bağımsız inceleyici gerekli. {REVIEWER_HINT}")
         try:
-            reviewer = goal.native_path("codex")
+            reviewer = goal.native_path("codex", state.get("executables", {}).get("codex"))
         except (OSError, ValueError) as exc:
             raise ValueError(f"Bağımsız inceleyici için native Codex çalıştırılabilir dosyası gerekli. "
                              f"{REVIEWER_HINT} Ayrıntı: {exc}") from exc

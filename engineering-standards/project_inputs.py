@@ -175,7 +175,9 @@ def verify_existing(repo, baseline):
                               (name.casefold() == "agents.md" and path.stat().st_size > size))
                          and sha_file(path, prefix=size) == digest)
         if not unchanged:
-            raise ValueError(f"Kurulum mevcut dosyayı değiştirdi veya taşıdı: {name}")
+            raise ValueError(f"Kurulum mevcut dosyayı değiştirdi veya taşıdı: {name}. "
+                             "Bu dosya kurulumdan önce vardı ve sonradan değişti. "
+                             "Proje sahibi olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
 def setup_definition(action, feedback):

@@ -28,6 +28,19 @@ class InstallerTests(unittest.TestCase):
         return {p.relative_to(self.target).as_posix(): p.read_bytes()
                 for p in self.target.rglob("*") if p.is_file()}
 
+    def test_update_warns_only_for_changed_hook_definitions(self):
+        self.act("install")
+        path = self.target / ".codex/hooks.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["hooks"]["Stop"][0]["hooks"][0]["timeout"] += 1
+        path.write_text(json.dumps(data), encoding="utf-8")
+        message = self.act("update")
+        self.assertIn("codex", message)
+        self.assertIn("/hooks", message)
+        self.assertNotIn("claude", message)
+        self.assertNotIn("antigravity", message)
+        self.assertNotIn("/hooks", self.act("update"))
+
     def test_install_and_idempotence(self):
         self.act("install")
         before = self.snapshot()
