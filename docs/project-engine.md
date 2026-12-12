@@ -41,6 +41,7 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
     "sorular": "Sahibin karar bekleyen soruları.json",
     "bulgular": "kanıt/bulgular.json",
     "bulgu_girdileri": "kanıt/inceleme notları.json",
+    "sistem_kararlari": "tasarım/Teknik seçimler.json",
     "devir": "Ürün.md",
     "devir_bolumu": "Ürünü açma",
     "duzeltmeler": "kanıt/onarım"
@@ -67,6 +68,10 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
 ```
 
 Örnek, `init` tarafından eklenen `kararlar` dizisinin üstüne eklenir. Karar kayıtları proje göreli `path`, `sha256` ve varsa dış `source` taşır. Bağlı işlerde `karar_atiflari` kullanılır. Gerekçeli kapsam dışı kararlar kökteki `kapsam_disi` nesnesinde yol ve gerekçe olarak kaydedilir. `depends_on` diğer işlerin kimliklerini, `sahiplik` sorumlu olunan dosya yollarını belirtir. Hedef dosyası mevcut Goal Engine’in `objective`, `constraints` ve `acceptance_criteria` sözleşmesini kullanır.
+
+Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu dosyaya atıf verir. JSON listesinde her teknik kararın benzersiz `id`, `konu`, `karar`, `gerekce` ve etkilediği sıra kimliklerini içeren `hedefler` listesi bulunur. Dayanak olarak `karar_atiflari` içinde kayıtlı sahip dosyalarının yolları veya `ilkeler` içinde mühendislik ilkeleri verilir. İkisi birlikte kullanılabilir. `elenen_secenekler` nesnesinde anahtar seçeneği, değer ret gerekçesini belirtir. Seçenek yoksa boş nesneyle birlikte `secenek_yok_gerekcesi` yazılır.
+
+`init` ve `revise` kapanışında en az `proje_duzeni` ve `is_bolumu` konularının gerekçeleri bulunur. İnceleyici doğrulanan yolu ve kararları `mechanical_evidence.project_setup.system_decisions_verified` içinde görür. İş ajanı, ürünü veya sonraki işleri etkileyen seçimini aynı listeye ekleyebilir. Önceki kararlara `dayandigi_kararlar`, yerini aldığı kararlara `gecersiz_kildigi` kimlik listesiyle bağlanır. Her iki ilişki de döngüsüz olmalıdır. Motor sıra eşitlemesinde doğruladığı kararların özetlerini proje dışında saklar. Sonraki kontroller eski satırların silinmesini, taşınmasını veya değiştirilmesini reddeder. Bu kaydı içermeyen eski projeler `status`, `run` ve `check` ile sürdürülebilir. İlk revizyonda kayıt eklenir.
 
 `urun_kontrolleri` listesi mevcut lifecycle biçimini kullanır. Her kontrol `name`, `argv` ve isteğe bağlı `timeout_seconds` taşır. Onay mevcut kontrol ve inceleme kurallarına tabidir. Kayıt, makbuzun Git kapsamına girmeli. Kontroller proje kökünde, mevcut lifecycle çalıştırıcısının izinleriyle çalışır.
 

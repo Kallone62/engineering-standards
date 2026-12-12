@@ -9,7 +9,7 @@ import lifecycle as life
 from hook_runtime import configured_checks
 from project_inputs import verify_existing, write_json
 from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
-                          questions, queue_rows, read_json, record_paths, registry, sha_file)
+                          questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals
 from project_repairs import definition, independent, reconcile
 
@@ -53,6 +53,11 @@ def setup_review_evidence(root, repo, binding):
     if goal.json_hash(decisions) != state["inputs"]:
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
     evidence = {"action": action, "decision_records_verified": decisions}
+    paths = record_paths(repo, record)
+    rows, _ = queue_rows(repo, record)
+    evidence["system_decisions_verified"] = {
+        "entries": system_decisions(repo, paths, rows, decisions, state),
+        "path": paths["sistem_kararlari"]}
     if action == "init":
         baseline = state["original_files"]
         if not isinstance(baseline, dict):
@@ -64,12 +69,10 @@ def setup_review_evidence(root, repo, binding):
         evidence["original_files"] = {"baseline": baseline, "verified": True,
                                      "agents_md_rule": "original bytes retained as prefix"}
     elif action == "revise":
-        paths = record_paths(repo, record)
         if read_json(repo, paths["bulgular"]) != state["findings"]:
             raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
         evidence["verified_findings"] = state["findings"]
         evidence["previous_contracts"] = state["plan"]
-        rows, _ = queue_rows(repo, record)
         evidence["current_contracts"] = contracts(repo, rows, paths)
     else:
         raise ValueError("Geçersiz kurulum işlemi")
@@ -141,7 +144,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
         if goal.json_hash(proposals(record)) != state["reviewed_checks"]:
             raise ValueError("Ürün kontrol listesi değişti. revise ile yeniden doğrula.")
     locations = record_paths(repo, record)
-    rows, final, opened, found, intake = check(repo, record)
+    rows, final, opened, found, intake, entries = check(repo, record, state=state, setup=setup)
     if goal.json_hash(decision_rows(repo, record=record)) != state["inputs"]:
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
     current = contracts(repo, rows, locations)
@@ -187,6 +190,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
             row["durum"] = status
     state["plan"] = contracts(repo, {row["id"]: row for row in queued}, locations)
     state["paths"] = locations
+    state["sistem_kararlari"] = [goal.json_hash(entry) for entry in entries]
     state["findings"] = findings
     if finished:
         state["jobs"].pop(finished)
@@ -215,6 +219,9 @@ def snapshot(repo, state):
         if record.get("sira"):
             rows, _ = queue_rows(repo, record)
             opened = questions(repo, rows)
+        if "sistem_kararlari" in record.get("kayitlar", {}) or state.get("sistem_kararlari"):
+            system_decisions(repo, record_paths(repo, record), rows,
+                             decision_rows(repo, verify=False, record=record), state)
     return {"kurulum": setup, "sira": [{**row, "durum": queue_status(row, state)}
                                       for row in rows.values()],
             "acik_sorular": opened,
@@ -448,7 +455,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if key == SETUP:
                 if state["original_files"] is not None:
                     verify_existing(repo, state["original_files"])
-                check(repo)
+                check(repo, state=state)
                 goal.time_left(deadline)
                 approve_product(root, repo, state, native, store, deadline)
             sync_plan(root, repo, state, finished=key, history=native["history"], setup=key == SETUP)
@@ -466,7 +473,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
 
 
 def ready_summary(repo, state):
-    rows, _, opened, found, intake = check(repo)
+    rows, _, opened, found, intake, _ = check(repo, state=state)
     if (state["last"]["status"] != "ready" or set(rows) != state["done"].keys()
             or blocked_targets(rows, opened) or intake.keys() - found.keys()
             or any(item["durum"] == "acik" for item in found.values())):

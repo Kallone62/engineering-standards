@@ -26,7 +26,7 @@ def check_command(repo, lifecycle_check=False, state=None):
     try:
         if state is not None and state["original_files"] is not None:
             verify_existing(repo, state["original_files"])
-        _, _, opened, found, intake = check(repo)
+        _, _, opened, found, intake, _ = check(repo, state=state)
         proposals(registry(repo))
         if state is not None and state["inputs"] and goal.json_hash(decision_rows(repo)) != state["inputs"]:
             raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")

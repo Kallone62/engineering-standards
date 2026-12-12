@@ -9,6 +9,8 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 MUTANTS = [
+    ("project_plan.py", 'if [goal.json_hash(entry) for entry in entries[:len(previous)]] != previous:',
+     'if False:', "test_project.ProjectRun.test_verified_system_decisions_only_grow"),
     ("goal.py", 'and previous.get("review_context_sha256") == row.get("review_context_sha256")',
      'and True', "test_goal.GoalTests.test_review_stalls_only_on_repeated_obstacle_and_evidence"),
     ("goal.py", 'and previous.get("failed_checks") == row["failed_checks"]', 'and False',

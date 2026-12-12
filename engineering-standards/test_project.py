@@ -25,8 +25,9 @@ QUESTIONS = "sahip/Sorularım.data"
 FINDINGS = "kanıtlar/Gözlemler.json"
 INTAKE = "bildirimler.data"
 REPAIRS = "kanıtlar/İyileştirmeler"
+SYSTEM = "tasarım/Tercihler.data"
 LOCATIONS = {"sorular": QUESTIONS, "bulgular": FINDINGS, "bulgu_girdileri": INTAKE,
-             "devir": SPEC, "devir_bolumu": "Ürünü açma", "duzeltmeler": REPAIRS}
+             "devir": SPEC, "devir_bolumu": "Ürünü açma", "duzeltmeler": REPAIRS, "sistem_kararlari": SYSTEM}
 
 
 class ProjectFixture(ProjectTestSupport, unittest.TestCase):
@@ -76,6 +77,15 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
         if not (self.repo / SPEC).exists():
             self.write(SPEC, "\n\n".join(f"## {row['id']}\nİlgili davranışı gözle." for row in rows)
                        + "\n\n## Ürünü açma\nUygulamayı yerelde aç. Açık sınır: yerel veri.\n")
+        if not (self.repo / SYSTEM).exists():
+            write_json(self.repo, SYSTEM, [
+                {"id": "K1", "konu": "proje_duzeni", "karar": "Ortak ürün belgesi kullan.",
+                 "gerekce": "Aynı gereksinim tek yerde güncellenir.", "hedefler": [PRODUCT],
+                 "karar_atiflari": [DECISION], "elenen_secenekler": {"Ayrı belgeler": "Tekrar oluşturur."}},
+                {"id": "K2", "konu": "is_bolumu", "karar": "Teslim denetimini ayır.",
+                 "gerekce": "Ürün tamamlanınca bağımsız gözlem gerekir.", "hedefler": [FINAL],
+                 "ilkeler": ["Bağımsız doğrulama"], "dayandigi_kararlar": ["K1"],
+                 "elenen_secenekler": {}, "secenek_yok_gerekcesi": "Son denetim zorunlu."}])
         self.set_rows(rows, kayitlar=dict(LOCATIONS), urun_kontrolleri=[
             {"name": "ürün testi", "argv": ["python", "-m", "unittest"]}])
         return rows
@@ -105,6 +115,7 @@ class ProjectChecks(ProjectFixture):
         self.assertTrue(evidence["original_files"]["verified"])
         self.assertEqual(evidence["current_agents_md_sha256"], sha_file(self.repo / "AGENTS.md"))
         self.assertEqual(evidence["decision_records_verified"], decision_rows(self.repo))
+        self.assertEqual(evidence["system_decisions_verified"], {"path": SYSTEM, "entries": read_json(self.repo, SYSTEM)})
         self.assertIsNone(project.setup_review_evidence(self.root, self.repo, {**binding, "goal_id": "other"}))
         self.write("AGENTS.md", "changed")
         with self.assertRaisesRegex(ValueError, "AGENTS.md"):
@@ -147,6 +158,31 @@ class ProjectChecks(ProjectFixture):
         self.assertEqual(self.cli_check()[0], 0)
         self.assertEqual({row["spec"] for row in self.rows}, {SPEC})
         self.assertFalse((self.repo / "proje").exists())
+
+    def test_system_decision_relationships(self):
+        first, second = read_json(self.repo, SYSTEM)
+        for change, error in [
+                ({"gerekce": " "}, "gerekçesi eksik"), ({"hedefler": ["?"]}, "hedefi"),
+                ({"karar_atiflari": ["yok.md"]}, "dayanağı"), ({"karar_atiflari": []}, "dayanağı"),
+                ({"dayandigi_kararlar": ["?"]}, "Bilinmeyen"), ({"id": "K2"}, "Yinelenen"),
+                ({"gecersiz_kildigi": ["K2"]}, "döngü"), ({"elenen_secenekler": {}}, "seçenek")]:
+            with self.subTest(change=change):
+                write_json(self.repo, SYSTEM, [{**first, **change}, second])
+                self.reject(error)
+
+    def test_setup_requires_both_decision_topics(self):
+        entries = read_json(self.repo, SYSTEM)
+        for action in ("init", "revise"):
+            for incomplete in ([], entries[:1]):
+                with self.subTest(action=action, incomplete=incomplete):
+                    write_json(self.repo, SYSTEM, incomplete)
+                    with self.assertRaisesRegex(ValueError, "proje düzeni ve iş bölümü"):
+                        project.check(self.repo, state={"setup": {"action": action}})
+        locations = dict(LOCATIONS)
+        del locations["sistem_kararlari"]
+        self.set_rows(self.rows, kayitlar=locations)
+        with self.assertRaisesRegex(ValueError, "Sistem kararları kaydı eksik"):
+            project.check(self.repo, setup=True)
 
     def test_whole_document_without_headings_is_a_valid_spec(self):
         whole = "sözleşmeler/tek görev"
@@ -266,6 +302,32 @@ class ProjectRun(ProjectFixture):
     def attempt(self, root, repo, native, deadline):
         self.calls.append((native["spec"]["objective"], deadline))
         return self.receipt(native)
+
+    def test_verified_system_decisions_only_grow(self):
+        self.install_plan()
+        state = load(self.root, self.repo)
+        first, second = read_json(self.repo, SYSTEM)
+        updated = {**first, "id": "K3", "karar": "Belgeleri ayır.", "gecersiz_kildigi": ["K1"]}
+        write_json(self.repo, SYSTEM, [first, second, updated])
+        self.assertEqual(project.check_command(self.repo, state=state), 0)
+        sync_plan(self.root, self.repo, state)
+        for entries in ([{**first, "gerekce": "Başka neden"}, second, updated], [first, second],
+                        [second, first, updated]):
+            write_json(self.repo, SYSTEM, entries)
+            with self.assertRaisesRegex(ValueError, "içeriği veya sırası değiştirildi"):
+                project.check(self.repo, state=load(self.root, self.repo))
+
+    def test_legacy_plan_without_system_decisions(self):
+        rows = self.make_plan()
+        locations = dict(LOCATIONS)
+        del locations["sistem_kararlari"]
+        self.set_rows(rows, kayitlar=locations)
+        state = load(self.root, self.repo)
+        state.update(inputs=goal.json_hash(decision_rows(self.repo)), paths=locations,
+                     plan=project_runtime.contracts(self.repo, {row["id"]: row for row in rows}, locations))
+        self.assertEqual(project.check_command(self.repo, state=state), 0)
+        self.assertEqual(len(project.snapshot(self.repo, state)["sira"]), len(rows))
+        self.assertEqual(self.run_queue(state)["status"], "ready")
 
     def run_queue(self, state, attempt=None, deadline=None):
         with patch.object(goal, "run_attempt", side_effect=attempt or self.attempt), redirect_stdout(StringIO()):

@@ -176,6 +176,7 @@ class StateMachineTests(fixture.LifecycleFixture):
             "assert {'independent','learning'} <= set(req['required'])\n"
             "setup=req['mechanical_evidence'].get('project_setup')\n"
             "if req['goal_review']['attempt']=='2'*64:\n"
+            "    assert [row['konu'] for row in setup['system_decisions_verified']['entries']]==['proje_duzeni','is_bolumu']\n"
             "    assert setup['original_files']['verified'] and setup['original_files']['baseline']=={'decisions.md':['file',20,hashlib.sha256(b'Fixture requirements').hexdigest()]}\n"
             "else: assert setup is None\n"
             "assert req['goal_review']['acceptance_criteria']=={'whole':'app.txt contains v2'}\n"
@@ -199,7 +200,18 @@ class StateMachineTests(fixture.LifecycleFixture):
             if i == 1:
                 digest = life.sha(record.read_bytes())
                 decisions = [{"path": "decisions.md", "sha256": digest}]
-                write_json(self.repo, QUEUE, {"kararlar": decisions})
+                locations = {key: key + ".json" for key in
+                             ("sorular", "bulgular", "bulgu_girdileri", "devir", "sistem_kararlari")}
+                write_json(self.repo, QUEUE, {"kararlar": decisions, "kayitlar": locations, "sira": [
+                    {"id": "audit", "spec": "plan.md", "hedef": "audit.json",
+                     "tur": "son-denetim", "denetim": "tam"}]})
+                write_json(self.repo, locations["sistem_kararlari"], [
+                    {"id": topic, "konu": topic, "karar": choice, "gerekce": reason,
+                     "hedefler": ["audit"], "karar_atiflari": ["decisions.md"],
+                     "elenen_secenekler": {"Combine with implementation": "Keep review independent"}}
+                    for topic, choice, reason in [
+                        ("proje_duzeni", "Separate audit spec", "Identify the audit contract"),
+                        ("is_bolumu", "Separate review job", "Check the completed product")]])
                 journal = project_runtime.load(self.root, self.repo)
                 journal.update(setup={"action": "init"}, inputs=goal.json_hash(decisions),
                                original_files={"decisions.md": ["file", len(record.read_bytes()), digest]},
