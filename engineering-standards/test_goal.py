@@ -299,6 +299,37 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(result.get("status"), "interrupted")
         self.assertIn("Codex'te /hooks ile hook güvenini yenileyin", goal.load(self.root, self.repo)["reason"])
 
+    def test_review_stalls_only_on_repeated_obstacle_and_evidence(self):
+        def attempt(root, repo, state, deadline):
+            index = len(state["history"])
+            reason, evidence = [("ilk", "A"), ("başka", "A"), ("başka", "B"), ("başka", "B")][index]
+            receipt = self.receipt("unverified")
+            receipt.update(rejected_review={"verdict": "insufficient", "blocking_reason": reason},
+                           mechanical_evidence={"project_setup": evidence})
+            return goal.evaluate_receipt(state, receipt, str(index))
+        with patch.object(goal, "run_attempt", side_effect=attempt) as launch, patch.object(goal.time, "sleep"):
+            goal.run(self.root, self.repo, self.state)
+        self.assertEqual(launch.call_count, 4)
+        saved = goal.load(self.root, self.repo)
+        self.assertEqual(saved["status"], "stalled")
+        self.assertIn("başka", saved["reason"])
+        self.assertIn("Proje sahibi", saved["reason"])
+
+    def test_structured_review_tracks_unresolved_finding_identity(self):
+        state = {"history": []}
+        finding = {"criterion": "scope", "lens": "spec", "description": "missing baseline",
+                   "evidence": "initial inspection", "kind": "finding"}
+        def record(verdict, new, prior):
+            feedback = {"verdict": verdict, "finding_review": {"new": new, "prior": prior}}
+            return goal.record(state, {"version": str(len(state["history"])), "status": "unverified",
+                                       "review_feedback": feedback, "review_context_sha256": "same"})
+        self.assertEqual(record("insufficient", [finding], []), "running")
+        first = goal.open_findings(state["history"])[0]["id"]
+        self.assertEqual(record("insufficient", [], [{"id": first, "status": "insufficient",
+                                                       "evidence": "still missing"}]), "stalled")
+        self.assertEqual(record("fail", [{**finding, "description": "another defect"}],
+                                [{"id": first, "status": "addressed", "evidence": "now verified"}]), "running")
+
     def test_only_consecutive_equal_failed_check_outputs_stall(self):
         checks = [("a", "1"), ("a", "2"), ("b", "2"), ("a", "1"), ("a", "1")]
         def attempt(root, repo, state, deadline):

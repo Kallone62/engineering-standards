@@ -183,6 +183,13 @@ def evaluate_receipt(state, receipt, version):
         rejected = receipt.get("rejected_review")
         if rejected and rejected.get("version", version) == version:
             result["review_feedback"] = feedback(rejected, version)
+            mechanical = receipt.get("mechanical_evidence", {})
+            result["review_context_sha256"] = _hash([
+                mechanical.get("project_setup"), mechanical.get("approved_config_sha256"),
+                # The setup journal already binds all owner inputs. The lifecycle
+                # decision record may also contain unrelated mutable queue data.
+                None if mechanical.get("project_setup") else receipt.get("decision_snapshot"),
+                [(item["check_id"], item["status"], item["returncode"], item.get("output_sha256")) for item in mechanical.get("executed_checks", [])]])
         return result
     if (receipt.get("verified_version") != version
             or receipt.get("local_verified_version") != version

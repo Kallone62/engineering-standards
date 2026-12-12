@@ -90,6 +90,43 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
 
 
 class ProjectChecks(ProjectFixture):
+    def test_setup_review_verifies_external_baseline_and_decisions(self):
+        self.write("AGENTS.md", "original")
+        baseline = existing_files(self.repo)
+        self.make_plan()
+        self.write("AGENTS.md", "original\nplan")
+        binding = {"goal_id": "setup", "spec_sha256": "spec"}
+        state = load(self.root, self.repo)
+        state.update(setup={"action": "init"}, original_files=baseline, jobs={SETUP: binding},
+                     inputs=goal.json_hash(decision_rows(self.repo)))
+        project_runtime.store(self.root, self.repo, state)
+        evidence = project.setup_review_evidence(self.root, self.repo, binding)
+        self.assertEqual(evidence["original_files"]["baseline"], baseline)
+        self.assertTrue(evidence["original_files"]["verified"])
+        self.assertEqual(evidence["current_agents_md_sha256"], sha_file(self.repo / "AGENTS.md"))
+        self.assertEqual(evidence["decision_records_verified"], decision_rows(self.repo))
+        self.assertIsNone(project.setup_review_evidence(self.root, self.repo, {**binding, "goal_id": "other"}))
+        self.write("AGENTS.md", "changed")
+        with self.assertRaisesRegex(ValueError, "AGENTS.md"):
+            project.setup_review_evidence(self.root, self.repo, binding)
+
+    def test_revision_review_binds_findings_and_prior_contracts(self):
+        self.make_plan()
+        binding = {"goal_id": "revision", "spec_sha256": "spec"}
+        state = load(self.root, self.repo)
+        state.update(setup={"action": "revise"}, plan={PRODUCT: "old-contract"}, jobs={SETUP: binding},
+                     inputs=goal.json_hash(decision_rows(self.repo)))
+        project_runtime.store(self.root, self.repo, state)
+        evidence = project.setup_review_evidence(self.root, self.repo, binding)
+        self.assertNotIn("original_files", evidence)
+        self.assertEqual(evidence["previous_contracts"], state["plan"])
+        self.assertEqual(set(evidence["current_contracts"]), {PRODUCT, MIDDLE, FINAL})
+        self.assertEqual(evidence["verified_findings"], [])
+        write_json(self.repo, FINDINGS, [{"id": "forged"}])
+        with self.assertRaisesRegex(ValueError, "Bulgu sicili"):
+            project.setup_review_evidence(self.root, self.repo, binding)
+
+
     def setUp(self):
         super().setUp()
         self.rows = self.make_plan()

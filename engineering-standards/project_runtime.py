@@ -9,7 +9,7 @@ import lifecycle as life
 from hook_runtime import configured_checks
 from project_inputs import verify_existing, write_json
 from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
-                          questions, queue_rows, read_json, record_paths, registry)
+                          questions, queue_rows, read_json, record_paths, registry, sha_file)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals
 from project_repairs import definition, independent, reconcile
 
@@ -38,6 +38,42 @@ def load(root, repo):
     for key, value in POLICY_STATE.items():
         state.setdefault(key, value)
     return state
+
+
+def setup_review_evidence(root, repo, binding):
+    state = load(root, repo)
+    job = state["jobs"].get(SETUP)
+    if not job or job["goal_id"] != binding["goal_id"]:
+        return None
+    if job["spec_sha256"] != binding["spec_sha256"]:
+        raise ValueError("Kurulum hedefi ile inceleme sözleşmesi uyuşmuyor")
+    action = state["setup"]["action"]
+    record = registry(repo)
+    decisions = decision_rows(repo, record=record)
+    if goal.json_hash(decisions) != state["inputs"]:
+        raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
+    evidence = {"action": action, "decision_records_verified": decisions}
+    if action == "init":
+        baseline = state["original_files"]
+        if not isinstance(baseline, dict):
+            raise ValueError("İlk kurulum dosya tabanı bulunamadı")
+        verify_existing(repo, baseline)
+        for name, entry in baseline.items():
+            if name.casefold() == "agents.md" and entry[0] == "file":
+                evidence["current_agents_md_sha256"] = sha_file(repo / name)
+        evidence["original_files"] = {"baseline": baseline, "verified": True,
+                                     "agents_md_rule": "original bytes retained as prefix"}
+    elif action == "revise":
+        paths = record_paths(repo, record)
+        if read_json(repo, paths["bulgular"]) != state["findings"]:
+            raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
+        evidence["verified_findings"] = state["findings"]
+        evidence["previous_contracts"] = state["plan"]
+        rows, _ = queue_rows(repo, record)
+        evidence["current_contracts"] = contracts(repo, rows, paths)
+    else:
+        raise ValueError("Geçersiz kurulum işlemi")
+    return evidence
 
 
 def store(root, repo, state):

@@ -19,7 +19,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry)
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
-                             stop_status, store)
+                             setup_review_evidence, stop_status, store)
 
 
 def check_command(repo, lifecycle_check=False, state=None):
