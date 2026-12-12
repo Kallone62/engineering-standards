@@ -21,6 +21,8 @@ import tarfile
 import tempfile
 import time
 
+from suite_paths import suite_path
+
 MAX_BYTES = 64 * 1024 * 1024
 MAX_SUITE_BYTES = 128 * 1024
 MAX_FILES = 10000
@@ -97,9 +99,10 @@ def suite(entry):
             raise ValueError("Harbor suite path must not contain links or reparse points")
     if not stat.S_ISREG(expected_file.st_mode) or expected_file.st_size > MAX_SUITE_BYTES:
         raise ValueError("Harbor suite must be a small regular file")
+    real = suite_path(path)
     flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
              | getattr(os, "O_BINARY", 0))
-    with os.fdopen(os.open(path, flags), "rb") as stream:
+    with os.fdopen(os.open(real, flags), "rb") as stream:
         actual_file = os.fstat(stream.fileno())
         if not stat.S_ISREG(actual_file.st_mode) or not os.path.samestat(expected_file, actual_file):
             raise ValueError("Harbor suite file changed while opening")

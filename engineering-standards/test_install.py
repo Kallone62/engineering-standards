@@ -42,7 +42,7 @@ class InstallerTests(unittest.TestCase):
         manifest = self.target / MANIFEST
         old = json.loads(manifest.read_text(encoding="utf-8"))
         for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal",
-                     "methods", "method_admission", "review_findings"):
+                     "methods", "method_admission", "review_findings", "suite_paths"):
             self.assertIn(name + "_sha256", old)
             p = self.target / "engineering" / (name + ".py")
             self.assertTrue(p.is_file())

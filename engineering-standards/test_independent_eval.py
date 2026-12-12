@@ -8,6 +8,20 @@ import independent_eval as oracle
 
 
 class IndependentOracleTests(unittest.TestCase):
+    def test_manifest_outside_home_and_temp_is_rejected_before_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            home, temp = folder / "home", folder / "temp"
+            home.mkdir()
+            temp.mkdir()
+            entry = oracle.make_suites(folder / "temp-other")["development_suite"]
+            with (patch.object(Path, "home", return_value=home),
+                  patch.object(tempfile, "gettempdir", return_value=str(temp)),
+                  patch.object(oracle.os, "open", wraps=oracle.os.open) as open_file):
+                with self.assertRaisesRegex(ValueError, "home or temporary directory"):
+                    oracle.read_suite(entry, "dev-")
+                open_file.assert_not_called()
+
     def test_manifest_path_must_be_absolute_named_regular_and_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
             entry = oracle.make_suites(Path(tmp))["development_suite"]

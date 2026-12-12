@@ -17,6 +17,8 @@ import sys
 import tempfile
 import time
 
+from suite_paths import suite_path
+
 # Match the Harbor suite manifest limit. These files contain only case digests.
 MAX_SUITE_BYTES = 128 * 1024
 SUITE_PREFIXES = {"development_suite": "dev-", "holdout_suite": "confirm-"}
@@ -158,10 +160,11 @@ def read_suite(entry, prefix, *, outside=None):
             raise ValueError("External file must be outside the source repository")
     if not stat.S_ISREG(expected_file.st_mode) or expected_file.st_size > MAX_SUITE_BYTES:
         raise ValueError("Oracle suite must be a small regular file")
+    real = suite_path(path)
     # Check the opened file before reading in case the path was replaced after validation.
     flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
              | getattr(os, "O_BINARY", 0))
-    with os.fdopen(os.open(path, flags), "rb") as stream:
+    with os.fdopen(os.open(real, flags), "rb") as stream:
         actual_file = os.fstat(stream.fileno())
         if not stat.S_ISREG(actual_file.st_mode) or not os.path.samestat(expected_file, actual_file):
             raise ValueError("Oracle suite file changed while opening")

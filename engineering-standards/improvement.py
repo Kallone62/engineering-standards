@@ -29,7 +29,7 @@ PROTECTED = {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md",
              "engineering-standards/experiments.py", "engineering-standards/improvement.py",
              "engineering-standards/independent_eval.py", "engineering-standards/autonomy.py",
              "engineering-standards/harbor_eval.py", "engineering-standards/assurance.py",
-             "engineering-standards/method_admission.py"}
+             "engineering-standards/method_admission.py", "engineering-standards/suite_paths.py"}
 
 
 def digest(raw):
@@ -266,7 +266,16 @@ def assess_candidate(plan, evaluator, base, candidate, revision, dev, hold, scra
     if "optimization_metric" in plan:
         request["optimization_metric"] = plan["optimization_metric"]
     raw = canonical(request)
-    reply = invoke([sys.executable, "-I", str(evaluator)], scratch, raw, deadline, need_output=True)
+    argv = [sys.executable, "-I", str(evaluator)]
+    if plan.get("evaluation_kind") in ("deterministic", "harbor"):
+        # Isolated mode omits the script directory. Add only this runtime's
+        # directory so a separately located copy of the evaluator can import it.
+        bootstrap = ("import runpy, sys\n"
+                     "sys.path.append(sys.argv[1])\n"
+                     "sys.argv = sys.argv[2:]\n"
+                     "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+        argv = [sys.executable, "-I", "-c", bootstrap, str(Path(__file__).resolve().parent), str(evaluator)]
+    reply = invoke(argv, scratch, raw, deadline, need_output=True)
     keys = ("dev_before", "dev_after", "hold_before", "hold_after")
     if (not isinstance(reply, dict) or set(reply) != {"request_sha256", "results"}
             or reply["request_sha256"] != digest(raw) or not isinstance(reply["results"], dict)

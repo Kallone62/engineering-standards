@@ -40,8 +40,9 @@ def export_runtime(repo,revision,folder,deadline=None):
     goal_module = "engineering-standards/goal.py"
     method_modules = {"engineering-standards/methods.py", "engineering-standards/method_admission.py"}
     findings_module = "engineering-standards/review_findings.py"
+    suite_module = "engineering-standards/suite_paths.py"
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module,
-                       findings_module, *sorted(method_modules)).decode("utf-8").splitlines())
+                       findings_module, suite_module, *sorted(method_modules)).decode("utf-8").splitlines())
     if optional & method_modules and not method_modules <= optional:
         raise ValueError("Frozen method runtime missing files")
     files.extend(sorted(optional))

@@ -110,6 +110,35 @@ class WindowsSuitePathTests(unittest.TestCase):
 
 
 class HarborTests(unittest.TestCase):
+    def test_suite_outside_home_and_temp_is_rejected_before_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            home, temp = folder / "home", folder / "temp"
+            home.mkdir()
+            temp.mkdir()
+            exe = folder / "harbor"
+            exe.write_bytes(b"fixture executable")
+            dataset = folder / "dataset"
+            task = dataset / "task"
+            task.mkdir(parents=True)
+            (task / "task.toml").write_text("fixture", encoding="utf-8")
+            identity, _ = harbor.dataset_identity(dataset)
+            raw = harbor.canonical({
+                "schema": 1, "harbor": {"path": str(exe), "sha256": harbor.digest(exe.read_bytes())},
+                "dataset": {"path": str(dataset), "sha256": identity},
+                "agent": "codex", "model": "fixture", "harbor_version": "fixture",
+            })
+            manifest = folder / "home-other" / "owner-named.json"
+            manifest.parent.mkdir()
+            manifest.write_bytes(raw)
+            entry = {"path": str(manifest), "sha256": harbor.digest(raw)}
+            with (patch.object(Path, "home", return_value=home),
+                  patch.object(tempfile, "gettempdir", return_value=str(temp)),
+                  patch.object(harbor.os, "open", wraps=harbor.os.open) as open_file):
+                with self.assertRaisesRegex(ValueError, "home or temporary directory"):
+                    harbor.suite(entry)
+                open_file.assert_not_called()
+
     def test_suite_path_must_be_absolute_regular_and_bounded(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()

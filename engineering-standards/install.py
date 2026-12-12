@@ -211,7 +211,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
         raise ValueError("Unmanaged observation runtime preserved")
     improvement_modules = {}
     for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal",
-                 "methods", "method_admission", "review_findings"):
+                 "methods", "method_admission", "review_findings", "suite_paths"):
         dest = root / "engineering" / (name + ".py")
         content = read(Path(__file__).resolve().parent / (name + ".py"))
         if not content:

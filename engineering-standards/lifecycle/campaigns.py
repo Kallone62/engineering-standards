@@ -88,12 +88,12 @@ def campaign_engine(root):
     from hook_runtime import documents, read_text, verify_runtime_module
     documents(root)
     folder = root / "engineering"
-    manifest = json.loads(read_text(folder / "manifest.json"))
+    manifest = json.loads(raw := read_text(folder / "manifest.json"))
     for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval",
-                 "methods", "method_admission"):
+                 "methods", "method_admission", "suite_paths"):
         verify_runtime_module(folder, name, manifest)
     import improvement
-    return improvement, _storage.sha(read_text(folder / "manifest.json").encode())
+    return improvement, _storage.sha(raw.encode())
 
 
 def campaign_approval(root, repo, campaign_id):
