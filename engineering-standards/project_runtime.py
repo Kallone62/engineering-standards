@@ -10,7 +10,7 @@ from hook_runtime import configured_checks
 from project_inputs import verify_existing, write_json
 from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
                           questions, queue_rows, read_json, record_paths, registry)
-from project_policy import approve_product, prepare_bootstrap, proposals
+from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals
 from project_repairs import definition, independent, reconcile
 
 SETUP = "@kurulum"
@@ -209,7 +209,7 @@ def verify_completion(native, job):
     return True
 
 
-def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle):
+def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, executable):
     active = goal.state_path(root, repo)
     current = goal.load(root, repo) if active.exists() or active.is_symlink() else None
     job = state["jobs"].get(key)
@@ -238,7 +238,7 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle):
             current = goal.load(root, repo)
         elif job["status"] == "pending":
             current = goal.create(root, repo, spec, goal.time_left(deadline) / 60, harness,
-                                  goal.native_path(harness), goal_id=job["goal_id"])
+                                  executable, goal_id=job["goal_id"])
         else:
             raise ValueError("Sıradaki işe bağlı Goal Engine durumu bulunamadı")
     if current["goal_id"] != job["goal_id"] or current["spec_sha256"] != expected:
@@ -248,8 +248,7 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle):
     goal.recover(current, confirm_idle)
     if goal.approval(root, repo) != current["approved_sha256"]:
         raise ValueError("Onaylı lifecycle politikası değişti. Hedefi kapatıp yeniden başlat.")
-    if harness != current["harness"]:
-        current.update(harness=harness, executable=str(goal.native_path(harness)))
+    current.update(harness=harness, executable=str(executable))
     goal.pause_path(root, repo).unlink(missing_ok=True)
     return current
 
@@ -326,6 +325,8 @@ def drive(root, repo, state, harness, deadline, *, confirm_idle=False):
 
 
 def stop_for_project_wait(root, repo, state, key, current):
+    if state["original_files"] is not None:
+        verify_existing(repo, state["original_files"])
     if key == SETUP:
         return False
     rows, _, opened = sync_plan(root, repo, state, history=current["history"])
@@ -336,6 +337,15 @@ def stop_for_project_wait(root, repo, state, key, current):
 def drive_queue(root, repo, state, harness, deadline, confirm_idle):
     state["harness"] = harness
     store(root, repo, state)
+    if state["original_files"] is not None:
+        verify_existing(repo, state["original_files"])
+    try:
+        executable = goal.native_path(harness, state.get("executables", {}).get(harness))
+    except ValueError as exc:
+        setup = state["setup"] or {}
+        if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
+            raise ValueError(f"{exc} Bağımsız inceleyici için native Codex de gerekli. {REVIEWER_HINT}") from exc
+        raise
     while True:
         restore_publish(root, repo, state)
         if state["setup"] is not None:
@@ -375,7 +385,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             goal.time_left(deadline)
             approved_product_checks(root, repo)
             spec = definition(repo, rows[key], state["paths"])
-        native = native_state(root, repo, state, key, spec, harness, deadline, confirm_idle)
+        native = native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, executable)
         job = state["jobs"][key]
         if not verify_completion(native, job):
             if key != SETUP:
@@ -386,6 +396,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
 
             stop = partial(stop_for_project_wait, root, repo, state, key)
             native = goal.run(root, repo, native, started=started, stop=stop)
+            if native["status"] != "completed" and state["original_files"] is not None:
+                verify_existing(repo, state["original_files"])
         job.update(status=native["status"], reason=native.get("reason", ""))
         store(root, repo, state)
         requested_pause = goal.pause_requested(root, repo, native)

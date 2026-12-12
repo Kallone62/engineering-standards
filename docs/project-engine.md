@@ -13,6 +13,12 @@ $engine = "$HOME/.engineering-standards/engineering"
 python "$engine/project.py" init --decisions ./kararlar --harness codex --minutes 120
 ```
 
+`init` ve `run`, ilk turdan önce kurulum boyunca korunan dosyaları ve native CLI yolunu denetler. Çalıştırılabilir dosyayı `--executable` ile seçebilirsin. Windows’ta Codex için PATH ve ardından `%LOCALAPPDATA%\OpenAI\Codex\bin\<sürüm>\codex.exe` aranır. Korunan dosya değişmiş veya taşınmışsa `status` dosya adını gösterir. Dosyayı eski haline getir ya da projeyi yeniden kur.
+
+Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz açılmamışsa motor ikinci turu başlatmadan durur. Codex’te `/hooks` ile güncel tanımları inceleyip güveni yenile. `install.py update` hook tanımını değiştirdiğinde ilgili harness’ı bildirir. [Codex hook güveni](https://learn.chatgpt.com/docs/hooks)
+
+Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür.
+
 `--decisions` birden fazla Markdown dosyası veya klasör alır. Proje içindeki kararlar yerinde kalır. Dışarıdaki kararlar `alinan-kararlar/` klasörüne özgün adlarıyla alınır. Windows’ta geçersiz karakterler düzeltilir, ad çakışırsa kısa bir ek kullanılır. Kaynak yolu ve SHA-256 kaydedilir. Sonraki değişiklikleri proje içindeki kopyada yap. İlk kurulumda kaydedilmiş dosyalar aynı yolda ve içerikte kalmalı. Mevcut `AGENTS.md` dosyasında gerekirse sona kısa bir yönlendirme eklenebilir. Denetim yer ve içerik değişikliğini saptadığında kurulum kapanmaz. İşletim sistemi düzeyindeki yazma izinleri mevcut harness kurallarına bağlıdır.
 
 Bu çağrı kurulumu doğrular ve kalan süreyle ürün hedeflerine geçer. Mevcut onaylı `engineering/checks.json` aynen kullanılır. Yeni projede `init`, proje sözleşmesi kontrolünü ve karar kaydını mevcut lifecycle onay işlemiyle etkinleştirir. Kurulum ajanı ürün kontrol komutlarını proje kaydındaki `urun_kontrolleri` alanına yazabilir. Project Engine kendi yönettiği politikaya bu komutları ancak kayıt, bağımsız inceleme dahil doğrulanmış kurulum veya revizyon makbuzuyla birebir eşleştiğinde ekler. Sonradan değişen kontrol listesi yeniden `revise` ile doğrulanır. `status` başlangıç çağrısını, uygulanan politika özetlerini ve ürün kontrol onayının makbuzunu gösterir.

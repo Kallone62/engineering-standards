@@ -9,6 +9,8 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 MUTANTS = [
+    ("goal.py", 'and previous.get("failed_checks") == row["failed_checks"]', 'and False',
+     "test_goal.GoalTests.test_only_consecutive_equal_failed_check_outputs_stall"),
     ("hook_runtime.py", 'return stable + "\\n\\n" + current if current else stable',
      'return current + "\\n\\n" + stable if current else stable',
      "test_lifecycle.LifecycleTests.test_ordinary_turns_keep_instructions_before_changing_memory_and_turn_commands"),

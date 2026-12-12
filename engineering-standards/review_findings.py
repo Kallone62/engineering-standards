@@ -178,6 +178,8 @@ def evaluate_receipt(state, receipt, version):
     if previous:
         result["stop_rejections"] = previous
     if receipt["status"] != "verified":
+        if receipt.get("failed_checks"):
+            result["failed_checks"] = receipt["failed_checks"]
         rejected = receipt.get("rejected_review")
         if rejected and rejected.get("version", version) == version:
             result["review_feedback"] = feedback(rejected, version)

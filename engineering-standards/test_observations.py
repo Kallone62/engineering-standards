@@ -11,6 +11,21 @@ import lifecycle as life
 
 
 class ObservationTests(unittest.TestCase):
+    def test_failed_check_hash_covers_unretained_middle_of_output(self):
+        check = {"name": "fixture", "argv": ["fixture"]}
+        def evidence(middle):
+            raw = b"x" * obs.DIAGNOSTIC_BYTES + middle + b"x" * obs.DIAGNOSTIC_BYTES
+            def launch(argv, **kwargs):
+                kwargs["stdout"].write(raw)
+                return subprocess.CompletedProcess(argv, 1)
+            with patch.object(obs.subprocess, "run", side_effect=launch):
+                return obs.run_check(check, self.root, "policy")[1]
+        first, second = evidence(b"a"), evidence(b"b")
+        self.assertEqual(first["check_id"], second["check_id"])
+        self.assertEqual(first["diagnostic"], second["diagnostic"])
+        self.assertNotEqual(first["output_sha256"], second["output_sha256"])
+        self.assertEqual(first["output_sha256"], evidence(b"a")["output_sha256"])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

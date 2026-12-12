@@ -111,6 +111,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         value.pop("observations", None)
         value.pop("mechanical_evidence", None)
         value.pop("rejected_review", None)
+        value.pop("failed_checks", None)
         standards = documents(root)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
@@ -161,6 +162,11 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 if failure and not (result is not None and reportable_check_failure(
                         task_scope, evidence["status"], result.returncode)):
                     failures.append(failure)
+                    diagnostic = evidence["diagnostic"]
+                    details = ", ".join(diagnostic["error_types"] + diagnostic["tests"] + diagnostic["patterns"])
+                    value.setdefault("failed_checks", []).append({
+                        "check_id": evidence["check_id"], "output_sha256": evidence["output_sha256"],
+                        "message": f"{failure} ({details})" if details else failure})
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
         try:

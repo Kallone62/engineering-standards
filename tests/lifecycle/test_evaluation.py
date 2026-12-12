@@ -35,6 +35,12 @@ class EvaluationTests(fixture.LifecycleFixture):
             self.assertNotIn("PRIVATE_SENTINEL",result.get("reason", ""))
             state = life.load(self.p)
             self.assertIn("nonce", state)
+            blocker, = state["failed_checks"]
+            self.assertEqual(blocker["check_id"], state["check_diagnostics"][-1]["check_id"])
+            self.assertRegex(blocker["output_sha256"], r"^[0-9a-f]{64}$")
+            self.assertIn("fixture: exit 1", blocker["message"])
+            self.assertIn("AssertionError", blocker["message"])
+            self.assertNotIn("PRIVATE_SENTINEL", blocker["message"])
             turns.append(state["nonce"])
         report=life.diagnostic_report(self.root,self.repo,turns[0])
         self.assertEqual(report.get("unavailable"),0)

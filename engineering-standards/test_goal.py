@@ -67,6 +67,19 @@ class GoalTests(unittest.TestCase):
                 self.assertEqual(argv, ["native", "exec", "-"] if harness == "codex" else ["native", "-p"])
                 self.assertEqual(data, prompt.encode())
 
+    def test_windows_codex_fallback_selects_newest_installed_version(self):
+        base = self.root / "OpenAI" / "Codex" / "bin"
+        for version in ("1.9", "1.10"):
+            path = base / version / "codex.exe"
+            path.parent.mkdir(parents=True)
+            path.touch()
+        with patch.object(goal, "os", wraps=os) as windows, patch.object(goal.shutil, "which", return_value=None):
+            windows.name = "nt"
+            windows.environ = {"LOCALAPPDATA": str(self.root)}
+            self.assertEqual(goal.native_path("codex"), base / "1.10/codex.exe")
+            with self.assertRaisesRegex(ValueError, "missing.exe"):
+                goal.native_path("codex", "missing.exe")
+
     def test_binding_requires_exact_owner_attempt_project_and_harness(self):
         prompt = goal.prompt_for(self.state)
         goal.store(self.root, self.repo, self.state)
@@ -284,6 +297,26 @@ class GoalTests(unittest.TestCase):
         result, count = self.execute([True], missing_hook=True)
         self.assertEqual(count, 1)
         self.assertEqual(result.get("status"), "interrupted")
+        self.assertIn("Codex'te /hooks ile hook güvenini yenileyin", goal.load(self.root, self.repo)["reason"])
+
+    def test_only_consecutive_equal_failed_check_outputs_stall(self):
+        checks = [("a", "1"), ("a", "2"), ("b", "2"), ("a", "1"), ("a", "1")]
+        def attempt(root, repo, state, deadline):
+            index = len(state["history"])
+            if index == len(checks):
+                raise ValueError("Unexpected extra attempt")
+            identity, output = checks[index]
+            receipt = self.receipt("unverified")
+            receipt["failed_checks"] = [{"check_id": identity * 64, "output_sha256": output * 64,
+                                         "message": "Ürün testi: exit 1"}]
+            return goal.evaluate_receipt(state, receipt, "updated" if index == len(checks) - 1 else "initial")
+        with patch.object(goal, "run_attempt", side_effect=attempt) as launch, patch.object(goal.time, "sleep"):
+            goal.run(self.root, self.repo, self.state)
+        saved = goal.load(self.root, self.repo)
+        self.assertEqual(launch.call_count, len(checks))
+        self.assertEqual(saved["status"], "stalled")
+        self.assertIn("Ürün testi: exit 1", saved["reason"])
+        self.assertIn("Proje sahibi", saved["reason"])
 
     def test_uncertain_or_cancelled_start_cannot_relaunch_without_confirming_idle(self):
         definition = self.root / "definition.json"

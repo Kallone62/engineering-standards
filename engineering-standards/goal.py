@@ -194,8 +194,16 @@ def native_input(harness, prompt):
 
 def native_path(harness, executable=None):
     found = shutil.which(executable or HARNESSES[harness])
+    if (not executable and harness == "codex" and os.name == "nt" and os.environ.get("LOCALAPPDATA")
+            and (not found or Path(found).suffix.lower() != ".exe")):
+        base = Path(os.environ["LOCALAPPDATA"]) / "OpenAI" / "Codex" / "bin"
+        installed = [p for p in base.glob("*/codex.exe") if p.is_file()]
+        if installed:
+            found = max(installed, key=lambda p: tuple(
+                (1, int(part)) if part.isdigit() else (0, part)
+                for part in re.split(r"(\d+)", p.parent.name)))
     if found is None:
-        raise ValueError("Native CLI not found: " + HARNESSES[harness])
+        raise ValueError(f"Native CLI not found: {executable or HARNESSES[harness]}. Use --executable.")
     path = Path(found).resolve(strict=True)
     if not path.is_file() or (os.name == "nt" and path.suffix.lower() != ".exe"):
         raise ValueError("Use a native executable, not a Windows shell shim")
@@ -280,7 +288,8 @@ def matching_receipt(root, repo, state):
                 "spec_sha256": state["spec_sha256"]}
     locator = receipt_locator(root, repo, expected)
     if not locator.exists():
-        raise ValueError("Missing managed lifecycle receipt; inspect native hooks and trust settings")
+        hint = " Codex'te /hooks ile hook güvenini yenileyin." if state.get("harness") == "codex" else ""
+        raise ValueError("Missing managed lifecycle receipt; inspect native hooks and trust settings." + hint)
     claim = life.load(locator)
     if (not re.fullmatch(r"turn-[0-9a-f]{64}\.json", claim.get("turn", ""))
             or not re.fullmatch(r"[0-9a-f]{64}", claim.get("nonce", ""))):
@@ -311,6 +320,12 @@ def record(state, row):
     history.append(row)
     if row["status"] == "completed":
         return "completed"
+    if row["status"] == "unverified" and row.get("failed_checks"):
+        previous = history[-2] if len(history) > 1 else {}
+        if (previous.get("status") == "unverified"
+                and previous.get("failed_checks") == row["failed_checks"]):
+            return "stalled"
+        return "running"
     if sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
     return "running"
@@ -436,6 +451,9 @@ def run(root, repo, state, *, started=None, stop=None):
             print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)
             state["reason"] = ("Repeated unchanged evidence; inspect the blocker"
                                if state["status"] == "stalled" else "")
+            if state["status"] == "stalled" and row.get("failed_checks"):
+                messages = ", ".join(check["message"] for check in row["failed_checks"])
+                state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Proje sahibi engeli gidermeli."
             if state["status"] != "running":
                 break
             state.update(started_at=None, remaining_seconds=max(0, deadline - time.monotonic()))
