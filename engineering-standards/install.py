@@ -299,6 +299,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     from hook_runtime import configured_checks
     configured_checks(root, approved)
     changes = hook_config.plan(root, approved, global_home, hook_timeout)
+    hook_targets = dict(zip(changes, hook_config.CONFIGS))
     changes[runtime_path] = runtime
     changes.update(package_files)
     changes[lifecycle_path] = lifecycle
@@ -331,7 +332,15 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
             if before[path] != content:
                 atomic_write(path, content)
                 applied.append(path)
-        return run("verify", root, source, global_home=global_home)
+        message = run("verify", root, source, global_home=global_home)
+        if action == "update":
+            changed = [hook_targets[path] for path in applied if path in hook_targets
+                       and json.loads((before[path] or "{}").lstrip("\ufeff")) != json.loads(changes[path])]
+            if changed:
+                message += "\nHook tanımı değişti: " + ", ".join(changed) + "."
+                if "codex" in changed:
+                    message += " Codex'te /hooks ile hook güvenini yenileyin."
+        return message
     except BaseException:
         conflicts = []
         for path in reversed(applied):

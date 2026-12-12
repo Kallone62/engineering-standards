@@ -164,6 +164,11 @@ def run_check(check, repo, approved, timeout=None):
             status = "launch_error"
         size = output.seek(0, os.SEEK_END)
         output.seek(0)
+        if status != "passed":
+            checksum = hashlib.sha256()
+            for chunk in iter(lambda: output.read(65536), b""):
+                checksum.update(chunk)
+            output.seek(0)
         if size > DIAGNOSTIC_BYTES:
             raw = output.read(DIAGNOSTIC_BYTES // 2) + b"\n"
             output.seek(max(0, size - DIAGNOSTIC_BYTES // 2))
@@ -177,6 +182,7 @@ def run_check(check, repo, approved, timeout=None):
                 "output_bytes": size, "output_truncated": size > DIAGNOSTIC_BYTES,
                 "diagnostic": diagnostic}
     if status != "passed":
+        evidence["output_sha256"] = checksum.hexdigest()
         evidence["signature"] = (failure_signature(identity, diagnostic) or
                                  (digest(canonical([identity, status])) if status in ("timeout", "launch_error") else None))
     return result, evidence

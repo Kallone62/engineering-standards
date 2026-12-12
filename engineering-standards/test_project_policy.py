@@ -18,6 +18,8 @@ from project_policy import CHECKS, config_hash
 from project_runtime import contract_hash
 import test_project as fixtures
 
+REAL_NATIVE_PATH = goal.native_path
+
 
 class ProjectApprovals(fixtures.ProjectFixture):
     def setUp(self):
@@ -182,6 +184,65 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertIn("Bağımsız inceleyici gerekli", report["reason"])
         self.assertEqual(self.calls, [])
         self.assertIsNone(life.policy(self.root, self.repo))
+
+    def test_missing_worker_executable_blocks_before_bootstrap(self):
+        with patch.object(goal, "native_path", side_effect=ValueError("Native CLI not found")):
+            code, output = self.invoke(self.attempt)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.status_report(output)["status"], "blocked")
+        self.assertIn("Native CLI not found", self.status_report(output)["reason"])
+        self.assertIsNone(life.policy(self.root, self.repo))
+        self.assertEqual(self.calls, [])
+
+    def test_explicit_executable_reaches_worker(self):
+        args = project.parser().parse_args(["init", "--decisions", str(self.decision), "--minutes", "2",
+                                            "--harness", "codex", "--executable", str(self.native_executable),
+                                            "--reviewer", str(self.reviewer)])
+        self.native_executable.chmod(0o755)
+        def attempt(root, repo, native, deadline):
+            self.assertEqual(native["executable"], str(self.native_executable))
+            return self.attempt(root, repo, native, deadline)
+        with patch.object(goal, "native_path", wraps=REAL_NATIVE_PATH), \
+             patch.object(goal, "run_attempt", side_effect=attempt), redirect_stdout(StringIO()):
+            self.assertEqual(project.execute(self.root, self.repo, args, time.monotonic()), 0)
+        self.assertTrue(self.calls)
+
+    def check_protected_file_preflight(self, action):
+        path = self.write(".codex/config.toml", "# İlk ayar\n")
+        with patch.object(goal, "native_path", side_effect=ValueError("offline")):
+            self.assertEqual(self.invoke(self.attempt)[0], 1)
+        path.write_text("# Yeni ayar\n", encoding="utf-8")
+        code, output = self.invoke(self.attempt, action=action)
+        self.assertEqual(code, 1)
+        result = self.status_report(output)
+        report = StringIO()
+        with redirect_stdout(report):
+            project.execute(self.root, self.repo, project.parser().parse_args(["status"]), time.monotonic())
+        self.assertEqual(json.loads(report.getvalue())["son_durum"], result)
+        self.assertEqual(result["status"], "blocked")
+        for detail in (".codex/config.toml", "kurulumdan önce vardı", "eski haline getirin", "yeniden kurun"):
+            self.assertIn(detail, result["reason"])
+        self.assertEqual(self.calls, [])
+
+    def test_resumed_init_checks_existing_files_before_launch(self):
+        self.check_protected_file_preflight("init")
+
+    def test_run_checks_existing_files_before_launch(self):
+        self.check_protected_file_preflight("run")
+
+    def test_protected_file_changed_in_unverified_turn_stops_first_attempt(self):
+        path = self.write(".codex/config.toml", "# İlk ayar\n")
+        def attempt(root, repo, native, deadline):
+            self.calls.append(native["goal_id"])
+            path.write_text("# Değişti\n", encoding="utf-8")
+            return {"status": "unverified", "version": "current", "results": {}, "failures": ["check"]}
+        with patch.object(goal.time, "sleep"):
+            code, output = self.invoke(attempt)
+        result = self.status_report(output)
+        self.assertEqual(code, 1)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn(".codex/config.toml", result["reason"])
+        self.assertEqual(len(self.calls), 1)
 
     def test_missing_native_codex_for_default_reviewer_explains_the_option(self):
         args = project.parser().parse_args(["init", "--decisions", str(self.decision),

@@ -62,6 +62,7 @@ def parser():
     for command in (init, runner, revise):
         required = command is not revise
         command.add_argument("--harness", choices=goal.HARNESSES, required=required)
+        command.add_argument("--executable", help="Native harness çalıştırılabilir dosyası")
         command.add_argument("--minutes", type=int, required=required)
         command.add_argument("--confirm-idle", action="store_true")
     commands.add_parser("status")
@@ -89,6 +90,14 @@ def execute(root, repo, args, started):
         budget = args.minutes * 60 if args.minutes is not None else state["remaining_seconds"]
         deadline = started + budget
         pending = state["setup"]
+        if state["original_files"] is not None:
+            try:
+                verify_existing(repo, state["original_files"])
+            except (ValueError, OSError) as exc:
+                print(json.dumps(stop_status(root, repo, state, deadline, "blocked", str(exc))))
+                return CHECK_ERROR
+        if args.executable:
+            state.setdefault("executables", {})[harness] = args.executable
         if args.action == "init":
             if state["plan"] or (pending and pending["action"] != "init"):
                 raise ValueError("Proje daha önce kurulmuş. Geri bildirim için revise kullan.")
