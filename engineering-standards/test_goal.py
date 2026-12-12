@@ -110,6 +110,17 @@ class GoalTests(unittest.TestCase):
                 self.assertNotIn(goal.GOAL_INSTRUCTIONS, goal.recall_query(self.state))
                 self.assertIn(self.spec["objective"], goal.recall_query(self.state)[:250])
 
+    def test_scoped_goal_marker_keeps_exact_attempt_and_rejects_nested_controller(self):
+        goal.store(self.root, self.repo, self.state)
+        prompt = goal.prompt_for(self.state)
+        with patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + self.state["attempt"]}), \
+             patch.object(goal, "approval", return_value=self.state["approved_sha256"]):
+            self.assertEqual(goal.binding(self.root, self.repo, "codex", prompt),
+                             self.receipt()["goal_binding"])
+            self.assertIsNone(goal.binding(self.root, self.repo, "codex", prompt + "\nchanged"))
+            with self.assertRaisesRegex(ValueError, "active managed goal"):
+                goal.check_controller_entry()
+
     def test_bound_recall_reserves_space_for_current_evidence_in_long_goals(self):
         objective = "GOAL_START" + "ç" * 3960 + "GOAL_END"
         self.state["spec"].update(objective=objective, constraints=["x" * 500] * 4)
@@ -230,7 +241,7 @@ class GoalTests(unittest.TestCase):
         def launch(argv, **kwargs):
             nonlocal count
             count += 1
-            self.assertEqual(kwargs.get("env", {}).get(goal.ENV), self.state["attempt"])
+            self.assertEqual(kwargs.get("env", {}).get(goal.ENV), goal.GOAL_SESSION_SCOPE + self.state["attempt"])
             self.assertEqual(goal.load(self.root, self.repo).get("prompt_format"), 4)
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])

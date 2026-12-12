@@ -2,6 +2,7 @@
 from contextlib import ExitStack, redirect_stdout
 from io import StringIO
 import json
+import os
 import sys
 import time
 from unittest.mock import patch
@@ -13,6 +14,7 @@ import project
 from project_inputs import write_json
 from project_plan import QUEUE, registry, sha_file
 from project_policy import CHECKS, config_hash
+from project_runtime import contract_hash
 import test_project as fixtures
 
 
@@ -23,6 +25,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.reviewer = self.root / "reviewer.py"
         self.reviewer.write_text("# Fake reviewer path; no harness is run.", encoding="utf-8")
         self.decision = self.write(fixtures.DECISION, "Ürün özet göstersin.\n")
+        self.decisions = [self.decision]
         stack = self.enterContext(ExitStack())
         stack.enter_context(patch.object(goal, "native_path", return_value=self.reviewer))
         stack.enter_context(patch.object(goal, "goal_base", return_value="b" * 40))
@@ -40,11 +43,14 @@ class ProjectApprovals(fixtures.ProjectFixture):
     def args(self, action="init", harness="codex"):
         argv = [action, "--harness", harness, "--minutes", "2"]
         if action == "init":
-            argv.extend(["--decisions", str(self.decision)])
+            argv.extend(["--decisions", *map(str, self.decisions)])
             if harness == "codex":
                 argv.extend(["--reviewer", str(self.reviewer)])
         elif action == "revise":
-            argv.extend(["--feedback", str(self.feedback)])
+            if isinstance(self.feedback, str):
+                argv.extend(["--feedback-text", self.feedback])
+            else:
+                argv.extend(["--feedback", str(self.feedback)])
         return project.parser().parse_args(argv)
 
     def invoke(self, attempt, action="init", harness="codex"):
@@ -177,3 +183,105 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertIn("Bağımsız inceleyici gerekli", report["reason"])
         self.assertEqual(self.calls, [])
         self.assertIsNone(life.policy(self.root, self.repo))
+
+    def final_decision_attempt(self, mark):
+        extra = "ikinci karar.md"
+        excluded = "gelecek sürüm.md"
+        self.decisions.extend([
+            self.write(extra, "Boş girdide de sonuç göster."),
+            self.write(excluded, "Gelecek sürümde dışa aktar."),
+        ])
+        first_key, extra_key, excluded_key = (
+            "karar_" + goal.json_hash(path)[:58] for path in (fixtures.DECISION, extra, excluded)
+        )
+        criteria_seen = {}
+
+        def audit(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                rows = self.make_plan()
+                rows[0]["karar_atiflari"].append(extra)
+                self.set_rows(rows, kapsam_disi={excluded: "Gelecek sürüme ait"})
+            if native["spec"]["objective"] == fixtures.FINAL:
+                criteria_seen.update(native["spec"]["acceptance_criteria"])
+                return self.receipt(native, omitted=(extra_key,) if mark == "missing" else (),
+                                    outcomes={extra_key: "fail"} if mark == "fail" else {})
+            return self.receipt(native)
+
+        code, output = self.invoke(audit)
+        report = self.status_report(output)
+        self.assertEqual(report["status"], {"missing": "blocked", "fail": "stalled", "pass": "ready"}[mark], output)
+        self.assertEqual(code, 0 if mark == "pass" else 1, output)
+        self.assertIn(fixtures.DECISION, criteria_seen.get(first_key, ""))
+        self.assertIn(extra, criteria_seen.get(extra_key, ""))
+        self.assertNotIn(excluded_key, criteria_seen)
+        self.assertIn("Ürünü açma", criteria_seen.get("urun_denetime_devir", ""))
+        if mark != "pass":
+            self.assertNotIn("Ürün hazır", output)
+            self.assertNotIn(fixtures.FINAL, project.load(self.root, self.repo)["done"])
+        return report
+
+    def test_final_audit_requires_every_in_scope_decision(self):
+        self.final_decision_attempt("fail")
+
+    def test_final_audit_cannot_omit_a_decision_receipt_result(self):
+        report = self.final_decision_attempt("missing")
+        self.assertIn("Incomplete acceptance criterion coverage", report["reason"])
+
+    def test_final_audit_passes_with_in_scope_decisions_covered(self):
+        self.final_decision_attempt("pass")
+
+    def test_previous_delivery_is_reaudited_under_new_decision_criteria(self):
+        code, output = self.invoke(self.attempt)
+        self.assertEqual(code, 0, output)
+        state = project.load(self.root, self.repo)
+        final = next(row for row in registry(self.repo)["sira"] if row["id"] == fixtures.FINAL)
+        previous = contract_hash(self.repo, final, state["paths"], include_decisions=False)
+        state["plan"][fixtures.FINAL] = previous
+        state["done"][fixtures.FINAL]["contract"] = previous
+        project.store(self.root, self.repo, state)
+        self.calls.clear()
+        code, output = self.invoke(self.attempt, action="run")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.status_report(output)["status"], "ready")
+        self.assertEqual(self.calls, [fixtures.FINAL])
+
+    def test_revision_accepts_text_and_records_it_once(self):
+        code, output = self.invoke(self.attempt)
+        self.assertEqual(code, 0, output)
+        self.feedback = "Özetin ilk satırını daha açık göster.\nÖrnek: boş veri."
+
+        def revise(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                record = registry(repo)
+                feedback = record["kararlar"][-1]["path"]
+                self.assertIn(feedback, native["spec"]["objective"])
+                record["sira"][0]["karar_atiflari"].append(feedback)
+                write_json(repo, QUEUE, record)
+            return self.attempt(root, repo, native, deadline)
+
+        code, output = self.invoke(revise, action="revise")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.status_report(output)["status"], "ready")
+        record = registry(self.repo)["kararlar"][-1]
+        path = self.repo / record["path"]
+        self.assertRegex(path.name, r"^\d{4}-\d{2}-\d{2}-[0-9a-f]+\.md$")
+        self.assertEqual(path.read_text(encoding="utf-8"), self.feedback + "\n")
+        self.assertEqual(record["sha256"], sha_file(path))
+        self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_revision_rejects_blank_feedback_before_writing_a_record(self):
+        code, output = self.invoke(self.attempt)
+        self.assertEqual(code, 0, output)
+        self.feedback = " \t\n "
+        before = registry(self.repo)
+        with self.assertRaisesRegex(ValueError, "Geri bildirim metni boş olamaz"):
+            self.invoke(self.attempt, action="revise")
+        self.assertEqual(registry(self.repo), before)
+        self.assertFalse((self.repo / "alinan-geri-bildirim").exists())
+
+    def test_managed_attempt_cannot_start_project_controller_or_write_inputs(self):
+        with patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + "a" * 64}), \
+             self.assertRaisesRegex(ValueError, "active managed goal"):
+            self.invoke(self.attempt)
+        self.assertFalse((self.repo / QUEUE).exists())
+        self.assertEqual(self.calls, [])

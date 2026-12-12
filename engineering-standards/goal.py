@@ -17,13 +17,14 @@ import time
 
 import assurance
 import lifecycle as life
+from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
 verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
 from review_findings import evaluate_receipt, open_findings, turn_history
 
-ENV = "ENGINEERING_GOAL_ATTEMPT"
+ENV = GOAL_ATTEMPT_ENV
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
 STALL_LIMIT = 3
 HISTORY_LIMIT = 12
@@ -120,13 +121,19 @@ def approval(root, repo):
 def lock(root, repo):
     return assurance.file_lock(state_path(root, repo).with_suffix(".lock"))
 
+
+def check_controller_entry():
+    if os.environ.get(ENV):
+        raise ValueError("An active managed goal cannot start another Goal Engine controller")
+
+
 def marker(attempt):
     return "ENGINEERING GOAL ATTEMPT " + attempt + "\n"
 
 
 def bound_turn(root, repo, harness, prompt):
     """Derive the receipt identity and search terms from the same authorized snapshot."""
-    attempt = os.environ.get(ENV)
+    attempt = os.environ.get(ENV, "").removeprefix(GOAL_SESSION_SCOPE)
     if not attempt or not isinstance(prompt, str):
         return None
     # Accept transport newline normalization, not changes to the authorized content.
@@ -376,7 +383,7 @@ def run_attempt(root, repo, state, deadline):
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
     argv = native_argv(state["harness"], executable)
     data = native_input(state["harness"], prompt_for(state))
-    env = {**os.environ, ENV: state["attempt"]}
+    env = {**os.environ, ENV: GOAL_SESSION_SCOPE + state["attempt"]}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", state["harness"], flush=True)

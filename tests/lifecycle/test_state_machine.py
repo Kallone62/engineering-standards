@@ -98,6 +98,25 @@ class StateMachineTests(fixture.LifecycleFixture):
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             goal.matching_receipt(self.root, self.repo, state)
 
+    def test_scoped_managed_child_keeps_parent_turn_when_host_reuses_session(self):
+        import goal
+        self.start()
+        parent = self.p.read_bytes()
+        binding = {"goal_id": "a" * 64, "attempt": "b" * 64, "spec_sha256": "c" * 64}
+        child_sid = life.sha(("goal\0" + binding["attempt"] + "\0claude\0session").encode())
+        child = life.session_path(self.root, self.repo, child_sid)
+        with patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + binding["attempt"]}), \
+             patch.object(goal, "bound_turn", return_value=(binding, "delegated task")), \
+             patch.object(life, "recall", return_value=[]):
+            self.event("UserPromptSubmit", prompt="delegated task")
+            self.assertEqual(self.p.read_bytes(), parent)
+            receipt = life.load(child)
+            self.assertEqual(receipt["goal_binding"], binding)
+            self.assertEqual(receipt["status"], "pending")
+            self.event("Stop", cancelled=True)
+            self.assertEqual(life.load(child)["status"], "interrupted")
+        self.assertEqual(self.p.read_bytes(), parent)
+
     def test_cancelled_managed_turn_cannot_be_retried_from_a_prior_rejection(self):
         import goal
         life.enable(self.root, self.repo)

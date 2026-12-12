@@ -29,6 +29,8 @@ MUTANTS = [
      "test_project_policy.ProjectApprovals.test_post_receipt_control_change_cannot_be_approved"),
     ("project_runtime.py", 'if goal.json_hash(proposals(record)) != state["reviewed_checks"]:', 'if False:',
      "test_project_policy.ProjectApprovals.test_changed_list_after_release_requires_revision"),
+    ("project_repairs.py", 'if row.get("tur") == "son-denetim":', 'if False:',
+     "test_project_policy.ProjectApprovals.test_final_audit_requires_every_in_scope_decision"),
 ]
 
 

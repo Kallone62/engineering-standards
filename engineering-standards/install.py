@@ -215,10 +215,13 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
                "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
               "project-questions.md", "project-repair.md", "project-icm-license.txt")
-    for filename, key in [(name + ".py", name + "_sha256") for name in modules] + [
-            (name, name + "_sha256") for name in assets]:
+    files = [(runtime_source / (name + ".py"), name + "_sha256") for name in modules]
+    files.extend((runtime_source / name, name + "_sha256") for name in assets)
+    files.append((runtime_source.parent / "docs" / "project-engine.md", "project-engine.md_sha256"))
+    for source_file, key in files:
+        filename = source_file.name
         dest = root / "engineering" / filename
-        content = read(runtime_source / filename)
+        content = read(source_file)
         if not content:
             raise ValueError("Missing improvement runtime: " + filename)
         current = read(dest)

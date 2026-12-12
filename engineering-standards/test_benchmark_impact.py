@@ -66,6 +66,8 @@ class ImpactTests(unittest.TestCase):
             for name in ("goal_cli.py", *b.PROJECT_RUNTIME):
                 self.assertEqual((project / "engineering" / name).read_text(encoding="utf-8"),
                                  (exported / "engineering-standards" / name).read_text(encoding="utf-8"))
+            self.assertEqual((project / "engineering" / "project-engine.md").read_text(encoding="utf-8"),
+                             (exported / "docs" / "project-engine.md").read_text(encoding="utf-8"))
             self.assertTrue((project / "engineering" / "methods.py").is_file())
             self.assertTrue((project / "engineering" / "method_admission.py").is_file())
             self.assertEqual((project / "engineering" / "review_findings.py").read_text(encoding="utf-8"),

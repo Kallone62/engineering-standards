@@ -39,6 +39,7 @@ def main(engine):
             life.save(engine.pause_path(root, repo), {"goal_id": state["goal_id"]})
             print("Pause requested; the current turn may finish.")
             return
+        engine.check_controller_entry()
         with engine.lock(root, repo):
             if args.action == "abandon":
                 state = engine.load(root, repo)

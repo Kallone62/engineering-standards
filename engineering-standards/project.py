@@ -14,7 +14,7 @@ from hook_runtime import verify_runtime_module
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import existing_files, prepare_inputs, verify_existing
+from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry)
@@ -55,7 +55,9 @@ def parser():
     init.add_argument("--decisions", type=Path, nargs="+", required=True)
     init.add_argument("--reviewer", type=Path, help="Bağımsız inceleyici executable veya adaptörü")
     revise = commands.add_parser("revise")
-    revise.add_argument("--feedback", type=Path, required=True)
+    feedback = revise.add_mutually_exclusive_group(required=True)
+    feedback.add_argument("--feedback", type=Path)
+    feedback.add_argument("--feedback-text")
     runner = commands.add_parser("run")
     for command in (init, runner, revise):
         required = command is not revise
@@ -75,6 +77,7 @@ def execute(root, repo, args, started):
     if args.action == "status":
         print(json.dumps(snapshot(root, repo, load(root, repo)), ensure_ascii=True, indent=2))
         return 0
+    goal.check_controller_entry()
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif sahip süre bütçesi gerekli")
     with goal.lock(root, repo):
@@ -102,7 +105,8 @@ def execute(root, repo, args, started):
             if pending:
                 raise ValueError("Bekleyen revizyon var. run ile sürdür.")
             retire_parked_jobs(root, repo, state)
-            definition = prepare_inputs(repo, "revise", [args.feedback])
+            source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
+            definition = prepare_inputs(repo, "revise", [source])
         else:
             if not pending and not state["plan"]:
                 raise ValueError("Önce init ile bir proje başlat")

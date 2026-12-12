@@ -3,6 +3,8 @@
 <!-- excerpt: ai-muhendislik-ilkeleri.md -->
 ## 4. Orkestrasyon
 
+**Proje yürütme imkânı:** Kurulu `project.py`, sohbetten verilen karar dosyalarıyla `init` üzerinden projeyi kurup hedefleri sırayla çalıştırabilir, `run` ile sürdürebilir ve sahibin geri bildirim metnini `revise --feedback-text` ile yeni hedeflere çevirebilir. Komutlar [Project Engine kılavuzunda](project-engine.md) açıklanır.
+
 Orkestratör sistemin bütününe ilişkin muhakemeden sorumludur. Uzman ajanlar kendi görevleri üzerinde eksiksiz muhakeme yürütürken orkestratör, kullanıcının amacı, gereksinimleri, değişmez kuralları ve kabul kriterleri doğrultusunda bütünsel planlama ve karar verme, işlerin seçilmesi ve atanması, sonuçlarının alınması ve ortak operasyonun yönetilmesini sağlar.
 
 Orkestratör görevler arasındaki bağımlılıkları, bilgi ve bağlam aktarımını, çıktıların uyumluluğunu ve bütün sistemin hedefe doğru ilerleyişini yönetir. Her ajana kendi sorumluluğunu eksiksiz gerçekleştirebilmesi için gerekli kuralları, bağlamı, araçları, erişim yollarını ve görevle sınırlı yetkileri sağlar. Yetkileri kullanıcının isteğine göre düzenler; kendi yetki sınırlarını veya değişmez kuralları aşamaz. Görevler arası bilgi kaybı, gereksiz tekrar ve bağlam aktarımı hataları öncelikle bağlam mühendisliği ve orkestrasyon tasarımında giderilir.

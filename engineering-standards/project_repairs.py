@@ -5,9 +5,35 @@ import re
 
 import goal
 from project_inputs import REVIEW, RISK, template, write_json, write_once
-from project_plan import QUEUE, path_in, read, read_json
+from project_plan import QUEUE, decision_rows, path_in, read, read_json, registry
 
-def definition(repo, row, locations):
+
+def decision_audit(repo, locations):
+    record = registry(repo)
+    criteria = {}
+    handoff = locations["devir"]
+    if locations.get("devir_bolumu"):
+        handoff += f" — bölüm: {locations['devir_bolumu']}"
+    for decision in decision_rows(repo, record=record):
+        path = decision["path"]
+        if path in record.get("kapsam_disi", {}):
+            continue
+        key = "karar_" + goal.json_hash(path)[:58]
+        if key in criteria:
+            raise ValueError(f"Son denetim karar ölçütü çakışıyor: {path}")
+        criteria[key] = (
+            f"{path} içindeki tüm geçerli ürün kararları, gerçek ürün çalıştırılarak veya kullanılacağı "
+            "biçimde gözlenerek karşılaştırıldı. Her kararın karşılığı gözlenen kanıtla gösterildi. "
+            f"Uyumsuz veya eksik her sonuç {locations['bulgu_girdileri']} kaydına ilgili tamamlanmış iş "
+            f"kimliği, kusur ve kanıtıyla yazıldı. Açık uyumsuzlukta fail, yetersiz kanıtta insufficient. "
+            f"Sonuç ve ürünü açma yolu {handoff} kaydında özetlendi.")
+    criteria["urun_denetime_devir"] = (
+        f"{handoff} kaydı, karar karşılaştırmasının sonucunu, açık sınırları ve sahibin gerçek ürünü "
+        "nerede, nasıl açıp görebileceğini özetliyor.")
+    return criteria
+
+
+def definition(repo, row, locations, *, include_decisions=True):
     spec = goal.spec(read_json(repo, row["hedef"]))
     contract = row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")
     criteria = dict(spec["acceptance_criteria"])
@@ -16,6 +42,11 @@ def definition(repo, row, locations):
         "Geçerli davranış, ilgili bir teknik kontrolle sınandı. Devir kaydı güncel.")
     if row["denetim"] == "tam":
         criteria["full_assurance"] = "Spec ve hedefte tarif edilen ağır doğrulamaların ayrı kanıtları geçerli."
+    if row.get("tur") == "son-denetim":
+        audit = decision_audit(repo, locations) if include_decisions else {}
+        if criteria.keys() & audit.keys():
+            raise ValueError("Son denetim için ayrılmış ölçüt adı hedef dosyasında yeniden kullanılmış")
+        criteria.update(audit)
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [

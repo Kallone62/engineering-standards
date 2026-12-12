@@ -1,8 +1,10 @@
 """Capture owner inputs and prepare the fixed installation/revision objective."""
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 from string import Template
 
@@ -42,6 +44,15 @@ def write_once(repo, name, content):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(content)
+
+
+def save_feedback_text(repo, text):
+    if not text.strip():
+        raise ValueError("Geri bildirim metni boş olamaz.")
+    date = datetime.now(timezone.utc).date().isoformat()
+    name = f"alinan-geri-bildirim/{date}-{secrets.token_hex(4)}.md"
+    write_once(repo, name, text if text.endswith("\n") else text + "\n")
+    return path_in(repo, name)
 
 
 def sources(paths):

@@ -27,15 +27,16 @@ class ProjectTestSupport:
         return goal.json_hash({file.relative_to(repo).as_posix(): sha_file(file)
                                for file in repo.rglob("*") if file.is_file()})
 
-    def receipt(self, native, *, completed=True, finding=None):
+    def receipt(self, native, *, completed=True, finding=None, outcomes=None, omitted=()):
         native["attempt"] = goal.json_hash([native["goal_id"], len(native["history"])])
         binding = {key: native[key] for key in ("goal_id", "attempt", "spec_sha256")}
         version = self.version(self.repo)
         independent = {"request_sha256": "d" * 64, "response_sha256": "e" * 64,
                        "evidence": {"independent": "control", "learning": "learning"},
-                       "goal_results": {key: {"status": "pass" if completed else "fail",
+                       "goal_results": {key: {"status": (outcomes or {}).get(
+                           key, "pass" if completed else "fail"),
                                               "evidence": "fixture"}
-                                        for key in native["spec"]["acceptance_criteria"]}}
+                                        for key in native["spec"]["acceptance_criteria"] if key not in omitted}}
         if finding:
             independent["finding_review"] = {"new": [finding], "prior": []}
         row = goal.evaluate_receipt(native, {"status": "verified", "verified_version": version,

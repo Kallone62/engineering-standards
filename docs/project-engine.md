@@ -6,6 +6,8 @@ Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal 
 
 Ortak standartları kur veya güncelle. Proje kendi Git çalışma kopyasında olmalı. Yeni bir projede `git init` yeterli. Native CLI kimliğini ve hook güven onayını tamamla.
 
+Bir harness sohbetinde karar dosyalarını gösterip projeyi başlatmasını isteyebilirsin. Orkestratör, verilen yetki ve süre içinde kurulu `project.py` komutunu proje kökünde çalıştırabilir. Goal Engine ayrı native CLI turları açar. Native CLI deneme işaretini hook’lara ilettiğinde, host aynı oturum kimliğini kullansa bile yönetilen denemenin kaydı üst sohbetten ayrı tutulur. Üst sohbet, yürütme bitene kadar aynı çalışma kopyasına yazmamalı. Yönetilen bir turdan ikinci bir Goal Engine yürütücüsü başlatılamaz. Host iç içe CLI çalıştırmayı reddederse yürütme durur ve mevcut izinler geçerlidir.
+
 ```powershell
 $engine = "$HOME/.engineering-standards/engineering"
 python "$engine/project.py" init --decisions ./kararlar --harness codex --minutes 120
@@ -66,14 +68,18 @@ Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listele
 python "$engine/project.py" check
 python "$engine/project.py" run --harness codex --minutes 180
 python "$engine/project.py" status
-python "$engine/project.py" revise --feedback ./geri-bildirim.md
+python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da göster.'
 ```
 
 `check`, hedefin geçerliliğini, bağlı belgenin veya bölümün varlığını ve boş olmadığını, belirgin şablon işaretlerini, sahipliği, bağımlılıkları, karar kapsamını ve bulgu bağlantılarını doğrular. Çıkış kodları 0 geçerli durum, 1 sözleşme hatası, 2 engelleyici açık soru, 3 değişen karar dosyasıdır. `--lifecycle`, açık soruları bildirmeye devam eder ve sıraya alınmayı bekleyen geçerli bulgu girdilerinin alımına izin verir. Bağımsız işler açık bir soruya rağmen doğrulanarak ilerleyebilir.
 
 `run` bekleyen kurulum ya da ürün işlerini sürdürür. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Kesintiden sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ile devam edebilirsin. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
 
+Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
+
 `standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
+
+Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve sahibin ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
 
 ## Kaynaklar
 

@@ -24,6 +24,8 @@ MAX_SUBMISSION_BYTES = 128 * 1024
 
 
 RECALL_CHARS = 4000
+GOAL_ATTEMPT_ENV = "ENGINEERING_GOAL_ATTEMPT"
+GOAL_SESSION_SCOPE = "scoped:"
 
 
 def approved_check_only(prompt, checks, approved):

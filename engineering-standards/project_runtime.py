@@ -60,11 +60,14 @@ def restore_publish(root, repo, state):
     store(root, repo, state)
 
 
+def contract_hash(repo, row, locations, *, include_decisions=True):
+    return goal.json_hash([{k: v for k, v in row.items() if k != "durum"},
+                           document(repo, row["spec"], row.get("bolum")),
+                           definition(repo, row, locations, include_decisions=include_decisions)])
+
+
 def contracts(repo, rows, locations):
-    return {name: goal.json_hash([{k: v for k, v in row.items() if k != "durum"},
-                                  document(repo, row["spec"], row.get("bolum")),
-                                  definition(repo, row, locations)])
-            for name, row in rows.items()}
+    return {name: contract_hash(repo, row, locations) for name, row in rows.items()}
 
 
 def blocked_targets(rows, opened):
@@ -117,7 +120,17 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
             for key in invalid:
                 del state["done"][key]
     elif locations != state["paths"] or list(current.items()) != list(state["plan"].items()):
-        raise ValueError("Doğrulanmış sıra veya spec değişti. revise gerekir.")
+        legacy = {**current, final: contract_hash(repo, rows[final], locations, include_decisions=False)}
+        if locations != state["paths"] or list(legacy.items()) != list(state["plan"].items()):
+            raise ValueError("Doğrulanmış sıra veya spec değişti. revise gerekir.")
+        if final in state["jobs"]:
+            job_id = state["jobs"][final]["goal_id"]
+            active_path = goal.state_path(root, repo)
+            active = goal.load(root, repo) if active_path.exists() else None
+            if not active or active["goal_id"] != job_id or active["status"] not in goal.TERMINAL:
+                raise ValueError("Önce eski son denetimi Goal Engine üzerinden güvenli biçimde kapat.")
+            state["jobs"].pop(final)
+        state["done"].pop(final, None)
     already_done = set(state["done"])
     if finished and finished != SETUP:
         state["done"][finished] = {"contract": current[finished],

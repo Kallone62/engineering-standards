@@ -27,8 +27,16 @@ def scope(harness, payload):
         cwd, sid = payload.get("cwd"), payload.get("session_id")
     if not isinstance(cwd, str) or not isinstance(sid, str) or not sid or sid == "unknown":
         return None
+    session_key = harness + "\0" + sid
+    attempt = os.environ.get(_models.GOAL_ATTEMPT_ENV, "")
+    if attempt.startswith(_models.GOAL_SESSION_SCOPE):
+        token = attempt.removeprefix(_models.GOAL_SESSION_SCOPE)
+        if not re.fullmatch(r"[0-9a-f]{64}", token):
+            return None
+        # Keep managed children separate even if the host reuses a chat session ID.
+        session_key = "goal\0" + token + "\0" + session_key
     try:
-        return _storage.project(Path(cwd)), _storage.sha((harness + "\0" + sid).encode())
+        return _storage.project(Path(cwd)), _storage.sha(session_key.encode())
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
 
@@ -264,7 +272,7 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
 def resume_context(root, harness, payload, *, max_chars=None):
     """Rebind current turn after host compaction without resetting it or reading transcripts."""
     selected = scope(harness, payload)
-    inherited = os.environ.get("ENGINEERING_GOAL_ATTEMPT", "")
+    inherited = os.environ.get(_models.GOAL_ATTEMPT_ENV, "").removeprefix(_models.GOAL_SESSION_SCOPE)
     attempt = inherited if re.fullmatch(r"[0-9a-f]{64}", inherited) else None
     if selected is None:
         if attempt:
@@ -407,7 +415,7 @@ def initialize_turn(root, repo, p, active, harness, event, payload, vault, promp
              "host_turn": host_turn}
     try:
         recall_input = prompt
-        if os.environ.get("ENGINEERING_GOAL_ATTEMPT"):
+        if os.environ.get(_models.GOAL_ATTEMPT_ENV):
             import goal
             matched = goal.bound_turn(root, repo, harness, prompt)
             if matched is not None:
