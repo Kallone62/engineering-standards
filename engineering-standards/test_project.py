@@ -1,0 +1,497 @@
+"""Project Engine relationship and sequencing tests with fake Goal Engine attempts."""
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import goal
+import lifecycle as life
+import project
+import project_runtime
+from project_inputs import capture, existing_files, portable_decision_name, write_json
+from project_plan import QUEUE, decision_rows, read_json, registry, sha_file
+from project_runtime import SETUP, drive, load, ready_summary, sync_plan
+from test_project_support import ProjectTestSupport
+
+
+PRODUCT, SECOND, MIDDLE, FINAL = "Ürün özeti", "İkinci iş", "Ara kontrol", "Son kabul"
+DECISION = "ürün tercihleri.md"
+SPEC = "Ürün planı.txt"
+QUESTIONS = "sahip/Sorularım.data"
+FINDINGS = "kanıtlar/Gözlemler.json"
+INTAKE = "bildirimler.data"
+REPAIRS = "kanıtlar/İyileştirmeler"
+LOCATIONS = {"sorular": QUESTIONS, "bulgular": FINDINGS, "bulgu_girdileri": INTAKE,
+             "devir": SPEC, "devir_bolumu": "Ürünü açma", "duzeltmeler": REPAIRS}
+
+
+class ProjectFixture(ProjectTestSupport, unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.repo = self.root / "sandbox"
+        self.repo.mkdir()
+
+    def write(self, name, body):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def set_rows(self, rows, **fields):
+        write_json(self.repo, QUEUE, {**registry(self.repo), **fields, "sira": rows})
+
+    def make_plan(self, second=False, middle=True):
+        for path in (QUESTIONS, FINDINGS, INTAKE):
+            if not (self.repo / path).exists():
+                write_json(self.repo, path, [])
+        if not (self.repo / DECISION).exists():
+            self.write(DECISION, "Ürün özet göstersin.\n")
+        if not (self.repo / QUEUE).exists():
+            write_json(self.repo, QUEUE, {"kararlar": [
+                {"path": DECISION, "sha256": sha_file(self.repo / DECISION)}]})
+        candidates = [(PRODUCT, [], "urun")]
+        if second:
+            candidates.append((SECOND, [], "urun"))
+        if middle:
+            candidates.append((MIDDLE, [name for name, _, _ in candidates], "ara-denetim"))
+        candidates.append((FINAL, [], "son-denetim"))
+        rows = []
+        for index, (key, deps, kind) in enumerate(candidates):
+            row = {"id": key, "spec": SPEC, "bolum": key,
+                   "hedef": f"görev girişi {index}.json", "depends_on": deps, "tur": kind,
+                   "denetim": "standart" if kind == "urun" else "tam"}
+            if kind == "urun":
+                row["sahiplik"] = [f"src/İş {index}.py"]
+                row["karar_atiflari"] = [DECISION]
+            rows.append(row)
+            write_json(self.repo, row["hedef"], {"objective": key, "constraints": ["Alanı koru"],
+                       "acceptance_criteria": {"contract": "Davranış gözlendi"}})
+        if not (self.repo / SPEC).exists():
+            self.write(SPEC, "\n\n".join(f"## {row['id']}\nİlgili davranışı gözle." for row in rows)
+                       + "\n\n## Ürünü açma\nUygulamayı yerelde aç. Açık sınır: yerel veri.\n")
+        self.set_rows(rows, kayitlar=dict(LOCATIONS), urun_kontrolleri=[
+            {"name": "ürün testi", "argv": ["python", "-m", "unittest"]}])
+        return rows
+
+    def question(self, target=PRODUCT, answer=None):
+        write_json(self.repo, QUESTIONS, [{"id": "Özetin yeri", "engelleyici": True, "hedefler": [target],
+                   "secenekler": {"A": "Özet başlangıçta görünür.", "B": "Özet menü açılınca görünür."},
+                   "yanit": answer}])
+
+    def finding(self, key="bulgu-1"):
+        return {"id": key, "spec": PRODUCT, "kusur": "Boş özette hata", "kanit": "Boş veri adımında gözlendi"}
+
+
+class ProjectChecks(ProjectFixture):
+    def setUp(self):
+        super().setUp()
+        self.rows = self.make_plan()
+
+    def cli_check(self, lifecycle=False):
+        captured = StringIO()
+        with redirect_stdout(captured), redirect_stderr(captured):
+            exit_code = project.check_command(self.repo, lifecycle)
+        return exit_code, captured.getvalue()
+
+    def reject(self, message, code=1):
+        actual, output = self.cli_check()
+        self.assertEqual(actual, code, output)
+        self.assertIn(message, output)
+
+    def test_arbitrary_paths_shared_spec_and_no_intermediate_audit(self):
+        self.rows = self.make_plan(middle=False)
+        self.assertEqual(self.cli_check()[0], 0)
+        self.assertEqual({row["spec"] for row in self.rows}, {SPEC})
+        self.assertFalse((self.repo / "proje").exists())
+
+    def test_whole_document_without_headings_is_a_valid_spec(self):
+        whole = "sözleşmeler/tek görev"
+        self.write(whole, "Özet, boş veri geldiğinde de görüntülenir.")
+        self.rows[0].pop("bolum")
+        self.rows[0]["spec"] = whole
+        self.set_rows(self.rows)
+        self.assertEqual(self.cli_check()[0], 0)
+
+    def test_decision_attribution_or_out_of_scope_reason(self):
+        self.rows[0].pop("karar_atiflari")
+        self.set_rows(self.rows)
+        self.reject("Atıfsız karar dosyası")
+        self.set_rows(self.rows, kapsam_disi={DECISION: ""})
+        self.reject("gerekçesi eksik")
+        self.set_rows(self.rows, kapsam_disi={DECISION: "İkinci sürüme ait."})
+        self.assertEqual(self.cli_check()[0], 0)
+
+    def test_registry_schema_and_path_escape(self):
+        self.set_rows({"rows": self.rows})
+        self.reject("Geçersiz sıra")
+        self.set_rows([*self.rows, self.rows[0]])
+        self.reject("Yinelenen sıra kimliği")
+        for spec in ("../../escape.md", "sözleşmeler/CON.md"):
+            with self.subTest(spec=spec):
+                self.set_rows([{**self.rows[0], "spec": spec}, *self.rows[1:]])
+                self.reject("Geçersiz proje yolu")
+
+    def test_goal_requires_real_goal_engine_spec(self):
+        write_json(self.repo, self.rows[0]["hedef"], {
+            "objective": "Özet", "constraints": [], "acceptance_criteria": {}})
+        self.reject(f"Geçersiz Goal Engine hedefi: {PRODUCT}")
+
+    def test_missing_spec_and_section(self):
+        self.rows[0]["spec"] = "yok.txt"
+        self.set_rows(self.rows)
+        self.reject("Eksik proje dosyası: yok.txt")
+        self.rows[0].update(spec=SPEC, bolum="Böyle bir bölüm yok")
+        self.set_rows(self.rows)
+        self.reject("Belge bölümü bulunamadı")
+
+    def test_placeholder_or_empty_section_cannot_pass(self):
+        body = (self.repo / SPEC).read_text(encoding="utf-8")
+        self.write(SPEC, body.replace(f"## {PRODUCT}\nİlgili davranışı gözle.", f"## {PRODUCT}\n{{{{örnek}}}}"))
+        self.reject("Şablon yer tutucusu")
+        self.write(SPEC, body.replace(f"## {PRODUCT}\nİlgili davranışı gözle.", f"## {PRODUCT}\n<!-- boş -->"))
+        self.reject("Boş belge veya bölüm")
+
+    def test_duplicate_ownership_including_windows_case(self):
+        self.rows[1]["sahiplik"] = [self.rows[0]["sahiplik"][0].upper()]
+        self.set_rows(self.rows)
+        self.reject("Dosya sahipliği çakışıyor")
+
+    def test_unknown_dependencies_and_cycle_are_distinct(self):
+        self.rows[0]["depends_on"] = ["olmayan iş"]
+        self.set_rows(self.rows)
+        self.reject("Bilinmeyen bağımlılık")
+        self.rows[0]["depends_on"] = [FINAL]
+        self.set_rows(self.rows)
+        self.reject("Hedef bağımlılıklarında döngü")
+
+    def test_invalid_assurance_is_rejected(self):
+        self.rows[0]["denetim"] = "hafif"
+        self.set_rows(self.rows)
+        self.reject("Geçersiz denetim alanı")
+
+    def test_changed_decision_warns_with_distinct_exit(self):
+        self.write(DECISION, "Başka davranış\n")
+        self.reject(f"Kararlar değişti, revise gerekir: {DECISION}", 3)
+
+    def test_blocking_question_has_product_choices_and_distinct_exit(self):
+        self.question()
+        self.reject(f"Sahibe soru var. {QUESTIONS}", 2)
+        self.assertEqual(self.cli_check(lifecycle=True)[0], 0)
+        self.question(answer="A")
+        self.assertEqual(self.cli_check()[0], 0)
+        self.question(answer="yazım hatası")
+        self.reject("Soru yanıtı kayıtlı seçenekle eşleşmiyor")
+        self.question(target="olmayan iş")
+        self.reject("Soru için geçersiz hedef bağı")
+
+    def test_invalid_finding_and_unlinked_open_finding(self):
+        write_json(self.repo, FINDINGS, [{"id": "bos"}])
+        self.reject("Geçersiz bulgu kaydı")
+        write_json(self.repo, FINDINGS, [{**self.finding(), "durum": "acik", "duzeltme": "yok"}])
+        self.reject("Bulgunun geçerli düzeltme hedefi yok: bulgu-1")
+        write_json(self.repo, FINDINGS, [])
+        write_json(self.repo, INTAKE, [self.finding()])
+        self.reject("Bağlı düzeltme hedefi bekleyen bulgu")
+        self.assertEqual(self.cli_check(lifecycle=True)[0], 0)
+
+
+class ProjectRun(ProjectFixture):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+        self.addCleanup(patch.stopall)
+        patch.object(goal, "native_path", return_value=Path(sys.executable).resolve()).start()
+        patch.object(goal, "approval", side_effect=lambda root, repo:
+                     (life.policy(root, repo) or {"checks_sha256": "a" * 64})["checks_sha256"]).start()
+        patch.object(goal, "goal_base", return_value="b" * 40).start()
+        patch.object(life, "project", return_value=self.repo).start()
+        patch.object(life, "git", return_value=QUEUE.encode() + b"\0").start()
+        patch.object(life, "prepare_submissions").start()
+        patch.object(life, "fingerprint", side_effect=self.version).start()
+        self.checks = patch.object(project_runtime, "configured_checks", return_value=[
+            {"name": "ürün testi", "argv": ["python", "-m", "unittest"]}]).start()
+
+    def install_plan(self, second=False):
+        self.make_plan(second=second)
+        state = load(self.root, self.repo)
+        state["inputs"] = goal.json_hash(decision_rows(self.repo))
+        state["jobs"][SETUP] = {"goal_id": "c" * 64}
+        sync_plan(self.root, self.repo, state, finished=SETUP, setup=True)
+        return state
+
+    def attempt(self, root, repo, native, deadline):
+        self.calls.append((native["spec"]["objective"], deadline))
+        return self.receipt(native)
+
+    def run_queue(self, state, attempt=None, deadline=None):
+        with patch.object(goal, "run_attempt", side_effect=attempt or self.attempt), redirect_stdout(StringIO()):
+            return drive(self.root, self.repo, state, "codex",
+                         deadline if deadline is not None else time.monotonic() + 120)
+
+    def test_init_and_revise_use_same_setup_and_owner_budget(self):
+        decision = self.write(DECISION, "# Tasarım\nÜrün özet göstersin.\n")
+        args = project.parser().parse_args(["init", "--decisions", str(decision),
+                                           "--harness", "codex", "--minutes", "2"])
+        def setup(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+            return self.attempt(root, repo, native, deadline)
+        output = StringIO()
+        started = time.monotonic()
+        with patch.object(goal, "run_attempt", side_effect=setup), redirect_stdout(output):
+            self.assertEqual(project.execute(self.root, self.repo, args, started), 0, output.getvalue())
+        self.assertEqual(self.status_report(output.getvalue())["status"], "ready")
+        self.assertEqual([objective for objective, _ in self.calls[1:]], [PRODUCT, MIDDLE, FINAL])
+        for _, deadline in self.calls:
+            self.assertAlmostEqual(deadline, started + 120, delta=0.1)
+        previous = load(self.root, self.repo)
+        self.calls.clear()
+        feedback = self.write("geri.md", "Bir satır daha göster.\n")
+        args = project.parser().parse_args(["revise", "--feedback", str(feedback), "--minutes", "1"])
+        def revise(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                rows = registry(repo)["sira"]
+                rows[0]["karar_atiflari"].append("geri.md")
+                self.set_rows(rows)
+            return self.attempt(root, repo, native, deadline)
+        output = StringIO()
+        started = time.monotonic()
+        with patch.object(goal, "run_attempt", side_effect=revise), redirect_stdout(output):
+            self.assertEqual(project.execute(self.root, self.repo, args, started), 0, output.getvalue())
+        self.assertEqual(self.status_report(output.getvalue())["status"], "ready")
+        self.assertIn("geri.md", self.calls[0][0])
+        self.assertEqual([objective for objective, _ in self.calls[1:]], [PRODUCT, MIDDLE, FINAL])
+        for _, deadline in self.calls:
+            self.assertAlmostEqual(deadline, started + 60, delta=0.1)
+        self.assertNotEqual(previous["plan"][PRODUCT], load(self.root, self.repo)["plan"][PRODUCT])
+
+    def test_init_preserves_existing_layout_and_appends_to_agents(self):
+        decision = self.write(DECISION, "Ürün özet göstersin.\n")
+        source = self.write("mevcut düzen/eski.py", "DATA = 1\n")
+        agents = self.write("AGENTS.md", "# Mevcut proje\n\nBu düzeni koru.\n")
+        original = agents.read_bytes()
+        args = project.parser().parse_args(["init", "--decisions", str(decision),
+                                            "--harness", "codex", "--minutes", "2"])
+        def setup(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+                with agents.open("ab") as handle:
+                    handle.write(b"\nSee .engineering-project.json.\n")
+            return self.attempt(root, repo, native, deadline)
+        output = StringIO()
+        with patch.object(goal, "run_attempt", side_effect=setup), redirect_stdout(output):
+            self.assertEqual(project.execute(self.root, self.repo, args, time.monotonic()), 0, output.getvalue())
+        self.assertEqual(self.status_report(output.getvalue())["status"], "ready")
+        self.assertEqual(agents.read_bytes(), original + b"\nSee .engineering-project.json.\n")
+        self.assertEqual(source.read_text(encoding="utf-8"), "DATA = 1\n")
+        self.assertEqual(list(self.repo.rglob("eski.py")), [source])
+
+    def test_init_rejects_moved_or_rewritten_existing_files(self):
+        self.make_plan()
+        source = self.write("var olan/ürün.txt", "Özgün ürün.\n")
+        agents = self.write("AGENTS.md", "Özgün talimat.\n")
+        state = {"original_files": existing_files(self.repo), "inputs": None}
+        for path, action in ((source, "move"), (source, "rewrite"), (agents, "rewrite")):
+            with self.subTest(path=path.name, action=action), ExitStack() as restore:
+                original = path.read_bytes()
+                moved = path.with_suffix(".moved")
+                if action == "move":
+                    path.rename(moved)
+                    restore.callback(moved.rename, path)
+                else:
+                    restore.callback(path.write_bytes, original)
+                    path.write_bytes(b"replacement\n")
+                output = StringIO()
+                with redirect_stderr(output):
+                    code = project.check_command(self.repo, True, state)
+                self.assertEqual(code, 1, output.getvalue())
+                self.assertIn(path.relative_to(self.repo).as_posix(), output.getvalue())
+                self.assertIn("mevcut dosyayı değiştirdi veya taşıdı", output.getvalue())
+
+    def test_setup_cannot_claim_success_after_overwriting_existing_file(self):
+        decision = self.write(DECISION, "Ürün özeti göster.\n")
+        existing = self.write("mevcut/ürün.py", "DATA = 1\n")
+        args = project.parser().parse_args(["init", "--decisions", str(decision),
+                                            "--harness", "codex", "--minutes", "2"])
+        def unsafe_setup(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+                existing.write_text("DATA = 2\n", encoding="utf-8")
+            return self.attempt(root, repo, native, deadline)
+        output = StringIO()
+        with patch.object(goal, "run_attempt", side_effect=unsafe_setup), redirect_stdout(output):
+            self.assertEqual(project.execute(self.root, self.repo, args, time.monotonic()), 1)
+        report = self.status_report(output.getvalue())
+        self.assertEqual(report["status"], "blocked")
+        self.assertIn("mevcut dosyayı değiştirdi veya taşıdı: mevcut/ürün.py", report["reason"])
+        self.assertEqual(load(self.root, self.repo)["plan"], {})
+
+    def test_capture_uses_one_copy(self):
+        local = self.write("kararlar/yerel.md", "Yerel karar")
+        external = self.root / "Ürün Tasarımı.MD"
+        external.write_text("Dış karar", encoding="utf-8")
+        records = capture(self.repo, [local, external, local.parent])
+        self.assertEqual(len(records), 2)
+        self.assertEqual(next(row["path"] for row in records if row["source"] is None), "kararlar/yerel.md")
+        copied = next(row for row in records if row["source"])
+        self.assertEqual(copied["path"], "alinan-kararlar/Ürün Tasarımı.MD")
+        self.assertEqual(copied["source"], str(external))
+        self.assertEqual(copied["sha256"], sha_file(external))
+        self.assertEqual(sha_file(self.repo / copied["path"]), sha_file(external))
+
+    def test_external_decision_case_collision_keeps_both_original_contents(self):
+        first = self.root / "Özet.md"
+        first.write_text("İlk karar", encoding="utf-8")
+        other = self.root / "other"
+        other.mkdir()
+        second = other / "ÖZET.MD"
+        second.write_text("İkinci karar", encoding="utf-8")
+        initial = capture(self.repo, [first])
+        records = capture(self.repo, [second], existing=initial)
+        original, renamed = records
+        self.assertEqual(original["path"], "alinan-kararlar/Özet.md")
+        self.assertRegex(renamed["path"], r"^alinan-kararlar/ÖZET-[0-9a-f]{8}\.MD$")
+        self.assertEqual((self.repo / original["path"]).read_bytes(), first.read_bytes())
+        self.assertEqual((self.repo / renamed["path"]).read_bytes(), second.read_bytes())
+        self.assertEqual(renamed["source"], str(second))
+        self.assertEqual(renamed["sha256"], sha_file(second))
+        self.assertEqual(capture(self.repo, [first, second], existing=records), records)
+
+    def test_external_decision_name_sanitizes_for_windows(self):
+        self.assertEqual(portable_decision_name("Ürün: plan?.md"), "Ürün- plan-.md")
+        self.assertEqual(portable_decision_name("CON.MD"), "_CON.MD")
+
+    def test_fake_completion_without_receipt_never_advances(self):
+        state = self.install_plan()
+        def forged(root, repo, native, deadline):
+            row = self.attempt(root, repo, native, deadline)
+            row.pop("receipt_identity")
+            return row
+        result = self.run_queue(state, forged)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("tamamlanma makbuzu", result["reason"])
+        self.assertEqual([call[0] for call in self.calls], [PRODUCT])
+        self.assertEqual(load(self.root, self.repo)["done"], {})
+
+    def test_product_goal_requires_approved_product_check(self):
+        state = self.install_plan()
+        self.checks.return_value = [{"name": "yapı", "argv": [
+            sys.executable, "project.py", "check", "--lifecycle"]}]
+        result = self.run_queue(state)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("onaylı bir ürün testi", result["reason"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(load(self.root, self.repo)["done"], {})
+
+    def test_forged_receipt_identity_never_advances(self):
+        state = self.install_plan()
+        def forged(root, repo, native, deadline):
+            row = self.attempt(root, repo, native, deadline)
+            row["receipt_identity"]["goal_id"] = "0" * 64
+            return row
+        result = self.run_queue(state, forged)
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("tamamlanma makbuzu", result["reason"])
+        self.assertEqual([call[0] for call in self.calls], [PRODUCT])
+        self.assertEqual(load(self.root, self.repo)["done"], {})
+
+    def test_owner_question_yields_active_slot_and_independent_goals_run(self):
+        state = self.install_plan(second=True)
+        def ask(root, repo, native, deadline):
+            if native["spec"]["objective"] == PRODUCT:
+                self.calls.append((PRODUCT, deadline))
+                self.question()
+                return self.receipt(native, completed=False)
+            return self.attempt(root, repo, native, deadline)
+        self.assertEqual(self.run_queue(state, ask)["status"], "owner_question")
+        self.assertEqual([x[0] for x in self.calls], [PRODUCT, SECOND])
+        self.assertEqual(set(load(self.root, self.repo)["done"]), {SECOND})
+        self.question(answer="B")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+        self.assertEqual([x[0] for x in self.calls], [PRODUCT, SECOND, PRODUCT, MIDDLE, FINAL])
+
+    def test_final_findings_correct_recheck_and_share_one_deadline(self):
+        state = self.install_plan()
+        cutoff = time.monotonic() + 120
+        def audit(root, repo, native, deadline):
+            objective = native["spec"]["objective"]
+            if objective == FINAL and not any(call[0] == FINAL for call in self.calls):
+                self.calls.append((objective, deadline))
+                write_json(repo, INTAKE, [self.finding()])
+                return self.receipt(native, finding={"criterion": "scope", "lens": "quality",
+                    "description": f"[spec:{PRODUCT}] Sayı yanlış", "evidence": "Gösterilen sayı",
+                    "kind": "finding"})
+            if objective.startswith(("bulgu-", "review-")):
+                self.assertEqual(sum(call[0] == FINAL for call in self.calls), 1)
+                self.assertTrue(any(row["durum"] == "acik" for row in read_json(repo, FINDINGS)))
+            return self.attempt(root, repo, native, deadline)
+        result = self.run_queue(state, audit, cutoff)
+        self.assertEqual(result["status"], "ready", result)
+        objectives = [value for value, _ in self.calls]
+        self.assertEqual(objectives[:3], [PRODUCT, MIDDLE, FINAL])
+        self.assertEqual(len(objectives), 6)
+        self.assertEqual(objectives[-1], FINAL)
+        self.assertTrue(any(value.startswith("bulgu-1") for value in objectives[3:-1]))
+        self.assertTrue(any(value.startswith("review-") for value in objectives[3:-1]))
+        for _, deadline in self.calls:
+            self.assertAlmostEqual(deadline, cutoff, delta=0.1)
+        self.assertEqual({row["durum"] for row in read_json(self.repo, FINDINGS)}, {"kapali"})
+        repairs = [row for row in registry(self.repo)["sira"] if row.get("tur") == "duzeltme"]
+        self.assertEqual(len(repairs), 2)
+        self.assertTrue(all(row["spec"].startswith(REPAIRS + "/") for row in repairs))
+        summary = ready_summary(self.repo, load(self.root, self.repo))
+        self.assertIn("geri bildirim bekleniyor", summary)
+        self.assertIn("Uygulamayı yerelde aç.", summary)
+
+    def test_incomplete_final_yields_to_repairs_and_stalled_repair_stays_open(self):
+        state = self.install_plan()
+        def audit(root, repo, native, deadline):
+            objective = native["spec"]["objective"]
+            if objective == FINAL or objective.startswith("bulgu-"):
+                self.calls.append((objective, deadline))
+                if objective == FINAL:
+                    write_json(repo, INTAKE, [self.finding()])
+                return self.receipt(native, completed=False)
+            return self.attempt(root, repo, native, deadline)
+        result = self.run_queue(state, audit)
+        self.assertEqual(result["status"], "stalled", result)
+        self.assertEqual([x[0] for x in self.calls[:3]], [PRODUCT, MIDDLE, FINAL])
+        self.assertTrue(any(x[0].startswith("bulgu-1") for x in self.calls[3:]))
+        self.assertEqual(read_json(self.repo, FINDINGS)[0]["durum"], "acik")
+        pending = load(self.root, self.repo)
+        self.assertNotIn(FINAL, pending["done"])
+        with self.assertRaisesRegex(ValueError, "Ürün özeti için"):
+            ready_summary(self.repo, pending)
+        self.assertEqual(self.run_queue(pending)["status"], "ready")
+        self.assertEqual(self.calls[-1][0], FINAL)
+        self.assertEqual(read_json(self.repo, FINDINGS)[0]["durum"], "kapali")
+
+    def test_budget_and_pause_do_not_start_next_goal(self):
+        state = self.install_plan()
+        result = self.run_queue(state, deadline=time.monotonic() - 1)
+        self.assertEqual(result["status"], "budget_exhausted")
+        self.assertEqual(self.calls, [])
+        def pause(root, repo, native, deadline):
+            life.save(goal.pause_path(root, repo), {"goal_id": native["goal_id"]})
+            return self.attempt(root, repo, native, deadline)
+        result = self.run_queue(load(self.root, self.repo), pause)
+        self.assertEqual(result["status"], "paused")
+        self.assertEqual([call[0] for call in self.calls], [PRODUCT])
+        self.assertEqual(set(load(self.root, self.repo)["done"]), {PRODUCT})
+
+    def test_product_edit_after_ready_requires_new_final_audit(self):
+        state = self.install_plan()
+        self.assertEqual(self.run_queue(state)["status"], "ready")
+        self.write("src/yeni.py", "DATA = 1\n")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+        self.assertEqual([call[0] for call in self.calls], [PRODUCT, MIDDLE, FINAL, FINAL])
+
+
+if __name__ == "__main__":
+    unittest.main()

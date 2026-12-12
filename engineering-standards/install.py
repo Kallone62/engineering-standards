@@ -210,19 +210,23 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     elif installed_observation is not None and digest(installed_observation) != observation_hash:
         raise ValueError("Unmanaged observation runtime preserved")
     improvement_modules = {}
-    for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal",
-                 "methods", "method_admission", "review_findings", "suite_paths"):
-        dest = root / "engineering" / (name + ".py")
-        content = read(Path(__file__).resolve().parent / (name + ".py"))
+    modules = ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
+               "methods", "method_admission", "review_findings", "suite_paths", "project",
+               "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy")
+    assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
+              "project-questions.md", "project-repair.md", "project-icm-license.txt")
+    for filename, key in [(name + ".py", name + "_sha256") for name in modules] + [
+            (name, name + "_sha256") for name in assets]:
+        dest = root / "engineering" / filename
+        content = read(runtime_source / filename)
         if not content:
-            raise ValueError("Missing improvement runtime: " + name)
-        key = name + "_sha256"
+            raise ValueError("Missing improvement runtime: " + filename)
         current = read(dest)
         if previous is not None and key in previous:
             if current is None or digest(current) != previous[key]:
-                raise ValueError("Local improvement runtime changed or missing: " + name)
+                raise ValueError("Local improvement runtime changed or missing: " + filename)
         elif current is not None and digest(current) != digest(content):
-            raise ValueError("Unmanaged improvement runtime preserved: " + name)
+            raise ValueError("Unmanaged improvement runtime preserved: " + filename)
         improvement_modules[key] = (dest, content, digest(content))
     approved = previous.get("checks_sha256") if previous else None
     if approve_checks:

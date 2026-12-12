@@ -28,6 +28,10 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
          "observations.py","experiments.py","improvement.py","independent_eval.py",
          "autonomy.py","harbor_eval.py")
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
+PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
+                   "project_repairs.py", "project_policy.py", "project-bootstrap.md", "project-context.md",
+                   "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
+                   "project-icm-license.txt")
 
 
 def export_runtime(repo,revision,folder,deadline=None):
@@ -38,11 +42,17 @@ def export_runtime(repo,revision,folder,deadline=None):
 
     files=["engineering-standards/"+name for name in RUNTIME]
     goal_module = "engineering-standards/goal.py"
+    goal_cli = "engineering-standards/goal_cli.py"
+    project_files = {"engineering-standards/" + name for name in PROJECT_RUNTIME}
     method_modules = {"engineering-standards/methods.py", "engineering-standards/method_admission.py"}
     findings_module = "engineering-standards/review_findings.py"
     suite_module = "engineering-standards/suite_paths.py"
-    optional = set(git("ls-tree", "--name-only", revision, "--", goal_module,
-                       findings_module, suite_module, *sorted(method_modules)).decode("utf-8").splitlines())
+    optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli,
+                       findings_module, suite_module, *sorted(method_modules | project_files))
+                   .decode("utf-8").splitlines())
+    original_project = project_files - {"engineering-standards/project_policy.py"}
+    if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
+        raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:
         raise ValueError("Frozen method runtime missing files")
     files.extend(sorted(optional))

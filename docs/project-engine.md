@@ -1,0 +1,80 @@
+# Project Engine — kararlardan ürün teslimine
+
+Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal Engine hedefleri çıkarır. Bir iş, Goal Engine’in doğrulanmış tamamlanma makbuzuyla ilerler. Lifecycle kontrolleri, bağımsız inceleme ve hafıza mevcut mekanizmalarla yürür.
+
+## Başlatma ve geçerli onaylar
+
+Ortak standartları kur veya güncelle. Proje kendi Git çalışma kopyasında olmalı. Yeni bir projede `git init` yeterli. Native CLI kimliğini ve hook güven onayını tamamla.
+
+```powershell
+$engine = "$HOME/.engineering-standards/engineering"
+python "$engine/project.py" init --decisions ./kararlar --harness codex --minutes 120
+```
+
+`--decisions` birden fazla Markdown dosyası veya klasör alır. Proje içindeki kararlar yerinde kalır. Dışarıdaki kararlar `alinan-kararlar/` klasörüne özgün adlarıyla alınır. Windows’ta geçersiz karakterler düzeltilir, ad çakışırsa kısa bir ek kullanılır. Kaynak yolu ve SHA-256 kaydedilir. Sonraki değişiklikleri proje içindeki kopyada yap. İlk kurulumda kaydedilmiş dosyalar aynı yolda ve içerikte kalmalı. Mevcut `AGENTS.md` dosyasında gerekirse sona kısa bir yönlendirme eklenebilir. Denetim yer ve içerik değişikliğini saptadığında kurulum kapanmaz. İşletim sistemi düzeyindeki yazma izinleri mevcut harness kurallarına bağlıdır.
+
+Bu çağrı kurulumu doğrular ve kalan süreyle ürün hedeflerine geçer. Mevcut onaylı `engineering/checks.json` aynen kullanılır. Yeni projede `init`, proje sözleşmesi kontrolünü ve karar kaydını mevcut lifecycle onay işlemiyle etkinleştirir. Kurulum ajanı ürün kontrol komutlarını proje kaydındaki `urun_kontrolleri` alanına yazabilir. Project Engine kendi yönettiği politikaya bu komutları ancak kayıt, bağımsız inceleme dahil doğrulanmış kurulum veya revizyon makbuzuyla birebir eşleştiğinde ekler. Sonradan değişen kontrol listesi yeniden `revise` ile doğrulanır. `status` başlangıç çağrısını, uygulanan politika özetlerini ve ürün kontrol onayının makbuzunu gösterir.
+
+Yeni bir Codex projesinde kurulu native Codex, ayrı bir bağımsız oturum için sabitlenir. Uygun bir bağımsız inceleyici mevcut değilse ilk çağrıda `--reviewer` ile proje dışındaki native Codex executable veya lifecycle uyumlu Python adaptörünü belirt. Diğer harness’larda mevcut politika bir inceleyici sağlamıyorsa aynı seçenek gerekir. Mevcut politika onaysız, değişmiş veya inceleyicisi eksikse, ya da onaylı bir ürün kontrolü sunmuyorsa, o politikanın yetkili lifecycle yapılandırması tamamlanmadan ilgili iş ilerleyemez. [Lifecycle kullanımı](lifecycle.md) · [Bağımsız güvence](lifecycle/assurance.md)
+
+## Proje kendi düzenini seçer
+
+Project Engine depo kökündeki `.engineering-project.json` dosyasını bulur. Bu kayıt, makinenin işleyeceği ilişkileri ve belgelerin yollarını taşır. Spec ve devir belgelerinin içeriğini projeye göre düzenle. Bir ürün belgesi birden fazla işin sözleşmesini taşıyabilir. İş doğrudan bir belgeye ya da `bolum` alanıyla Markdown başlığının altındaki metne bağlanabilir. Devir metni de `devir_bolumu` ile aynı belgeden seçilebilir. ICM örnekleri, bilginin tek evi, göreve doğrudan yönlendirme, sorumluluğa göre düzen, küçük bağlam ve çalışma kuralları ile ürünün ayrımı için isteğe bağlıdır.
+
+Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir projeyi örnekler. Dosya adlarını ve iş kimliklerini projeye göre seç.
+
+```json
+{
+  "kayitlar": {
+    "sorular": "Sahibin karar bekleyen soruları.json",
+    "bulgular": "kanıt/bulgular.json",
+    "bulgu_girdileri": "kanıt/inceleme notları.json",
+    "devir": "Ürün.md",
+    "devir_bolumu": "Ürünü açma",
+    "duzeltmeler": "kanıt/onarım"
+  },
+  "sira": [
+    {
+      "id": "Özet",
+      "spec": "Ürün.md",
+      "bolum": "Özet görünümü",
+      "hedef": "işler/özet.json",
+      "sahiplik": ["src/özet.ps1"],
+      "karar_atiflari": ["Sahibin tercihleri.md"]
+    },
+    {
+      "id": "Teslim kontrolü",
+      "spec": "Ürün.md",
+      "bolum": "Teslim kontrolü",
+      "hedef": "işler/teslim.json",
+      "tur": "son-denetim",
+      "denetim": "tam"
+    }
+  ]
+}
+```
+
+Örnek, `init` tarafından eklenen `kararlar` dizisinin üstüne eklenir. Karar kayıtları proje göreli `path`, `sha256` ve varsa dış `source` taşır. Bağlı işlerde `karar_atiflari` kullanılır. Gerekçeli kapsam dışı kararlar kökteki `kapsam_disi` nesnesinde yol ve gerekçe olarak kaydedilir. `depends_on` diğer işlerin kimliklerini, `sahiplik` sorumlu olunan dosya yollarını belirtir. Hedef dosyası mevcut Goal Engine’in `objective`, `constraints` ve `acceptance_criteria` sözleşmesini kullanır.
+
+`urun_kontrolleri` listesi mevcut lifecycle biçimini kullanır. Her kontrol `name`, `argv` ve isteğe bağlı `timeout_seconds` taşır. Onay mevcut kontrol ve inceleme kurallarına tabidir. Kayıt, makbuzun Git kapsamına girmeli. Kontroller proje kökünde, mevcut lifecycle çalıştırıcısının izinleriyle çalışır.
+
+Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listeler `[]` olabilir. Bir soru `id`, `hedefler`, `engelleyici`, `secenekler` ve varsa `yanit` ile işlere bağlanır. `secenekler` anahtarları proje tarafından seçilir ve değerleri ürün sonuçlarını anlatır. Bulgu girdisi `id`, `spec` (işin kimliği), `kusur` ve `kanit` taşır. Sicildeki düzeltme bağını ve açık/kapalı durumu Project Engine günceller. Düzeltme dosyalarının dizini verilmezse sistem bunları sicilin yanına ekler.
+
+## Çalıştırma ve geri bildirim
+
+```powershell
+python "$engine/project.py" check
+python "$engine/project.py" run --harness codex --minutes 180
+python "$engine/project.py" status
+python "$engine/project.py" revise --feedback ./geri-bildirim.md
+```
+
+`check`, hedefin geçerliliğini, bağlı belgenin veya bölümün varlığını ve boş olmadığını, belirgin şablon işaretlerini, sahipliği, bağımlılıkları, karar kapsamını ve bulgu bağlantılarını doğrular. Çıkış kodları 0 geçerli durum, 1 sözleşme hatası, 2 engelleyici açık soru, 3 değişen karar dosyasıdır. `--lifecycle`, açık soruları bildirmeye devam eder ve sıraya alınmayı bekleyen geçerli bulgu girdilerinin alımına izin verir. Bağımsız işler açık bir soruya rağmen doğrulanarak ilerleyebilir.
+
+`run` bekleyen kurulum ya da ürün işlerini sürdürür. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Kesintiden sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ile devam edebilirsin. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
+
+`standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
+
+## Kaynaklar
+
+ICM’den sınırlı bağlam ve yol gösterici örnekler uyarlandı. Önceki ürün belgeleri yerinde yeniden kullanılabilir. [ICM kaynağı](https://github.com/RinDig/icm-architect/tree/8bc2f5610d3843b3ffa31a142effe6b6337fef3c) · [MIT bildirimi](../engineering-standards/project-icm-license.txt)

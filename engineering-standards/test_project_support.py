@@ -1,0 +1,45 @@
+"""Shared test support for Project Engine commands and fake Goal Engine receipts."""
+import json
+
+import goal
+from project_plan import sha_file
+
+
+class ProjectTestSupport:
+    def status_report(self, output):
+        for line in reversed(output.splitlines()):
+            if not line.lstrip().startswith("{"):
+                continue
+            try:
+                report = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(report, dict) and "status" in report:
+                self.assertIsInstance(report.get("reason"), str, output)
+                return report
+        self.fail(f"Project Engine did not print a JSON status record:\n{output}")
+
+    @staticmethod
+    def is_setup_attempt(native):
+        return "project_check" in native["spec"]["acceptance_criteria"]
+
+    def version(self, repo):
+        return goal.json_hash({file.relative_to(repo).as_posix(): sha_file(file)
+                               for file in repo.rglob("*") if file.is_file()})
+
+    def receipt(self, native, *, completed=True, finding=None):
+        native["attempt"] = goal.json_hash([native["goal_id"], len(native["history"])])
+        binding = {key: native[key] for key in ("goal_id", "attempt", "spec_sha256")}
+        version = self.version(self.repo)
+        independent = {"request_sha256": "d" * 64, "response_sha256": "e" * 64,
+                       "evidence": {"independent": "control", "learning": "learning"},
+                       "goal_results": {key: {"status": "pass" if completed else "fail",
+                                              "evidence": "fixture"}
+                                        for key in native["spec"]["acceptance_criteria"]}}
+        if finding:
+            independent["finding_review"] = {"new": [finding], "prior": []}
+        row = goal.evaluate_receipt(native, {"status": "verified", "verified_version": version,
+                                           "local_verified_version": version, "sync": {"status": "synced"},
+                                           "goal_binding": binding, "independent_evidence": independent}, version)
+        row["receipt_identity"] = {**binding, "nonce": "f" * 64}
+        return row

@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Kararlardan proje kurulumu, doğrulanmış hedef sırası ve otomatik düzeltme."""
+import argparse
+import json
+from pathlib import Path
+import secrets
+import sys
+import time
+
+import goal
+import lifecycle as life
+from hook_runtime import verify_runtime_module
+
+for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy"):
+    verify_runtime_module(Path(__file__).resolve().parent, module)
+
+from project_inputs import existing_files, prepare_inputs, verify_existing
+from project_policy import proposals
+from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
+                          check, decision_rows, record_paths, registry)
+from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
+                             stop_status, store)
+
+
+def check_command(repo, lifecycle_check=False, state=None):
+    try:
+        if state is not None and state["original_files"] is not None:
+            verify_existing(repo, state["original_files"])
+        _, _, opened, found, intake = check(repo)
+        proposals(registry(repo))
+        if state is not None and state["inputs"] and goal.json_hash(decision_rows(repo)) != state["inputs"]:
+            raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
+        if not lifecycle_check and intake.keys() - found.keys():
+            raise ValueError("Bağlı düzeltme hedefi bekleyen bulgu: " + ", ".join(
+                sorted(intake.keys() - found.keys())))
+    except StaleDecisions as exc:
+        print(str(exc), file=sys.stderr)
+        return STALE_DECISIONS
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print(str(exc), file=sys.stderr)
+        return CHECK_ERROR
+    blocking = [name for name, row in opened.items() if row["engelleyici"]]
+    if blocking:
+        print(f"Sahibe soru var. {record_paths(repo)['sorular']}: " + ", ".join(blocking))
+        if not lifecycle_check:
+            return OWNER_QUESTION
+    print("Proje sözleşmesi geçerli.")
+    return 0
+
+
+def parser():
+    cli = argparse.ArgumentParser(description=__doc__)
+    commands = cli.add_subparsers(dest="action", required=True)
+    init = commands.add_parser("init")
+    init.add_argument("--decisions", type=Path, nargs="+", required=True)
+    init.add_argument("--reviewer", type=Path, help="Bağımsız inceleyici executable veya adaptörü")
+    revise = commands.add_parser("revise")
+    revise.add_argument("--feedback", type=Path, required=True)
+    runner = commands.add_parser("run")
+    for command in (init, runner, revise):
+        required = command is not revise
+        command.add_argument("--harness", choices=goal.HARNESSES, required=required)
+        command.add_argument("--minutes", type=int, required=required)
+        command.add_argument("--confirm-idle", action="store_true")
+    commands.add_parser("status")
+    check_parser = commands.add_parser("check")
+    check_parser.add_argument("--lifecycle", action="store_true",
+                              help="Sözleşmeyi kontrol et, bekleyen ürün sorularını ve bulgu alımını bildir")
+    return cli
+
+
+def execute(root, repo, args, started):
+    if args.action == "check":
+        return check_command(repo, args.lifecycle, load(root, repo))
+    if args.action == "status":
+        print(json.dumps(snapshot(root, repo, load(root, repo)), ensure_ascii=True, indent=2))
+        return 0
+    if args.minutes is not None and args.minutes <= 0:
+        raise ValueError("Pozitif sahip süre bütçesi gerekli")
+    with goal.lock(root, repo):
+        state = load(root, repo)
+        restore_publish(root, repo, state)
+        harness = args.harness or state["harness"]
+        if not harness:
+            raise ValueError("Önce init ile bir proje başlat")
+        budget = args.minutes * 60 if args.minutes is not None else state["remaining_seconds"]
+        deadline = started + budget
+        pending = state["setup"]
+        if args.action == "init":
+            if state["plan"] or (pending and pending["action"] != "init"):
+                raise ValueError("Proje daha önce kurulmuş. Geri bildirim için revise kullan.")
+            if state["original_files"] is None:
+                baseline = existing_files(repo)
+                if any(name.casefold() == QUEUE.casefold() for name in baseline):
+                    raise ValueError(f"Mevcut proje kayıt dosyası korunuyor: {QUEUE}")
+                state["original_files"] = baseline
+                store(root, repo, state)
+            definition = prepare_inputs(repo, "init", args.decisions)
+        elif args.action == "revise":
+            if not state["plan"]:
+                raise ValueError("Geri bildirimden önce kurulumu tamamla")
+            if pending:
+                raise ValueError("Bekleyen revizyon var. run ile sürdür.")
+            retire_parked_jobs(root, repo, state)
+            definition = prepare_inputs(repo, "revise", [args.feedback])
+        else:
+            if not pending and not state["plan"]:
+                raise ValueError("Önce init ile bir proje başlat")
+            definition = None
+        if definition is not None:
+            if pending and pending["definition"] != definition:
+                raise ValueError("Bekleyen kurulumun girdileri değiştirilemez")
+            reviewer = str(args.reviewer.absolute()) if args.action == "init" and args.reviewer else None
+            setup = pending or {"action": args.action, "definition": definition}
+            if "owner_call" not in setup or (reviewer is not None and reviewer != setup.get("reviewer")):
+                setup["owner_call"] = {"id": secrets.token_hex(16), "action": args.action,
+                                       "harness": harness, "minutes": args.minutes,
+                                       "inputs_sha256": goal.json_hash(decision_rows(repo))}
+            if reviewer is not None:
+                setup["reviewer"] = reviewer
+            state.update(setup=setup, harness=harness, inputs=goal.json_hash(decision_rows(repo)))
+            store(root, repo, state)
+        if budget <= 0:
+            result = stop_status(root, repo, state, deadline, "budget_exhausted",
+                                 "Bekleyen işi run --harness … --minutes N ile başlat")
+        else:
+            result = drive(root, repo, state, harness, deadline, confirm_idle=args.confirm_idle)
+        print(json.dumps(result, ensure_ascii=True))
+        if result["status"] == "ready":
+            print(ready_summary(repo, load(root, repo)))
+        if result["status"] == "owner_question":
+            return OWNER_QUESTION
+        return 0 if result["status"] in ("ready", "paused") else CHECK_ERROR
+
+
+def main(argv=None):
+    cli = parser()
+    args = cli.parse_args(argv)
+    started = time.monotonic()
+    try:
+        return execute(life.ROOT, life.project(Path.cwd()), args, started)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        cli.exit(CHECK_ERROR, f"Hata: {exc}\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

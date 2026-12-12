@@ -19,6 +19,16 @@ MUTANTS = [
      "test_lifecycle.LifecycleTests.test_stale_token"),
     ("assurance.py", 'if not set(outgoing) <= set(pending):', 'if False:',
      "test_assurance.SyncTests.test_unreviewed_commit_and_stale_note_never_pushed"),
+    ("project_runtime.py", 'or identity.get("goal_id") != job["goal_id"]', 'or False',
+     "test_project.ProjectRun.test_forged_receipt_identity_never_advances"),
+    ("project_plan.py", 'if key in owners:', 'if False:',
+     "test_project.ProjectChecks.test_duplicate_ownership_including_windows_case"),
+    ("project_inputs.py", 'if not unchanged:', 'if False:',
+     "test_project.ProjectRun.test_init_rejects_moved_or_rewritten_existing_files"),
+    ("project_policy.py", 'if life.fingerprint(repo) != receipt["version"]:', 'if False:',
+     "test_project_policy.ProjectApprovals.test_post_receipt_control_change_cannot_be_approved"),
+    ("project_runtime.py", 'if goal.json_hash(proposals(record)) != state["reviewed_checks"]:', 'if False:',
+     "test_project_policy.ProjectApprovals.test_changed_list_after_release_requires_revision"),
 ]
 
 

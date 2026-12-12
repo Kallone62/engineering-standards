@@ -306,7 +306,6 @@ def normal_stop(harness, payload):
 
 
 def configured_checks(root, approved_sha256=None):
-    """Only explicitly configured, trusted project commands; never run shell strings."""
     path = root / "engineering" / "checks.json"
     if not path.exists() and not path.is_symlink():
         if approved_sha256:
@@ -318,7 +317,9 @@ def configured_checks(root, approved_sha256=None):
     config = json.loads(text)
     if not isinstance(config, dict) or "checks" not in config or set(config) - {"checks", "assurance"}:
         raise ValueError("checks.json must contain checks and optionally assurance")
-    checks = config["checks"]
+    return validate_checks(config["checks"])
+
+def validate_checks(checks):
     if not isinstance(checks, list):
         raise ValueError("Expected a list of approved checks")
     for check in checks:
@@ -332,7 +333,6 @@ def configured_checks(root, approved_sha256=None):
                 or any(not isinstance(arg, str) or not arg or "\0" in arg for arg in argv)):
             raise ValueError("Invalid check name or argv")
     return checks
-
 
 def gate(root, approved_sha256=None):
     documents(root)

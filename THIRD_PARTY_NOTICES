@@ -54,3 +54,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+ICM Architect (RinDig/icm-architect)
+Source: https://github.com/RinDig/icm-architect
+Revision: 8bc2f5610d3843b3ffa31a142effe6b6337fef3c
+
+Adaptations in this repository:
+- project-context.md, project-spec.md and project-repair.md:
+  assets/templates/{CONTEXT.md,stage-CONTEXT.md}.
+- project_plan.py: references/core.md and scripts/links.py.
+- project_runtime.py: canonical-source indexing from scripts/index.py.
+
+Runtime paths above are relative to engineering-standards/. The full MIT
+copyright and permission notice is in engineering-standards/project-icm-license.txt
+and the installer delivers that notice alongside the adapted files.
