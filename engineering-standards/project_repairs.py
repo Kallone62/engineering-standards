@@ -54,7 +54,10 @@ def definition(repo, row, locations, *, include_decisions=True):
             f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
             f"Sahip soruları {locations['sorular']}. Kayıt {QUEUE}.",
             RISK, REVIEW,
-            "Ürün sonucunu değiştiren soru dışında teknik kararları kendin ver ve devir kaydına yaz.",
+            (f"Ürün sonucunu veya sonraki işleri etkileyen teknik seçimlerini gerekçeleriyle "
+             f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."
+             if "sistem_kararlari" in locations else
+             "Ürün sonucunu değiştiren soru dışında teknik kararları kendin ver ve devir kaydına yaz."),
             f"Önceki bir spec'te kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
             "alanlarıyla ekle. Yeni veya tekrar eden bir kusur için benzersiz kimlik kullan. "
             "Sırayı ve bulgu sicilini değiştirme.",

@@ -314,6 +314,24 @@ def signature(row):
                       row.get("failures", [])])
 
 
+def review_obstacle(row, history):
+    feedback = row["review_feedback"]
+    review = feedback.get("finding_review") or {}
+    known = {item["id"]: item for item in open_findings([*history, *row.get("stop_rejections", [])])}
+    findings = list(review.get("new", []))
+    for prior in review.get("prior", []):
+        if prior["status"] != "addressed" and prior["id"] in known:
+            findings.append(known[prior["id"]])
+    if findings:
+        return sorted({(item["criterion"], item["lens"], " ".join(item["description"].split()))
+                       for item in findings})
+    if review.get("prior"):
+        return None
+    texts = [text for text in (feedback.get("blocking_reason"), feedback.get("findings")) if text]
+    description = " ".join(" ".join(dict.fromkeys(texts)).split())
+    return [("scope", "spec", description)] if description else None
+
+
 def record(state, row):
     row["signature"] = signature(row)
     history = state["history"]
@@ -325,6 +343,16 @@ def record(state, row):
         if (previous.get("status") == "unverified"
                 and previous.get("failed_checks") == row["failed_checks"]):
             return "stalled"
+        return "running"
+    if row["status"] == "unverified" and row.get("review_feedback"):
+        previous = history[-2] if len(history) > 1 else {}
+        if (previous.get("status") == "unverified" and previous.get("review_feedback")
+                and previous.get("review_context_sha256") == row.get("review_context_sha256")):
+            obstacle = review_obstacle(row, history[:-1])
+            addressed = (row["review_feedback"].get("finding_review") or {}).get("prior", [])
+            if (obstacle and obstacle == review_obstacle(previous, history[:-2])
+                    and not any(item["status"] == "addressed" for item in addressed)):
+                return "stalled"
         return "running"
     if sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
@@ -454,6 +482,13 @@ def run(root, repo, state, *, started=None, stop=None):
             if state["status"] == "stalled" and row.get("failed_checks"):
                 messages = ", ".join(check["message"] for check in row["failed_checks"])
                 state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Proje sahibi engeli gidermeli."
+            elif state["status"] == "stalled" and row.get("review_feedback"):
+                feedback = row["review_feedback"]
+                reason = feedback.get("blocking_reason") or feedback.get("findings")
+                if not reason:
+                    reason = ", ".join(item[2] for item in review_obstacle(row, state["history"][:-1]))
+                state["reason"] = (f"Bağımsız incelemede aynı engel yeni mekanik kanıt olmadan tekrarlandı: {reason}. "
+                                   "Proje sahibi engeli incelemeli.")
             if state["status"] != "running":
                 break
             state.update(started_at=None, remaining_seconds=max(0, deadline - time.monotonic()))

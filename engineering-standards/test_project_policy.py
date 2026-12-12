@@ -102,6 +102,16 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(len(self.checks()), 1)
         self.assertEqual(len(self.calls), 1)
 
+    def test_empty_system_decisions_block_setup_before_product_approval(self):
+        def empty_log(root, repo, native, deadline):
+            self.make_plan()
+            write_json(repo, fixtures.SYSTEM, [])
+            return self.receipt(native)
+        code, output = self.invoke(empty_log)
+        self.assertEqual(code, 1, output)
+        self.assertIn("proje düzeni ve iş bölümü", self.status_report(output)["reason"])
+        self.assertEqual(len(self.checks()), 1)
+
     def test_post_receipt_control_change_cannot_be_approved(self):
         def tamper(root, repo, native, deadline):
             row = self.attempt(root, repo, native, deadline)

@@ -59,7 +59,7 @@ def mechanical_review_evidence(root, repo, active, cfg, value, current, checks, 
                                            or reportable_check_failure(scope, row.get("status"), code))
         if row.get("check_id") != identity or row.get("version") != current or not completed:
             raise ValueError("Current approved check evidence invalid")
-        receipts.append({"config_index":index, **{k:row[k] for k in
+        receipts.append({"config_index":index,"output_sha256":row.get("output_sha256"), **{k:row[k] for k in
             ("check_id","status","returncode","version","attempt","duration_ms",
              "output_bytes","output_truncated")}})
     return {"schema":1,"source":"local_stop_hook","scope":"current_turn",
@@ -216,6 +216,12 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if not failures and required:
             value["mechanical_evidence"] = mechanical_review_evidence(
                 root,repo,active,cfg,value,current,checks,executed_checks)
+            if goal_request is not None:
+                # The installed Project Engine verifies its runtime before reading its external journal.
+                import project
+                setup = project.setup_review_evidence(root, repo, value["goal_binding"])
+                if setup is not None:
+                    value["mechanical_evidence"]["project_setup"] = setup
             request = {"schema": 1, "nonce": value["nonce"], "project": str(repo),
                        "version": current, "decisions": decision_snapshot,
                        "vault": str(vault), "notes": note_evidence, "required": required,

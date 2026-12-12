@@ -19,6 +19,10 @@ Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz 
 
 Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür.
 
+Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi proje sahibine iletilir. Yeni bulgu, kapanan bulgu veya değişen kanıt bir sonraki değerlendirmeye izin verir.
+
+Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine’in proje dışında tuttuğu, hedefe bağlı kayıttan üretilir. İlk kurulumda özgün yollar, dosyaların uzunluk ve SHA-256 değerleri (bağlantılarda hedef yol) ile güncel karşılaştırmanın sonucu gönderilir. AGENTS.md için özgün baytlar önek olarak doğrulanır ve güncel dosyanın özeti ayrıca verilir. Eklenen metnin uygunluğunu inceleyici değerlendirir. Kurulum ve revizyonda karar kayıtları sahibin girdileriyle karşılaştırılır. Revizyonda önceki iş sözleşmelerinin özetleri ve doğrulanmış bulgu sicili de inceleyiciye ulaşır.
+
 `--decisions` birden fazla Markdown dosyası veya klasör alır. Proje içindeki kararlar yerinde kalır. Dışarıdaki kararlar `alinan-kararlar/` klasörüne özgün adlarıyla alınır. Windows’ta geçersiz karakterler düzeltilir, ad çakışırsa kısa bir ek kullanılır. Kaynak yolu ve SHA-256 kaydedilir. Sonraki değişiklikleri proje içindeki kopyada yap. İlk kurulumda kaydedilmiş dosyalar aynı yolda ve içerikte kalmalı. Mevcut `AGENTS.md` dosyasında gerekirse sona kısa bir yönlendirme eklenebilir. Denetim yer ve içerik değişikliğini saptadığında kurulum kapanmaz. İşletim sistemi düzeyindeki yazma izinleri mevcut harness kurallarına bağlıdır.
 
 Bu çağrı kurulumu doğrular ve kalan süreyle ürün hedeflerine geçer. Mevcut onaylı `engineering/checks.json` aynen kullanılır. Yeni projede `init`, proje sözleşmesi kontrolünü ve karar kaydını mevcut lifecycle onay işlemiyle etkinleştirir. Kurulum ajanı ürün kontrol komutlarını proje kaydındaki `urun_kontrolleri` alanına yazabilir. Project Engine kendi yönettiği politikaya bu komutları ancak kayıt, bağımsız inceleme dahil doğrulanmış kurulum veya revizyon makbuzuyla birebir eşleştiğinde ekler. Sonradan değişen kontrol listesi yeniden `revise` ile doğrulanır. `status` başlangıç çağrısını, uygulanan politika özetlerini ve ürün kontrol onayının makbuzunu gösterir.
@@ -37,6 +41,7 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
     "sorular": "Sahibin karar bekleyen soruları.json",
     "bulgular": "kanıt/bulgular.json",
     "bulgu_girdileri": "kanıt/inceleme notları.json",
+    "sistem_kararlari": "tasarım/Teknik seçimler.json",
     "devir": "Ürün.md",
     "devir_bolumu": "Ürünü açma",
     "duzeltmeler": "kanıt/onarım"
@@ -63,6 +68,10 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
 ```
 
 Örnek, `init` tarafından eklenen `kararlar` dizisinin üstüne eklenir. Karar kayıtları proje göreli `path`, `sha256` ve varsa dış `source` taşır. Bağlı işlerde `karar_atiflari` kullanılır. Gerekçeli kapsam dışı kararlar kökteki `kapsam_disi` nesnesinde yol ve gerekçe olarak kaydedilir. `depends_on` diğer işlerin kimliklerini, `sahiplik` sorumlu olunan dosya yollarını belirtir. Hedef dosyası mevcut Goal Engine’in `objective`, `constraints` ve `acceptance_criteria` sözleşmesini kullanır.
+
+Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu dosyaya atıf verir. JSON listesinde her teknik kararın benzersiz `id`, `konu`, `karar`, `gerekce` ve etkilediği sıra kimliklerini içeren `hedefler` listesi bulunur. Dayanak olarak `karar_atiflari` içinde kayıtlı sahip dosyalarının yolları veya `ilkeler` içinde mühendislik ilkeleri verilir. İkisi birlikte kullanılabilir. `elenen_secenekler` nesnesinde anahtar seçeneği, değer ret gerekçesini belirtir. Seçenek yoksa boş nesneyle birlikte `secenek_yok_gerekcesi` yazılır.
+
+`init` ve `revise` kapanışında en az `proje_duzeni` ve `is_bolumu` konularının gerekçeleri bulunur. İnceleyici doğrulanan yolu ve kararları `mechanical_evidence.project_setup.system_decisions_verified` içinde görür. İş ajanı, ürünü veya sonraki işleri etkileyen seçimini aynı listeye ekleyebilir. Önceki kararlara `dayandigi_kararlar`, yerini aldığı kararlara `gecersiz_kildigi` kimlik listesiyle bağlanır. Her iki ilişki de döngüsüz olmalıdır. Motor sıra eşitlemesinde doğruladığı kararların özetlerini proje dışında saklar. Sonraki kontroller eski satırların silinmesini, taşınmasını veya değiştirilmesini reddeder. Bu kaydı içermeyen eski projeler `status`, `run` ve `check` ile sürdürülebilir. İlk revizyonda kayıt eklenir.
 
 `urun_kontrolleri` listesi mevcut lifecycle biçimini kullanır. Her kontrol `name`, `argv` ve isteğe bağlı `timeout_seconds` taşır. Onay mevcut kontrol ve inceleme kurallarına tabidir. Kayıt, makbuzun Git kapsamına girmeli. Kontroller proje kökünde, mevcut lifecycle çalıştırıcısının izinleriyle çalışır.
 

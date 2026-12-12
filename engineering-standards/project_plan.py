@@ -98,7 +98,10 @@ def record_paths(repo, record=None):
     if not isinstance(locations, dict):
         raise ValueError("Proje kayıt yolları eksik")
     reserved = {QUEUE.casefold()}
-    for key in ("sorular", "bulgular", "bulgu_girdileri", "devir"):
+    keys = ["sorular", "bulgular", "bulgu_girdileri", "devir"]
+    if "sistem_kararlari" in locations:
+        keys.append("sistem_kararlari")
+    for key in keys:
         name = locations.get(key)
         path_in(repo, name)
         if name.casefold() in reserved:
@@ -336,7 +339,60 @@ def finding_rows(repo, rows, locations, *, inbox=False):
     return found
 
 
-def check(repo, record=None):
+def system_decisions(repo, locations, rows, decisions, state=None, *, setup=False):
+    previous = (state or {}).get("sistem_kararlari", [])
+    setup = setup or bool((state or {}).get("setup"))
+    if "sistem_kararlari" not in locations:
+        if setup or previous:
+            raise ValueError("Sistem kararları kaydı eksik")
+        return []
+    path = locations["sistem_kararlari"]
+    owners = {row["path"] for row in decisions}
+    if path.casefold() in {owner.casefold() for owner in owners}:
+        raise ValueError(f"Sistem kararları yolu sahip dosyasıyla çakışıyor: {path}")
+    entries = read_json(repo, path)
+    if not isinstance(entries, list):
+        raise ValueError("Sistem kararları bir liste olmalı")
+    graph, topics = {}, set()
+    for entry in entries:
+        if (not isinstance(entry, dict) or any(not nonempty(entry.get(k))
+                for k in ("id", "konu", "karar", "gerekce"))):
+            raise ValueError("Sistem kararının kimliği, konusu, kararı veya gerekçesi eksik")
+        key = entry["id"]
+        if key in graph:
+            raise ValueError(f"Yinelenen sistem kararı: {key}")
+        alternatives = entry.get("elenen_secenekler")
+        if (not isinstance(alternatives, dict)
+                or any(not nonempty(k) or not nonempty(v) for k, v in alternatives.items())
+                or (not alternatives and not nonempty(entry.get("secenek_yok_gerekcesi")))
+                or ("secenek_yok_gerekcesi" in entry and alternatives)):
+            raise ValueError(f"Geçersiz seçenek gerekçesi: {key}")
+        for field in ("hedefler", "karar_atiflari", "ilkeler", "dayandigi_kararlar", "gecersiz_kildigi"):
+            if not string_list(entry.get(field, [])):
+                raise ValueError(f"Geçersiz sistem kararı alanı: {key}: {field}")
+        targets = entry.get("hedefler", [])
+        if not targets or set(targets) - rows.keys():
+            raise ValueError(f"Geçersiz sistem kararı hedefi: {key}")
+        cited = entry.get("karar_atiflari", [])
+        if set(cited) - owners or not (cited or entry.get("ilkeler")):
+            raise ValueError(f"Geçersiz sistem kararı dayanağı: {key}")
+        graph[key] = set(entry.get("dayandigi_kararlar", [])) | set(entry.get("gecersiz_kildigi", []))
+        topics.add(entry["konu"])
+    for key, refs in graph.items():
+        if refs - graph.keys():
+            raise ValueError(f"Bilinmeyen sistem kararı atfı: {key}")
+    try:
+        list(TopologicalSorter(graph).static_order())
+    except CycleError as exc:
+        raise ValueError("Sistem kararlarında döngü: " + " -> ".join(exc.args[1])) from exc
+    if [goal.json_hash(entry) for entry in entries[:len(previous)]] != previous:
+        raise ValueError("Doğrulanmış sistem kararının içeriği veya sırası değiştirildi")
+    if setup and not {"proje_duzeni", "is_bolumu"} <= topics:
+        raise ValueError("Kurulumda proje düzeni ve iş bölümü kararları gerekli")
+    return entries
+
+
+def check(repo, record=None, *, state=None, setup=False):
     record = registry(repo) if record is None else record
     decisions = decision_rows(repo, record=record)
     locations = record_paths(repo, record)
@@ -349,4 +405,5 @@ def check(repo, record=None):
     for key in intake.keys() & found.keys():
         if any(found[key][field] != intake[key][field] for field in ("spec", "kusur", "kanit")):
             raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
-    return rows, final, opened, found, intake
+    entries = system_decisions(repo, locations, rows, decisions, state, setup=setup)
+    return rows, final, opened, found, intake, entries
