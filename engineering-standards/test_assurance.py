@@ -443,13 +443,31 @@ class SyncTests(unittest.TestCase):
     def test_unreviewed_note_not_in_commit(self):
         notes = self.note(self.one, "allowed", "approved candidate")
         other = self.note(self.one, "unreviewed", "do not publish")
+        preflight = a.synchronize(self.one, preflight=True)
+        self.assertTrue(preflight.get("untracked_notes_only"), preflight)
+        self.assertEqual(preflight["status"], "pending")
         result = a.synchronize(self.one, notes)
-        self.assertEqual(result["status"], "pending")
-        self.assertIn("Unreviewed local memory changes", result["reason"])
+        self.assertEqual(result["status"], "synced", result)
+        self.assertEqual(result["head"], a.head(self.remote))
         remote_paths = self.git(self.remote, "ls-tree", "-r", "--name-only", "HEAD").decode()
         self.assertIn(next(iter(notes)), remote_paths)
         self.assertNotIn(next(iter(other)), remote_paths)
         self.assertTrue((self.one / next(iter(other))).is_file())
+        (self.one / "README.md").write_text("unreviewed tracked edit")
+        pending = a.synchronize(self.one, notes)
+        self.assertEqual(pending["status"], "pending")
+        self.assertFalse(pending.get("untracked_notes_only"))
+
+    def test_preflight_checks_push_access_even_when_heads_match(self):
+        original = a.git
+        def read_only(vault, *args, **kwargs):
+            if args[:2] == ("push", "--dry-run"):
+                raise ValueError("fixture write access refused")
+            return original(vault, *args, **kwargs)
+        with patch.object(a, "git", side_effect=read_only):
+            result = a.synchronize(self.one, preflight=True)
+        self.assertEqual(result.get("status"), "pending")
+        self.assertIn("write access refused", result.get("reason", ""))
 
     def test_divergence_preserves_both_commits(self):
         first = self.note(self.one, "first", "local")

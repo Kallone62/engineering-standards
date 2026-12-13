@@ -157,6 +157,8 @@ def apply_submission(root, repo, p, value, vault, current):
         if any(q.is_symlink() for q in (target, target.parent, target.parent.parent)) or not target.resolve().is_relative_to(vault.resolve()):
             raise ValueError("Linked or escaping engineering note")
         op = _storage.sha(json.dumps(item, sort_keys=True, ensure_ascii=True).encode())
+        if set(item) == {"source", "expected_sha256"}:
+            continue  # Read-only references are checked when binding the reflection.
         if op in applied:
             if _storage.sha(_storage.note_path(vault, source).read_bytes()) != applied[op]:
                 raise ValueError("Previously submitted note changed; inspect conflict")
@@ -195,7 +197,8 @@ def apply_submission(root, repo, p, value, vault, current):
     if _storage.fingerprint(repo) != current or _storage.sha(path.read_bytes()) != key:
         raise ValueError("Project or submission changed while learning was applied")
     reflect(root, token, none, [i["source"] for i in entries], vault, repo, decision, experience,
-            existing_note=envelope["proposal"].get("existing_note"))
+            existing_note=envelope["proposal"].get("existing_note"),
+            resubmitted={i["source"]: i["expected_sha256"] for i in entries if set(i) == {"source", "expected_sha256"}})
     updated = _storage.load(p)
     if updated.get("nonce") != value["nonce"] or updated.get("status") == "interrupted":
         raise ValueError("Turn interrupted or superseded")
@@ -214,7 +217,7 @@ def session_guidance(root, harness, payload):
 
 
 def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_review=None, experience=None,
-            existing_note=None):
+            existing_note=None, resubmitted=None):
     if len(token) != 129 or token[64] != "." or any(c not in "0123456789abcdef." for c in token):
         raise ValueError("Invalid turn token")
     key, nonce = token.split(".")
@@ -248,7 +251,15 @@ def reflect(root, token, none=None, sources=(), vault=None, cwd=None, decision_r
             path = _storage.note_path(vault, source)
             assurance.knowledge(path)
             digest = _storage.sha(path.read_bytes())
-            if value["notes_before"].get(source) == digest:
+            if source in (resubmitted or {}):
+                if resubmitted[source] != digest:
+                    raise ValueError("Learning note version conflict; read the current note")
+                if (_storage.project(vault) != vault.resolve() or
+                        _storage.git(vault, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", source)
+                        != source.encode() + b"\0" or
+                        _storage.git(vault, "--literal-pathspecs", "ls-tree", "-l", "HEAD", "--", source)):
+                    raise ValueError("Resubmission requires an untracked memory note")
+            elif value["notes_before"].get(source) == digest:
                 raise ValueError("Learning note was not created or updated in this turn")
             actual = _storage.memory(vault, "note-read", source, "--must-exist")
             if actual.get("source") != source:

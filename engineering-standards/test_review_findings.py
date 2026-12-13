@@ -20,6 +20,18 @@ def rejected(version, new=(), prior=(), verdict="fail", **extra):
 
 
 class FindingTests(unittest.TestCase):
+    def test_missing_learning_reference_recurrence_uses_current_request(self):
+        request = {"notes": {}, "reflection": {"none": True}, "required": ["learning"],
+                   "goal_review": {"finding_protocol": 1}}
+        state = {"history": []}
+        for description, expected in (("no note in request", "running"), ("missing publication proof", "stalled")):
+            item = {**finding(description), "criterion": "learning.missing_note_reference"}
+            review = normalize({"finding_review": {"new": [item], "prior": []}}, request)
+            row = rejected("v", review["new"])
+            self.assertEqual(goal.record(state, row), expected)
+        with self.assertRaisesRegex(ValueError, "Unknown finding criterion"):
+            normalize({"finding_review": review}, {**request, "notes": {"note.md": "digest"}})
+
     def test_finding_id_binds_exact_source_receipt(self):
         first = rejected("1" * 64, [finding("same defect")])
         second = rejected("1" * 64, [finding("same defect")])
@@ -146,12 +158,15 @@ class FindingTests(unittest.TestCase):
         assessment = {"id": entry["id"], "status": "addressed", "evidence": "actual fixture check at line 7"}
         response = {"verdict": "pass", "evidence": {"independent": "current check"}, "findings": "",
                     "goal_results": {"feature": {"status": "pass", "evidence": "observed output"}},
-                    "finding_review": {"new": [], "prior": [assessment]}}
+                    "finding_review": {"new": [], "prior": {entry["id"]: {
+                        "status": assessment["status"], "evidence": assessment["evidence"]}}}}
         with patch.object(assurance, "codex_call", return_value=response) as call:
             result = assurance.codex_review(Path("codex"), request, "request hash")
         call.assert_called()
         self.assertEqual(len(call.call_args.args), 3)
         _, prompt, schema = call.call_args.args
+        prior_schema = schema["properties"]["finding_review"]["properties"]["prior"]
+        self.assertEqual(prior_schema.get("required"), [entry["id"]])
         self.assertIn(entry["id"], prompt)
         self.assertIn("inspectable evidence from the current revision", prompt)
         self.assertIn("specification compliance and engineering quality separately", prompt)

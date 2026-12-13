@@ -89,8 +89,8 @@ def proposal_fields(proposal):
         validate_existing_note(proposal["existing_note"])
     seen = set()
     for item in entries:
-        if not isinstance(item, dict) or set(item) not in ({"source", "text"}, {"source", "expected_sha256", "edits"}):
-            raise ValueError("Only note creation or exact versioned note edits may be submitted")
+        if not isinstance(item, dict) or set(item) not in ({"source", "text"}, {"source", "expected_sha256"}, {"source", "expected_sha256", "edits"}):
+            raise ValueError("Only note creation, pinned resubmission or exact versioned edits may be submitted")
         source = item["source"]
         if (not isinstance(source, str) or not re.fullmatch(r"knowledge/concepts/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,100}\.md", source)
                 or Path(source).stem.split(".")[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)), *(f"LPT{i}" for i in range(1,10))}
@@ -104,6 +104,8 @@ def proposal_fields(proposal):
         else:
             if not isinstance(item["expected_sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", item["expected_sha256"]):
                 raise ValueError("Expected note version hash is required")
+            if "edits" not in item:
+                continue
             edits = item["edits"]
             if not isinstance(edits, list) or not edits:
                 raise ValueError("Invalid note edit list")
@@ -142,6 +144,7 @@ LIFECYCLE_GUIDANCE = (
     "\"notes\":[{\"source\":\"knowledge/concepts/example.md\",\"text\":\"# Başlık\\n\\nStatus: hypothesis\\nOrigin: both\\nEvidence: ...\\nScope: ...\\nLimits: ...\"}]}. "
     "Var olan notu güncellemek için notu oku, mevcut engine SHA-256 ile "
     "{\"source\":\"knowledge/concepts/example.md\",\"expected_sha256\":\"...\",\"edits\":[{\"old\":\"benzersiz eski metin\",\"new\":\"yeni metin\"}]} kullan. "
+    "Önceki turdan kalan izlenmeyen notu incelemeye sunmak için notes içinde source ve dosya baytlarının expected_sha256 değerini ver. "
     "Yeni öğrenim veya kayda değer kabiliyet değişikliği yoksa notes yerine \"none\":\"kısa gerekçe\" kullan. "
     'Gerekçe güncel bir kayda dayanıyorsa "existing_note":{"source":"knowledge/concepts/example.md","commit":"<tam hafıza commit kimliği>"} ekle. '
     "Başlangıçtaki senkronizasyonun head alanı ilgili notu içeriyorsa o commit kullanılabilir. "

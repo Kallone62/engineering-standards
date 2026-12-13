@@ -2,6 +2,8 @@
 
 [Yaşam döngüsü dizini](../lifecycle.md)
 
+Önceki turda yazılıp commit edilmemiş bir notu yeniden incelemeye sunmak için güncel teslimin `notes` listesine `{"source":"knowledge/concepts/ornek.md","expected_sha256":"<dosya baytlarının SHA-256 özeti>"}` ekle. Seçilen hafıza kaydında bu özet `note_sha256` alanındadır. Hook dosyanın izlenmediğini ve özetin eşleştiğini doğrular. İnceleyici o sürümü onayladıktan sonra motor notu commit eder ve uzak `main` ucunu doğrular. Başka izlenmeyen kavram notları yerelde kalır. Proje dosyaları teslimden sonra değişirse güncel proje sürümü için yeniden `submit` çalıştır.
+
 <a id="section-1"></a>
 
 ## Dört güvence

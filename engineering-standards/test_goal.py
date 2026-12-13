@@ -315,6 +315,30 @@ class GoalTests(unittest.TestCase):
         self.assertIn("başka", saved["reason"])
         self.assertIn("Proje sahibi", saved["reason"])
 
+    def test_unresolved_prior_with_reworded_new_finding_stalls(self):
+        state = {"history": []}
+        finding = {"criterion": "scope", "lens": "spec", "description": "missing receipt",
+                   "evidence": "Stop request", "kind": "finding"}
+        def record(description, prior):
+            feedback = {"verdict": "fail", "finding_review": {
+                "new": [{**finding, "description": description}], "prior": prior}}
+            return goal.record(state, {"status": "unverified", "version": "v",
+                                       "review_feedback": feedback, "review_context_sha256": "same"})
+        self.assertEqual(record("missing receipt", []), "running")
+        identity = goal.open_findings(state["history"])[0]["id"]
+        self.assertEqual(record("publication unconfirmed", [
+            {"id": identity, "status": "not_addressed", "evidence": "same gap"}]), "stalled")
+
+    def test_changed_learning_evidence_allows_another_review(self):
+        state = self.state
+        for digest, expected in (("one", "running"), ("two", "running"), ("two", "stalled")):
+            receipt = self.receipt("unverified")
+            receipt.update(rejected_review={"verdict": "fail", "blocking_reason": "missing proof"},
+                           reflection={"notes": {"knowledge/concepts/lesson.md": digest}})
+            row = goal.evaluate_receipt(state, receipt, self.version)
+            self.assertEqual(row["status"], "unverified")
+            self.assertEqual(goal.record(state, row), expected)
+
     def test_structured_review_tracks_unresolved_finding_identity(self):
         state = {"history": []}
         finding = {"criterion": "scope", "lens": "spec", "description": "missing baseline",

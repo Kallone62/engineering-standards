@@ -81,6 +81,13 @@ def execute(root, repo, args, started):
     goal.check_controller_entry()
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif sahip süre bütçesi gerekli")
+    if args.action in ("init", "run"):
+        sync = life.assurance.synchronize(life.vault_path(), preflight=True)
+        if sync["status"] != "synced" and not sync.get("untracked_notes_only"):
+            raise ValueError("Hafıza eşitlemesi başarısız. Hafıza deposunun origin adresini, main dalını "
+                             "ve özel depoya Git/GitHub erişimini doğrulayın. Yerel değişiklikleri "
+                             "koruyarak bildirilen sorunu giderip aynı komutu yeniden çalıştırın. "
+                             + sync.get("reason", "Makbuz eksik"))
     with goal.lock(root, repo):
         state = load(root, repo)
         restore_publish(root, repo, state)
