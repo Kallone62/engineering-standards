@@ -9,6 +9,17 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 MUTANTS = [
+    ("assurance.py", "if unrelated_notes:", "if True:",
+     "test_assurance.SyncTests.test_unreviewed_note_not_in_commit"),
+    ("lifecycle/state_machine.py", "if (_storage.project(vault) != vault.resolve() or",
+     "if False and (_storage.project(vault) != vault.resolve() or",
+     "test_lifecycle.LifecycleTests.test_resubmission_rejects_committed_note"),
+    ("assurance.py", "if preflight and not outgoing:", "if False:",
+     "test_assurance.SyncTests.test_preflight_checks_push_access_even_when_heads_match"),
+    ("lifecycle/state_machine.py", "if resubmitted[source] != digest:", "if False:",
+     "test_lifecycle.LifecycleTests.test_resubmit_untracked_note_for_current_review"),
+    ("project.py", 'if sync["status"] != "synced" and not sync.get("untracked_notes_only"):',
+     "if False:", "test_project.ProjectRun.test_init_and_run_require_memory_sync_before_harness"),
     ("project_plan.py", 'if [goal.json_hash(entry) for entry in entries[:len(previous)]] != previous:',
      'if False:', "test_project.ProjectRun.test_verified_system_decisions_only_grow"),
     ("goal.py", 'and previous.get("review_context_sha256") == row.get("review_context_sha256")',

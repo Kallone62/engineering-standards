@@ -136,9 +136,32 @@ def capture(repo, paths, *, existing=(), update=False):
     return list(rows.values())
 
 
+def _record_existing(repo, path, baseline):
+    if path.is_symlink() or path.resolve() != path:
+        baseline[path.relative_to(repo).as_posix()] = ["link", str(path.resolve())]
+        return False
+    info = path.stat()
+    if stat.S_ISREG(info.st_mode):
+        baseline[path.relative_to(repo).as_posix()] = ["file", info.st_size, sha_file(path)]
+    elif not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"Mevcut dosya güvenle doğrulanamıyor: {path.relative_to(repo)}")
+    return True
+
+
 def existing_files(repo):
     """Snapshot content without copying existing files or descending into links."""
     baseline = {}
+    if (repo / ".git").exists():
+        raw = life.git(repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z")
+        for entry in raw.split(b"\0"):
+            if not entry:
+                continue
+            path = repo / os.fsdecode(entry).rstrip("/")
+            if not path.is_symlink() and not path.exists():
+                continue
+            _record_existing(repo, path, baseline)
+        return baseline
+
     def unreadable(error):
         raise error
 
@@ -150,16 +173,8 @@ def existing_files(repo):
                 if name in folders:
                     folders.remove(name)
                 continue
-            if path.is_symlink() or path.resolve() != path:
-                if name in folders:
-                    folders.remove(name)
-                baseline[path.relative_to(repo).as_posix()] = ["link", str(path.resolve())]
-                continue
-            info = path.stat()
-            if stat.S_ISREG(info.st_mode):
-                baseline[path.relative_to(repo).as_posix()] = ["file", info.st_size, sha_file(path)]
-            elif not stat.S_ISDIR(info.st_mode):
-                raise ValueError(f"Mevcut dosya güvenle doğrulanamıyor: {path.relative_to(repo)}")
+            if not _record_existing(repo, path, baseline) and name in folders:
+                folders.remove(name)
     return baseline
 
 

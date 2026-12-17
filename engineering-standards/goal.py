@@ -22,7 +22,7 @@ from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
 verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
-from review_findings import evaluate_receipt, open_findings, turn_history
+from review_findings import evaluate_receipt, obstacle_key, open_findings, turn_history
 
 ENV = GOAL_ATTEMPT_ENV
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
@@ -311,7 +311,8 @@ def signature(row):
     # A new verified version or criterion result is progress, not a fixed
     # iteration quota. Exact recurrence (including cycles) is a stall clue.
     return json_hash([row["status"], row["version"], row.get("results", {}),
-                      row.get("failures", [])])
+                      row.get("failures", []), row.get("failed_checks", []),
+                      row.get("review_context_sha256")])
 
 
 def review_obstacle(row, history):
@@ -323,7 +324,7 @@ def review_obstacle(row, history):
         if prior["status"] != "addressed" and prior["id"] in known:
             findings.append(known[prior["id"]])
     if findings:
-        return sorted({(item["criterion"], item["lens"], " ".join(item["description"].split()))
+        return sorted({obstacle_key(item["criterion"], item["lens"], item["description"])
                        for item in findings})
     if review.get("prior"):
         return None
@@ -343,17 +344,21 @@ def record(state, row):
         if (previous.get("status") == "unverified"
                 and previous.get("failed_checks") == row["failed_checks"]):
             return "stalled"
-        return "running"
     if row["status"] == "unverified" and row.get("review_feedback"):
         previous = history[-2] if len(history) > 1 else {}
         if (previous.get("status") == "unverified" and previous.get("review_feedback")
                 and previous.get("review_context_sha256") == row.get("review_context_sha256")):
             obstacle = review_obstacle(row, history[:-1])
             addressed = (row["review_feedback"].get("finding_review") or {}).get("prior", [])
-            if (obstacle and obstacle == review_obstacle(previous, history[:-2])
+            previous_obstacle = review_obstacle(previous, history[:-2])
+            known = {item["id"]: item for item in open_findings(history[:-1])}
+            unresolved = [known[prior["id"]] for prior in addressed
+                          if prior["status"] == "not_addressed" and prior["id"] in known]
+            repeated = any(obstacle_key(item["criterion"], item["lens"], item["description"])
+                           in (previous_obstacle or []) for item in unresolved)
+            if (obstacle and (repeated or obstacle == previous_obstacle)
                     and not any(item["status"] == "addressed" for item in addressed)):
                 return "stalled"
-        return "running"
     if sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
     return "running"

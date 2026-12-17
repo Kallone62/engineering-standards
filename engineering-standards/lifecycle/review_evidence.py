@@ -463,5 +463,5 @@ def review_guidance(request):
             "establish addressed. Record new binding findings and regressions caused by the change "
             "separately in new. Use the goal or approved criterion id, or scope for a binding issue "
             "outside either list. Select a spec or quality lens, a stable defect description and a "
-            "current source or check reference. Use empty arrays when there are no such findings.")
+            "current source or check reference. Leave each collection empty when it has no findings.")
     return guidance

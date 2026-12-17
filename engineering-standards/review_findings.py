@@ -12,11 +12,23 @@ def _digest(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
+MISSING_NOTE = "learning.missing_note_reference"
+
+
+def missing_reference_request(request):
+    return ("learning" in request.get("required", []) and request.get("notes") == {}
+            and (request.get("reflection") or {}).get("none") is True and "existing_note" not in request)
+
+
 def _key(criterion, lens, description):
-    return _hash([criterion, lens, " ".join(description.split())])
+    return _hash(obstacle_key(criterion, lens, description))
 
 
-def response_schema():
+def obstacle_key(criterion, lens, description):
+    return (criterion, lens, "" if criterion == MISSING_NOTE else " ".join(description.split()))
+
+
+def response_schema(open_ids=None):
     def item(fields):
         return {"type": "object", "properties": {
             key: {"type": "string", **({"enum": values} if values else {})}
@@ -25,8 +37,13 @@ def response_schema():
     new = item({"criterion": (), "lens": ("spec", "quality"), "description": (), "evidence": (),
                 "kind": ("finding", "regression")})
     prior = item({"id": (), "status": ("addressed", "not_addressed", "insufficient"), "evidence": ()})
+    assessments = {"type": "array", "items": prior}
+    if open_ids is not None:
+        assessment = item({"status": ("addressed", "not_addressed", "insufficient"), "evidence": ()})
+        assessments = {"type": "object", "properties": dict.fromkeys(open_ids, assessment),
+                       "required": list(open_ids), "additionalProperties": False}
     return {"type": "object", "properties": {
-        "new": {"type": "array", "items": new}, "prior": {"type": "array", "items": prior}},
+        "new": {"type": "array", "items": new}, "prior": assessments},
         "required": ["new", "prior"], "additionalProperties": False}
 
 
@@ -37,6 +54,8 @@ def normalize(data, request):
     value = data["finding_review"]
     goal = request.get("goal_review", {})
     criteria = {"scope", *goal.get("acceptance_criteria", {}), *request.get("acceptance_criteria", {})}
+    if missing_reference_request(request):
+        criteria.add(MISSING_NOTE)
     known = {row["id"] for row in goal.get("open_findings", [])}
     if not isinstance(value, dict) or set(value) != {"new", "prior"}:
         raise ValueError("Invalid independent finding review")
@@ -184,8 +203,10 @@ def evaluate_receipt(state, receipt, version):
         if rejected and rejected.get("version", version) == version:
             result["review_feedback"] = feedback(rejected, version)
             mechanical = receipt.get("mechanical_evidence", {})
+            reflection = receipt.get("reflection") or {}
             result["review_context_sha256"] = _hash([
                 mechanical.get("project_setup"), mechanical.get("approved_config_sha256"),
+                reflection.get("notes"), reflection.get("existing_note"), (receipt.get("sync") or {}).get("head"),
                 # The setup journal already binds all owner inputs. The lifecycle
                 # decision record may also contain unrelated mutable queue data.
                 None if mechanical.get("project_setup") else receipt.get("decision_snapshot"),

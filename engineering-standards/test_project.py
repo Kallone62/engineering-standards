@@ -291,6 +291,21 @@ class ProjectRun(ProjectFixture):
         self.checks = patch.object(project_runtime, "configured_checks", return_value=[
             {"name": "ürün testi", "argv": ["python", "-m", "unittest"]}]).start()
 
+    def test_init_and_run_require_memory_sync_before_harness(self):
+        source = self.root / "owner.md"
+        source.write_text("Owner decision")
+        for action in ("init", "run"):
+            if action == "run":
+                self.install_plan()
+            args = project.parser().parse_args([action, "--harness", "codex", "--minutes", "1"]
+                                               + (["--decisions", str(source)] if action == "init" else []))
+            with patch.object(life.assurance, "synchronize", return_value={
+                    "status": "pending", "reason": "Unexpected memory origin"}), patch.object(
+                        project, "drive", side_effect=AssertionError("harness started")) as drive:
+                with self.assertRaisesRegex(ValueError, "origin", msg=action):
+                    project.execute(self.root, self.repo, args, time.monotonic())
+                drive.assert_not_called()
+
     def install_plan(self, second=False):
         self.make_plan(second=second)
         state = load(self.root, self.repo)

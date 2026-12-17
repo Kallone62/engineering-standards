@@ -26,7 +26,7 @@ Ortak bağlam düzeni kurulumla birlikte normal oturumlara, alt görevlere, bağ
 
 ## Kurulum
 
-Claude Code, Antigravity ve Codex'te bütün projelerim için bu şekilde kuruyorum. Git ve Python 3.10+ gerekli.
+Claude Code, Antigravity ve Codex'te bütün projelerim için bu şekilde kuruyorum. Git ve Python 3.11+ gerekli.
 
 PowerShell:
 

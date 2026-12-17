@@ -4,6 +4,10 @@ Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal 
 
 ## Başlatma ve geçerli onaylar
 
+`init` ve `run` harness’i açmadan önce mühendislik hafızasını eşitler. Motor origin kimliğini, özel depoya erişimi, yerel ve uzak geçmişi ve uzak `main` ucunu denetler. Gönderilecek onaylı commit yoksa Git gönderim yolunu `--dry-run` ile yoklar. Denetim başarısızsa komut nedeni bildirir. Hafıza deposunun fetch ve push origin adreslerini, `main` dalını ve Git/GitHub kimlik bilgilerini denetleyip aynı komutu yeniden çalıştır. Uçlar eşleştiğinde yalnız izlenmeyen kavram notlarının bulunması kurulumu engellemez.
+
+İnceleyici bir öğrenim notuna gerçekten ihtiyaç olduğunu saptarsa ve Stop isteğinde ne sunulan not ne de commit referansı varsa yerleşik Codex inceleyicisi bu engeli `learning.missing_note_reference` olarak bildirebilir. Aynı mekanik kanıtla ardışık turlarda bu engelin yinelenmesi veya önceki engelin kimliğiyle hâlâ giderilmediğinin doğrulanması `stalled` üretir. Gerekçeli bir `none` teslimi geçerlidir.
+
 Ortak standartları kur veya güncelle. Proje kendi Git çalışma kopyasında olmalı. Yeni bir projede `git init` yeterli. Native CLI kimliğini ve hook güven onayını tamamla.
 
 Bir harness sohbetinde karar dosyalarını gösterip projeyi başlatmasını isteyebilirsin. Orkestratör, verilen yetki ve süre içinde kurulu `project.py` komutunu proje kökünde çalıştırabilir. Goal Engine ayrı native CLI turları açar. Native CLI deneme işaretini hook’lara ilettiğinde, host aynı oturum kimliğini kullansa bile yönetilen denemenin kaydı üst sohbetten ayrı tutulur. Üst sohbet, yürütme bitene kadar aynı çalışma kopyasına yazmamalı. Yönetilen bir turdan ikinci bir Goal Engine yürütücüsü başlatılamaz. Host iç içe CLI çalıştırmayı reddederse yürütme durur ve mevcut izinler geçerlidir.
@@ -19,7 +23,7 @@ Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz 
 
 Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür.
 
-Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi proje sahibine iletilir. Yeni bulgu, kapanan bulgu veya değişen kanıt bir sonraki değerlendirmeye izin verir.
+Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi proje sahibine iletilir. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
 
 Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine’in proje dışında tuttuğu, hedefe bağlı kayıttan üretilir. İlk kurulumda özgün yollar, dosyaların uzunluk ve SHA-256 değerleri (bağlantılarda hedef yol) ile güncel karşılaştırmanın sonucu gönderilir. AGENTS.md için özgün baytlar önek olarak doğrulanır ve güncel dosyanın özeti ayrıca verilir. Eklenen metnin uygunluğunu inceleyici değerlendirir. Kurulum ve revizyonda karar kayıtları sahibin girdileriyle karşılaştırılır. Revizyonda önceki iş sözleşmelerinin özetleri ve doğrulanmış bulgu sicili de inceleyiciye ulaşır.
 

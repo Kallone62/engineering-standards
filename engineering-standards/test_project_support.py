@@ -9,6 +9,7 @@ from project_plan import sha_file
 
 class ProjectTestSupport:
     def isolate_harness_fixture(self):
+        self.enterContext(patch("assurance.synchronize", return_value={"status": "synced"}))
         self.enterContext(patch.dict(os.environ))
         os.environ.pop(goal.ENV, None)
         self.reviewer = self.root / "reviewer.py"

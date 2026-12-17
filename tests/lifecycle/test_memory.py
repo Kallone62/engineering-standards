@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import lifecycle as life
+from assurance import synchronize as synchronize_memory
 from install import run, NAMES
 from hook_runtime import configured_checks
 from . import fixture
@@ -149,6 +150,50 @@ class MemoryTests(fixture.LifecycleFixture):
         with self.assertRaises(ValueError):
             life.reflect(self.root, token, none="routine", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
         self.assertEqual(self.event("Stop")["decision"], "block")
+
+    def test_resubmission_rejects_committed_note(self):
+        ref = self.commit_existing_note(
+            "Status: hypothesis\nOrigin: both\nEvidence: fixture\nScope: test\nLimits: fixture\n")
+        token = self.start()
+        proposal = {"decision_review": "checked", "experience": "prior work",
+                    "notes": [{"source": ref["source"], "expected_sha256": life.sha(self.note.read_bytes())}]}
+        life.submit(self.root, token, proposal, self.repo)
+        with patch.object(life.assurance, "review") as review:
+            self.assertIn("requires an untracked", self.event("Stop")["reason"])
+            review.assert_not_called()
+
+    def test_resubmit_untracked_note_for_current_review(self):
+        self.commit_existing_note()
+        self.fixture_git(self.vault, "branch", "-M", "main")
+        self.fixture_git(self.vault, "add", ".")
+        self.fixture_git(self.vault, "commit", "-m", "fixture engine")
+        remote = self.vault.parent / "memory.git"
+        self.fixture_git(self.vault, "clone", "--bare", ".", str(remote))
+        self.fixture_git(self.vault, "remote", "add", "origin", str(remote))
+        source = "knowledge/concepts/pending.md"
+        note = self.vault / source
+        note.write_bytes(b"Status: hypothesis\nOrigin: both\nEvidence: fixture\nScope: test\nLimits: fixture\n")
+        other = note.with_name("unreviewed.md")
+        other.write_bytes(b"private draft")
+        token = self.start()
+        proposal = {"decision_review": "checked", "experience": "previous experiment",
+                    "notes": [{"source": source, "expected_sha256": "0" * 64}]}
+        life.submit(self.root, token, proposal, self.repo)
+        self.assertIn("version conflict", self.event("Stop")["reason"])
+        digest = life.sha(note.read_bytes())
+        proposal["notes"][0]["expected_sha256"] = digest
+        life.submit(self.root, token, proposal, self.repo)
+        with patch.object(life.assurance, "synchronize", synchronize_memory), patch.object(
+                life.assurance, "identity", return_value="fixture/engineering-memory"), patch.object(
+                life.assurance, "private_remote"), patch.object(life, "memory", return_value={"source": source}), patch.object(
+                life.assurance, "review", return_value={"evidence": {"learning": "checked"}}) as reviewed:
+            self.assertEqual(self.event("Stop"), {})
+        self.assertEqual(reviewed.call_args.args[2]["notes"], {source: digest})
+        self.assertEqual(life.load(self.p)["status"], "verified")
+        self.assertEqual(life.load(self.p)["sync"]["head"], life.assurance.head(remote))
+        self.assertEqual(self.fixture_git(remote, "show", "HEAD:" + source), note.read_bytes())
+        self.assertEqual(other.read_bytes(), b"private draft")
+        self.assertFalse(self.fixture_git(remote, "ls-tree", "HEAD", "--", "knowledge/concepts/unreviewed.md"))
 
     def test_workspace_submission_no_external_writes_until_stop(self):
         token = self.start()

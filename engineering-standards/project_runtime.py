@@ -446,9 +446,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         requested_pause = goal.pause_requested(root, repo, native)
         if verify_completion(native, job):
             if key != SETUP and key in blocked_targets(rows, questions(repo, rows)):
-                sync_plan(root, repo, state, history=native["history"])
                 state["jobs"].pop(key)
-                store(root, repo, state)
+                sync_plan(root, repo, state, history=native["history"])
                 if requested_pause:
                     return stop_status(root, repo, state, deadline, "paused")
                 continue

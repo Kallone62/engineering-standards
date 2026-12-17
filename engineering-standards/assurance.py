@@ -413,12 +413,26 @@ def codex_review(executable, request, key, *, timeout=None):
             "project acceptance criteria.")
     prompt += review_guidance(request)
     if goal_review and goal_review.get("finding_protocol") == 1:
-        schema["properties"]["finding_review"] = response_schema()
+        open_ids = [row["id"] for row in goal_review.get("open_findings", [])]
+        schema["properties"]["finding_review"] = response_schema(open_ids)
+        prompt += "\nReturn prior as an object keyed by each supplied open finding ID exactly once."
+        from review_findings import MISSING_NOTE, missing_reference_request
+        if missing_reference_request(request):
+            prompt += (" If this turn genuinely requires a note reference and its absence blocks acceptance, "
+                       "use criterion " + MISSING_NOTE + " for that finding. A supported no-learning "
+                       "explanation can pass. Publication of a submitted note follows independent review.")
         schema["required"].append("finding_review")
         expected.add("finding_review")
     current = (verification_advice(request, criteria) + native_review_data(request) +
                "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
     data = codex_call(executable, render_context(prompt, current), schema, timeout=timeout)
+    if goal_review and goal_review.get("finding_protocol") == 1:
+        finding_review = data.get("finding_review")
+        prior = finding_review.get("prior") if isinstance(finding_review, dict) else None
+        if (not isinstance(prior, dict) or set(prior) != set(open_ids) or
+                any(not isinstance(item, dict) or set(item) != {"status", "evidence"} for item in prior.values())):
+            raise ValueError("Incomplete or invalid native prior finding assessments")
+        finding_review["prior"] = [{"id": finding_id, **assessment} for finding_id, assessment in prior.items()]
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
     if data["verdict"] != "pass":
@@ -664,7 +678,7 @@ def commit_notes(vault, approved, pending_path, pending):
     recover_intent(vault, pending_path, pending)
 
 
-def synchronize(vault, approved=None):
+def synchronize(vault, approved=None, *, preflight=False):
     """Local commit is durable even offline. Only outbox-owned commits may be pushed.
 
     No force, no automatic conflict resolution, no push of arbitrary local commits.
@@ -703,9 +717,18 @@ def synchronize(vault, approved=None):
             actual = lines(git(vault, "ls-remote", "--heads", "origin", "refs/heads/main"))
             if actual != [local + "\trefs/heads/main"]:
                 raise ValueError("Remote memory head not confirmed")
+            if preflight and not outgoing:
+                git(vault, "push", "--dry-run", "origin", local + ":refs/heads/main")
             save(p, {"commits": []})
             dirty = git(vault, "status", "--porcelain", "-z", "--untracked-files=all")
             if dirty:
+                unrelated_notes = all(
+                    re.fullmatch(rb"\?\? knowledge/concepts/[^/\\:]+\.md", entry)
+                    and os.fsdecode(entry[3:]) not in (approved or {})
+                    for entry in dirty.rstrip(b"\0").split(b"\0"))
+                if unrelated_notes:
+                    return {"status": "synced" if approved else "pending", "head": local,
+                            "untracked_notes_only": True, "reason": "Unreviewed local memory changes preserved"}
                 return {"status": "pending", "reason": "Unreviewed local memory changes preserved", "head": local}
             return {"status": "synced", "head": local}
     except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
