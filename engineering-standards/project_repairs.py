@@ -85,9 +85,11 @@ def independent(history, completed):
                     continue
                 targets = [key for key in completed if description.startswith(f"[spec:{key}]")]
                 key = max(targets, key=len, default=None)
-                if key is None or not description[len(f"[spec:{key}]"):].strip():
-                    raise ValueError(f"Bağımsız bulgunun tamamlanmış spec bağı geçersiz: {description}")
+                if key is None:
+                    continue
                 defect = description[len(f"[spec:{key}]"):].strip()
+                if not defect:
+                    continue
                 name = "review-" + goal.json_hash([identity["goal_id"], key, " ".join(defect.split())])
                 records.setdefault(name, {"id": name, "spec": key, "kusur": defect,
                                           "kanit": finding["evidence"],

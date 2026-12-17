@@ -311,7 +311,8 @@ def signature(row):
     # A new verified version or criterion result is progress, not a fixed
     # iteration quota. Exact recurrence (including cycles) is a stall clue.
     return json_hash([row["status"], row["version"], row.get("results", {}),
-                      row.get("failures", [])])
+                      row.get("failures", []), row.get("failed_checks", []),
+                      row.get("review_context_sha256")])
 
 
 def review_obstacle(row, history):
@@ -343,7 +344,6 @@ def record(state, row):
         if (previous.get("status") == "unverified"
                 and previous.get("failed_checks") == row["failed_checks"]):
             return "stalled"
-        return "running"
     if row["status"] == "unverified" and row.get("review_feedback"):
         previous = history[-2] if len(history) > 1 else {}
         if (previous.get("status") == "unverified" and previous.get("review_feedback")
@@ -359,7 +359,6 @@ def record(state, row):
             if (obstacle and (repeated or obstacle == previous_obstacle)
                     and not any(item["status"] == "addressed" for item in addressed)):
                 return "stalled"
-        return "running"
     if sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
     return "running"

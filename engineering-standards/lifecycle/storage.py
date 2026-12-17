@@ -55,6 +55,7 @@ def _git_read_arguments(args):
         return (args[3] == "HEAD" or _git_object_id(args[3])) and args[4] == "--" and _relative_git_path(args[5])
     path_prefixes = (
         ("--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--"),
+        ("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--"),
         ("ls-files", "-z", "--"),
         ("ls-files", "--"),
         ("check-ignore", "--quiet", "--"),
