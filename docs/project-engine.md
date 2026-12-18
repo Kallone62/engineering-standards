@@ -33,6 +33,14 @@ Bu çağrı kurulumu doğrular ve kalan süreyle ürün hedeflerine geçer. Mevc
 
 Yeni bir Codex projesinde kurulu native Codex, ayrı bir bağımsız oturum için sabitlenir. Uygun bir bağımsız inceleyici mevcut değilse ilk çağrıda `--reviewer` ile proje dışındaki native Codex executable veya lifecycle uyumlu Python adaptörünü belirt. Diğer harness’larda mevcut politika bir inceleyici sağlamıyorsa aynı seçenek gerekir. Mevcut politika onaysız, değişmiş veya inceleyicisi eksikse, ya da onaylı bir ürün kontrolü sunmuyorsa, o politikanın yetkili lifecycle yapılandırması tamamlanmadan ilgili iş ilerleyemez. [Lifecycle kullanımı](lifecycle.md) · [Bağımsız güvence](lifecycle/assurance.md)
 
+### Codex güncellendiğinde
+
+17 Aralık 2026’daki denemede Codex güncellemesi `bin/79f2a96ec42073e9` klasörünü kaldırıp `bin/f97869c762977708` klasörünü oluşturdu. Bu yüzden sabitlenmiş inceleyiciye erişilemedi. Artık kurulumda Project Engine’in kendisinin seçtiği Codex silinirse veya aynı yoldaki dosyanın SHA-256 özeti değişirse, sahibin olağan `run` çağrısı ya da yarım kalan kurulumu sürdüren `init` güncel Codex’i ilk ajan turundan önce bulup onaylar. Ek işlem gerekmez. Codex bulunamazsa kurulumu kontrol edip projeyi yeniden sürdürün.
+
+`status` çıktısındaki `onaylar` bölümünde ilk kurulumun `automatic_codex` alanı seçim kaynağını gösterir. Her `reviewer_repin` olayı sahip çağrısını, önceki ve yeni politika özetlerini, `old_reviewer` ve `new_reviewer` içinde iki dosyanın yollarını ve SHA-256 özetlerini saklar. Hedef aynı kimlikle sürer. Ürün kontrolleri henüz onaylanmadan çalışma ağacı değişmişse kurulum hedefi yeni sürümde tekrar doğrulanır.
+
+`--reviewer` ile seçilen dosyalar, dışarıdan yönetilen politikalar ve seçim kaynağı kaydedilmemiş eski kurulumlar otomatik değiştirilmez. Sahip aynı Codex yolunu açıkça seçmiş olabileceğinden yol tek başına seçim kaynağını kanıtlamaz. Bu durumda onaylanan dosyayı aynı konuma geri yükleyin.
+
 ## Proje kendi düzenini seçer
 
 Project Engine depo kökündeki `.engineering-project.json` dosyasını bulur. Bu kayıt, makinenin işleyeceği ilişkileri ve belgelerin yollarını taşır. Spec ve devir belgelerinin içeriğini projeye göre düzenle. Bir ürün belgesi birden fazla işin sözleşmesini taşıyabilir. İş doğrudan bir belgeye ya da `bolum` alanıyla Markdown başlığının altındaki metne bağlanabilir. Devir metni de `devir_bolumu` ile aynı belgeden seçilebilir. ICM örnekleri, bilginin tek evi, göreve doğrudan yönlendirme, sorumluluğa göre düzen, küçük bağlam ve çalışma kuralları ile ürünün ayrımı için isteğe bağlıdır.

@@ -136,6 +136,10 @@ def settings(repo, approved):
     return result
 
 
+class ReviewerChanged(ValueError):
+    """The approved reviewer file has a different digest."""
+
+
 def reviewer_path(repo, config):
     if not isinstance(config, dict) or not {"path", "sha256"} <= set(config) or set(config) - {"kind", "path", "sha256", "timeout_seconds"} or config.get("kind", "python") not in ("python", "codex") or not isinstance(config["path"], str):
         raise ValueError("Reviewer must pin an external Python adapter or native Codex executable")
@@ -149,7 +153,7 @@ def reviewer_path(repo, config):
     if p.is_relative_to(repo) or not p.is_file():
         raise ValueError("Reviewer must live outside the project")
     if digest(p.read_bytes()) != config["sha256"]:
-        raise ValueError("Approved reviewer changed")
+        raise ReviewerChanged("Approved reviewer changed")
     return p
 
 
