@@ -144,7 +144,8 @@ def execute(root, repo, args, started):
             result = stop_status(root, repo, state, deadline, "budget_exhausted",
                                  "Bekleyen işi run --harness … --minutes N ile başlat")
         else:
-            result = drive(root, repo, state, harness, deadline, confirm_idle=args.confirm_idle)
+            result = drive(root, repo, state, harness, deadline, confirm_idle=args.confirm_idle,
+                           owner_action=args.action)
         print(json.dumps(result, ensure_ascii=True))
         if result["status"] == "ready":
             print(ready_summary(repo, load(root, repo)))

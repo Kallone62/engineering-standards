@@ -7,7 +7,7 @@ import sys
 import assurance
 import goal
 import lifecycle as life
-from hook_runtime import read_text, validate_checks
+from hook_runtime import configured_checks, read_text, validate_checks
 from project_inputs import RUNTIME, write_once
 from project_plan import QUEUE, path_in, registry, sha_file
 
@@ -56,7 +56,7 @@ def replay(root, repo, state, persist):
 
 
 def authorize(root, repo, state, config, owner_call, persist, *, previous_policy=None,
-              receipt=None, registry_sha256=None):
+              receipt=None, registry_sha256=None, reviewer_change=None, automatic=False):
     text = json.dumps(config, ensure_ascii=True) + "\n"
     after = life.sha(text.encode())
     before = policy_hash(root, repo)
@@ -66,8 +66,52 @@ def authorize(root, repo, state, config, owner_call, persist, *, previous_policy
                                  "owner_call": owner_call, "receipt": receipt,
                                  "registry_sha256": registry_sha256, "previous_policy": before,
                                  "policy_sha256": after, "config": text}
+    if reviewer_change:
+        state["approval_pending"].update(kind="reviewer_repin", **reviewer_change)
+    elif receipt is None:
+        state["approval_pending"]["automatic_codex"] = automatic
     persist(root, repo, state)
     replay(root, repo, state, persist)
+
+
+def refresh_reviewer(root, repo, state, owner_call, persist, confirm_idle):
+    """Only the locked owner entry point may originate a reviewer change."""
+    replay(root, repo, state, persist)
+    approved = policy_hash(root, repo)
+    if not approved:
+        return
+    path = path_in(repo, CHECKS)
+    text = read_text(path) if path.exists() else None
+    if text is None or life.sha(text.encode()) != approved:
+        if not state["setup"]:
+            configured_checks(repo, approved)
+        raise ValueError("Mevcut checks.json onaylı değil veya değişmiş. Lifecycle politikasını incele.")
+    config = json.loads(text)
+    old = config.get("assurance", {}).get("reviewer")
+    if not old:
+        return
+    try:
+        assurance.reviewer_path(repo, old)
+        return
+    except (FileNotFoundError, assurance.ReviewerChanged):
+        pass
+    bootstrap = next((event for event in reversed(state["approvals"]) if event["kind"] == "bootstrap"), {})
+    if (state["managed_policy"] != approved or old.get("kind") != "codex"
+            or bootstrap.get("automatic_codex") is not True):
+        raise ValueError(f"Onaylı bağımsız inceleyici silinmiş veya değişmiş ({old['path']}). "
+                         "Otomatik olarak değiştirilemez. Onayladığınız sürümü aynı konuma geri yükleyin.")
+    if goal.state_path(root, repo).exists():
+        goal.recover(goal.load(root, repo), confirm_idle)
+    try:
+        path = goal.native_path("codex", state.get("executables", {}).get("codex"))
+        new = {**old, "path": str(path), "sha256": sha_file(path)}
+        assurance.reviewer_path(repo, new)
+    except (OSError, ValueError) as exc:
+        raise ValueError("Bağımsız inceleme için güncel Codex bulunamadı veya doğrulanamadı. "
+                         "Codex kurulumunu kontrol edip projeyi yeniden sürdürün.") from exc
+    config["assurance"]["reviewer"] = new
+    authorize(root, repo, state, config, owner_call, persist, previous_policy=approved,
+              reviewer_change={"old_reviewer": old, "new_reviewer": new})
 
 
 def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
@@ -77,7 +121,8 @@ def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
         if current is None or current != policy_hash(root, repo):
             raise ValueError("Mevcut checks.json onaylı değil veya değişmiş. Lifecycle politikasını incele.")
         return
-    if reviewer is None:
+    automatic = reviewer is None
+    if automatic:
         if harness != "codex":
             raise ValueError(f"Bağımsız inceleyici gerekli. {REVIEWER_HINT}")
         try:
@@ -96,7 +141,7 @@ def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
     config = {"checks": [{"name": "Project Engine sözleşmesi",
                           "argv": [sys.executable, "-B", str(RUNTIME / "project.py"), "check", "--lifecycle"]}],
               "assurance": {"decision_records": [QUEUE], "reviewer": pinned}}
-    authorize(root, repo, state, config, state["setup"]["owner_call"], persist)
+    authorize(root, repo, state, config, state["setup"]["owner_call"], persist, automatic=automatic)
 
 
 def approve_product(root, repo, state, native, persist, deadline):

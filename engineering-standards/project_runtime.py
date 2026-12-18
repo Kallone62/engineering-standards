@@ -10,7 +10,7 @@ from hook_runtime import configured_checks
 from project_inputs import verify_existing, write_json
 from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
                           questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
-from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals
+from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_repairs import definition, independent, reconcile
 
 SETUP = "@kurulum"
@@ -286,8 +286,24 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
             raise ValueError("Sıradaki işe bağlı Goal Engine durumu bulunamadı")
     if current["goal_id"] != job["goal_id"] or current["spec_sha256"] != expected:
         raise ValueError("Sıradaki iş ve Goal Engine kimliği uyuşmuyor")
-    if verify_completion(current, job):
+    completed = verify_completion(current, job)
+    # Parked jobs may span several updates. Never cross a product approval.
+    previous = state["managed_policy"]
+    renewed = False
+    for event in reversed(state["approvals"]):
+        if event["kind"] != "reviewer_repin" or event["policy_sha256"] != previous:
+            break
+        previous = event["previous_policy"]
+        if previous == current["approved_sha256"]:
+            current["approved_sha256"] = state["managed_policy"]
+            renewed = True
+            break
+    if completed and (key != SETUP or not renewed):
         return current
+    # A setup receipt issued before checks.json changed cannot authorize product checks.
+    # Reverify that same goal against the new working tree.
+    if completed:
+        current["status"] = "paused"
     goal.recover(current, confirm_idle)
     if goal.approval(root, repo) != current["approved_sha256"]:
         raise ValueError("Onaylı lifecycle politikası değişti. Hedefi kapatıp yeniden başlat.")
@@ -357,8 +373,11 @@ def approved_product_checks(root, repo):
                          "Proje kaydındaki urun_kontrolleri alanını ve mevcut politikayı incele.")
 
 
-def drive(root, repo, state, harness, deadline, *, confirm_idle=False):
+def drive(root, repo, state, harness, deadline, *, confirm_idle=False, owner_action=None):
     try:
+        if owner_action in ("run", "init"):
+            refresh_reviewer(root, repo, state, {"action": owner_action, "harness": harness,
+                                                "id": secrets.token_hex(16)}, store, confirm_idle)
         return drive_queue(root, repo, state, harness, deadline, confirm_idle)
     except goal.BudgetExhausted as exc:
         return stop_status(root, repo, state, deadline, "budget_exhausted", str(exc))
