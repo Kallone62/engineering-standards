@@ -302,7 +302,18 @@ def work(folder, record, limits, lanes):
     return record
 
 
-def start(root, repo, task, skip, limits, lanes):
+def work_until_open(folder, record, limits, lanes):
+    """Sleep through closed lanes instead of asking someone to come back."""
+    while True:
+        record = work(folder, record, limits, lanes)
+        if record["status"] != "waiting" or record["retry_at"] is None:
+            return record
+        print("Hatlar kapalı, bekleniyor:", time.strftime("%H:%M", time.localtime(record["retry_at"])),
+              file=sys.stderr, flush=True)
+        time.sleep(max(1, record["retry_at"] - time.time()))
+
+
+def start(root, repo, task, skip, limits, lanes, *, step=work_until_open):
     if not task.strip() or len(RULES + task) > TASK_LIMIT:
         raise ValueError("Task must contain 1-%d characters; put long context in project files" % (TASK_LIMIT - len(RULES)))
     unknown = set(skip) - {lane["id"] for lane in lanes}
@@ -315,15 +326,11 @@ def start(root, repo, task, skip, limits, lanes):
     record = {"id": time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3), "repo": str(repo), "task": task,
               "base": git(repo, "rev-parse", "HEAD").strip(), "skip": sorted(skip), "attempts": [], "status": "new"}
     (folder / record["id"]).mkdir()
-    return drive(folder, record, limits, lanes)
-
-
-def drive(folder, record, limits, lanes):
     with assurance.file_lock(folder / record["id"] / "run.lock"):
-        return work(folder, record, limits, lanes)
+        return step(folder, record, limits, lanes)
 
 
-def resume(root, limits, lanes):
+def resume(root, limits, lanes, *, step=work_until_open):
     """Continue every task cut off by a shutdown or left without an open lane."""
     folder, results = state_dir(root), []
     for path in sorted(folder.glob("*/run.json")):
@@ -333,7 +340,7 @@ def resume(root, limits, lanes):
             with assurance.file_lock(path.with_name("run.lock")):
                 record = life.load(path)
                 if record["status"] in ("new", "running", "waiting"):
-                    results.append(work(folder, record, limits, lanes))
+                    results.append(step(folder, record, limits, lanes))
         except (PermissionError, BlockingIOError):
             continue  # Another controller is still working on it.
     return results
@@ -361,16 +368,20 @@ def main():
     run = sub.add_parser("run", help="Görevi sıradaki açık hatta yaptır")
     run.add_argument("--task-file", type=Path, required=True)
     run.add_argument("--skip", action="append", default=[], help="Bu görevde kullanılmayacak hat")
-    sub.add_parser("resume", help="Yarım kalan ve hat bekleyen görevleri sürdür")
+    again = sub.add_parser("resume", help="Yarım kalan ve hat bekleyen görevleri sürdür")
+    for command in (run, again):
+        command.add_argument("--no-wait", action="store_true", help="Bütün hatlar kapalıysa bekleme, geri dön")
     sub.add_parser("status", help="Hatların ve görevlerin durumu")
     sub.add_parser("close", help="İncelenen görevin geçici çalışma kopyasını kaldır").add_argument("run")
     args = parser.parse_args()
     try:
         limits, lanes = read_lanes(args.lanes)
+        step = work if getattr(args, "no_wait", False) else work_until_open
         if args.action == "run":
-            result = start(ROOT, Path.cwd(), args.task_file.read_text(encoding="utf-8"), args.skip, limits, lanes)
+            result = start(ROOT, Path.cwd(), args.task_file.read_text(encoding="utf-8"), args.skip, limits, lanes,
+                           step=step)
         elif args.action == "resume":
-            result = resume(ROOT, limits, lanes)
+            result = resume(ROOT, limits, lanes, step=step)
         elif args.action == "close":
             result = close(ROOT, args.run)["status"]
         else:

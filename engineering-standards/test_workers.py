@@ -65,9 +65,9 @@ class Lanes(unittest.TestCase):
         self.calls.append(lane["id"])
         return [sys.executable, str(self.fake), lane["model"], self.extra], dict(os.environ)
 
-    def run_task(self, *modes, skip=(), limits=LIMITS):
+    def run_task(self, *modes, skip=(), limits=LIMITS, step=workers.work):
         lanes = [{"id": "%d-%s" % (n, mode), "adapter": "fcc", "model": mode} for n, mode in enumerate(modes)]
-        return workers.start(self.root, self.repo, "Görev", skip, limits, lanes)
+        return workers.start(self.root, self.repo, "Görev", skip, limits, lanes, step=step)
 
     def assert_project_untouched(self):
         self.assertEqual(self.git("status", "--porcelain"), "")
@@ -131,6 +131,16 @@ class Lanes(unittest.TestCase):
         lanes = [{"id": "yeni", "adapter": "fcc", "model": "good"}]
         self.assertEqual(workers.resume(self.root, LIMITS, lanes)[0]["status"], "review")
         self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])
+
+    def test_closed_lanes_are_waited_out_without_a_caller(self):
+        def pause(seconds):  # While the controller sleeps, the lane's rest ends and it opens.
+            self.assertGreater(seconds, 800)
+            self.fake.write_text(FAKE.replace('mode = sys.argv[1]', 'mode = "good"'), encoding="utf-8")
+            workers.lane_state(workers.state_dir(self.root), lambda state: state["0-limit"].update(until=0))
+
+        with mock.patch.object(workers.time, "sleep", pause):
+            result = self.run_task("limit", step=workers.work_until_open)
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["closed", "done"])
 
     def test_shutdown_leftover_is_replaced_on_resume(self):
         result = self.run_task("good")
