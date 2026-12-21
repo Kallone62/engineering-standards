@@ -12,8 +12,9 @@ from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches
                           questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_repairs import definition, independent, reconcile
+from project_workers import draft
+from project_escalation import SETUP, choose_agent, escalate, native_paths, parked_path, retire_parked_jobs  # noqa: F401
 
-SETUP = "@kurulum"
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
 
 
@@ -209,10 +210,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
 
 
 def snapshot(repo, state):
-    if state["setup"] is not None:
-        setup = state["setup"]["action"]
-    else:
-        setup = None
+    setup = state["setup"]["action"] if state["setup"] is not None else None
     rows, opened = {}, {}
     if path_in(repo, QUEUE).exists():
         record = registry(repo)
@@ -227,12 +225,8 @@ def snapshot(repo, state):
             "acik_sorular": opened,
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
-            "onaylar": state["approvals"],
+            "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "kalan_saniye": state["remaining_seconds"]}
-
-
-def parked_path(root, repo, identity):
-    return goal.state_path(root, repo).with_name("project-parked-" + identity + ".json")
 
 
 def verify_completion(native, job):
@@ -345,24 +339,6 @@ def waiting_for_repairs(state, key, rows, blocked):
         for item in state["findings"])
 
 
-def retire_parked_jobs(root, repo, state):
-    active = goal.state_path(root, repo)
-    native = goal.load(root, repo) if active.exists() else None
-    for key, job in state["jobs"].items():
-        if key == SETUP:
-            continue
-        if native and native["goal_id"] == job["goal_id"] and native["status"] == "abandoned":
-            continue
-        path = parked_path(root, repo, job["goal_id"])
-        if not path.is_file() or path.is_symlink():
-            raise ValueError("Başlamış ürün hedefi var. Önce etkin işi güvenli biçimde kapat.")
-        parked = life.load(path)
-        if (parked.get("status") != "paused" or parked.get("started_at") is not None
-                or parked.get("goal_id") != job["goal_id"] or parked.get("spec_sha256") != job["spec_sha256"]):
-            raise ValueError("Başlamış ürün hedefi var. Önce etkin işi güvenli biçimde kapat.")
-    state["jobs"] = {key: job for key, job in state["jobs"].items() if key == SETUP}
-
-
 def approved_product_checks(root, repo):
     approved = goal.approval(root, repo)
     checks = configured_checks(repo, approved)
@@ -402,7 +378,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
     if state["original_files"] is not None:
         verify_existing(repo, state["original_files"])
     try:
-        executable = goal.native_path(harness, state.get("executables", {}).get(harness))
+        paths = native_paths(state, harness)
     except ValueError as exc:
         setup = state["setup"] or {}
         if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
@@ -447,13 +423,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             goal.time_left(deadline)
             approved_product_checks(root, repo)
             spec = definition(repo, rows[key], state["paths"])
-        native = native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, executable)
+        tool, model = choose_agent(state, key, {} if key == SETUP else rows[key], harness)
+        native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
+                draft(root, repo, state, rows[key], native, deadline, store)
             started = time.monotonic()
-            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline))
+            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model)
             goal.store(root, repo, native)
 
             stop = partial(stop_for_project_wait, root, repo, state, key)
@@ -487,6 +465,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 if not requested_pause:
                     park_goal(root, repo, job, native)
                     continue
+        if escalate(root, repo, state, key, native, harness, store):
+            continue
         return stop_status(root, repo, state, deadline, native["status"], job["reason"])
 
 

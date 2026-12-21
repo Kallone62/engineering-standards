@@ -27,6 +27,7 @@ from lifecycle import storage as life
 ROOT = Path(__file__).resolve().parent.parent
 LANES = Path(__file__).resolve().with_name("worker_lanes.json")
 LIMITS = ("first_step_seconds", "silent_seconds", "total_seconds", "rest_seconds", "longest_rest_seconds")
+UNFINISHED = ("new", "running", "waiting")
 # Windows passes the task on a command line of at most 32767 characters.
 TASK_LIMIT = 24000
 FCC_ENV = Path.home() / ".fcc" / ".env"
@@ -302,6 +303,10 @@ def work(folder, record, limits, lanes):
     for lane in lanes:
         if lane["id"] in stuck | set(record["skip"]) or lane_state(folder).get(lane["id"], {}).get("until", 0) > time.time():
             continue
+        # A caller with its own deadline gives the time after which no lane may work.
+        total = min(limits["total_seconds"], limits.get("stop_at", float("inf")) - time.time())
+        if total <= 0:
+            break
         number = len(record["attempts"]) + 1
         branch = "worker/%s-%d" % (record["id"], number)
         tree = run / str(number)
@@ -312,8 +317,9 @@ def work(folder, record, limits, lanes):
         print("Deneniyor:", lane["id"], file=sys.stderr, flush=True)
         try:
             argv, env = launch(lane, RULES + record["task"], run)
-            git(repo, "worktree", "add", "--quiet", "-b", branch, str(tree), record["base"])
-            outcome, message = attempt(argv, env, tree, run / (str(number) + ".log"), limits)
+            git(repo, "-c", "core.autocrlf=false", "worktree", "add", "--quiet", "-b", branch, str(tree), record["base"])
+            outcome, message = attempt(argv, env, tree, run / (str(number) + ".log"),
+                                       {**limits, "total_seconds": total})
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             outcome, message = "closed", str(exc)
         changed = [item[3:] for item in git(tree, "status", "--porcelain", "-z", "-uall", "--no-renames").split("\0")
@@ -361,33 +367,38 @@ def work_until_open(folder, record, limits, lanes):
         pause_until(record["retry_at"])
 
 
-def start(root, repo, task, skip, limits, lanes, *, step=work_until_open):
+def start(root, repo, task, skip, limits, lanes, *, step=work_until_open, base=None, run=None):
+    """Begin a task, or continue the caller's own `run` when it was cut off."""
     if not task.strip() or len(RULES + task) > TASK_LIMIT:
         raise ValueError("Task must contain 1-%d characters; put long context in project files" % (TASK_LIMIT - len(RULES)))
     unknown = set(skip) - {lane["id"] for lane in lanes}
     if unknown:
         raise ValueError("Unknown lane: " + ", ".join(sorted(unknown)))
     repo = Path(git(repo, "rev-parse", "--show-toplevel").strip()).resolve()
-    if git(repo, "status", "--porcelain", "-uno").strip():
+    if base is None and git(repo, "status", "--porcelain", "-uno").strip():
         raise ValueError("Commit the current changes first; a worker only sees committed files")
     folder = state_dir(root)
-    record = {"id": time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3), "repo": str(repo), "task": task,
-              "base": git(repo, "rev-parse", "HEAD").strip(), "skip": sorted(skip), "attempts": [], "status": "new"}
-    (folder / record["id"]).mkdir()
-    with assurance.file_lock(folder / record["id"] / "run.lock"):
-        return step(folder, record, limits, lanes)
+    record = {"id": run or time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3), "repo": str(repo), "task": task,
+              "base": base or git(repo, "rev-parse", "HEAD").strip(), "skip": sorted(skip), "attempts": [],
+              "status": "new"}
+    path = folder / record["id"] / "run.json"
+    path.parent.mkdir(exist_ok=run is not None)
+    with assurance.file_lock(path.with_name("run.lock")):
+        if path.exists():
+            record = life.load(path)
+        return step(folder, record, limits, lanes) if record["status"] in UNFINISHED else record
 
 
 def resume(root, limits, lanes, *, step=work_until_open):
     """Continue every task cut off by a shutdown or left without an open lane."""
     folder, results = state_dir(root), []
     for path in sorted(folder.glob("*/run.json")):
-        if life.load(path)["status"] not in ("new", "running", "waiting"):
+        if life.load(path)["status"] not in UNFINISHED:
             continue
         try:
             with assurance.file_lock(path.with_name("run.lock")):
                 record = life.load(path)
-                if record["status"] in ("new", "running", "waiting"):
+                if record["status"] in UNFINISHED:
                     results.append(step(folder, record, limits, lanes))
         except (PermissionError, BlockingIOError):
             continue  # Another controller is still working on it.

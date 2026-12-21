@@ -195,9 +195,9 @@ def verify_existing(repo, baseline):
                              "Proje sahibi olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
-def setup_definition(action, feedback):
-    mode = ("Kararları oku ve ürün projesini kur." if action == "init"
-            else f"Sahibin {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
+def setup_definition(action, feedback, *, mode=None):
+    mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
+                    else f"Sahibin {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), registry=QUEUE, action=action,
         risk=RISK, review=REVIEW)

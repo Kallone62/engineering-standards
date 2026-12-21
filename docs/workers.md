@@ -47,10 +47,12 @@ Komut uzun sürebilir. Orkestratör onu harness'ın arka plan görevi olarak ba�
 
 `resume`, bilgisayar kapandığı için yarım kalan ve hat bekleyen bütün görevleri sürdürür. Bilgisayar yeniden açıldığında orkestratör, sahibin "devam et" demesiyle bunu çağırır.
 
+Project Engine bu hatları kolay ve orta işlerin taslağı için kendisi kullanabilir: [Project Engine](project-engine.md).
+
 ## Denetim ve takılan görev
 
 1. `review` durumu işin bittiğini değil, incelemeye hazır olduğunu gösterir. İşçinin raporu kanıt değildir.
-2. Değişikliği işçiden başka bir model okur, testleri `worktree` klasöründe çalıştırır.
+2. Değişikliği işçinin dışında, işe farklı bir açıdan bakan ayrı bir oturum okur, testleri `worktree` klasöründe çalıştırır.
 3. Kabul edilen değişikliği orkestratör projeye alır, sonra `close` ile geçici kopyayı kaldırır. `close` kopyadaki alınmamış değişikliği de siler.
 4. Reddedilen görev önce orkestratöre döner. Görevi düzeltip `--skip <hat>` ile başka modele verir, zorsa Opus ya da Astra'ya yükseltir veya yeniden böler.
 5. Sahibe yalnız gerçekten onun karar vereceği ürün sorusu gider.

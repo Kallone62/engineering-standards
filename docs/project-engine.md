@@ -14,16 +14,16 @@ Bir harness sohbetinde karar dosyalarını gösterip projeyi başlatmasını ist
 
 ```powershell
 $engine = "$HOME/.engineering-standards/engineering"
-python "$engine/project.py" init --decisions ./kararlar --harness codex --minutes 120
+python "$engine/project.py" init --decisions ./kararlar --minutes 120
 ```
 
 `init` ve `run`, ilk turdan önce kurulum boyunca korunan dosyaları ve native CLI yolunu denetler. Çalıştırılabilir dosyayı `--executable` ile seçebilirsin. Windows’ta Codex için PATH ve ardından `%LOCALAPPDATA%\OpenAI\Codex\bin\<sürüm>\codex.exe` aranır. Korunan dosya değişmiş veya taşınmışsa `status` dosya adını gösterir. Dosyayı eski haline getir ya da projeyi yeniden kur.
 
 Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz açılmamışsa motor ikinci turu başlatmadan durur. Codex’te `/hooks` ile güncel tanımları inceleyip güveni yenile. `install.py update` hook tanımını değiştirdiğinde ilgili harness’ı bildirir. [Codex hook güveni](https://learn.chatgpt.com/docs/hooks)
 
-Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür.
+Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür. Ürün işi sahibine gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
 
-Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi proje sahibine iletilir. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
+Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi aynı yükseltme sırasına girer. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
 
 Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine’in proje dışında tuttuğu, hedefe bağlı kayıttan üretilir. İlk kurulumda özgün yollar, dosyaların uzunluk ve SHA-256 değerleri (bağlantılarda hedef yol) ile güncel karşılaştırmanın sonucu gönderilir. AGENTS.md için özgün baytlar önek olarak doğrulanır ve güncel dosyanın özeti ayrıca verilir. Eklenen metnin uygunluğunu inceleyici değerlendirir. Kurulum ve revizyonda karar kayıtları sahibin girdileriyle karşılaştırılır. Revizyonda önceki iş sözleşmelerinin özetleri ve doğrulanmış bulgu sicili de inceleyiciye ulaşır.
 
@@ -93,7 +93,7 @@ Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listele
 
 ```powershell
 python "$engine/project.py" check
-python "$engine/project.py" run --harness codex --minutes 180
+python "$engine/project.py" run --minutes 180
 python "$engine/project.py" status
 python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da göster.'
 ```
@@ -103,6 +103,52 @@ python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da
 `run` bekleyen kurulum ya da ürün işlerini sürdürür. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Kesintiden sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ile devam edebilirsin. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
 
 Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
+
+### Her işin modeli ve takılan iş
+
+Projenin tek orkestratörü vardır. Projeyi böler, her işin `zorluk` değerini ve işi yapacak modeli (`yapan`) seçer, takılan işi yeniden planlar. Sahibe model sorulmaz. İşi yapanlar orkestratörün araç ailesinden olmak zorunda değildir: Opus, zor işi Astra'ya verebilir.
+
+```powershell
+python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --minutes 120
+```
+
+| Rol | Seçenekler | Yazılmazsa |
+|---|---|---|
+| Orkestratör (`--orchestrator`) | `opus`; karmaşık projede `fable`; `astra` | `opus` |
+| Zor iş, düzeltme, denetim (`yapan`) | `astra`, `opus` | `astra` |
+| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; taslağı önce ücretsiz model yazar | `sol` |
+
+Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
+
+Motor araçların izinlerini değiştirmez. Claude başsız çalışırken izin soramadığı için projede sahibin verdiği yazma ve kontrol komutu izinleri bulunmalıdır; yoksa dosya yazamaz. Örnek `.claude/settings.json`:
+
+```json
+{"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(python *)", "PowerShell(python *)"]}}
+```
+
+Takılan (`stalled`) iş şu sırayla yükselir:
+
+1. Kolay veya orta işi güçlü model sürdürür.
+2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
+3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni sahibe bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
+
+Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymadan ve kendi bakış açısıyla yapılır. İnceleyenin farklı bir model olması şart değildir.
+
+Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
+
+### Kolay ve orta işlerin taslağını ücretsiz modeller yazar
+
+Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlayıcılara gittiği için müşteri projeleri ayrılır. Müşteri adlarını `~/.engineering-standards/customer-projects.txt` dosyasına, her satıra bir ad gelecek şekilde yaz (`#` ile başlayan satır açıklamadır). Bu adlardan biri proje klasörünün yolunda, git uzak adresinde veya karar belgelerinde geçiyorsa ücretsiz modeller kullanılmaz. Liste dosyası yoksa müşteri projesi ayırt edilemez ve hiçbir projede kullanılmaz; müşterin yoksa boş dosya yeterlidir. Güncelleme bu dosyaya dokunmaz.
+
+Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesinde `--no-workers` ver. Müşteri projesinde kullanmak için sahibin açık onayıyla `--workers` ver. İki seçim de sonraki çağrılarda korunur.
+
+- Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
+- Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
+- Kolay ve orta ürün işinde motor, ana ajanı açmadan önce taslağı [işçi hatlarına](workers.md) yazdırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
+- Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
+- Ana ajan taslağı inceler, düzeltir, kontrolleri çalıştırır ve kalan ölçütleri tamamlar. Makbuz ve bağımsız inceleme kuralları değişmez.
+- Bütün hatlar kapalıysa, model takılırsa veya taslak alınamazsa işi ana ajan yapar. İşçiye kalan sürenin en çok yarısı verilir.
+- `status` çıktısındaki `isci_taslaklari` her taslağın sonucunu, modelini, denenen hatları ve alınan dosyaları gösterir.
 
 `standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 

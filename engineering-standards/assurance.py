@@ -602,7 +602,7 @@ def file_lock(p, wait=False):
 
 
 def lock(vault):
-    return file_lock(vault / ".git" / "engineering-memory-sync.lock")
+    return file_lock(vault / ".git" / "engineering-memory-sync.lock", True)
 
 def head(vault):
     return git(vault, "rev-parse", "HEAD").decode("ascii").strip()
@@ -687,7 +687,7 @@ def synchronize(vault, approved=None, *, preflight=False):
 
     No force, no automatic conflict resolution, no push of arbitrary local commits.
     A write-ahead intent permits exact-content recovery after interruption.
-    Mismatched staged data or commit history is preserved for reconciliation.
+    Mismatched staged data or history is preserved for reconciliation.
     """
     from lifecycle import save
     try:

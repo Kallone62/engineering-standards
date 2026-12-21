@@ -1,0 +1,272 @@
+"""Free lanes draft ordinary Project Engine jobs; the main agent still finishes every goal."""
+from contextlib import redirect_stderr
+from hashlib import sha256
+from io import StringIO
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from unittest.mock import patch
+
+import assurance
+import goal
+import project
+import project_runtime
+import project_workers
+from project_escalation import SETUP, choose_agent
+from project_plan import decision_rows, queue_rows, registry
+from project_runtime import load, snapshot
+from test_project import PRODUCT, ProjectRun as Base
+import workers
+
+OWNED = "src/İş 0.py"
+MODEL = r'''
+import json, pathlib, sys
+def say(**event): print(json.dumps(event), flush=True)
+if sys.argv[1] == "limit":
+    say(type="error", error={"message": "HTTP 429"}); sys.exit()
+say(type="step_start", part={})
+assert not pathlib.Path(".env").exists() and pathlib.Path("ürün tercihleri.md").exists()
+pathlib.Path("src").mkdir(exist_ok=True)
+pathlib.Path("src/İş 0.py").write_text("taslak = 1\n", encoding="utf-8")
+pathlib.Path("AGENTS.md").write_text("ele gecir", encoding="utf-8")
+say(type="step_finish", part={"reason": "stop"})
+'''
+
+
+class WorkerDrafts(Base):
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q")
+        self.script = self.root / "model.py"
+        self.script.write_text(MODEL, encoding="utf-8")
+        self.mode, self.tasks = "good", []
+        patch.object(workers, "launch", self.launch).start()
+        patch.object(workers, "read_lanes", return_value=(
+            {"first_step_seconds": 20, "silent_seconds": 20, "total_seconds": 30, "rest_seconds": 900,
+             "longest_rest_seconds": 900}, [{"id": "hat", "adapter": "fcc", "model": "serbest"}])).start()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
+                              text=True, encoding="utf-8").stdout
+
+    def launch(self, lane, prompt, scratch):
+        self.tasks.append(prompt)
+        return [sys.executable, str(self.script), self.mode], {**os.environ, "PYTHONUTF8": "1"}
+
+    def plan(self, difficulty="orta", enabled=True, second=False):
+        state = self.install_plan(second=second)
+        rows = registry(self.repo)["sira"]
+        rows[0]["zorluk"] = difficulty
+        self.set_rows(rows)
+        state["workers"] = enabled
+        # The queue contract is fixed at setup; repeat it for the edited row.
+        from project_runtime import contracts, store
+        state["plan"] = contracts(self.repo, queue_rows(self.repo)[0], state["paths"])
+        store(self.root, self.repo, state)
+        (self.repo / ".env").write_text("GIZLI=1", encoding="utf-8")
+        return state
+
+    def seen(self, state, **kwargs):
+        """Run the queue and record what the main agent was given for the first job."""
+        found = []
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] == PRODUCT:
+                path = repo / OWNED
+                native.setdefault("prompt_format", 4)
+                found.append((path.read_text(encoding="utf-8") if path.exists() else None,
+                              "Unreviewed draft" in goal.prompt_for({**native, "attempt": "a"})))
+            return self.attempt(root, repo, native, deadline)
+
+        self.assertEqual(self.run_queue(state, attempt, **kwargs)["status"], "ready")
+        return found
+
+    def test_ordinary_job_is_drafted_then_finished_by_the_main_agent(self):
+        state = self.plan(second=True)
+        self.assertEqual(self.seen(state), [("taslak = 1\n", True)])
+        self.assertEqual(len(self.tasks), 1)
+        self.assertIn(OWNED, self.tasks[0])
+        self.assertFalse((self.repo / "AGENTS.md").exists())
+        drafts = list(snapshot(self.repo, load(self.root, self.repo))["isci_taslaklari"].values())
+        self.assertEqual([(d["is"], d["durum"], d["alinmayan"]) for d in drafts], [(PRODUCT, "alindi", ["AGENTS.md"])])
+        self.assertEqual(self.git("branch", "--list", "worker/*") + self.git("status", "--porcelain", "-uno"), "")
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_hard_disabled_and_failed_drafts_go_straight_to_the_main_agent(self):
+        for difficulty, enabled, mode, tried in (("zor", True, "good", 0), ("kolay", False, "good", 0),
+                                                 ("kolay", True, "limit", 1)):
+            with self.subTest(difficulty=difficulty, enabled=enabled, mode=mode):
+                self.setUp()
+                self.mode = mode
+                self.assertEqual(self.seen(self.plan(difficulty, enabled)), [(None, False)])
+                self.assertEqual(len(self.tasks), tried)
+
+    def test_free_lanes_are_the_default_except_for_customers(self):
+        listed = self.root / project_workers.CUSTOMERS
+        cases = (("no list", None, None, 0), ("no customer", "", None, 1), ("other customer", "# not\nBaşka Firma\n", None, 1),
+                 ("folder", self.repo.name.upper(), None, 0), ("decision", "ACME LTD", None, 0),
+                 ("remote", "gizli-musteri", None, 0), ("owner said yes", "ACME LTD", True, 1),
+                 ("owner said no", "", False, 0))
+        state = self.plan()
+        row = queue_rows(self.repo)[0][PRODUCT]
+        path = self.repo / decision_rows(self.repo)[0]["path"]
+        for name, text, choice, tried in cases:
+            with self.subTest(name):
+                state["workers"] = choice
+                self.tasks.clear()
+                listed.unlink(missing_ok=True)
+                if text is not None:
+                    listed.write_text(text + "\n", encoding="utf-8")
+                path.write_text("Acme Ltd için site" if text == "ACME LTD" else "Kendi sitem", encoding="utf-8")
+                if name == "remote":
+                    self.git("remote", "add", "origin", "https://example.com/Gizli-Musteri/site.git")
+                native = {"goal_id": sha256(name.encode()).hexdigest(), "history": []}
+                project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+                self.assertEqual(len(self.tasks), tried)
+                if name == "remote":
+                    self.git("remote", "remove", "origin")
+
+    def test_no_lane_works_past_the_main_agents_half(self):
+        state = self.plan()
+        native = {"goal_id": "a" * 64, "history": []}
+        project_workers.draft(self.root, self.repo, state, queue_rows(self.repo)[0][PRODUCT], native,
+                              time.monotonic() - 1, lambda *args: None)
+        self.assertEqual((self.tasks, native["worker_draft"]), ([], ""))
+
+    def test_a_file_changed_meanwhile_is_never_overwritten(self):
+        state = self.plan()
+        native = {"goal_id": "a" * 64, "history": []}
+        row = queue_rows(self.repo)[0][PRODUCT]
+        original = workers.start
+
+        def start(*args, **kwargs):
+            record = original(*args, **kwargs)
+            self.write(OWNED, "sahibin")
+            return record
+
+        with patch.object(workers, "start", start):
+            project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        self.assertEqual((self.repo / OWNED).read_text(encoding="utf-8"), "sahibin")
+        self.assertEqual(native["worker_draft"], "")
+
+    def test_interrupted_draft_continues_the_same_run(self):
+        state = self.plan()
+        native = {"goal_id": "a" * 64, "history": []}
+        row = queue_rows(self.repo)[0][PRODUCT]
+        call = (self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        with patch.object(workers, "attempt", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            project_workers.draft(*call)
+        project_workers.draft(*call)
+        entry, = state["worker_drafts"].values()
+        self.assertEqual([item["outcome"] for item in entry["denemeler"]], ["interrupted", "done"])
+        self.assertEqual(entry["durum"], "alindi")
+
+    def test_stuck_job_goes_to_the_strong_model_then_to_a_new_plan_then_to_the_owner(self):
+        state = self.plan(enabled=False)
+        seen = []
+
+        def attempt(root, repo, native, deadline):
+            setup = "Takılan işi yeniden planla" in native["spec"]["objective"]
+            seen.append(("plan" if setup else native["spec"]["objective"], native["model"]))
+            return self.receipt(native, completed=setup)
+
+        with patch.object(project_runtime, "approve_product"):
+            result = self.run_queue(state, attempt)
+        self.assertEqual(result["status"], "stalled")
+        order = [item for index, item in enumerate(seen) if index == 0 or item != seen[index - 1]]
+        weak, strong = (PRODUCT, "gpt-6.2-sol"), (PRODUCT, "gpt-6.3-astra")
+        self.assertEqual(order, [weak, strong, ("plan", "gpt-6.3-astra"), weak, strong])
+
+    def test_a_new_plan_that_works_finishes_the_product(self):
+        state = self.plan("zor", enabled=False)
+        plans = []
+
+        def attempt(root, repo, native, deadline):
+            objective = native["spec"]["objective"]
+            if "Takılan işi yeniden planla" in objective:
+                plans.append(objective)
+            return self.receipt(native, completed=objective != PRODUCT or bool(plans))
+
+        with patch.object(project_runtime, "approve_product"):
+            self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(len(plans), 1)
+        self.assertIn(PRODUCT, plans[0])
+
+    def test_one_orchestrator_gives_jobs_to_agents_of_any_tool(self):
+        opus, fable, astra = ("claude", "opus"), ("claude", "fable"), ("codex", "gpt-6.3-astra")
+        sol, sonnet = ("codex", "gpt-6.2-sol"), ("claude", "sonnet")
+        cases = (("opus", {"zorluk": "zor"}, opus, astra), ("fable", {"zorluk": "zor", "yapan": "opus"}, fable, opus),
+                 ("astra", {"zorluk": "orta"}, astra, sol), ("opus", {"zorluk": "kolay", "yapan": "sonnet"}, opus, sonnet))
+        for name, row, planner, worker in cases:
+            with self.subTest(orchestrator=name, row=row):
+                state = {"orchestrator": name, "jobs": {}}
+                self.assertEqual(choose_agent(state, SETUP, {}, planner[0]), planner)
+                self.assertEqual(choose_agent(state, "is", row, planner[0]), worker)
+        for harness, expected in (("codex", sol), ("claude", sonnet), ("antigravity", ("antigravity", None))):
+            self.assertEqual(choose_agent({"jobs": {}}, "is", {"zorluk": "orta", "yapan": "opus"}, harness), expected)
+
+    def test_mixed_project_runs_each_job_with_its_own_tool(self):
+        state = self.plan("orta", enabled=False, second=True)
+        state["orchestrator"] = "opus"
+        seen = {}
+
+        def attempt(root, repo, native, deadline):
+            objective = native["spec"]["objective"]
+            planning = "Takılan işi yeniden planla" in objective
+            seen.setdefault("plan" if planning else objective, []).append((native["harness"], native["model"]))
+            return self.receipt(native, completed=objective != PRODUCT or "plan" in seen)
+
+        with patch.object(project_runtime, "approve_product"):
+            self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(set(seen["plan"]), {("claude", "opus")})
+        self.assertEqual(list(dict.fromkeys(seen[PRODUCT])), [("codex", "gpt-6.2-sol"), ("codex", "gpt-6.3-astra")])
+
+    def test_hard_job_needs_a_strong_agent(self):
+        self.plan("zor")
+        rows = registry(self.repo)["sira"]
+        for name in ("sol", "bilinmeyen"):
+            rows[0]["yapan"] = name
+            self.set_rows(rows)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                queue_rows(self.repo)
+
+    def test_owner_chooses_the_orchestrator_or_one_tool(self):
+        parse = project.parser().parse_args
+        self.assertEqual(parse(["run", "--minutes", "1", "--orchestrator", "fable"]).orchestrator, "fable")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parse(["run", "--minutes", "1", "--orchestrator", "opus", "--harness", "codex"])
+
+    def test_chosen_model_reaches_every_harness(self):
+        for harness in goal.HARNESSES:
+            with self.subTest(harness=harness):
+                argv = goal.native_argv(harness, "native", "secilen")
+                self.assertEqual(argv[argv.index("--model") + 1], "secilen")
+                self.assertNotIn("--model", goal.native_argv(harness, "native"))
+
+    def test_second_project_waits_for_the_shared_memory(self):
+        code = ("import sys, time\nfrom pathlib import Path\nimport assurance\n"
+                "with assurance.lock(Path(sys.argv[1])):\n    print('held', flush=True)\n    time.sleep(1)\n"
+                "    Path(sys.argv[2]).touch()")
+        finished = self.root / "ilk proje bitti"
+        with subprocess.Popen([sys.executable, "-B", "-c", code, str(self.repo), str(finished)],
+                              stdout=subprocess.PIPE, cwd=Path(assurance.__file__).parent) as first:
+            self.assertEqual(first.stdout.readline().strip(), b"held")
+            with assurance.lock(self.repo):
+                self.assertTrue(finished.exists())
+
+    def test_unknown_difficulty_is_rejected(self):
+        self.plan()
+        rows = registry(self.repo)["sira"]
+        rows[0]["zorluk"] = "basit"
+        self.set_rows(rows)
+        with self.assertRaisesRegex(ValueError, "zorluk"):
+            queue_rows(self.repo)
+
+
+# The inherited queue tests already run in test_project.
+for name in dir(Base):
+    if name.startswith("test_"):
+        setattr(WorkerDrafts, name, None)
+del Base

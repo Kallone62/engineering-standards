@@ -11,6 +11,7 @@ import goal
 QUEUE = ".engineering-project.json"
 DIGEST = r"[0-9a-f]{64}"
 KINDS = ("urun", "ara-denetim", "son-denetim", "duzeltme")
+STRONG_AGENTS, LIGHT_AGENTS = ("astra", "opus"), ("sol", "sonnet")
 STATUSES = ("bekliyor", "suruyor", "tamamlandi")
 CHECK_ERROR, OWNER_QUESTION, STALE_DECISIONS = 1, 2, 3
 
@@ -229,6 +230,12 @@ def queue_rows(repo, record=None):
             raise ValueError(f"Yinelenen sıra kimliği: {name}")
         if row.get("denetim", "standart") not in ("standart", "tam"):
             raise ValueError(f"Geçersiz denetim alanı: {name}")
+        if row.get("zorluk", "zor") not in ("kolay", "orta", "zor"):
+            raise ValueError(f"Geçersiz zorluk alanı: {name}")
+        if "yapan" in row and row["yapan"] not in STRONG_AGENTS + LIGHT_AGENTS:
+            raise ValueError(f"Geçersiz yapan alanı: {name}")
+        if row.get("yapan") in LIGHT_AGENTS and row.get("zorluk", "zor") == "zor":
+            raise ValueError(f"Zor işi güçlü model yapmalı: {name}")
         if row.get("tur") in ("ara-denetim", "son-denetim") and row.get("denetim") != "tam":
             raise ValueError(f"Bütünsel denetim tam olmalı: {name}")
         path_in(repo, row.get("spec"))
