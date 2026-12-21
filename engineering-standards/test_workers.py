@@ -1,0 +1,291 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workers
+
+LIMITS = {"first_step_seconds": 3, "silent_seconds": 3, "total_seconds": 20,
+          "rest_seconds": 900, "longest_rest_seconds": 3600}
+FAKE = r'''
+import json, pathlib, subprocess, sys, time
+def say(**event): print(json.dumps(event), flush=True)
+mode = sys.argv[1]
+if mode == "silent": time.sleep(60)
+if mode == "child":
+    child = "import time,pathlib; time.sleep(4); pathlib.Path(r'%s').write_text('x')" % sys.argv[2]
+    subprocess.Popen([sys.executable, "-c", child]); time.sleep(60)
+say(type="step_start", part={})
+if mode == "limit":
+    say(type="error", error={"message": "HTTP 429"}); sys.exit(0)
+say(type="tool_use", part={})
+if mode == "half":
+    pathlib.Path("yarim.txt").write_text("x"); say(type="error", error={"message": "koptu"}); sys.exit(1)
+if mode == "stall": time.sleep(60)
+if mode == "endless":
+    while True: say(type="tool_use", part={}); time.sleep(.1)
+if mode == "unfinished": sys.exit(0)
+if mode == "good": pathlib.Path("yeni dosya.txt").write_text("tamam")
+say(type="text", part={"text": "bitti"})
+say(type="step_finish", part={"reason": "stop"})
+'''
+
+
+class Lanes(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        base = Path(folder.name).resolve()
+        self.root, self.repo, self.fake = base / "root", base / "proje", base / "fake.py"
+        self.root.mkdir()
+        self.repo.mkdir()
+        self.fake.write_text(FAKE, encoding="utf-8")
+        self.git("init", "-q")
+        self.git("config", "user.email", "a@example.invalid")
+        self.git("config", "user.name", "a")
+        (self.repo / "kod.txt").write_text("eski")
+        self.git("add", ".")
+        self.git("commit", "-qm", "ilk")
+        self.extra = str(base / "cocuk.txt")
+        self.calls = []
+        patch = mock.patch.object(workers, "launch", self.launch)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True, text=True).stdout
+
+    def launch(self, lane, prompt, scratch):
+        self.calls.append(lane["id"])
+        return [sys.executable, str(self.fake), lane["model"], self.extra], dict(os.environ)
+
+    def run_task(self, *modes, skip=(), limits=LIMITS, step=workers.work):
+        lanes = [{"id": "%d-%s" % (n, mode), "adapter": "fcc", "model": mode} for n, mode in enumerate(modes)]
+        return workers.start(self.root, self.repo, "Görev", skip, limits, lanes, step=step)
+
+    def assert_project_untouched(self):
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual((self.repo / "kod.txt").read_text(), "eski")
+
+    def test_closed_lane_moves_on_and_result_is_isolated(self):
+        result = self.run_task("limit", "good", "good")
+        self.assertEqual((result["status"], result["lane"], result["changed"]),
+                         ("review", "1-good", ["yeni dosya.txt"]))
+        self.assertEqual((Path(result["worktree"]) / "yeni dosya.txt").read_text(), "tamam")
+        self.assertEqual(self.calls, ["0-limit", "1-good"])
+        self.assert_project_untouched()
+
+    def test_silent_lane_is_left_quickly_and_rests(self):
+        started = time.monotonic()
+        self.run_task("silent", "good")
+        self.assertLess(time.monotonic() - started, 12)
+        self.calls.clear()
+        self.run_task("silent", "good")
+        self.assertEqual(self.calls, ["1-good"])
+
+    def test_rested_lane_is_tried_again_and_success_clears_it(self):
+        folder = workers.state_dir(self.root)
+        workers.rest(folder, "0-good", LIMITS, "x")
+        workers.lane_state(folder, lambda state: state["0-good"].update(until=time.time() - 1))
+        self.assertEqual(self.run_task("good")["lane"], "0-good")
+        self.assertEqual(workers.lane_state(folder), {})
+
+    def test_repeated_failures_rest_longer_up_to_the_limit(self):
+        folder, pauses = workers.state_dir(self.root), []
+        for _ in range(4):
+            workers.rest(folder, "a", LIMITS, "x")
+            pauses.append(round((workers.lane_state(folder)["a"]["until"] - time.time()) / 100) * 100)
+        self.assertEqual(pauses, [900, 1800, 3600, 3600])
+
+    def test_half_finished_work_is_discarded(self):
+        result = self.run_task("half", "good")
+        self.assertEqual(result["changed"], ["yeni dosya.txt"])
+        self.assertEqual(result["attempts"][0]["outcome"], "closed")
+        self.assertFalse((Path(result["worktree"]).parent / "1").exists())
+        self.assertEqual(len(self.git("branch", "--list", "worker/*").split("\n")), 2)
+
+    def test_stall_and_unfinished_exit_are_not_success(self):
+        result = self.run_task("stall", "unfinished", "good")
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["closed", "closed", "done"])
+
+    def test_total_time_moves_on_without_resting_the_lane(self):
+        result = self.run_task("endless", "good", limits={**LIMITS, "total_seconds": 2})
+        self.assertEqual(result["attempts"][0]["outcome"], "too_long")
+        self.assertEqual(workers.lane_state(workers.state_dir(self.root)), {})
+
+    def test_stuck_task_returns_to_the_caller_instead_of_repeating(self):
+        result = self.run_task("endless", limits={**LIMITS, "total_seconds": 2}, step=workers.work_until_open)
+        self.assertEqual((result["status"], len(result["attempts"])), ("stuck", 1))
+        lanes = [{"id": "0-endless", "adapter": "fcc", "model": "good"}]
+        self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])
+
+    def test_only_a_markdown_task_inside_the_project_is_sent(self):
+        for name in ("gorev.md", ".env"):
+            (self.repo / name).write_text("Görev", encoding="utf-8")
+        outside = self.repo.parent / "disari.md"
+        outside.write_text("gizli", encoding="utf-8")
+        self.assertEqual(workers.read_task(self.repo / "gorev.md", self.repo), "Görev")
+        for path in (outside, self.repo / ".env", self.repo / ".." / "disari.md"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                workers.read_task(path, self.repo)
+
+    def test_stopping_a_lane_stops_its_child_processes(self):
+        self.run_task("child", "good")
+        time.sleep(3)
+        self.assertFalse(Path(self.extra).exists())
+
+    def test_no_open_lane_waits_and_resume_continues(self):
+        result = self.run_task("limit")
+        self.assertEqual(result["status"], "waiting")
+        self.assertGreater(result["retry_at"], time.time())
+        lanes = [{"id": "yeni", "adapter": "fcc", "model": "good"}]
+        self.assertEqual(workers.resume(self.root, LIMITS, lanes)[0]["status"], "review")
+        self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])
+
+    def test_closed_lanes_are_waited_out_without_a_caller(self):
+        def pause(moment):  # While the controller sleeps, the lane's rest ends and it opens.
+            self.assertGreater(moment - time.time(), 800)
+            self.fake.write_text(FAKE.replace('mode = sys.argv[1]', 'mode = "good"'), encoding="utf-8")
+            workers.lane_state(workers.state_dir(self.root), lambda state: state["0-limit"].update(until=0))
+
+        with mock.patch.object(workers, "pause_until", pause):
+            result = self.run_task("limit", step=workers.work_until_open)
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["closed", "done"])
+
+    def test_shutdown_leftover_is_replaced_on_resume(self):
+        result = self.run_task("good")
+        path = Path(result["worktree"]).parent / "run.json"
+        result["status"] = "running"
+        result["attempts"][0]["outcome"] = "running"
+        workers.life.save(path, result)
+        lanes = [{"id": "a", "adapter": "fcc", "model": "good"}]
+        resumed = workers.resume(self.root, LIMITS, lanes)[0]
+        self.assertEqual([row["outcome"] for row in resumed["attempts"]], ["interrupted", "done"])
+        self.assertFalse(Path(result["worktree"]).exists())
+
+    def test_active_task_is_not_resumed_twice(self):
+        result = self.run_task("limit")
+        folder = workers.state_dir(self.root)
+        with workers.assurance.file_lock(folder / result["id"] / "run.lock"):
+            self.assertEqual(workers.resume(self.root, LIMITS, [{"id": "a", "adapter": "fcc", "model": "good"}]), [])
+
+    def test_skip_and_no_change_result(self):
+        result = self.run_task("good", "idle", skip=["0-good"])
+        self.assertEqual((result["status"], result["lane"]), ("no_changes", "1-idle"))
+        with self.assertRaises(ValueError):
+            self.run_task("good", skip=["yok"])
+
+    def test_close_removes_only_worker_files(self):
+        result = self.run_task("good")
+        workers.close(self.root, result["id"])
+        self.assertFalse(Path(result["worktree"]).exists())
+        self.assertEqual(self.git("branch", "--list", "worker/*"), "")
+        self.assert_project_untouched()
+        with self.assertRaises(ValueError):
+            workers.close(self.root, "../proje")
+
+    def test_uncommitted_project_and_bad_task_are_refused(self):
+        with self.assertRaises(ValueError):
+            workers.start(self.root, self.repo, "x" * workers.TASK_LIMIT, [], LIMITS, [])
+        (self.repo / "kod.txt").write_text("yeni")
+        with self.assertRaises(ValueError):
+            self.run_task("good")
+        self.assertEqual(self.calls, [])
+
+
+class Configuration(unittest.TestCase):
+    def read(self, *lanes):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "lanes.json"
+            path.write_text(json.dumps({"limits": LIMITS, "lanes": list(lanes)}), encoding="utf-8")
+            return workers.read_lanes(path)
+
+    def test_shipped_order(self):
+        _, lanes = workers.read_lanes(workers.LANES)
+        adapters = [lane["adapter"] for lane in lanes]
+        self.assertEqual(adapters, sorted(adapters, key=["fcc", "zen", "antigravity"].index))
+
+    def test_paid_model_is_refused(self):
+        for adapter, model in (("zen", "opencode/deepseek-v4.1-flash"), ("fcc", "open_router/z-ai/glm-5.3"),
+                               ("fcc", "opencode_zen/x"), ("codex", "sol")):
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                self.read({"id": "a", "adapter": adapter, "model": model})
+
+    def test_zen_key_from_fcc_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / ".env"
+            environment = {key: value for key, value in os.environ.items() if key != workers.ZEN_KEY}
+            for text in (json.dumps(json.dumps(["anahtar"])), '["anahtar"]', "anahtar", '"anahtar"'):
+                path.write_text("BASKA=1\n" + workers.ZEN_KEY + "=" + text + "\n", encoding="utf-8")
+                with self.subTest(text=text), mock.patch.object(workers, "FCC_ENV", path), \
+                        mock.patch.dict(os.environ, environment, clear=True):
+                    self.assertEqual(workers.zen_key(), "anahtar")
+
+    def test_commands_keep_limits_and_drop_the_goal_identity(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(workers, "executable", lambda name, *_: name), \
+                mock.patch.object(workers, "check_opencode_limits"), mock.patch.object(workers, "ensure_fcc"), \
+                mock.patch.dict(os.environ, {workers.goal.ENV: "x", workers.ZEN_KEY: "gizli"}):
+            for lane in workers.read_lanes(workers.LANES)[1]:
+                argv, env = workers.launch(lane, "Görev", Path(folder))
+                self.assertNotIn(workers.goal.ENV, env)
+                self.assertNotIn("gizli", argv)
+                self.assertFalse({"--auto", "--dangerously-skip-permissions"} & set(argv))
+                if lane["adapter"] == "antigravity":
+                    settings = json.loads(Path(argv[argv.index("--settings") + 1]).read_text(encoding="utf-8"))
+                    self.assertIn("command(*)", settings["permissions"]["deny"])
+                    self.assertIn("--sandbox", argv)
+                if lane["adapter"] == "zen":
+                    self.assertIn("--standalone", argv)
+
+    def test_missing_or_loosened_opencode_limits_stop_the_lane(self):
+        rules = [{"action": action, "resource": resource, "effect": "deny"}
+                 for action, resource in sorted(workers.OPENCODE_DENIED)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "opencode.jsonc"
+            with mock.patch.object(workers, "OPENCODE_CONFIG", path):
+                with self.assertRaises(ValueError):
+                    workers.check_opencode_limits()
+                path.write_text("// not\n" + json.dumps({"permissions": rules}), encoding="utf-8")
+                workers.check_opencode_limits()
+                for changed in (rules[1:], [*rules, {"action": "shell", "resource": "*", "effect": "allow"}]):
+                    path.write_text(json.dumps({"permissions": changed}), encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        workers.check_opencode_limits()
+
+    def test_gateway_starts_only_when_closed_and_only_for_this_computer(self):
+        server = mock.Mock(**{"poll.return_value": None})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(workers, "executable", lambda name, *_: name), \
+                mock.patch.object(workers.subprocess, "Popen", return_value=server) as popen, \
+                mock.patch.object(workers, "stop_tree") as stop:
+            with mock.patch.object(workers, "fcc_ready", return_value=True):
+                workers.ensure_fcc(Path(folder), {})
+            popen.assert_not_called()
+            with mock.patch.object(workers, "fcc_ready", side_effect=[False, True]):
+                workers.ensure_fcc(Path(folder), {"HOST": "0.0.0.0"})
+            self.assertEqual(popen.call_args.kwargs["env"]["HOST"], "127.0.0.1")
+            stop.assert_not_called()
+            server.poll.return_value = 1
+            with mock.patch.object(workers, "fcc_ready", return_value=False), self.assertRaises(ValueError):
+                workers.ensure_fcc(Path(folder), {})
+            stop.assert_called_once()
+
+    def test_events(self):
+        cases = ((b"metin", None), (json.dumps({"type": "step_start"}), None),
+                 (json.dumps({"event": "step_update", "step_update": {"step_type": "user_input"}}), None),
+                 (json.dumps({"event": "step_update", "step_update": {"step_type": "tool"}}), "progress"),
+                 (json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "ok"}}), "done"),
+                 (json.dumps({"event": "result", "result": {"status": "SUCCESS", "denied_actions": [1]}}), "denied"),
+                 (json.dumps({"event": "result", "result": {"status": "ERROR"}}), "error"))
+        for line, expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(workers.read_event(line)[0], expected)
+
+
+if __name__ == "__main__":
+    unittest.main()

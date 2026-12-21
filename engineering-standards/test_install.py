@@ -56,7 +56,8 @@ class InstallerTests(unittest.TestCase):
         old = json.loads(manifest.read_text(encoding="utf-8"))
         for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                      "methods", "method_admission", "review_findings", "suite_paths", "project",
-                     "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy"):
+                     "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
+                     "workers"):
             self.assertIn(name + "_sha256", old)
             p = self.target / "engineering" / (name + ".py")
             self.assertTrue(p.is_file())
@@ -78,7 +79,8 @@ class InstallerTests(unittest.TestCase):
         files = self.snapshot()
         manifest = json.loads(files[MANIFEST])
         for name in ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
-                     "project-questions.md", "project-repair.md", "project-icm-license.txt", "project-engine.md"):
+                     "project-questions.md", "project-repair.md", "project-icm-license.txt", "project-engine.md",
+                     "worker_lanes.json", "workers.md"):
             self.assertIn("engineering/" + name, files)
             self.assertIn(name + "_sha256", manifest)
         self.assertIn(b"Copyright (c) 2026 Jake Van Clief", files["engineering/project-icm-license.txt"])

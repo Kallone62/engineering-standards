@@ -46,16 +46,19 @@ def export_runtime(repo,revision,folder,deadline=None):
     project_guide = "docs/project-engine.md"
     project_files = {"engineering-standards/" + name for name in PROJECT_RUNTIME}
     method_modules = {"engineering-standards/methods.py", "engineering-standards/method_admission.py"}
+    worker_files = {"engineering-standards/workers.py", "engineering-standards/worker_lanes.json", "docs/workers.md"}
     findings_module = "engineering-standards/review_findings.py"
     suite_module = "engineering-standards/suite_paths.py"
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli, project_guide,
-                       findings_module, suite_module, *sorted(method_modules | project_files))
+                       findings_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
     original_project = project_files - {"engineering-standards/project_policy.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:
         raise ValueError("Frozen method runtime missing files")
+    if optional & worker_files and not worker_files <= optional:
+        raise ValueError("Frozen worker runtime missing files")
     files.extend(sorted(optional))
     # Read the requested revision, not the currently installed package. Legacy
     # monolithic revisions contain no package; packaged revisions export all parts.
