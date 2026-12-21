@@ -112,6 +112,7 @@ python "$engine/project.py" run --harness codex --minutes 180 --workers
 
 `--workers` sahibin iznidir ve sonraki çağrılarda geçerli kalır; `--no-workers` kapatır. Varsayılan kapalıdır, çünkü projenin dosyaları dış sağlayıcılara gider. Müşteri verisi içeren projede sahibin açık onayı olmadan kullanma.
 
+- Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
 - Kolay ve orta ürün işinde motor, ana ajanı açmadan önce taslağı [işçi hatlarına](workers.md) yazdırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
