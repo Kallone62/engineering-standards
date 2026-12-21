@@ -102,8 +102,9 @@ def run(root, modules):
         p = subprocess.run([sys.executable, "-B", "-m", "unittest", *modules.split()],
                            cwd=root / "engineering-standards", capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
-                           # Windows lifecycle fixtures perform many real Git subprocesses.
-                           timeout=240 if sys.platform == "win32" else 90)
+                           # Windows lifecycle fixtures perform many real Git subprocesses;
+                           # a slow hosted runner needs well over the usual 140 seconds.
+                           timeout=420 if sys.platform == "win32" else 90)
     except subprocess.TimeoutExpired:
         return "TIMEOUT", ""
     output = p.stdout + p.stderr
