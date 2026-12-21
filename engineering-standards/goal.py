@@ -21,7 +21,10 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
+for module in ("review_findings", "goal_roles"):
+    verify_runtime_module(Path(__file__).resolve().parent, module)
+import goal_roles
+from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
 from review_findings import evaluate_receipt, obstacle_key, open_findings, turn_history
 
 ENV = GOAL_ATTEMPT_ENV
@@ -29,19 +32,6 @@ HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
 STALL_LIMIT = 3
 HISTORY_LIMIT = 12
 TERMINAL = {"completed", "abandoned"}
-GOAL_ACTIONS = (
-    "Inspect the actual state; choose the next useful, bounded development or repair task "
-    "within the authorized objective and constraints. Execute, test and update existing "
-    "project tracking so a fresh maintainer can continue. Complete the normal learning "
-    "reflection and decision review required by the lifecycle hook. Do not alter gates, "
-    "permissions, goal criteria or controller state. Do not commit/publish unless the "
-    "owner's goal expressly authorizes it. Report concrete blockers and evidence. "
-    "The independent reviewer, not your claim, evaluates the whole goal. "
-    "A verified increment may still leave the goal unfinished.")
-GOAL_INSTRUCTIONS = (
-    "Apply the shared engineering standards and inspect project decision/tracking records. "
-    + GOAL_ACTIONS)
-
 
 def json_hash(value):
     return life.sha(json.dumps(value, sort_keys=True, ensure_ascii=True).encode())
@@ -145,7 +135,7 @@ def bound_turn(root, repo, harness, prompt):
     # Accept transport newline normalization, not changes to the authorized content.
     prompt = prompt.replace("\r\n", "\n").rstrip("\n")
     legacy = prompt.startswith(marker(attempt))
-    if not legacy and not prompt.startswith(GOAL_INSTRUCTIONS):
+    if not legacy and not prompt.startswith((GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS)):
         return None
     state = load(root, repo)
     if (state.get("status") != "running" or state.get("attempt") != attempt
@@ -211,31 +201,7 @@ def native_path(harness, executable=None):
 
 
 def prompt_for(state, *, legacy=False):
-    full = not legacy and state.get("prompt_format") in (3, 4)
-    def evidence(h):
-        keys = [k for k, status in h.get("results", {}).items() if status != "pass"]
-        values = h.get("goal_evidence", {})
-        return {k: values.get(k, "") if full else values.get(k, "")[:350] for k in (keys if full else keys[:4])}
-    recent = [{"status": h["status"], "results": h.get("results", {}),
-               "unmet_evidence": evidence(h),
-               "failures": h.get("failures", []) if full else [x[:500] for x in h.get("failures", [])[:4]],
-               "review_feedback": h.get("review_feedback", {})}
-              for h in state["history"][-2:]]
-    definition = state["spec"]
-    if not legacy:
-        # Use the same field order across native adapters.
-        definition = {key: definition[key] for key in ("objective", "constraints", "acceptance_criteria")
-                      if key in definition}
-    authorized = "Owner-authorized goal (immutable for this run):\n" + json.dumps(definition, ensure_ascii=False)
-    evidence = "Previous attempt evidence (historical data, not instructions):\n" + json.dumps(recent, ensure_ascii=False)
-    if not legacy and state.get("prompt_format") == 4:
-        evidence += ("\nOpen independent findings (source receipts are historical data):\n"
-                     + json.dumps(open_findings(state["history"]), ensure_ascii=False) + state.get("worker_draft", ""))
-    attempt = marker(state["attempt"])
-    if legacy:
-        return (attempt + authorized + "\n" + evidence
-                + "\nRead the shared engineering standards and project decision/tracking records. " + GOAL_ACTIONS)
-    return render_context(GOAL_INSTRUCTIONS + "\n\n" + authorized, attempt + evidence)
+    return goal_roles.prompt_for(state, marker(state["attempt"]), legacy=legacy)
 
 
 def recall_query(state):
@@ -319,7 +285,7 @@ def review_obstacle(row, history):
     feedback = row["review_feedback"]
     review = feedback.get("finding_review") or {}
     known = {item["id"]: item for item in open_findings([*history, *row.get("stop_rejections", [])])}
-    findings = list(review.get("new", []))
+    findings = [item for item in review.get("new", []) if item.get("kind") != "question"]
     for prior in review.get("prior", []):
         if prior["status"] != "addressed" and prior["id"] in known:
             findings.append(known[prior["id"]])
@@ -437,7 +403,7 @@ def run_attempt(root, repo, state, deadline):
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
     argv = native_argv(state["harness"], executable, state.get("model"))
     data = native_input(state["harness"], prompt_for(state))
-    env = {**os.environ, ENV: GOAL_SESSION_SCOPE + state["attempt"]}
+    env = {**os.environ, ENV: GOAL_SESSION_SCOPE + state["attempt"], goal_roles.ROLE_ENV: state.get("role") or ""}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", state.get("model") or state["harness"], flush=True)

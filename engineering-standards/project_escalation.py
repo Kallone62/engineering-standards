@@ -4,6 +4,7 @@ import secrets
 import goal
 import lifecycle as life
 from project_inputs import setup_definition
+from project_orchestrator import consult, record_path
 from project_plan import LIGHT_AGENTS
 from project_workers import ORDINARY
 
@@ -75,17 +76,41 @@ def escalate(root, repo, state, key, native, harness, store):
     reason = native.get("reason", "")
     native["status"] = "abandoned"
     goal.store(root, repo, native)
-    retire_parked_jobs(root, repo, state)
     state["replanned_at"] = len(state["done"])
-    state["setup"] = {
-        "action": "revise",
-        "definition": setup_definition("revise", None, mode=(
-            f"Takılan işi yeniden planla: {key}. Güçlü model de ilerleyemedi. Engel: {reason[:700]} "
-            "İşin sözleşmesini düzelt veya onu sınanabilir işlere yeniden böl. Sahibin kararlarını değiştirme, "
-            "kapsamı ve kabul ölçütlerini yalnız geçmek için daraltma. Engel gerçekten sahibin vereceği bir ürün "
-            "tercihiyse sorular kaydına seçenekleriyle ekle.")),
-        "owner_call": {"id": secrets.token_hex(16), "action": "stuck_job", "harness": harness, "minutes": None,
-                       "inputs_sha256": state["inputs"]}}
-    store(root, repo, state)
     print("Orkestratör yeniden planlıyor:", key, flush=True)
+    replan(root, repo, state, harness, "stuck_job", (
+        f"Takılan işi yeniden planla: {key}. Güçlü model de ilerleyemedi. Engel: {reason[:700]} "
+        "İşin sözleşmesini düzelt veya onu sınanabilir işlere yeniden böl. Sahibin kararlarını değiştirme, "
+        "kapsamı ve kabul ölçütlerini yalnız geçmek için daraltma. Engel gerçekten sahibin vereceği bir ürün "
+        "tercihiyse sorular kaydına seçenekleriyle ekle."), store)
+    return True
+
+
+def replan(root, repo, state, harness, action, mode, store):
+    """Open one full planning turn for the orchestrator."""
+    retire_parked_jobs(root, repo, state)
+    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode),
+                      "owner_call": {"id": secrets.token_hex(16), "action": action, "harness": harness, "minutes": None,
+                                     "inputs_sha256": state["inputs"]}}
+    store(root, repo, state)
+
+
+def follow_wake(root, repo, state, rows, harness, paths, deadline, store):
+    """Let the orchestrator read the finished job's record. True when it opened a new plan."""
+    agent = choose_agent(state, SETUP, {}, harness)
+    wake = state.get("uyanis")
+    if not wake or agent[1] is None:
+        state["uyanis"] = None
+        return False
+    answer = consult(repo, rows, state, agent, paths[agent[0]], deadline)
+    if answer["plan"] == "surdur":
+        store(root, repo, state)
+        return False
+    questions = " ".join(wake["sorular"])
+    replan(root, repo, state, harness, "orchestrator", (
+        f"Planı güncelle. Biten iş: {wake['is']}. Gerekçen: {answer['neden']} "
+        + (f"Denetçinin sorusu: {questions} " if questions else "")
+        + f"İşi yapanın kaydı: {record_path(state['paths'], wake['is'])}. Yalnız etkilenen işleri değiştir veya "
+        "düzeltme işi ekle; biten ve etkilenmeyen işlerin sözleşmesine dokunma. Cevap sahibin kararlarında yoksa "
+        "ve gerçekten onun ürün tercihiyse sorular kaydına seçenekleriyle ekle."), store)
     return True

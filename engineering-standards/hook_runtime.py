@@ -208,7 +208,6 @@ def render_context(stable: str, current: str) -> str:
 
 
 def source_list(root, names):
-    # Mention the directory once; global and project installs use different roots.
     return (root / "engineering").as_posix() + "\n" + "\n".join("- " + name for name in names)
 
 
@@ -222,17 +221,18 @@ def antigravity_goal_context(root):
 
 
 def claude_units(text):
-    # The host is JavaScript; count surrogate pairs conservatively.
-    return len(text.encode("utf-16-le")) // 2
+    return len(text.encode("utf-16-le")) // 2  # The host is JavaScript; count surrogate pairs conservatively.
 
 
 def startup_documents(root, worker, uncertain):
     docs = documents(root)
+    if not worker and os.environ.get("ENGINEERING_GOAL_ROLE") == "is":
+        from goal_roles import job_packet
+        return job_packet(docs)
+    names = NAMES[-1:]
     if worker:
-        names = NAMES[-1:]
         intro = "Alt ajan: Yalnız atanan görevi ve orkestratörün aktardığı ilgili hükümleri uygula.\n" + scoped_rule_hint(root)
     elif uncertain:
-        names = NAMES[-1:]
         # The native SessionStart schema has no role. A child's initial prompt
         # can also be nonempty; neither its presence nor absence identifies the lead.
         intro = ("Rolünü kendi atamandan belirle. Alt ajansan yalnız sana atanan görevi ve "

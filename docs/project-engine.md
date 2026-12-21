@@ -83,7 +83,7 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
 
 Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu dosyaya atıf verir. JSON listesinde her teknik kararın benzersiz `id`, `konu`, `karar`, `gerekce` ve etkilediği sıra kimliklerini içeren `hedefler` listesi bulunur. Dayanak olarak `karar_atiflari` içinde kayıtlı sahip dosyalarının yolları veya `ilkeler` içinde mühendislik ilkeleri verilir. İkisi birlikte kullanılabilir. `elenen_secenekler` nesnesinde anahtar seçeneği, değer ret gerekçesini belirtir. Seçenek yoksa boş nesneyle birlikte `secenek_yok_gerekcesi` yazılır.
 
-`init` ve `revise` kapanışında en az `proje_duzeni` ve `is_bolumu` konularının gerekçeleri bulunur. İnceleyici doğrulanan yolu ve kararları `mechanical_evidence.project_setup.system_decisions_verified` içinde görür. İş ajanı, ürünü veya sonraki işleri etkileyen seçimini aynı listeye ekleyebilir. Önceki kararlara `dayandigi_kararlar`, yerini aldığı kararlara `gecersiz_kildigi` kimlik listesiyle bağlanır. Her iki ilişki de döngüsüz olmalıdır. Motor sıra eşitlemesinde doğruladığı kararların özetlerini proje dışında saklar. Sonraki kontroller eski satırların silinmesini, taşınmasını veya değiştirilmesini reddeder. Bu kaydı içermeyen eski projeler `status`, `run` ve `check` ile sürdürülebilir. İlk revizyonda kayıt eklenir.
+`init` ve `revise` kapanışında en az `proje_duzeni` ve `is_bolumu` konularının gerekçeleri bulunur. İnceleyici doğrulanan yolu ve kararları `mechanical_evidence.project_setup.system_decisions_verified` içinde görür. İş ajanı, ürünü veya sonraki işleri etkileyen seçimini kendi iş kaydına yazar. Önceki kararlara `dayandigi_kararlar`, yerini aldığı kararlara `gecersiz_kildigi` kimlik listesiyle bağlanır. Her iki ilişki de döngüsüz olmalıdır. Motor sıra eşitlemesinde doğruladığı kararların özetlerini proje dışında saklar. Sonraki kontroller eski satırların silinmesini, taşınmasını veya değiştirilmesini reddeder. Bu kaydı içermeyen eski projeler `status`, `run` ve `check` ile sürdürülebilir. İlk revizyonda kayıt eklenir.
 
 `urun_kontrolleri` listesi mevcut lifecycle biçimini kullanır. Her kontrol `name`, `argv` ve isteğe bağlı `timeout_seconds` taşır. Onay mevcut kontrol ve inceleme kurallarına tabidir. Kayıt, makbuzun Git kapsamına girmeli. Kontroller proje kökünde, mevcut lifecycle çalıştırıcısının izinleriyle çalışır.
 
@@ -131,6 +131,24 @@ Takılan (`stalled`) iş şu sırayla yükselir:
 1. Kolay veya orta işi güçlü model sürdürür.
 2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
 3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni sahibe bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
+
+### Herkes yalnız kendi işine gerekeni bilir
+
+Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
+
+| Rol | Başlangıçta aldığı |
+|---|---|
+| Orkestratör (kurulum, yeniden planlama) | Üç ortak belgenin tamamı, kararlar, proje kayıtları |
+| İşi yapan | Görev Ajanı İlkeleri, kendi hedefi ve iş sözleşmesi; diğer iki ortak belge verilmez |
+| İşin denetçisi | Hedefin tamamı, kanıtlar, Görev Ajanı İlkeleri ve test kuralları |
+| Ara ve son denetim | Orkestratörle aynı geniş görünüm; bütün kararlar |
+
+- Orkestratör iş sözleşmesini kısa yazar: neyi ve neden, ne isteniyor, ne istenmiyor. Yöntemi işi yapan seçer. Ürünün görünüşünü belirleyen iş tasarım kararının tamamını okur.
+- İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur.
+- Her tamamlanan işten sonra orkestratör araçsız, kısa bir çağrıyla uyanır. Planı ve o işin kaydını okur, denetim yapmaz. Sıradaki işi seçer veya planı düzeltmeye karar verir. Kararları `status` çıktısında `orkestrator_kararlari` altında görünür.
+- Çağrı yanıtsız kalırsa yazılı plan sürer. Cevap bekleyen bir denetçi sorusu varsa tam planlama turu açılır.
+- Denetçi hatayı işi yapana döndürür. İşin niyetinden şüphelenirse `kind: question` ile orkestratöre sorar. Soru işi reddettirmez. Orkestratör cevabı kararlarda arar; yalnız gerçek bir ürün tercihi sahibe gider.
+- `--harness antigravity` ile yürüyen projede bu kısa çağrı yapılmaz, yazılı sıra izlenir.
 
 Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymadan ve kendi bakış açısıyla yapılır. İnceleyenin farklı bir model olması şart değildir.
 

@@ -7,13 +7,16 @@ import time
 import goal
 import lifecycle as life
 from hook_runtime import configured_checks
+from goal_roles import JOB
 from project_inputs import verify_existing, write_json
 from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
                           questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
-from project_repairs import definition, independent, reconcile
+from project_orchestrator import preferred, reviewer_questions
+from project_repairs import JOB_KINDS, definition, independent, reconcile
 from project_workers import draft
-from project_escalation import SETUP, choose_agent, escalate, native_paths, parked_path, retire_parked_jobs  # noqa: F401
+from project_escalation import (SETUP, choose_agent, escalate, follow_wake, native_paths, parked_path,
+                                retire_parked_jobs)  # noqa: F401
 
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
 
@@ -226,6 +229,7 @@ def snapshot(repo, state):
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
+            "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
             "kalan_saniye": state["remaining_seconds"]}
 
 
@@ -396,11 +400,13 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
         else:
             rows, final, opened = sync_plan(root, repo, state)
+            if follow_wake(root, repo, state, rows, harness, paths, deadline, store):
+                continue
             blocked = blocked_targets(rows, opened)
             if final in state["done"] and state["release_version"] != life.fingerprint(repo):
                 state["done"].pop(final)
                 rows, final, opened = sync_plan(root, repo, state)
-            key = eligible(rows, final, blocked, state["done"])
+            key = eligible(preferred(rows, state), final, blocked, state["done"])
             for job_key in state["jobs"].keys() & rows.keys():
                 if job_key in blocked or waiting_for_repairs(state, job_key, rows, blocked):
                     park_goal(root, repo, state["jobs"][job_key], confirm_idle=confirm_idle)
@@ -431,7 +437,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 rows, _, _ = sync_plan(root, repo, state)
                 draft(root, repo, state, rows[key], native, deadline, store)
             started = time.monotonic()
-            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model)
+            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model,
+                          role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
             goal.store(root, repo, native)
 
             stop = partial(stop_for_project_wait, root, repo, state, key)
@@ -454,6 +461,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 check(repo, state=state)
                 goal.time_left(deadline)
                 approve_product(root, repo, state, native, store, deadline)
+            # Stored together with the finished job, so a crash cannot lose the wake-up.
+            state["uyanis"] = (None if key == SETUP or key == final else
+                               {"is": key, "sorular": reviewer_questions(native["history"])})
             sync_plan(root, repo, state, finished=key, history=native["history"], setup=key == SETUP)
             if requested_pause:
                 return stop_status(root, repo, state, deadline, "paused")

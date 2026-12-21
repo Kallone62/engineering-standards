@@ -30,6 +30,7 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
                    "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
+                   "project_orchestrator.py",
                    "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")
@@ -49,13 +50,15 @@ def export_runtime(repo,revision,folder,deadline=None):
     method_modules = {"engineering-standards/methods.py", "engineering-standards/method_admission.py"}
     worker_files = {"engineering-standards/workers.py", "engineering-standards/worker_lanes.json", "docs/workers.md"}
     findings_module = "engineering-standards/review_findings.py"
+    roles_module = "engineering-standards/goal_roles.py"
     suite_module = "engineering-standards/suite_paths.py"
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli, project_guide,
-                       findings_module, suite_module, *sorted(method_modules | project_files | worker_files))
+                       findings_module, roles_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
     original_project = project_files - {"engineering-standards/project_policy.py",
                                         "engineering-standards/project_workers.py",
-                                        "engineering-standards/project_escalation.py"}
+                                        "engineering-standards/project_escalation.py",
+                                        "engineering-standards/project_orchestrator.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:

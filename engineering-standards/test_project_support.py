@@ -12,6 +12,8 @@ class ProjectTestSupport:
         self.enterContext(patch("assurance.synchronize", return_value={"status": "synced"}))
         self.enterContext(patch.dict(os.environ))
         os.environ.pop(goal.ENV, None)
+        self.wake = self.enterContext(patch("project_orchestrator.ask", return_value={
+            "plan": "surdur", "siradaki": [], "neden": "Plan sürüyor."}))
         self.reviewer = self.root / "reviewer.py"
         self.reviewer.write_text("# Independent reviewer fixture, not executed.\n", encoding="utf-8")
         self.native_executable = self.root / ("codex.exe" if os.name == "nt" else "codex")
