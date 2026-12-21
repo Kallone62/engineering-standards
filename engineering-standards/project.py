@@ -12,7 +12,7 @@ import lifecycle as life
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "workers"):
+               "project_workers", "project_escalation", "workers"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
@@ -127,6 +127,7 @@ def execute(root, repo, args, started):
             if pending:
                 raise ValueError("Bekleyen revizyon var. run ile sürdür.")
             retire_parked_jobs(root, repo, state)
+            state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
             definition = prepare_inputs(repo, "revise", [source])
         else:

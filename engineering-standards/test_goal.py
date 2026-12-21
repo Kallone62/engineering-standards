@@ -56,7 +56,10 @@ class GoalTests(unittest.TestCase):
     def test_native_adapters_do_not_change_permissions(self):
         prompt = goal.marker(self.state["attempt"]) + 'line 1\n"quoted" \u0131 \n--continue'
         for harness in goal.HARNESSES:
+            chosen = goal.native_argv(harness, Path("native"), "secilen")
+            self.assertEqual(chosen[chosen.index("--model") + 1], "secilen")
             argv = goal.native_argv(harness, Path("native"))
+            self.assertNotIn("--model", argv)
             data = goal.native_input(harness, prompt)
             self.assertNotIn(prompt, argv)
             if harness == "antigravity":

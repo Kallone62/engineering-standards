@@ -29,7 +29,8 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
          "autonomy.py","harbor_eval.py")
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
-                   "project_repairs.py", "project_policy.py", "project_workers.py", "project-bootstrap.md", "project-context.md",
+                   "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
+                   "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")
 
@@ -53,7 +54,8 @@ def export_runtime(repo,revision,folder,deadline=None):
                        findings_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
     original_project = project_files - {"engineering-standards/project_policy.py",
-                                        "engineering-standards/project_workers.py"}
+                                        "engineering-standards/project_workers.py",
+                                        "engineering-standards/project_escalation.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:

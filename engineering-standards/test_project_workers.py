@@ -6,6 +6,7 @@ import time
 from unittest.mock import patch
 
 import goal
+import project_runtime
 import project_workers
 from project_plan import queue_rows, registry
 from project_runtime import load, snapshot
@@ -129,6 +130,37 @@ class WorkerDrafts(Base):
         entry, = state["worker_drafts"].values()
         self.assertEqual([item["outcome"] for item in entry["denemeler"]], ["interrupted", "done"])
         self.assertEqual(entry["durum"], "alindi")
+
+    def test_stuck_job_goes_to_the_strong_model_then_to_a_new_plan_then_to_the_owner(self):
+        state = self.plan(enabled=False)
+        seen = []
+
+        def attempt(root, repo, native, deadline):
+            setup = "Takılan işi yeniden planla" in native["spec"]["objective"]
+            seen.append(("plan" if setup else native["spec"]["objective"], native["model"]))
+            return self.receipt(native, completed=setup)
+
+        with patch.object(project_runtime, "approve_product"):
+            result = self.run_queue(state, attempt)
+        self.assertEqual(result["status"], "stalled")
+        order = [item for index, item in enumerate(seen) if index == 0 or item != seen[index - 1]]
+        weak, strong = (PRODUCT, "gpt-6.2-sol"), (PRODUCT, "gpt-6.3-astra")
+        self.assertEqual(order, [weak, strong, ("plan", "gpt-6.3-astra"), weak, strong])
+
+    def test_a_new_plan_that_works_finishes_the_product(self):
+        state = self.plan("zor", enabled=False)
+        plans = []
+
+        def attempt(root, repo, native, deadline):
+            objective = native["spec"]["objective"]
+            if "Takılan işi yeniden planla" in objective:
+                plans.append(objective)
+            return self.receipt(native, completed=objective != PRODUCT or bool(plans))
+
+        with patch.object(project_runtime, "approve_product"):
+            self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(len(plans), 1)
+        self.assertIn(PRODUCT, plans[0])
 
     def test_unknown_difficulty_is_rejected(self):
         self.plan()

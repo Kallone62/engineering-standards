@@ -21,9 +21,9 @@ python "$engine/project.py" init --decisions ./kararlar --harness codex --minute
 
 Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz açılmamışsa motor ikinci turu başlatmadan durur. Codex’te `/hooks` ile güncel tanımları inceleyip güveni yenile. `install.py update` hook tanımını değiştirdiğinde ilgili harness’ı bildirir. [Codex hook güveni](https://learn.chatgpt.com/docs/hooks)
 
-Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür.
+Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür. Ürün işi sahibine gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
 
-Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi proje sahibine iletilir. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
+Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi aynı yükseltme sırasına girer. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
 
 Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine’in proje dışında tuttuğu, hedefe bağlı kayıttan üretilir. İlk kurulumda özgün yollar, dosyaların uzunluk ve SHA-256 değerleri (bağlantılarda hedef yol) ile güncel karşılaştırmanın sonucu gönderilir. AGENTS.md için özgün baytlar önek olarak doğrulanır ve güncel dosyanın özeti ayrıca verilir. Eklenen metnin uygunluğunu inceleyici değerlendirir. Kurulum ve revizyonda karar kayıtları sahibin girdileriyle karşılaştırılır. Revizyonda önceki iş sözleşmelerinin özetleri ve doğrulanmış bulgu sicili de inceleyiciye ulaşır.
 
@@ -103,6 +103,27 @@ python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da
 `run` bekleyen kurulum ya da ürün işlerini sürdürür. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Kesintiden sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ile devam edebilirsin. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
 
 Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
+
+### Her işin modeli ve takılan iş
+
+Kurulum ajanı orkestratördür: projeyi böler ve her işin `zorluk` değerini seçer. Model buna göre belirlenir, sahibe sorulmaz.
+
+| İş | Codex | Claude |
+|---|---|---|
+| Kurulum, yeniden planlama, zor iş, düzeltme ve denetimler | `gpt-6.3-astra` | `opus` |
+| Kolay ve orta ürün işi | `gpt-6.2-sol` | `sonnet` |
+
+Bir proje çağrısı tek harness ile yürür; işler arasında Codex ile Claude değişmez. Antigravity kendi varsayılan modelini kullanır.
+
+Takılan (`stalled`) iş şu sırayla yükselir:
+
+1. Kolay veya orta işi güçlü model sürdürür.
+2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
+3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni sahibe bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
+
+Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymadan ve kendi bakış açısıyla yapılır. İnceleyenin farklı bir model olması şart değildir.
+
+Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
 ### Kolay ve orta işlerin taslağını ücretsiz modele yazdırmak
 

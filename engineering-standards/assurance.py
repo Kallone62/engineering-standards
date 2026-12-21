@@ -602,7 +602,7 @@ def file_lock(p, wait=False):
 
 
 def lock(vault):
-    return file_lock(vault / ".git" / "engineering-memory-sync.lock")
+    return file_lock(vault / ".git" / "engineering-memory-sync.lock", wait=True)  # Projects share it and take turns.
 
 def head(vault):
     return git(vault, "rev-parse", "HEAD").decode("ascii").strip()
