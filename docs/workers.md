@@ -27,6 +27,7 @@ Sıra `worker_lanes.json` dosyasındadır: önce NVIDIA ve OpenRouter, kapalıys
 - Toplam süresi dolan görev sıradaki hatta geçer, hat kapalı sayılmaz.
 - Yarım kalan denemenin dosyaları atılır, sonraki hat temiz kopyayla başlar.
 - Hiç hat açık değilse araç ilk hattın dinlenmesi bitene kadar kendisi bekler ve sürdürür; kimsenin devam demesi gerekmez. Beklemeden dönmesi `--no-wait` ile istenir: durum `waiting`, çıkış kodu 3 olur ve orkestratör görevi Sol veya Sonnet'e verebilir.
+- NVIDIA ve OpenRouter hatları yereldeki FCC sunucusundan geçer. Sunucu kapalıysa araç onu penceresiz ve yalnız bu bilgisayardan erişilecek biçimde başlatır; açıksa ona dokunmaz. FCC başlatılamazsa sıradaki hatta geçilir.
 - Listeye yalnız bilinen ücretsiz model kimlikleri eklenebilir. Ücretli kimlik reddedilir.
 
 ## Kullanım

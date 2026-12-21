@@ -213,7 +213,7 @@ class Configuration(unittest.TestCase):
 
     def test_commands_keep_limits_and_drop_the_goal_identity(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(workers, "executable", lambda name, *_: name), \
-                mock.patch.object(workers, "check_opencode_limits"), \
+                mock.patch.object(workers, "check_opencode_limits"), mock.patch.object(workers, "ensure_fcc"), \
                 mock.patch.dict(os.environ, {workers.goal.ENV: "x", workers.ZEN_KEY: "gizli"}):
             for lane in workers.read_lanes(workers.LANES)[1]:
                 argv, env = workers.launch(lane, "Görev", Path(folder))
@@ -241,6 +241,23 @@ class Configuration(unittest.TestCase):
                     path.write_text(json.dumps({"permissions": changed}), encoding="utf-8")
                     with self.assertRaises(ValueError):
                         workers.check_opencode_limits()
+
+    def test_gateway_starts_only_when_closed_and_only_for_this_computer(self):
+        server = mock.Mock(**{"poll.return_value": None})
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(workers, "executable", lambda name, *_: name), \
+                mock.patch.object(workers.subprocess, "Popen", return_value=server) as popen, \
+                mock.patch.object(workers, "stop_tree") as stop:
+            with mock.patch.object(workers, "fcc_ready", return_value=True):
+                workers.ensure_fcc(Path(folder), {})
+            popen.assert_not_called()
+            with mock.patch.object(workers, "fcc_ready", side_effect=[False, True]):
+                workers.ensure_fcc(Path(folder), {"HOST": "0.0.0.0"})
+            self.assertEqual(popen.call_args.kwargs["env"]["HOST"], "127.0.0.1")
+            stop.assert_not_called()
+            server.poll.return_value = 1
+            with mock.patch.object(workers, "fcc_ready", return_value=False), self.assertRaises(ValueError):
+                workers.ensure_fcc(Path(folder), {})
+            stop.assert_called_once()
 
     def test_events(self):
         cases = ((b"metin", None), (json.dumps({"type": "step_start"}), None),

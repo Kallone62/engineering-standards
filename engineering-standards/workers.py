@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.request import ProxyHandler, build_opener
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assurance
@@ -29,6 +30,7 @@ LIMITS = ("first_step_seconds", "silent_seconds", "total_seconds", "rest_seconds
 # Windows passes the task on a command line of at most 32767 characters.
 TASK_LIMIT = 24000
 FCC_ENV = Path.home() / ".fcc" / ".env"
+FCC_START_SECONDS = 45
 ZEN_KEY = "OPENCODE_API_KEY"
 OPENCODE_CONFIG = Path.home() / ".config" / "opencode" / "opencode.jsonc"
 OPENCODE_DENIED = {("external_directory", "*"), ("shell", "*"), ("execute", "*"), ("read", "*.env")}
@@ -101,6 +103,36 @@ def executable(name, *folders):
     return found
 
 
+def fcc_ready():
+    address = "http://127.0.0.1:%d/health" % int(os.environ.get("PORT", 8082))
+    try:
+        with build_opener(ProxyHandler({})).open(address, timeout=3) as response:
+            return json.load(response).get("status") == "healthy"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def ensure_fcc(folder, env):
+    """Start the local FCC gateway when a lane needs it and nobody has it open."""
+    with assurance.file_lock(folder / "fcc.lock", wait=True):
+        if fcc_ready():
+            return
+        # Only this computer may reach a gateway that holds the owner's keys.
+        env = {**env, "HOST": "127.0.0.1", "FCC_OPEN_BROWSER": "false"}
+        options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+                   if os.name == "nt" else {"start_new_session": True})
+        with (folder / "fcc.log").open("ab") as log:
+            server = subprocess.Popen([executable("fcc-server", Path.home() / ".local" / "bin")], cwd=Path.home(),
+                                      env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, **options)
+        deadline = time.monotonic() + FCC_START_SECONDS
+        while time.monotonic() < deadline and server.poll() is None:
+            if fcc_ready():
+                return
+            time.sleep(.5)
+        stop_tree(server)
+        raise ValueError("FCC could not be started; see " + str(folder / "fcc.log"))
+
+
 def launch(lane, prompt, scratch):
     """Return the fixed command and environment of one lane."""
     env = {key: value for key, value in os.environ.items() if key != goal.ENV}
@@ -119,6 +151,7 @@ def launch(lane, prompt, scratch):
         # Without a private server a stopped client would leave the session writing.
         return [executable("opencode", opencode), "run", "--standalone", "--format", "json",
                 "-m", lane["model"], prompt], env
+    ensure_fcc(scratch.parent, env)
     return [executable("fcc-opencode", Path.home() / ".local" / "bin"), "run", "--format", "json",
             "-m", "free-claude-code/" + lane["model"], prompt], env
 
