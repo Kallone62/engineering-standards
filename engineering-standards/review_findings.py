@@ -35,7 +35,7 @@ def response_schema(open_ids=None):
             for key, values in fields.items()}, "required": list(fields), "additionalProperties": False}
 
     new = item({"criterion": (), "lens": ("spec", "quality"), "description": (), "evidence": (),
-                "kind": ("finding", "regression")})
+                "kind": ("finding", "regression", "question")})
     prior = item({"id": (), "status": ("addressed", "not_addressed", "insufficient"), "evidence": ()})
     assessments = {"type": "array", "items": prior}
     if open_ids is not None:
@@ -118,7 +118,8 @@ def open_findings(history):
                 finding_id = assessment["id"]
                 if assessment["status"] == "addressed" and finding_id in by_id:
                     active.pop(by_id.pop(finding_id))
-        new = review.get("new", [])
+        # A question asks the orchestrator about intent; it is not a defect.
+        new = [item for item in review.get("new", []) if item.get("kind") != "question"]
         if rejected and not new:
             description = "\n".join(dict.fromkeys(
                 text for text in (rejected.get("blocking_reason"), rejected.get("findings")) if text))

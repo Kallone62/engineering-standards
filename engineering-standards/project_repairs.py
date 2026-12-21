@@ -5,7 +5,12 @@ import re
 
 import goal
 from project_inputs import REVIEW, RISK, template, write_json, write_once
-from project_plan import QUEUE, decision_rows, path_in, read, read_json, registry
+from project_orchestrator import record_path
+from project_plan import QUEUE, decision_rows, document, path_in, read, read_json, registry
+
+# These agents know only their own job. Audits compare the whole product with the decisions.
+JOB_KINDS = ("urun", "duzeltme")
+FULL_ASSURANCE = "Spec ve hedefte tarif edilen ağır doğrulamaların ayrı kanıtları geçerli."
 
 
 def decision_audit(repo, locations):
@@ -33,15 +38,38 @@ def decision_audit(repo, locations):
     return criteria
 
 
+def job_definition(repo, row, locations, spec, contract):
+    """Everything one job agent needs, once: its contract in full and where its own record goes."""
+    record = record_path(locations, row["id"])
+    return goal.spec({
+        "objective": spec["objective"],
+        "constraints": [
+            *spec["constraints"],
+            f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
+            f"Kendi kaydını {record} dosyasına yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
+            "sonraki işleri etkileyen ne fark ettin.",
+            f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
+            "alanlarıyla ve benzersiz kimlikle ekle. Sırayı ve bulgu sicilini değiştirme.",
+            REVIEW,
+        ],
+        "acceptance_criteria": {
+            **spec["acceptance_criteria"],
+            "project_lifecycle": "İş sözleşmesi güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
+                                 f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
+            **({"full_assurance": FULL_ASSURANCE} if row["denetim"] == "tam" else {})}})
+
+
 def definition(repo, row, locations, *, include_decisions=True):
     spec = goal.spec(read_json(repo, row["hedef"]))
     contract = row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")
+    if row.get("tur", "urun") in JOB_KINDS:
+        return job_definition(repo, row, locations, spec, contract)
     criteria = dict(spec["acceptance_criteria"])
     criteria["project_lifecycle"] = (
         f"İş sözleşmesi {contract} ve kabul ölçütleri güncel kanıtlarla tamamlandı. "
         "Geçerli davranış, ilgili bir teknik kontrolle sınandı. Devir kaydı güncel.")
     if row["denetim"] == "tam":
-        criteria["full_assurance"] = "Spec ve hedefte tarif edilen ağır doğrulamaların ayrı kanıtları geçerli."
+        criteria["full_assurance"] = FULL_ASSURANCE
     if row.get("tur") == "son-denetim":
         audit = decision_audit(repo, locations) if include_decisions else {}
         if criteria.keys() & audit.keys():
@@ -81,7 +109,7 @@ def independent(history, completed):
                 continue
             for finding in (proof.get("finding_review") or {}).get("new", []):
                 description = finding["description"]
-                if not description.startswith("[spec:"):
+                if not description.startswith("[spec:") or finding.get("kind") == "question":
                     continue
                 targets = [key for key in completed if description.startswith(f"[spec:{key}]")]
                 key = max(targets, key=len, default=None)

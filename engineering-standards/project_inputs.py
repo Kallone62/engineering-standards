@@ -19,7 +19,10 @@ RISK = ("Standart kapanmış parçalarda doğrulanmamış hata kalmış olabilir
         "kullanmadan önce gözle ve önceki tamamlanmış spec'te bulduğun kusuru bulgu olarak kaydet.")
 REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kusuru yapılandırılmış "
           "finding_review.new alanına yaz. description başlangıcında [spec:<kayıt kimliği>] ile ilgili "
-          "spec kimliğini belirt. Aktif hedefe ait bağlayıcı bulgular için mevcut protokolü uygula.")
+          "spec kimliğini belirt. Aktif hedefe ait bağlayıcı bulgular için mevcut protokolü uygula. "
+          "İşi yapanın kaydındaki düşünce sahibin niyetinden farklı görünüyor ama bir ölçütü bozmuyorsa kusur yazma: "
+          "kind question ile 'Bunu böyle düşünmüş, ama şöyle mi yapmak istiyorduk?' diye sor. Soru orkestratöre gider, "
+          "işi reddettirmez.")
 
 
 def template(name):

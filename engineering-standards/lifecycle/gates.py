@@ -100,6 +100,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         return quiet
 
     try:
+        from goal_roles import review_standards
         from hook_runtime import documents, configured_checks
         value = _storage.load(p)
         if value.get("host_turn") and value["host_turn"] != payload.get("turn_id"):
@@ -233,7 +234,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                        "task_scope": value.get("task_scope"),
                        "engineering_standards": {name: {"sha256": _storage.sha(text.encode("utf-8")),
                                                           "text": text}
-                                                 for name, text in standards.items()}}
+                                                 for name, text in review_standards(root, standards).items()}}
             if existing_note is not None:
                 request["existing_note"] = _storage.existing_note_evidence(vault, existing_note, value["notes_before"])
             if goal_request is not None:

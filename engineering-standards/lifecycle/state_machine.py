@@ -482,6 +482,6 @@ def initialize_turn(root, repo, p, active, harness, event, payload, vault, promp
         scope=_models.task_scope_context(value) + _models.acceptance_context(cfg.get("acceptance_criteria", {})),
         details=details)
     if harness == "antigravity" and value.get("goal_binding"):
-        from hook_runtime import antigravity_goal_context
-        text = render_context(antigravity_goal_context(root) + "\n\n" + _models.LIFECYCLE_GUIDANCE, text)
+        from goal_roles import antigravity_context
+        text = render_context(antigravity_context(root) + "\n\n" + _models.LIFECYCLE_GUIDANCE, text)
     return _models.output(harness, event, text)

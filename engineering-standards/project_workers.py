@@ -7,7 +7,7 @@ import tempfile
 import time
 
 import goal
-from project_plan import decision_rows, path_in, read_json, sha_file
+from project_plan import decision_rows, document, path_in, read_json, sha_file
 import workers
 
 ORDINARY = ("kolay", "orta")
@@ -55,7 +55,7 @@ def capture_tree(repo):
 
 def task_text(repo, row):
     target = read_json(repo, row["hedef"])
-    lines = [target["objective"], "", "Sözleşme: " + row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")]
+    lines = [target["objective"], "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip()]
     if row.get("karar_atiflari"):
         lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
     lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"]),

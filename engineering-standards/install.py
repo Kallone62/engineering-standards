@@ -213,7 +213,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     modules = ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                "methods", "method_admission", "review_findings", "suite_paths", "project",
                "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "workers")
+               "project_workers", "project_escalation", "project_orchestrator", "goal_roles", "workers")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
               "project-questions.md", "project-repair.md", "project-icm-license.txt", "worker_lanes.json")
     files = [(runtime_source / (name + ".py"), name + "_sha256") for name in modules]

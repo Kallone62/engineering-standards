@@ -57,7 +57,7 @@ class InstallerTests(unittest.TestCase):
         for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                      "methods", "method_admission", "review_findings", "suite_paths", "project",
                      "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-                     "project_workers", "project_escalation", "workers"):
+                     "project_workers", "project_escalation", "project_orchestrator", "goal_roles", "workers"):
             self.assertIn(name + "_sha256", old)
             p = self.target / "engineering" / (name + ".py")
             self.assertTrue(p.is_file())
