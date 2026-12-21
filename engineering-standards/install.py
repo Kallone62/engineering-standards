@@ -28,7 +28,7 @@ Ana ajan/orkestratör: Her yeni oturumda aşağıdaki üç belgenin tamamını k
 
 Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
 
-Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır. Alt görev atarken `{folder}/rules/index.md` içinden gerekli profillerin tümünü seç, doğrulanmış tam içeriklerini aktar ve eksik ilgili hükümleri tamamla. Tek kartı tam profil sayma; kapsam belirsizse ilgili ana hükümleri veya `@full` yolunu kullan.
+Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. İşe özel gereken kod mühendisliği hükümlerini orkestratör belirler ve kısa, açık biçimde aktarır; Görev Ajanı İlkelerinin karşıladığı genel ilkeleri tekrarlamaz. Ayrıntılı kural gerekiyorsa ilgili profil `{folder}/rules/index.md` içindedir.
 
 Her model ve harness için role uygun sabit talimatları aynı sırada bir kez ver. Ardından onaylı hedefi, sınırları ve kabul kriterlerini ver. Deneme kimliği ve güncel kanıtları en sona koy. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 {END}"""

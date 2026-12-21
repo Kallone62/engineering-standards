@@ -117,9 +117,9 @@ def rule_catalog(meta):
 def rule_index(cards, profiles):
     return ("# Alt ajan kural kapsamı\n\n"
             "Ana ajan üç ortak belgenin tamamını kullanır. Görev Ajanı İlkeleri her alt görevde geçerlidir. "
-            "Orkestratör gerekli profillerin tümünü seçip tam içeriklerini görevden önce aktarır; alt ajan eksik olanı tamamlar. "
-            "Tek kart tam profil yerine geçmez. Karma görevlerde profilleri birleştir. Kapsam değişince yeniden seç. "
-            "Profil yeterliliği belirsizse ilgili ana hükümleri ekle veya `@full` ile iki ana belgenin tamamını al. "
+            "Orkestratör işe özel gereken kuralı kısa ve açık aktarır; "
+            "işin doğruluğu ayrıntılı kurala bağlıysa ilgili profili verir veya yolunu gösterir. Kapsam değişince yeniden seç. "
+            "Hangi kuralın gerektiği belirsizse ilgili ana hükümlere bak; `@full` iki ana belgenin tamamını verir. "
             "Aktarılmış hükümleri gereksiz yere tekrarlama.\n\n"
             "Kurulu pakette `python -B <engineering>/hook_runtime.py --scoped-rules '@research'` gibi doğrulanmış "
             "profilleri kullan. `index.md` listeyi, `@full` kayıpsız ana kaynakları verir. "

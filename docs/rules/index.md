@@ -1,6 +1,6 @@
 # Alt ajan kural kapsamı
 
-Ana ajan üç ortak belgenin tamamını kullanır. Görev Ajanı İlkeleri her alt görevde geçerlidir. Orkestratör gerekli profillerin tümünü seçip tam içeriklerini görevden önce aktarır; alt ajan eksik olanı tamamlar. Tek kart tam profil yerine geçmez. Karma görevlerde profilleri birleştir. Kapsam değişince yeniden seç. Profil yeterliliği belirsizse ilgili ana hükümleri ekle veya `@full` ile iki ana belgenin tamamını al. Aktarılmış hükümleri gereksiz yere tekrarlama.
+Ana ajan üç ortak belgenin tamamını kullanır. Görev Ajanı İlkeleri her alt görevde geçerlidir. Orkestratör işe özel gereken kuralı kısa ve açık aktarır; işin doğruluğu ayrıntılı kurala bağlıysa ilgili profili verir veya yolunu gösterir. Kapsam değişince yeniden seç. Hangi kuralın gerektiği belirsizse ilgili ana hükümlere bak; `@full` iki ana belgenin tamamını verir. Aktarılmış hükümleri gereksiz yere tekrarlama.
 
 Kurulu pakette `python -B <engineering>/hook_runtime.py --scoped-rules '@research'` gibi doğrulanmış profilleri kullan. `index.md` listeyi, `@full` kayıpsız ana kaynakları verir. Doğrulama hatasında eski kartları kullanma. Kaynak repoda profil eşlemesi `sources.json` içindedir.
 
