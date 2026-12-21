@@ -116,7 +116,7 @@ python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --mi
 |---|---|---|
 | Orkestratör (`--orchestrator`) | `opus`; karmaşık projede `fable`; `astra` | `opus` |
 | Zor iş, düzeltme, denetim (`yapan`) | `astra`, `opus` | `astra` |
-| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; `--workers` verildiyse taslağı önce ücretsiz model yazar | `sol` |
+| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; taslağı önce ücretsiz model yazar | `sol` |
 
 Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
 
@@ -136,13 +136,11 @@ Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymada
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
-### Kolay ve orta işlerin taslağını ücretsiz modele yazdırmak
+### Kolay ve orta işlerin taslağını ücretsiz modeller yazar
 
-```powershell
-python "$engine/project.py" run --minutes 180 --workers
-```
+Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlayıcılara gittiği için müşteri projeleri ayrılır. Müşteri adlarını `~/.engineering-standards/customer-projects.txt` dosyasına, her satıra bir ad gelecek şekilde yaz (`#` ile başlayan satır açıklamadır). Bu adlardan biri proje klasörünün yolunda, git uzak adresinde veya karar belgelerinde geçiyorsa ücretsiz modeller kullanılmaz. Liste dosyası yoksa müşteri projesi ayırt edilemez ve hiçbir projede kullanılmaz; müşterin yoksa boş dosya yeterlidir. Güncelleme bu dosyaya dokunmaz.
 
-`--workers` sahibin iznidir ve sonraki çağrılarda geçerli kalır; `--no-workers` kapatır. Varsayılan kapalıdır, çünkü projenin dosyaları dış sağlayıcılara gider. Müşteri verisi içeren projede sahibin açık onayı olmadan kullanma.
+Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesinde `--no-workers` ver. Müşteri projesinde kullanmak için sahibin açık onayıyla `--workers` ver. İki seçim de sonraki çağrılarda korunur.
 
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.

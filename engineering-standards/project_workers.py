@@ -7,14 +7,33 @@ import tempfile
 import time
 
 import goal
-from project_plan import path_in, read_json, sha_file
+from project_plan import decision_rows, path_in, read_json, sha_file
 import workers
 
 ORDINARY = ("kolay", "orta")
+# One customer name per line. It lives beside the engine, outside every repository and every update.
+CUSTOMERS = "customer-projects.txt"
 # These never reach an outside provider, even when the project forgot to ignore them.
 PRIVATE = (":(glob)**/.env*", ":(glob)**/ayarlar.yerel.json")
 IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-engine@localhost",
             "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
+
+
+def kept_private(root, repo, state):
+    """Say why this project stays off the free lanes; empty means they may draft."""
+    if state.get("workers") is not None:
+        return "" if state["workers"] else "--no-workers seçili"
+    path = root / CUSTOMERS
+    if not path.is_file():
+        return f"müşteri listesi yok: {path}"
+    names = [line.strip().casefold() for line in path.read_text(encoding="utf-8-sig").splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    remotes = subprocess.run(["git", "-C", str(repo), "remote", "-v"], capture_output=True, check=False).stdout
+    text = [str(repo).encode(), remotes]
+    for row in decision_rows(repo, verify=False):
+        text += [row["path"].encode(), (row.get("source") or "").encode(), path_in(repo, row["path"]).read_bytes()]
+    text = b"\n".join(text).decode("utf-8", "replace").casefold()
+    return "müşteri projesi" if any(name in text for name in names) else ""
 
 
 def capture_tree(repo):
@@ -83,8 +102,12 @@ def draft(root, repo, state, row, native, deadline, store):
     entries = state.setdefault("worker_drafts", {})
     entry = entries.get(native["goal_id"])
     if entry is None:
-        if (not state.get("workers") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
+        if (row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
                 or not row.get("sahiplik") or native["history"]):
+            return
+        reason = kept_private(root, repo, state)
+        if reason:
+            print("Ücretsiz taslak kapalı:", row["id"], "-", reason, flush=True)
             return
         entry = {"is": row["id"], "durum": "basladi",
                  "onceki": {name: digest(path_in(repo, name)) for name in row["sahiplik"]}}

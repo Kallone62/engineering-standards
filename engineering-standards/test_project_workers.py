@@ -1,5 +1,6 @@
 """Free lanes draft ordinary Project Engine jobs; the main agent still finishes every goal."""
 from contextlib import redirect_stderr
+from hashlib import sha256
 from io import StringIO
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ import project
 import project_runtime
 import project_workers
 from project_escalation import SETUP, choose_agent
-from project_plan import queue_rows, registry
+from project_plan import decision_rows, queue_rows, registry
 from project_runtime import load, snapshot
 from test_project import PRODUCT, ProjectRun as Base
 import workers
@@ -101,6 +102,31 @@ class WorkerDrafts(Base):
                 self.mode = mode
                 self.assertEqual(self.seen(self.plan(difficulty, enabled)), [(None, False)])
                 self.assertEqual(len(self.tasks), tried)
+
+    def test_free_lanes_are_the_default_except_for_customers(self):
+        listed = self.root / project_workers.CUSTOMERS
+        cases = (("no list", None, None, 0), ("no customer", "", None, 1), ("other customer", "# not\nBaşka Firma\n", None, 1),
+                 ("folder", self.repo.name.upper(), None, 0), ("decision", "ACME LTD", None, 0),
+                 ("remote", "gizli-musteri", None, 0), ("owner said yes", "ACME LTD", True, 1),
+                 ("owner said no", "", False, 0))
+        state = self.plan()
+        row = queue_rows(self.repo)[0][PRODUCT]
+        path = self.repo / decision_rows(self.repo)[0]["path"]
+        for name, text, choice, tried in cases:
+            with self.subTest(name):
+                state["workers"] = choice
+                self.tasks.clear()
+                listed.unlink(missing_ok=True)
+                if text is not None:
+                    listed.write_text(text + "\n", encoding="utf-8")
+                path.write_text("Acme Ltd için site" if text == "ACME LTD" else "Kendi sitem", encoding="utf-8")
+                if name == "remote":
+                    self.git("remote", "add", "origin", "https://example.com/Gizli-Musteri/site.git")
+                native = {"goal_id": sha256(name.encode()).hexdigest(), "history": []}
+                project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+                self.assertEqual(len(self.tasks), tried)
+                if name == "remote":
+                    self.git("remote", "remove", "origin")
 
     def test_no_lane_works_past_the_main_agents_half(self):
         state = self.plan()

@@ -71,8 +71,8 @@ def parser():
         command.add_argument("--minutes", type=int, required=required)
         command.add_argument("--confirm-idle", action="store_true")
         command.add_argument("--workers", action=argparse.BooleanOptionalAction, default=None,
-                             help="Kolay ve orta işlerin taslağını ücretsiz modellere yazdır. Proje içeriği dış "
-                                  "sağlayıcılara gider. Seçim sonraki çağrılarda korunur")
+                             help="Kolay ve orta işlerin taslağını ücretsiz modeller yazar; varsayılan açık, müşteri "
+                                  "projesinde kapalı. Proje içeriği dış sağlayıcılara gider. Seçim korunur")
     commands.add_parser("status")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--lifecycle", action="store_true",
