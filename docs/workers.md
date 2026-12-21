@@ -24,7 +24,7 @@ Sıra `worker_lanes.json` dosyasındadır: önce NVIDIA ve OpenRouter, kapalıys
 
 - Hat 60 saniyede ilk adımı atmazsa, hata verirse veya çalışırken 5 dakika susarsa sıradakine geçilir.
 - Kapalı çıkan hat 1 saat denenmez. Yeniden denendiğinde yine kapalıysa 2 saat denenmez. Süre dolunca hat gerçek bir görevle yeniden denenir; boş deneme isteği gönderilmez.
-- Toplam süresi dolan görev sıradaki hatta geçer, hat kapalı sayılmaz.
+- Toplam süresi dolan görev sıradaki hatta geçer, hat kapalı sayılmaz. O model aynı görevi yeniden almaz. Denenecek model kalmazsa durum `stuck`, çıkış kodu 3 olur ve görev orkestratöre döner.
 - Yarım kalan denemenin dosyaları atılır, sonraki hat temiz kopyayla başlar.
 - Hiç hat açık değilse araç ilk hattın dinlenmesi bitene kadar kendisi bekler ve sürdürür; kimsenin devam demesi gerekmez. Beklemeden dönmesi `--no-wait` ile istenir: durum `waiting`, çıkış kodu 3 olur ve orkestratör görevi Sol veya Sonnet'e verebilir.
 - NVIDIA ve OpenRouter hatları yereldeki FCC sunucusundan geçer. Sunucu kapalıysa araç onu penceresiz ve yalnız bu bilgisayardan erişilecek biçimde başlatır; açıksa ona dokunmaz. FCC başlatılamazsa sıradaki hatta geçilir.
@@ -41,7 +41,7 @@ python <kurulum>/engineering/workers.py resume
 python <kurulum>/engineering/workers.py close <görev kimliği>
 ```
 
-Görev metninde amacı, ilgili dosyaları, değişmeyecekleri, kabul koşulunu ve bilinen bütün kullanım yollarını yaz. İşçi önceki sohbeti görmez ve komut çalıştıramaz. Uzun bağlamı proje dosyalarına koyup yolunu ver.
+Görev dosyası proje klasöründe bir `.md` dosyası olmalıdır; başka dosya kabul edilmez, çünkü içeriği dış sağlayıcıya gider. Görev metninde amacı, ilgili dosyaları, değişmeyecekleri, kabul koşulunu ve bilinen bütün kullanım yollarını yaz. İşçi önceki sohbeti görmez ve komut çalıştıramaz. Uzun bağlamı proje dosyalarına koyup yolunu ver.
 
 Komut uzun sürebilir. Orkestratör onu harness'ın arka plan görevi olarak başlatır, bitince sonucu alıp ilerler. Uzun süren bir iş veya kontrol için sahibinden "devam et" yazması istenmez.
 

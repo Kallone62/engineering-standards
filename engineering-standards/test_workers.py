@@ -119,6 +119,22 @@ class Lanes(unittest.TestCase):
         self.assertEqual(result["attempts"][0]["outcome"], "too_long")
         self.assertEqual(workers.lane_state(workers.state_dir(self.root)), {})
 
+    def test_stuck_task_returns_to_the_caller_instead_of_repeating(self):
+        result = self.run_task("endless", limits={**LIMITS, "total_seconds": 2}, step=workers.work_until_open)
+        self.assertEqual((result["status"], len(result["attempts"])), ("stuck", 1))
+        lanes = [{"id": "0-endless", "adapter": "fcc", "model": "good"}]
+        self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])
+
+    def test_only_a_markdown_task_inside_the_project_is_sent(self):
+        for name in ("gorev.md", ".env"):
+            (self.repo / name).write_text("Görev", encoding="utf-8")
+        outside = self.repo.parent / "disari.md"
+        outside.write_text("gizli", encoding="utf-8")
+        self.assertEqual(workers.read_task(self.repo / "gorev.md", self.repo), "Görev")
+        for path in (outside, self.repo / ".env", self.repo / ".." / "disari.md"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                workers.read_task(path, self.repo)
+
     def test_stopping_a_lane_stops_its_child_processes(self):
         self.run_task("child", "good")
         time.sleep(3)
@@ -133,12 +149,12 @@ class Lanes(unittest.TestCase):
         self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])
 
     def test_closed_lanes_are_waited_out_without_a_caller(self):
-        def pause(seconds):  # While the controller sleeps, the lane's rest ends and it opens.
-            self.assertGreater(seconds, 800)
+        def pause(moment):  # While the controller sleeps, the lane's rest ends and it opens.
+            self.assertGreater(moment - time.time(), 800)
             self.fake.write_text(FAKE.replace('mode = sys.argv[1]', 'mode = "good"'), encoding="utf-8")
             workers.lane_state(workers.state_dir(self.root), lambda state: state["0-limit"].update(until=0))
 
-        with mock.patch.object(workers.time, "sleep", pause):
+        with mock.patch.object(workers, "pause_until", pause):
             result = self.run_task("limit", step=workers.work_until_open)
         self.assertEqual([row["outcome"] for row in result["attempts"]], ["closed", "done"])
 

@@ -297,8 +297,10 @@ def work(folder, record, limits, lanes):
             old["outcome"] = "interrupted"
     record["status"] = "running"
     life.save(path, record)
+    # A model that got stuck on this task is not tried again; the orchestrator decides.
+    stuck = {old["lane"] for old in record["attempts"] if old["outcome"] in ("too_long", "denied")}
     for lane in lanes:
-        if lane["id"] in record["skip"] or lane_state(folder).get(lane["id"], {}).get("until", 0) > time.time():
+        if lane["id"] in stuck | set(record["skip"]) or lane_state(folder).get(lane["id"], {}).get("until", 0) > time.time():
             continue
         number = len(record["attempts"]) + 1
         branch = "worker/%s-%d" % (record["id"], number)
@@ -325,25 +327,38 @@ def work(folder, record, limits, lanes):
             return record
         if outcome == "closed":
             rest(folder, lane["id"], limits, message)
+        else:
+            stuck.add(lane["id"])
         discard(repo, tree, branch)
         life.save(path, record)
         print("Geçildi:", lane["id"], "-", message[:160].replace("\n", " "), file=sys.stderr, flush=True)
     waiting = [row["until"] for name, row in lane_state(folder).items()
-               if name in {lane["id"] for lane in lanes} - set(record["skip"])]
-    record.update(status="waiting", retry_at=min(waiting) if waiting else None)
+               if name in {lane["id"] for lane in lanes} - set(record["skip"]) - stuck]
+    record.update(status="waiting" if waiting else "stuck", retry_at=min(waiting) if waiting else None)
     life.save(path, record)
     return record
+
+
+def pause_until(moment):
+    time.sleep(max(1, moment - time.time()))
+
+
+def read_task(path, repo):
+    """The text goes to outside providers, so never accept an arbitrary local file."""
+    if path.suffix.lower() != ".md":
+        raise ValueError("The task must be a Markdown file inside the project")
+    return life.read_cli_input(path, repo, external=False).decode("utf-8-sig")
 
 
 def work_until_open(folder, record, limits, lanes):
     """Sleep through closed lanes instead of asking someone to come back."""
     while True:
         record = work(folder, record, limits, lanes)
-        if record["status"] != "waiting" or record["retry_at"] is None:
+        if record["status"] != "waiting":
             return record
         print("Hatlar kapalı, bekleniyor:", time.strftime("%H:%M", time.localtime(record["retry_at"])),
               file=sys.stderr, flush=True)
-        time.sleep(max(1, record["retry_at"] - time.time()))
+        pause_until(record["retry_at"])
 
 
 def start(root, repo, task, skip, limits, lanes, *, step=work_until_open):
@@ -396,7 +411,6 @@ def close(root, run):
 def main():
     goal.configure_cli_output()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lanes", type=Path, default=LANES, help="Hat sırası dosyası")
     sub = parser.add_subparsers(dest="action", required=True)
     run = sub.add_parser("run", help="Görevi sıradaki açık hatta yaptır")
     run.add_argument("--task-file", type=Path, required=True)
@@ -408,11 +422,11 @@ def main():
     sub.add_parser("close", help="İncelenen görevin geçici çalışma kopyasını kaldır").add_argument("run")
     args = parser.parse_args()
     try:
-        limits, lanes = read_lanes(args.lanes)
+        limits, lanes = read_lanes(LANES)
         step = work if getattr(args, "no_wait", False) else work_until_open
         if args.action == "run":
-            result = start(ROOT, Path.cwd(), args.task_file.read_text(encoding="utf-8"), args.skip, limits, lanes,
-                           step=step)
+            repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip()).resolve()
+            result = start(ROOT, repo, read_task(args.task_file, repo), args.skip, limits, lanes, step=step)
         elif args.action == "resume":
             result = resume(ROOT, limits, lanes, step=step)
         elif args.action == "close":
@@ -425,7 +439,7 @@ def main():
                       "tasks": [{key: task.get(key) for key in ("id", "repo", "status", "lane", "worktree")}
                                 for task in tasks if task["status"] != "closed"]}
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 3 if isinstance(result, dict) and result.get("status") == "waiting" else 0
+        return 3 if isinstance(result, dict) and result.get("status") in ("waiting", "stuck") else 0
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         print("Hata:", exc, file=sys.stderr)
         return 1
