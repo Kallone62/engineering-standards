@@ -83,7 +83,7 @@ class WorkerJob(LifecycleFixture):
                 with patch.object(life.assurance, "synchronize", side_effect=synchronize):
                     state = self.run_goal(state, native)
                 self.assertEqual(calls, [None, {}])
-                self.assertEqual((state["history"][0]["status"], len(native)), (expected, int(during)))
+                self.assertEqual(([row["status"] for row in state["history"]], len(native)), ([expected], int(during)))
 
     def test_failed_check_and_rejected_review_bring_in_the_paid_agent(self):
         for content in ("kirmizi", "bozuk"):
@@ -92,14 +92,14 @@ class WorkerJob(LifecycleFixture):
                 native = []
                 state = self.run_goal(self.prepare(content), native)
                 self.assertEqual((len(native), len(state["history"])), (1, 1), state.get("reason"))
-                self.assertNotEqual(state["history"][0]["status"], "completed")
+                self.assertNotIn("completed", [row["status"] for row in state["history"]])
 
     def test_missing_record_closes_the_gate_instead_of_interrupting(self):
         state = self.prepare("v2")
         (self.repo / RECORD).unlink()
         native = []
         state = self.run_goal(state, native)
-        self.assertEqual((len(native), state["history"][0]["status"]), (1, "unverified"))
+        self.assertEqual((len(native), [row["status"] for row in state["history"]]), (1, ["unverified"]))
 
 
 del LifecycleFixture
