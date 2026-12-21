@@ -1,4 +1,4 @@
-"""Let a free worker lane draft an ordinary job before the main agent reviews and finishes it."""
+"""Let a free worker lane do an ordinary job; the main agent opens only if the gate rejects it."""
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +7,7 @@ import tempfile
 import time
 
 import goal
+from project_orchestrator import record_path
 from project_plan import decision_rows, document, path_in, read_json, sha_file
 import workers
 
@@ -53,14 +54,16 @@ def capture_tree(repo):
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
 
 
-def task_text(repo, row):
+def task_text(repo, row, record):
     target = read_json(repo, row["hedef"])
     lines = [target["objective"], "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip()]
     if row.get("karar_atiflari"):
         lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
     lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"]),
               "", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
-              "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in row["sahiplik"])]
+              "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in row["sahiplik"]),
+              "", f"Son olarak {record} dosyasına kendi kaydını yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
+              "sonraki işleri etkileyen ne fark ettin. Testleri çalıştırmadığını açıkça belirt."]
     return "\n".join(lines)
 
 
@@ -89,9 +92,9 @@ def take(repo, before, record):
 def note(entry):
     if entry["durum"] != "alindi":
         return ""
-    text = (f"\nUnreviewed draft: the free model {entry['model']} already wrote these files for this goal: "
-            + ", ".join(entry["dosyalar"]) + ". Review them against the goal, keep what is correct, repair what is "
-            "not, run the checks and finish the remaining criteria yourself. The draft is not evidence.")
+    text = (f"\nThe free model {entry['model']} already wrote these files for this goal: " + ", ".join(entry["dosyalar"])
+            + ". They have not been accepted; any check or review evidence is above. Keep what is correct, "
+            "repair what is not, run the checks and finish the remaining criteria yourself.")
     if entry["alinmayan"]:
         text += " Its changes outside the job's own files were dropped: " + ", ".join(entry["alinmayan"]) + "."
     return text
@@ -99,6 +102,7 @@ def note(entry):
 
 def draft(root, repo, state, row, native, deadline, store):
     """Try the free lanes once per goal. Any failure leaves the job to the main agent."""
+    record_name = record_path(state["paths"], row["id"])
     entries = state.setdefault("worker_drafts", {})
     entry = entries.get(native["goal_id"])
     if entry is None:
@@ -110,22 +114,29 @@ def draft(root, repo, state, row, native, deadline, store):
             print("Ücretsiz taslak kapalı:", row["id"], "-", reason, flush=True)
             return
         entry = {"is": row["id"], "durum": "basladi",
-                 "onceki": {name: digest(path_in(repo, name)) for name in row["sahiplik"]}}
+                 "onceki": {name: digest(path_in(repo, name)) for name in (*row["sahiplik"], record_name)}}
         entries[native["goal_id"]] = entry
         store(root, repo, state)
     if entry["durum"] == "basladi":
         run = "project-" + native["goal_id"][:16]  # Short enough for Windows paths.
         try:
             limits, lanes = workers.read_lanes(workers.LANES)
-            # The main agent keeps at least half of the remaining time for review and repair.
+            # At least half of the remaining time stays for the review and a possible repair.
             limits = {**limits, "stop_at": time.time() + goal.time_left(deadline) / 2}
-            record = workers.start(root, repo, task_text(repo, row), [], limits, lanes, step=workers.work,
+            record = workers.start(root, repo, task_text(repo, row, record_name), [], limits, lanes, step=workers.work,
                                    base=capture_tree(repo), run=run)
             entry["denemeler"] = [{key: item.get(key) for key in ("lane", "outcome", "seconds")}
                                   for item in record["attempts"]]
             if record["status"] == "review":
                 names = take(repo, entry["onceki"], record)
-                entry.update(durum="alindi" if names else "bos", model=record["model"], dosyalar=names,
+                if names and record_name not in names and record.get("report", "").strip():
+                    # Its closing message is also its own account; keep it word for word.
+                    path = path_in(repo, record_name)
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(record["report"].strip() + "\n", encoding="utf-8")
+                    names.append(record_name)
+                done = set(names) - {record_name}
+                entry.update(durum="alindi" if done else "bos", model=record["model"], dosyalar=names,
                              alinmayan=sorted(set(record["changed"]) - set(names)))
             else:
                 entry["durum"] = record["status"]
@@ -139,3 +150,5 @@ def draft(root, repo, state, row, native, deadline, store):
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             print("İşçi kopyası kaldırılamadı:", exc, flush=True)
     native["worker_draft"] = note(entry)
+    native["worker_job"] = {"model": entry["model"], "dosyalar": entry["dosyalar"],
+                            "kayit": record_name} if entry["durum"] == "alindi" and record_name in entry["dosyalar"] else None

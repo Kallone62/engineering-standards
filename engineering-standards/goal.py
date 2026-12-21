@@ -21,9 +21,10 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles"):
+for module in ("review_findings", "goal_roles", "goal_worker"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 import goal_roles
+import goal_worker
 from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
 from review_findings import evaluate_receipt, obstacle_key, open_findings, turn_history
 
@@ -403,10 +404,13 @@ def run_attempt(root, repo, state, deadline):
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
     argv = native_argv(state["harness"], executable, state.get("model"))
     data = native_input(state["harness"], prompt_for(state))
+    worker = state["worker_job"]["model"] if goal_worker.first_turn(state) else None
+    if worker:
+        argv, data = goal_worker.command(root, state), prompt_for(state).encode("utf-8")
     env = {**os.environ, ENV: GOAL_SESSION_SCOPE + state["attempt"], goal_roles.ROLE_ENV: state.get("role") or ""}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
-    print("Goal attempt", state["attempt"][:12], "using", state.get("model") or state["harness"], flush=True)
+    print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
     try:
         process = subprocess.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), check=False)
     except (FileNotFoundError, PermissionError):
@@ -429,6 +433,8 @@ def run_attempt(root, repo, state, deadline):
         receipt = closed_receipt(root, repo, state)
     row = evaluate_receipt(state, receipt, version)
     row["receipt_identity"] = {**receipt["goal_binding"], "nonce": receipt["nonce"]}
+    if worker:
+        row["worker"] = worker
     if code and row["status"] != "unverified":
         raise ValueError("Native CLI failed despite a verified receipt; inspect before resuming")
     if code:

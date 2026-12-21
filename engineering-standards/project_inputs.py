@@ -22,7 +22,10 @@ REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kus
           "spec kimliğini belirt. Aktif hedefe ait bağlayıcı bulgular için mevcut protokolü uygula. "
           "İşi yapanın kaydındaki düşünce sahibin niyetinden farklı görünüyor ama bir ölçütü bozmuyorsa kusur yazma: "
           "kind question ile 'Bunu böyle düşünmüş, ama şöyle mi yapmak istiyorduk?' diye sor. Soru orkestratöre gider, "
-          "işi reddettirmez.")
+          "işi reddettirmez. Öncelik çalışan üründür: davranışı, güvenliği, veriyi veya bir ölçütü bozmayan kod temizliği "
+          "önerisi ret nedeni değildir. Ret, gerçek kullanımda oluşabilecek ve ürünü, veriyi, güvenliği veya bir ölçütü "
+          "bozan kusur içindir. Normal çalışmada nasıl oluşacağını gösteremediğin varsayımsal durumu findings alanına not et, "
+          "ret nedeni yapma.")
 
 
 def template(name):

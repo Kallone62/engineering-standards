@@ -51,9 +51,10 @@ def export_runtime(repo,revision,folder,deadline=None):
     worker_files = {"engineering-standards/workers.py", "engineering-standards/worker_lanes.json", "docs/workers.md"}
     findings_module = "engineering-standards/review_findings.py"
     roles_module = "engineering-standards/goal_roles.py"
+    worker_module = "engineering-standards/goal_worker.py"
     suite_module = "engineering-standards/suite_paths.py"
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli, project_guide,
-                       findings_module, roles_module, suite_module, *sorted(method_modules | project_files | worker_files))
+                       findings_module, roles_module, worker_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
     original_project = project_files - {"engineering-standards/project_policy.py",
                                         "engineering-standards/project_workers.py",

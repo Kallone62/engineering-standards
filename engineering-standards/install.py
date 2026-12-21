@@ -28,7 +28,7 @@ Ana ajan/orkestratör: Her yeni oturumda aşağıdaki üç belgenin tamamını k
 
 Projenin geçerli gereksinimlerini, bağlayıcı kararlarını, güncel takip kayıtlarını ve gerçek sistem durumunu da edin. Bu belgeler ortak çalışma ilkeleridir; proje özelinde açıkça belirlenmiş gereksinimleri ve kullanıcı sınırlarını koru. Çelişkili bağlayıcı koşulları sessizce geçersiz kılma.
 
-Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. Gerekli kod mühendisliği hükümlerini orkestratör belirler ve eksiksiz aktarır. Alt görev atarken `{folder}/rules/index.md` içinden gerekli profillerin tümünü seç, doğrulanmış tam içeriklerini aktar ve eksik ilgili hükümleri tamamla. Tek kartı tam profil sayma; kapsam belirsizse ilgili ana hükümleri veya `@full` yolunu kullan.
+Alt görev için atanmış ajan: Görev Ajanı İlkelerini ve sana atanan görevle ilgili hükümleri kullan. Bunların tam metni bağlamında eksikse yalnızca ilgili kaynaktan tamamla. İşe özel gereken kod mühendisliği hükümlerini orkestratör belirler ve kısa, açık biçimde aktarır; Görev Ajanı İlkelerinin karşıladığı genel ilkeleri tekrarlamaz. Ayrıntılı kural gerekiyorsa ilgili profil `{folder}/rules/index.md` içindedir.
 
 Her model ve harness için role uygun sabit talimatları aynı sırada bir kez ver. Ardından onaylı hedefi, sınırları ve kabul kriterlerini ver. Deneme kimliği ve güncel kanıtları en sona koy. Ajanların başlangıç bağlamının doğru yüklendiğini orkestratör doğrular. Projenin güncel takip kayıtları, önceki sohbete ihtiyaç olmadan devralınabilmesini sağlamalıdır.
 {END}"""
@@ -213,7 +213,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     modules = ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                "methods", "method_admission", "review_findings", "suite_paths", "project",
                "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "goal_roles", "workers")
+               "project_workers", "project_escalation", "project_orchestrator", "goal_roles", "goal_worker", "workers")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
               "project-questions.md", "project-repair.md", "project-icm-license.txt", "worker_lanes.json")
     files = [(runtime_source / (name + ".py"), name + "_sha256") for name in modules]

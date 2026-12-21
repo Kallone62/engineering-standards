@@ -116,7 +116,7 @@ python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --mi
 |---|---|---|
 | Orkestratör (`--orchestrator`) | `opus`; karmaşık projede `fable`; `astra` | `opus` |
 | Zor iş, düzeltme, denetim (`yapan`) | `astra`, `opus` | `astra` |
-| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; taslağı önce ücretsiz model yazar | `sol` |
+| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; işi önce ücretsiz model yapar, reddedilirse bunlar devralır | `sol` |
 
 Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
 
@@ -154,7 +154,7 @@ Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymada
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
-### Kolay ve orta işlerin taslağını ücretsiz modeller yazar
+### Kolay ve orta işleri ücretsiz modeller yapar
 
 Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlayıcılara gittiği için müşteri projeleri ayrılır. Müşteri adlarını `~/.engineering-standards/customer-projects.txt` dosyasına, her satıra bir ad gelecek şekilde yaz (`#` ile başlayan satır açıklamadır). Bu adlardan biri proje klasörünün yolunda, git uzak adresinde veya karar belgelerinde geçiyorsa ücretsiz modeller kullanılmaz. Liste dosyası yoksa müşteri projesi ayırt edilemez ve hiçbir projede kullanılmaz; müşterin yoksa boş dosya yeterlidir. Güncelleme bu dosyaya dokunmaz.
 
@@ -162,9 +162,10 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
-- Kolay ve orta ürün işinde motor, ana ajanı açmadan önce taslağı [işçi hatlarına](workers.md) yazdırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
+- Kolay ve orta ürün işinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
-- Ana ajan taslağı inceler, düzeltir, kontrolleri çalıştırır ve kalan ölçütleri tamamlar. Makbuz ve bağımsız inceleme kuralları değişmez.
+- Ücretsiz modelin işi doğrudan aynı kapıya gider: onaylı kontroller ve bağımsız inceleme. Geçerse iş biter, Sol veya Sonnet hiç açılmaz. Geçmezse onlar ret gerekçesini görerek işi düzeltir. Makbuz ve bağımsız inceleme kuralları değişmez.
+- Kaydını ücretsiz model kendisi yazar. Dosyayı yazmadıysa kapanış iletisi aynen kayıt olur.
 - Bütün hatlar kapalıysa, model takılırsa veya taslak alınamazsa işi ana ajan yapar. İşçiye kalan sürenin en çok yarısı verilir.
 - `status` çıktısındaki `isci_taslaklari` her taslağın sonucunu, modelini, denenen hatları ve alınan dosyaları gösterir.
 
