@@ -1,10 +1,12 @@
 """Free lanes draft ordinary Project Engine jobs; the main agent still finishes every goal."""
 import os
+from pathlib import Path
 import subprocess
 import sys
 import time
 from unittest.mock import patch
 
+import assurance
 import goal
 import project_runtime
 import project_workers
@@ -161,6 +163,24 @@ class WorkerDrafts(Base):
             self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(len(plans), 1)
         self.assertIn(PRODUCT, plans[0])
+
+    def test_chosen_model_reaches_every_harness(self):
+        for harness in goal.HARNESSES:
+            with self.subTest(harness=harness):
+                argv = goal.native_argv(harness, "native", "secilen")
+                self.assertEqual(argv[argv.index("--model") + 1], "secilen")
+                self.assertNotIn("--model", goal.native_argv(harness, "native"))
+
+    def test_second_project_waits_for_the_shared_memory(self):
+        code = ("import sys, time\nfrom pathlib import Path\nimport assurance\n"
+                "with assurance.lock(Path(sys.argv[1])):\n    print('held', flush=True)\n    time.sleep(1)\n"
+                "    Path(sys.argv[2]).touch()")
+        finished = self.root / "ilk proje bitti"
+        with subprocess.Popen([sys.executable, "-B", "-c", code, str(self.repo), str(finished)],
+                              stdout=subprocess.PIPE, cwd=Path(assurance.__file__).parent) as first:
+            self.assertEqual(first.stdout.readline().strip(), b"held")
+            with assurance.lock(self.repo):
+                self.assertTrue(finished.exists())
 
     def test_unknown_difficulty_is_rejected(self):
         self.plan()

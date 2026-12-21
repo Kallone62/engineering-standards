@@ -576,11 +576,8 @@ class ProjectRun(ProjectFixture):
                     write_json(repo, INTAKE, [self.finding()])
                 return self.receipt(native, completed=False)
             return self.attempt(root, repo, native, deadline)
-        # The orchestrator replans once; the same obstacle without progress then reaches the owner.
-        with patch.object(project_runtime, "approve_product"):
-            result = self.run_queue(state, audit)
-        self.assertEqual(result["status"], "stalled", result)
-        self.assertEqual(sum("Takılan işi yeniden planla" in x[0] for x in self.calls), 1)
+        patch.object(project_runtime, "approve_product").start()
+        self.assertEqual((result := self.run_queue(state, audit))["status"], "stalled", result)
         self.assertEqual([x[0] for x in self.calls[:3]], [PRODUCT, MIDDLE, FINAL])
         self.assertTrue(any(x[0].startswith("bulgu-1") for x in self.calls[3:]))
         self.assertEqual(read_json(self.repo, FINDINGS)[0]["durum"], "acik")

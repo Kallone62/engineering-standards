@@ -440,16 +440,6 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(a.head(self.two), a.head(self.one))
         self.assertIn("new information", (self.two / next(iter(notes))).read_text())
 
-    def test_second_project_waits_for_the_shared_memory(self):
-        notes = self.note(self.one, "waiting", "from the second project")
-        code = ("import sys, time\nfrom pathlib import Path\nimport assurance\n"
-                "with assurance.lock(Path(sys.argv[1])):\n    print('held', flush=True)\n    time.sleep(1)")
-        with subprocess.Popen([sys.executable, "-B", "-c", code, str(self.one)], stdout=subprocess.PIPE,
-                              cwd=Path(a.__file__).parent) as first:
-            self.assertEqual(first.stdout.readline().strip(), b"held")
-            result = a.synchronize(self.one, notes)
-        self.assertEqual(result["status"], "synced", result)
-
     def test_unreviewed_note_not_in_commit(self):
         notes = self.note(self.one, "allowed", "approved candidate")
         other = self.note(self.one, "unreviewed", "do not publish")
