@@ -123,7 +123,7 @@ def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
         return
     automatic = reviewer is None
     if automatic:
-        if harness != "codex":
+        if harness != "codex" and not state.get("orchestrator"):
             raise ValueError(f"Bağımsız inceleyici gerekli. {REVIEWER_HINT}")
         try:
             reviewer = goal.native_path("codex", state.get("executables", {}).get("codex"))

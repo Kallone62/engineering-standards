@@ -13,7 +13,7 @@ from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_repairs import definition, independent, reconcile
 from project_workers import draft
-from project_escalation import SETUP, choose_model, escalate, parked_path, retire_parked_jobs  # noqa: F401
+from project_escalation import SETUP, choose_agent, escalate, native_paths, parked_path, retire_parked_jobs  # noqa: F401
 
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
 
@@ -378,7 +378,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
     if state["original_files"] is not None:
         verify_existing(repo, state["original_files"])
     try:
-        executable = goal.native_path(harness, state.get("executables", {}).get(harness))
+        paths = native_paths(state, harness)
     except ValueError as exc:
         setup = state["setup"] or {}
         if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
@@ -423,15 +423,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             goal.time_left(deadline)
             approved_product_checks(root, repo)
             spec = definition(repo, rows[key], state["paths"])
-        native = native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, executable)
+        tool, model = choose_agent(state, key, {} if key == SETUP else rows[key], harness)
+        native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
                 draft(root, repo, state, rows[key], native, deadline, store)
             started = time.monotonic()
-            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline),
-                          model=choose_model(state, key, {} if key == SETUP else rows[key], native, harness))
+            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model)
             goal.store(root, repo, native)
 
             stop = partial(stop_for_project_wait, root, repo, state, key)

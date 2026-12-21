@@ -14,7 +14,7 @@ Bir harness sohbetinde karar dosyalarını gösterip projeyi başlatmasını ist
 
 ```powershell
 $engine = "$HOME/.engineering-standards/engineering"
-python "$engine/project.py" init --decisions ./kararlar --harness codex --minutes 120
+python "$engine/project.py" init --decisions ./kararlar --minutes 120
 ```
 
 `init` ve `run`, ilk turdan önce kurulum boyunca korunan dosyaları ve native CLI yolunu denetler. Çalıştırılabilir dosyayı `--executable` ile seçebilirsin. Windows’ta Codex için PATH ve ardından `%LOCALAPPDATA%\OpenAI\Codex\bin\<sürüm>\codex.exe` aranır. Korunan dosya değişmiş veya taşınmışsa `status` dosya adını gösterir. Dosyayı eski haline getir ya da projeyi yeniden kur.
@@ -93,7 +93,7 @@ Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listele
 
 ```powershell
 python "$engine/project.py" check
-python "$engine/project.py" run --harness codex --minutes 180
+python "$engine/project.py" run --minutes 180
 python "$engine/project.py" status
 python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da göster.'
 ```
@@ -106,14 +106,25 @@ Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `
 
 ### Her işin modeli ve takılan iş
 
-Kurulum ajanı orkestratördür: projeyi böler ve her işin `zorluk` değerini seçer. Model buna göre belirlenir, sahibe sorulmaz.
+Projenin tek orkestratörü vardır. Projeyi böler, her işin `zorluk` değerini ve işi yapacak modeli (`yapan`) seçer, takılan işi yeniden planlar. Sahibe model sorulmaz. İşi yapanlar orkestratörün araç ailesinden olmak zorunda değildir: Opus, zor işi Astra'ya verebilir.
 
-| İş | Codex | Claude |
+```powershell
+python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --minutes 120
+```
+
+| Rol | Seçenekler | Yazılmazsa |
 |---|---|---|
-| Kurulum, yeniden planlama, zor iş, düzeltme ve denetimler | `gpt-6.3-astra` | `opus` |
-| Kolay ve orta ürün işi | `gpt-6.2-sol` | `sonnet` |
+| Orkestratör (`--orchestrator`) | `opus`; karmaşık projede `fable`; `astra` | `opus` |
+| Zor iş, düzeltme, denetim (`yapan`) | `astra`, `opus` | `astra` |
+| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; `--workers` verildiyse taslağı önce ücretsiz model yazar | `sol` |
 
-Bir proje çağrısı tek harness ile yürür; işler arasında Codex ile Claude değişmez. Antigravity kendi varsayılan modelini kullanır.
+Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
+
+Motor araçların izinlerini değiştirmez. Claude başsız çalışırken izin soramadığı için projede sahibin verdiği yazma ve kontrol komutu izinleri bulunmalıdır; yoksa dosya yazamaz. Örnek `.claude/settings.json`:
+
+```json
+{"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(python *)", "PowerShell(python *)"]}}
+```
 
 Takılan (`stalled`) iş şu sırayla yükselir:
 
@@ -128,7 +139,7 @@ Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim h
 ### Kolay ve orta işlerin taslağını ücretsiz modele yazdırmak
 
 ```powershell
-python "$engine/project.py" run --harness codex --minutes 180 --workers
+python "$engine/project.py" run --minutes 180 --workers
 ```
 
 `--workers` sahibin iznidir ve sonraki çağrılarda geçerli kalır; `--no-workers` kapatır. Varsayılan kapalıdır, çünkü projenin dosyaları dış sağlayıcılara gider. Müşteri verisi içeren projede sahibin açık onayı olmadan kullanma.

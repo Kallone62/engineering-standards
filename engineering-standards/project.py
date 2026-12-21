@@ -19,6 +19,7 @@ from project_inputs import existing_files, prepare_inputs, save_feedback_text, v
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry)
+from project_escalation import AGENTS, ORCHESTRATORS
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
                              setup_review_evidence, stop_status, store)
 
@@ -62,7 +63,10 @@ def parser():
     runner = commands.add_parser("run")
     for command in (init, runner, revise):
         required = command is not revise
-        command.add_argument("--harness", choices=goal.HARNESSES, required=required)
+        who = command.add_mutually_exclusive_group()
+        who.add_argument("--orchestrator", choices=ORCHESTRATORS,
+                         help="Projeyi bölen ve her işi yapanı seçen tek model. Seçim yoksa opus")
+        who.add_argument("--harness", choices=goal.HARNESSES, help="Bütün projeyi tek araçla yürüt")
         command.add_argument("--executable", help="Native harness çalıştırılabilir dosyası")
         command.add_argument("--minutes", type=int, required=required)
         command.add_argument("--confirm-idle", action="store_true")
@@ -95,9 +99,10 @@ def execute(root, repo, args, started):
     with goal.lock(root, repo):
         state = load(root, repo)
         restore_publish(root, repo, state)
-        harness = args.harness or state["harness"]
-        if not harness:
-            raise ValueError("Önce init ile bir proje başlat")
+        if args.orchestrator or args.harness or not state["harness"]:
+            state["orchestrator"] = None if args.harness else args.orchestrator or ORCHESTRATORS[0]
+        chosen = state.get("orchestrator")
+        harness = AGENTS[chosen][0] if chosen else args.harness or state["harness"]
         budget = args.minutes * 60 if args.minutes is not None else state["remaining_seconds"]
         deadline = started + budget
         pending = state["setup"]
@@ -141,7 +146,7 @@ def execute(root, repo, args, started):
             setup = pending or {"action": args.action, "definition": definition}
             if "owner_call" not in setup or (reviewer is not None and reviewer != setup.get("reviewer")):
                 setup["owner_call"] = {"id": secrets.token_hex(16), "action": args.action,
-                                       "harness": harness, "minutes": args.minutes,
+                                       "harness": harness, "orchestrator": chosen, "minutes": args.minutes,
                                        "inputs_sha256": goal.json_hash(decision_rows(repo))}
             if reviewer is not None:
                 setup["reviewer"] = reviewer
@@ -149,7 +154,7 @@ def execute(root, repo, args, started):
             store(root, repo, state)
         if budget <= 0:
             result = stop_status(root, repo, state, deadline, "budget_exhausted",
-                                 "Bekleyen işi run --harness … --minutes N ile başlat")
+                                 "Bekleyen işi run --minutes N ile başlat")
         else:
             result = drive(root, repo, state, harness, deadline, confirm_idle=args.confirm_idle,
                            owner_action=args.action)

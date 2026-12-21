@@ -4,18 +4,35 @@ import secrets
 import goal
 import lifecycle as life
 from project_inputs import setup_definition
+from project_plan import LIGHT_AGENTS
 from project_workers import ORDINARY
 
 SETUP = "@kurulum"
-# Owner decision, 21 December 2026: hard work and orchestration, then ordinary work.
-MODELS = {"codex": ("gpt-6.3-astra", "gpt-6.2-sol"), "claude": ("opus", "sonnet")}
+ORCHESTRATORS = ("opus", "fable", "astra")
+AGENTS = {"fable": ("claude", "fable"), "opus": ("claude", "opus"), "astra": ("codex", "gpt-6.3-astra"),
+          "sol": ("codex", "gpt-6.2-sol"), "sonnet": ("claude", "sonnet")}
+# With --harness the whole project stays on one tool: its strong and its light model.
+SINGLE = {"codex": ("astra", "sol"), "claude": ("opus", "sonnet")}
 
 
-def choose_model(state, key, row, native, harness):
-    """The orchestrator chose the difficulty; setup, audits and repairs always use the strong model."""
-    strong, ordinary = MODELS.get(harness, (None, None))
-    easy = key != SETUP and row.get("zorluk") in ORDINARY and row.get("tur", "urun") == "urun"
-    return ordinary if easy and native["goal_id"] not in state.get("raised", []) else strong
+def choose_agent(state, key, row, harness):
+    """One orchestrator plans; it names who does each job, from any tool."""
+    orchestrator = state.get("orchestrator")
+    if not orchestrator and harness not in SINGLE:
+        return harness, None
+    strong, light = ("astra", "sol") if orchestrator else SINGLE[harness]
+    if key == SETUP:
+        return AGENTS[orchestrator or strong]
+    easy = row.get("zorluk") in ORDINARY and row.get("tur", "urun") == "urun"
+    name = (row.get("yapan") if orchestrator else None) or (light if easy else strong)
+    raised = state["jobs"].get(key, {}).get("goal_id") in state.get("raised", [])
+    return AGENTS[strong if raised and name in LIGHT_AGENTS else name]
+
+
+def native_paths(state, harness):
+    """Find every tool before the first turn, not in the middle of the project."""
+    names = ("claude", "codex") if state.get("orchestrator") else (harness,)
+    return {name: goal.native_path(name, state.get("executables", {}).get(name)) for name in names}
 
 
 def parked_path(root, repo, identity):
@@ -44,13 +61,13 @@ def escalate(root, repo, state, key, native, harness, store):
     """Stronger model first, then one new plan. Return False when only the owner is left."""
     if native["status"] != "stalled" or key == SETUP:
         return False
-    strong, ordinary = MODELS.get(harness, (None, None))
-    if ordinary and native.get("model") == ordinary:
+    light = (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
+    if light and native["goal_id"] not in state.get("raised", []):
         state.setdefault("raised", []).append(native["goal_id"])
         native.update(status="paused", reason="")
         goal.store(root, repo, native)
         store(root, repo, state)
-        print("Güçlü modele geçiliyor:", key, "-", strong, flush=True)
+        print("Güçlü modele geçiliyor:", key, flush=True)
         return True
     # Another plan is worth its cost only if some job was finished since the last one.
     if state.get("replanned_at", -1) >= len(state["done"]):

@@ -1,4 +1,6 @@
 """Free lanes draft ordinary Project Engine jobs; the main agent still finishes every goal."""
+from contextlib import redirect_stderr
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
@@ -8,8 +10,10 @@ from unittest.mock import patch
 
 import assurance
 import goal
+import project
 import project_runtime
 import project_workers
+from project_escalation import SETUP, choose_agent
 from project_plan import queue_rows, registry
 from project_runtime import load, snapshot
 from test_project import PRODUCT, ProjectRun as Base
@@ -163,6 +167,50 @@ class WorkerDrafts(Base):
             self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(len(plans), 1)
         self.assertIn(PRODUCT, plans[0])
+
+    def test_one_orchestrator_gives_jobs_to_agents_of_any_tool(self):
+        opus, fable, astra = ("claude", "opus"), ("claude", "fable"), ("codex", "gpt-6.3-astra")
+        sol, sonnet = ("codex", "gpt-6.2-sol"), ("claude", "sonnet")
+        cases = (("opus", {"zorluk": "zor"}, opus, astra), ("fable", {"zorluk": "zor", "yapan": "opus"}, fable, opus),
+                 ("astra", {"zorluk": "orta"}, astra, sol), ("opus", {"zorluk": "kolay", "yapan": "sonnet"}, opus, sonnet))
+        for name, row, planner, worker in cases:
+            with self.subTest(orchestrator=name, row=row):
+                state = {"orchestrator": name, "jobs": {}}
+                self.assertEqual(choose_agent(state, SETUP, {}, planner[0]), planner)
+                self.assertEqual(choose_agent(state, "is", row, planner[0]), worker)
+        for harness, expected in (("codex", sol), ("claude", sonnet), ("antigravity", ("antigravity", None))):
+            self.assertEqual(choose_agent({"jobs": {}}, "is", {"zorluk": "orta", "yapan": "opus"}, harness), expected)
+
+    def test_mixed_project_runs_each_job_with_its_own_tool(self):
+        state = self.plan("orta", enabled=False, second=True)
+        state["orchestrator"] = "opus"
+        seen = {}
+
+        def attempt(root, repo, native, deadline):
+            objective = native["spec"]["objective"]
+            planning = "Takılan işi yeniden planla" in objective
+            seen.setdefault("plan" if planning else objective, []).append((native["harness"], native["model"]))
+            return self.receipt(native, completed=objective != PRODUCT or "plan" in seen)
+
+        with patch.object(project_runtime, "approve_product"):
+            self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(set(seen["plan"]), {("claude", "opus")})
+        self.assertEqual(list(dict.fromkeys(seen[PRODUCT])), [("codex", "gpt-6.2-sol"), ("codex", "gpt-6.3-astra")])
+
+    def test_hard_job_needs_a_strong_agent(self):
+        self.plan("zor")
+        rows = registry(self.repo)["sira"]
+        for name in ("sol", "bilinmeyen"):
+            rows[0]["yapan"] = name
+            self.set_rows(rows)
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                queue_rows(self.repo)
+
+    def test_owner_chooses_the_orchestrator_or_one_tool(self):
+        parse = project.parser().parse_args
+        self.assertEqual(parse(["run", "--minutes", "1", "--orchestrator", "fable"]).orchestrator, "fable")
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            parse(["run", "--minutes", "1", "--orchestrator", "opus", "--harness", "codex"])
 
     def test_chosen_model_reaches_every_harness(self):
         for harness in goal.HARNESSES:
