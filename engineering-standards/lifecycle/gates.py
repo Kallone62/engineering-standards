@@ -291,6 +291,10 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             if required and "knowledge" in required:
                 _storage.record_knowledge_reviews(root,vault,cfg,request,value["independent_evidence"])
             value["sync"] = assurance.synchronize(vault, note_evidence)
+            if (not note_evidence and value["sync"].get("untracked_notes_only")
+                    and _storage.notes(vault) == value["notes_before"]):
+                # Older unreviewed notes stay where they are; this turn has nothing of its own to share.
+                value["sync"]["status"] = "synced"
             # Pending sharing is not a verified distributed closeout. Local code evidence
             # remains distinguishable from the remote publication status.
             if _storage.fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot:

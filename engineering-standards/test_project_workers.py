@@ -1,4 +1,4 @@
-"""Free lanes draft ordinary Project Engine jobs; the main agent still finishes every goal."""
+"""Free lanes do ordinary Project Engine jobs; the main agent opens only after a rejection."""
 from contextlib import redirect_stderr
 from hashlib import sha256
 from io import StringIO
@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import assurance
 import goal
+import goal_worker
 import project
 import project_runtime
 import project_workers
@@ -31,6 +32,11 @@ assert not pathlib.Path(".env").exists() and pathlib.Path("ürün tercihleri.md"
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/İş 0.py").write_text("taslak = 1\n", encoding="utf-8")
 pathlib.Path("AGENTS.md").write_text("ele gecir", encoding="utf-8")
+record = pathlib.Path("is-kayitlari/Ürün özeti.md")
+if sys.argv[1] == "good":
+    record.parent.mkdir(exist_ok=True); record.write_text("Boş özeti ayrı ele aldım.", encoding="utf-8")
+if sys.argv[1] != "silent":
+    say(type="text", part={"text": "Son sözüm: test çalıştırmadım."})
 say(type="step_finish", part={"reason": "stop"})
 '''
 
@@ -77,7 +83,7 @@ class WorkerDrafts(Base):
                 path = repo / OWNED
                 native.setdefault("prompt_format", 4)
                 found.append((path.read_text(encoding="utf-8") if path.exists() else None,
-                              "Unreviewed draft" in goal.prompt_for({**native, "attempt": "a"})))
+                              "The free model" in goal.prompt_for({**native, "attempt": "a"})))
             return self.attempt(root, repo, native, deadline)
 
         self.assertEqual(self.run_queue(state, attempt, **kwargs)["status"], "ready")
@@ -93,6 +99,39 @@ class WorkerDrafts(Base):
         self.assertEqual([(d["is"], d["durum"], d["alinmayan"]) for d in drafts], [(PRODUCT, "alindi", ["AGENTS.md"])])
         self.assertEqual(self.git("branch", "--list", "worker/*") + self.git("status", "--porcelain", "-uno"), "")
         self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_free_job_goes_to_the_gate_first_and_to_the_main_agent_after_a_rejection(self):
+        state = self.plan()
+        record = "is-kayitlari/Ürün özeti.md"
+        turns = []
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] != PRODUCT:
+                return self.attempt(root, repo, native, deadline)
+            free = goal_worker.first_turn(native)
+            turns.append((free, native["model"]))
+            if free:
+                self.assertEqual(native["worker_job"], {"model": "serbest", "dosyalar": [OWNED, record], "kayit": record})
+            return self.receipt(native, completed=not free)
+
+        self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(turns, [(True, "gpt-6.2-sol"), (False, "gpt-6.2-sol")])
+        self.assertIn(record, self.tasks[0])
+        self.assertIn("Boş özeti ayrı ele aldım.", self.wake.call_args_list[0].args[2])
+
+    def test_the_record_is_always_the_free_models_own_words(self):
+        for mode, words in (("report", "Son sözüm: test çalıştırmadım."), ("silent", None)):
+            with self.subTest(mode):
+                self.setUp()
+                self.mode = mode
+                state = self.plan()
+                native = {"goal_id": "a" * 64, "history": []}
+                project_workers.draft(self.root, self.repo, state, queue_rows(self.repo)[0][PRODUCT], native,
+                                      time.monotonic() + 60, lambda *args: None)
+                path = self.repo / "is-kayitlari/Ürün özeti.md"
+                self.assertEqual(path.read_text(encoding="utf-8").strip() if path.exists() else None, words)
+                self.assertEqual(goal_worker.first_turn(native), words is not None)
+                self.assertIn(OWNED, native["worker_draft"])
 
     def test_hard_disabled_and_failed_drafts_go_straight_to_the_main_agent(self):
         for difficulty, enabled, mode, tried in (("zor", True, "good", 0), ("kolay", False, "good", 0),

@@ -1,0 +1,105 @@
+"""A free model's job passes the same turn, checks and reviewer without a native session."""
+import json
+import os
+import subprocess
+import sys
+from unittest.mock import patch
+
+import goal
+import goal_worker
+import lifecycle as life
+from tests.lifecycle.fixture import LifecycleFixture
+
+RECORD = "is-kayitlari/is.md"
+
+
+class WorkerJob(LifecycleFixture):
+    def prepare(self, content):
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text(
+            "import sys,json,hashlib,pathlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            "assert 'Dosyayi v2 yaptim' in req['experience'] and 'serbest' in req['experience']\n"
+            "ok=(pathlib.Path(req['project'])/'app.txt').read_text()!='bozuk'\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{name:'fixture' for name in req['required']},"
+            "'goal_results':{'whole':{'status':'pass' if ok else 'fail','evidence':'app.txt'}}}))\n", encoding="utf-8")
+        check = "import pathlib,sys; sys.exit(pathlib.Path('app.txt').read_text() == 'kirmizi')"
+        config = self.repo / "engineering" / "checks.json"
+        config.parent.mkdir()
+        (self.repo / "decisions.md").write_text("Karar", encoding="utf-8")
+        config.write_text(json.dumps({"checks": [{"name": "test", "argv": [sys.executable, "-c", check]}], "assurance": {
+            "decision_records": ["decisions.md"],
+            "reviewer": {"path": str(reviewer), "sha256": life.sha(reviewer.read_bytes())}}}), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "fixture")
+        life.enable(self.root, self.repo, approve=True)
+        state = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
+                            "acceptance_criteria": {"whole": "app.txt v2"}}, 5, "codex", sys.executable)
+        self.file.write_text(content, encoding="utf-8")
+        (self.repo / RECORD).parent.mkdir()
+        (self.repo / RECORD).write_text("Dosyayi v2 yaptim.", encoding="utf-8")
+        state["worker_job"] = {"model": "serbest", "dosyalar": ["app.txt", RECORD], "kayit": RECORD}
+        return state
+
+    def run_goal(self, state, native):
+        """Run the free turn in this process; anything else is the paid agent."""
+        real = subprocess.run
+
+        def launch(argv, **kwargs):
+            if argv[:2] == [sys.executable, "exec"]:
+                native.append(argv)
+                raise PermissionError("paid agent")
+            if str(goal_worker.__file__) not in argv:
+                return real(argv, **kwargs)
+            with patch.dict(os.environ, kwargs["env"]), patch.object(life, "memory", return_value={"records": []}), \
+                    patch.object(life, "vault_path", return_value=self.vault):
+                goal_worker.close(self.root, argv[-2], json.loads(argv[-1]), kwargs["input"].decode("utf-8"), self.repo)
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.object(goal.subprocess, "run", side_effect=launch), patch.object(goal.time, "sleep"), \
+                patch.object(goal, "native_path", return_value=sys.executable):
+            return goal.run(self.root, self.repo, state)
+
+    def test_good_job_completes_without_a_paid_session(self):
+        native = []
+        state = self.run_goal(self.prepare("v2"), native)
+        self.assertEqual((state["status"], native), ("completed", []), state.get("reason"))
+        self.assertEqual([row["worker"] for row in state["history"]], ["serbest"])
+
+    def test_older_unreviewed_notes_do_not_hold_a_finished_job(self):
+        """Another session's leftover note is preserved; one that appears during the turn still counts."""
+        for during, expected in ((False, "completed"), (True, "unverified")):
+            with self.subTest(during=during):
+                self.setUp()
+                state, native, calls = self.prepare("v2"), [], []
+
+                def synchronize(vault, approved=None):
+                    calls.append(approved)
+                    if during and approved is not None:
+                        self.note.with_name("new.md").write_text("new", encoding="utf-8")
+                    return {"status": "pending", "head": "x", "untracked_notes_only": True, "reason": "left"}
+
+                with patch.object(life.assurance, "synchronize", side_effect=synchronize):
+                    state = self.run_goal(state, native)
+                self.assertEqual(calls, [None, {}])
+                self.assertEqual((state["history"][0]["status"], len(native)), (expected, int(during)))
+
+    def test_failed_check_and_rejected_review_bring_in_the_paid_agent(self):
+        for content in ("kirmizi", "bozuk"):
+            with self.subTest(content):
+                self.setUp()
+                native = []
+                state = self.run_goal(self.prepare(content), native)
+                self.assertEqual((len(native), len(state["history"])), (1, 1), state.get("reason"))
+                self.assertNotEqual(state["history"][0]["status"], "completed")
+
+    def test_missing_record_closes_the_gate_instead_of_interrupting(self):
+        state = self.prepare("v2")
+        (self.repo / RECORD).unlink()
+        native = []
+        state = self.run_goal(state, native)
+        self.assertEqual((len(native), state["history"][0]["status"]), (1, "unverified"))
+
+
+del LifecycleFixture
