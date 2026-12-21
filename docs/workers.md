@@ -23,7 +23,7 @@ Dağılım projeye göre değil, görevin zorluğuna göredir. Bir görevi tek a
 Sıra `worker_lanes.json` dosyasındadır: önce NVIDIA ve OpenRouter, kapalıysa OpenCode Zen, sonra Antigravity. En az hakkı Zen verdiği için bol hatlar önce denenir.
 
 - Hat 60 saniyede ilk adımı atmazsa, hata verirse veya çalışırken 5 dakika susarsa sıradakine geçilir.
-- Kapalı çıkan hat 15 dakika denenmez. Üst üste kapalı çıktıkça süre ikiye katlanır, en çok 4 saat olur. Süre dolunca hat gerçek bir görevle yeniden denenir; boş deneme isteği gönderilmez.
+- Kapalı çıkan hat 1 saat denenmez. Yeniden denendiğinde yine kapalıysa 2 saat denenmez. Süre dolunca hat gerçek bir görevle yeniden denenir; boş deneme isteği gönderilmez.
 - Toplam süresi dolan görev sıradaki hatta geçer, hat kapalı sayılmaz.
 - Yarım kalan denemenin dosyaları atılır, sonraki hat temiz kopyayla başlar.
 - Hiç hat açık değilse durum `waiting` ve çıkış kodu 3 olur. Orkestratör bekleyebilir ya da görevi Sol veya Sonnet'e verebilir.

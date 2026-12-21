@@ -3,8 +3,8 @@
     "first_step_seconds": 60,
     "silent_seconds": 300,
     "total_seconds": 1800,
-    "rest_seconds": 900,
-    "longest_rest_seconds": 14400
+    "rest_seconds": 3600,
+    "longest_rest_seconds": 7200
   },
   "lanes": [
     {"id": "nvidia-kimi", "adapter": "fcc", "model": "nvidia_nim/moonshotai/kimi-k3.1-pro"},
