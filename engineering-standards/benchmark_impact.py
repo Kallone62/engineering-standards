@@ -52,7 +52,8 @@ def export_runtime(repo,revision,folder,deadline=None):
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli, project_guide,
                        findings_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
-    original_project = project_files - {"engineering-standards/project_policy.py"}
+    original_project = project_files - {"engineering-standards/project_policy.py",
+                                        "engineering-standards/project_workers.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:
