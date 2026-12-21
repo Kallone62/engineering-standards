@@ -104,6 +104,21 @@ python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da
 
 Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
 
+### Kolay ve orta işlerin taslağını ücretsiz modele yazdırmak
+
+```powershell
+python "$engine/project.py" run --harness codex --minutes 180 --workers
+```
+
+`--workers` sahibin iznidir ve sonraki çağrılarda geçerli kalır; `--no-workers` kapatır. Varsayılan kapalıdır, çünkü projenin dosyaları dış sağlayıcılara gider. Müşteri verisi içeren projede sahibin açık onayı olmadan kullanma.
+
+- Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
+- Kolay ve orta ürün işinde motor, ana ajanı açmadan önce taslağı [işçi hatlarına](workers.md) yazdırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
+- Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
+- Ana ajan taslağı inceler, düzeltir, kontrolleri çalıştırır ve kalan ölçütleri tamamlar. Makbuz ve bağımsız inceleme kuralları değişmez.
+- Bütün hatlar kapalıysa, model takılırsa veya taslak alınamazsa işi ana ajan yapar. İşçiye kalan sürenin en çok yarısı verilir.
+- `status` çıktısındaki `isci_taslaklari` her taslağın sonucunu, modelini, denenen hatları ve alınan dosyaları gösterir.
+
 `standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
 Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve sahibin ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.

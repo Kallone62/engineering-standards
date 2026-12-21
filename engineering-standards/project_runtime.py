@@ -12,6 +12,7 @@ from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches
                           questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_repairs import definition, independent, reconcile
+from project_workers import draft
 
 SETUP = "@kurulum"
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
@@ -209,10 +210,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
 
 
 def snapshot(repo, state):
-    if state["setup"] is not None:
-        setup = state["setup"]["action"]
-    else:
-        setup = None
+    setup = state["setup"]["action"] if state["setup"] is not None else None
     rows, opened = {}, {}
     if path_in(repo, QUEUE).exists():
         record = registry(repo)
@@ -227,7 +225,7 @@ def snapshot(repo, state):
             "acik_sorular": opened,
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
-            "onaylar": state["approvals"],
+            "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "kalan_saniye": state["remaining_seconds"]}
 
 
@@ -452,6 +450,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
+                draft(root, repo, state, rows[key], native, deadline, store)
             started = time.monotonic()
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline))
             goal.store(root, repo, native)

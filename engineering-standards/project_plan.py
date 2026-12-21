@@ -229,6 +229,8 @@ def queue_rows(repo, record=None):
             raise ValueError(f"Yinelenen sıra kimliği: {name}")
         if row.get("denetim", "standart") not in ("standart", "tam"):
             raise ValueError(f"Geçersiz denetim alanı: {name}")
+        if row.get("zorluk", "zor") not in ("kolay", "orta", "zor"):
+            raise ValueError(f"Geçersiz zorluk alanı: {name}")
         if row.get("tur") in ("ara-denetim", "son-denetim") and row.get("denetim") != "tam":
             raise ValueError(f"Bütünsel denetim tam olmalı: {name}")
         path_in(repo, row.get("spec"))

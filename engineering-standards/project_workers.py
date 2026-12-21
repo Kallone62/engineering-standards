@@ -1,0 +1,118 @@
+"""Let a free worker lane draft an ordinary job before the main agent reviews and finishes it."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+import goal
+from project_plan import path_in, read_json, sha_file
+import workers
+
+ORDINARY = ("kolay", "orta")
+# These never reach an outside provider, even when the project forgot to ignore them.
+PRIVATE = (":(glob)**/.env*", ":(glob)**/ayarlar.yerel.json")
+IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-engine@localhost",
+            "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
+
+
+def capture_tree(repo):
+    """Commit the current files on no branch; the owner's index and history stay as they are."""
+    with tempfile.TemporaryDirectory() as folder:
+        env = {**os.environ, **IDENTITY, "GIT_INDEX_FILE": str(Path(folder) / "index")}
+
+        def git(*args, check=True):
+            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", *args], env=env, check=check,
+                                  capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+        head = git("rev-parse", "--verify", "--quiet", "HEAD", check=False)
+        if head:
+            git("read-tree", head)
+        git("add", "-A")
+        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
+        return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
+
+
+def task_text(repo, row):
+    target = read_json(repo, row["hedef"])
+    lines = [target["objective"], "", "Sözleşme: " + row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")]
+    if row.get("karar_atiflari"):
+        lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
+    lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"]),
+              "", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
+              "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in row["sahiplik"])]
+    return "\n".join(lines)
+
+
+def digest(path):
+    return sha_file(path) if path.is_file() and not path.is_symlink() else None
+
+
+def take(repo, before, record):
+    """Bring in only the files this job owns, unless someone changed them meanwhile."""
+    tree = Path(record["worktree"])
+    names = [name for name in before if name in record["changed"]]
+    after = {name: digest(tree / name) for name in names}
+    for name in names:
+        if (after[name] is None and (tree / name).exists()) or digest(path_in(repo, name)) not in (before[name], after[name]):
+            raise ValueError(f"Taslak alınamadı, dosya değişmiş: {name}")
+    for name in names:
+        path = path_in(repo, name)
+        if after[name] is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tree / name, path)
+    return names
+
+
+def note(entry):
+    if entry["durum"] != "alindi":
+        return ""
+    text = (f"\nUnreviewed draft: the free model {entry['model']} already wrote these files for this goal: "
+            + ", ".join(entry["dosyalar"]) + ". Review them against the goal, keep what is correct, repair what is "
+            "not, run the checks and finish the remaining criteria yourself. The draft is not evidence.")
+    if entry["alinmayan"]:
+        text += " Its changes outside the job's own files were dropped: " + ", ".join(entry["alinmayan"]) + "."
+    return text
+
+
+def draft(root, repo, state, row, native, deadline, store):
+    """Try the free lanes once per goal. Any failure leaves the job to the main agent."""
+    entries = state.setdefault("worker_drafts", {})
+    entry = entries.get(native["goal_id"])
+    if entry is None:
+        if (not state.get("workers") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
+                or not row.get("sahiplik") or native["history"]):
+            return
+        entry = {"is": row["id"], "durum": "basladi",
+                 "onceki": {name: digest(path_in(repo, name)) for name in row["sahiplik"]}}
+        entries[native["goal_id"]] = entry
+        store(root, repo, state)
+    if entry["durum"] == "basladi":
+        run = "project-" + native["goal_id"][:16]  # Short enough for Windows paths.
+        try:
+            limits, lanes = workers.read_lanes(workers.LANES)
+            # The main agent keeps at least half of the remaining time for review and repair.
+            limits = {**limits, "stop_at": time.time() + goal.time_left(deadline) / 2}
+            record = workers.start(root, repo, task_text(repo, row), [], limits, lanes, step=workers.work,
+                                   base=capture_tree(repo), run=run)
+            entry["denemeler"] = [{key: item.get(key) for key in ("lane", "outcome", "seconds")}
+                                  for item in record["attempts"]]
+            if record["status"] == "review":
+                names = take(repo, entry["onceki"], record)
+                entry.update(durum="alindi" if names else "bos", model=record["model"], dosyalar=names,
+                             alinmayan=sorted(set(record["changed"]) - set(names)))
+            else:
+                entry["durum"] = record["status"]
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            entry.update(durum="olmadi", neden=str(exc)[:500])
+        store(root, repo, state)
+        print("Ücretsiz taslak:", row["id"], "-", entry["durum"], entry.get("model", entry.get("neden", "")), flush=True)
+        try:
+            if (workers.state_dir(root) / run / "run.json").exists():
+                workers.close(root, run)
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            print("İşçi kopyası kaldırılamadı:", exc, flush=True)
+    native["worker_draft"] = note(entry)

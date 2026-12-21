@@ -1,0 +1,146 @@
+"""Free lanes draft ordinary Project Engine jobs; the main agent still finishes every goal."""
+import os
+import subprocess
+import sys
+import time
+from unittest.mock import patch
+
+import goal
+import project_workers
+from project_plan import queue_rows, registry
+from project_runtime import load, snapshot
+from test_project import PRODUCT, ProjectRun as Base
+import workers
+
+OWNED = "src/İş 0.py"
+MODEL = r'''
+import json, pathlib, sys
+def say(**event): print(json.dumps(event), flush=True)
+if sys.argv[1] == "limit":
+    say(type="error", error={"message": "HTTP 429"}); sys.exit()
+say(type="step_start", part={})
+assert not pathlib.Path(".env").exists() and pathlib.Path("ürün tercihleri.md").exists()
+pathlib.Path("src").mkdir(exist_ok=True)
+pathlib.Path("src/İş 0.py").write_text("taslak = 1\n", encoding="utf-8")
+pathlib.Path("AGENTS.md").write_text("ele gecir", encoding="utf-8")
+say(type="step_finish", part={"reason": "stop"})
+'''
+
+
+class WorkerDrafts(Base):
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q")
+        self.script = self.root / "model.py"
+        self.script.write_text(MODEL, encoding="utf-8")
+        self.mode, self.tasks = "good", []
+        patch.object(workers, "launch", self.launch).start()
+        patch.object(workers, "read_lanes", return_value=(
+            {"first_step_seconds": 20, "silent_seconds": 20, "total_seconds": 30, "rest_seconds": 900,
+             "longest_rest_seconds": 900}, [{"id": "hat", "adapter": "fcc", "model": "serbest"}])).start()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
+                              text=True, encoding="utf-8").stdout
+
+    def launch(self, lane, prompt, scratch):
+        self.tasks.append(prompt)
+        return [sys.executable, str(self.script), self.mode], {**os.environ, "PYTHONUTF8": "1"}
+
+    def plan(self, difficulty="orta", enabled=True, second=False):
+        state = self.install_plan(second=second)
+        rows = registry(self.repo)["sira"]
+        rows[0]["zorluk"] = difficulty
+        self.set_rows(rows)
+        state["workers"] = enabled
+        # The queue contract is fixed at setup; repeat it for the edited row.
+        from project_runtime import contracts, store
+        state["plan"] = contracts(self.repo, queue_rows(self.repo)[0], state["paths"])
+        store(self.root, self.repo, state)
+        (self.repo / ".env").write_text("GIZLI=1", encoding="utf-8")
+        return state
+
+    def seen(self, state, **kwargs):
+        """Run the queue and record what the main agent was given for the first job."""
+        found = []
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] == PRODUCT:
+                path = repo / OWNED
+                native.setdefault("prompt_format", 4)
+                found.append((path.read_text(encoding="utf-8") if path.exists() else None,
+                              "Unreviewed draft" in goal.prompt_for({**native, "attempt": "a"})))
+            return self.attempt(root, repo, native, deadline)
+
+        self.assertEqual(self.run_queue(state, attempt, **kwargs)["status"], "ready")
+        return found
+
+    def test_ordinary_job_is_drafted_then_finished_by_the_main_agent(self):
+        state = self.plan(second=True)
+        self.assertEqual(self.seen(state), [("taslak = 1\n", True)])
+        self.assertEqual(len(self.tasks), 1)
+        self.assertIn(OWNED, self.tasks[0])
+        self.assertFalse((self.repo / "AGENTS.md").exists())
+        drafts = list(snapshot(self.repo, load(self.root, self.repo))["isci_taslaklari"].values())
+        self.assertEqual([(d["is"], d["durum"], d["alinmayan"]) for d in drafts], [(PRODUCT, "alindi", ["AGENTS.md"])])
+        self.assertEqual(self.git("branch", "--list", "worker/*") + self.git("status", "--porcelain", "-uno"), "")
+        self.assertEqual(len(self.git("worktree", "list").splitlines()), 1)
+
+    def test_hard_disabled_and_failed_drafts_go_straight_to_the_main_agent(self):
+        for difficulty, enabled, mode, tried in (("zor", True, "good", 0), ("kolay", False, "good", 0),
+                                                 ("kolay", True, "limit", 1)):
+            with self.subTest(difficulty=difficulty, enabled=enabled, mode=mode):
+                self.setUp()
+                self.mode = mode
+                self.assertEqual(self.seen(self.plan(difficulty, enabled)), [(None, False)])
+                self.assertEqual(len(self.tasks), tried)
+
+    def test_no_lane_works_past_the_main_agents_half(self):
+        state = self.plan()
+        native = {"goal_id": "a" * 64, "history": []}
+        project_workers.draft(self.root, self.repo, state, queue_rows(self.repo)[0][PRODUCT], native,
+                              time.monotonic() - 1, lambda *args: None)
+        self.assertEqual((self.tasks, native["worker_draft"]), ([], ""))
+
+    def test_a_file_changed_meanwhile_is_never_overwritten(self):
+        state = self.plan()
+        native = {"goal_id": "a" * 64, "history": []}
+        row = queue_rows(self.repo)[0][PRODUCT]
+        original = workers.start
+
+        def start(*args, **kwargs):
+            record = original(*args, **kwargs)
+            self.write(OWNED, "sahibin")
+            return record
+
+        with patch.object(workers, "start", start):
+            project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        self.assertEqual((self.repo / OWNED).read_text(encoding="utf-8"), "sahibin")
+        self.assertEqual(native["worker_draft"], "")
+
+    def test_interrupted_draft_continues_the_same_run(self):
+        state = self.plan()
+        native = {"goal_id": "a" * 64, "history": []}
+        row = queue_rows(self.repo)[0][PRODUCT]
+        call = (self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        with patch.object(workers, "attempt", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            project_workers.draft(*call)
+        project_workers.draft(*call)
+        entry, = state["worker_drafts"].values()
+        self.assertEqual([item["outcome"] for item in entry["denemeler"]], ["interrupted", "done"])
+        self.assertEqual(entry["durum"], "alindi")
+
+    def test_unknown_difficulty_is_rejected(self):
+        self.plan()
+        rows = registry(self.repo)["sira"]
+        rows[0]["zorluk"] = "basit"
+        self.set_rows(rows)
+        with self.assertRaisesRegex(ValueError, "zorluk"):
+            queue_rows(self.repo)
+
+
+# The inherited queue tests already run in test_project.
+for name in dir(Base):
+    if name.startswith("test_"):
+        setattr(WorkerDrafts, name, None)
+del Base

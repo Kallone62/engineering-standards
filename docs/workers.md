@@ -47,6 +47,8 @@ Komut uzun sürebilir. Orkestratör onu harness'ın arka plan görevi olarak ba�
 
 `resume`, bilgisayar kapandığı için yarım kalan ve hat bekleyen bütün görevleri sürdürür. Bilgisayar yeniden açıldığında orkestratör, sahibin "devam et" demesiyle bunu çağırır.
 
+Project Engine bu hatları kolay ve orta işlerin taslağı için kendisi kullanabilir: [Project Engine](project-engine.md).
+
 ## Denetim ve takılan görev
 
 1. `review` durumu işin bittiğini değil, incelemeye hazır olduğunu gösterir. İşçinin raporu kanıt değildir.

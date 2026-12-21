@@ -11,7 +11,8 @@ import goal
 import lifecycle as life
 from hook_runtime import verify_runtime_module
 
-for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy"):
+for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
+               "project_workers", "workers"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
@@ -65,6 +66,9 @@ def parser():
         command.add_argument("--executable", help="Native harness çalıştırılabilir dosyası")
         command.add_argument("--minutes", type=int, required=required)
         command.add_argument("--confirm-idle", action="store_true")
+        command.add_argument("--workers", action=argparse.BooleanOptionalAction, default=None,
+                             help="Kolay ve orta işlerin taslağını ücretsiz modellere yazdır. Proje içeriği dış "
+                                  "sağlayıcılara gider. Seçim sonraki çağrılarda korunur")
     commands.add_parser("status")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--lifecycle", action="store_true",
@@ -103,6 +107,8 @@ def execute(root, repo, args, started):
             except (ValueError, OSError) as exc:
                 print(json.dumps(stop_status(root, repo, state, deadline, "blocked", str(exc))))
                 return CHECK_ERROR
+        if args.workers is not None:
+            state["workers"] = args.workers
         if args.executable:
             state.setdefault("executables", {})[harness] = args.executable
         if args.action == "init":
