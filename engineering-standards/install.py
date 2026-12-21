@@ -212,12 +212,13 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     improvement_modules = {}
     modules = ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                "methods", "method_admission", "review_findings", "suite_paths", "project",
-               "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy")
+               "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
+               "workers")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
-              "project-questions.md", "project-repair.md", "project-icm-license.txt")
+              "project-questions.md", "project-repair.md", "project-icm-license.txt", "worker_lanes.json")
     files = [(runtime_source / (name + ".py"), name + "_sha256") for name in modules]
     files.extend((runtime_source / name, name + "_sha256") for name in assets)
-    files.append((runtime_source.parent / "docs" / "project-engine.md", "project-engine.md_sha256"))
+    files.extend((runtime_source.parent / "docs" / name, name + "_sha256") for name in ("project-engine.md", "workers.md"))
     for source_file, key in files:
         filename = source_file.name
         dest = root / "engineering" / filename

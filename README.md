@@ -79,5 +79,7 @@ Codex, Claude Code ve Antigravity'de kullanıcı tarafından tanımlanmış bir 
 
 Sohbette verilen Markdown kararlarından projeyi yürütmek, ürünü bu kararlarla karşılaştırmak ve geri bildirimi yeni hedeflere dönüştürmek için [Project Engine](docs/project-engine.md).
 
+Ortalama ve kolay kodlama görevlerini sırayla denenen ücretsiz model hatlarına yaptırmak için [işçi hatları](docs/workers.md).
+
 
 Engineering katkısının deneysel ölçümü ve isteğe bağlı Harbor pilotu: [Engineering Benchmark](docs/benchmark.md).

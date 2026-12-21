@@ -1,0 +1,60 @@
+# İşçi hatları
+
+`workers.py`, kendi başına anlaşılır tek bir kodlama görevini sıradaki açık ücretsiz modele yaptırır. Amaç, ortalama ve kolay işlerin ana ajanın kullanım sınırını tüketmemesidir. Kaynak: sahibin 21 Aralık 2026 kararları.
+
+## İşin dağılımı
+
+Dağılım projeye göre değil, görevin zorluğuna göredir. Bir görevi tek ajan yapar ve o ajanın tek işi o görevdir.
+
+| İş | Yapan |
+|---|---|
+| Sahibi anlamak, anladığını yazıp ona onaylatmak | Claude Fable. Yalnız sahiple konuşur, görev bölmez |
+| Projeyi görevlere bölmek, her görevin modelini seçmek | Ayrı orkestratör: normalde Opus ya da Astra, yalnız karmaşık projede Fable |
+| Zor görev | Astra 6.3, Opus 5.5 |
+| Ortalama ve ortalama altı görev | İşçi hatları; ayrıca Sol ve Sonnet |
+
+- Model seçimi sahibe sorulmaz.
+- Görevin büyüklüğünü modelin kalitesine göre belirle. Listedeki modeller sağlamdır; aşırı küçük bölme.
+- İşçiyle ulaşılmak istenen, önce çalışan üründür.
+- Müşteri verisi veya gizli bilgi içeren projeyi sahibin açık izni olmadan işçi hattına verme. Ücretsiz sağlayıcılar içeriği kaydedebilir ve eğitimde kullanabilir.
+
+## Hat sırası
+
+Sıra `worker_lanes.json` dosyasındadır: önce NVIDIA ve OpenRouter, kapalıysa OpenCode Zen, sonra Antigravity. En az hakkı Zen verdiği için bol hatlar önce denenir.
+
+- Hat 60 saniyede ilk adımı atmazsa, hata verirse veya çalışırken 5 dakika susarsa sıradakine geçilir.
+- Kapalı çıkan hat 15 dakika denenmez. Üst üste kapalı çıktıkça süre ikiye katlanır, en çok 4 saat olur. Süre dolunca hat gerçek bir görevle yeniden denenir; boş deneme isteği gönderilmez.
+- Toplam süresi dolan görev sıradaki hatta geçer, hat kapalı sayılmaz.
+- Yarım kalan denemenin dosyaları atılır, sonraki hat temiz kopyayla başlar.
+- Hiç hat açık değilse durum `waiting` ve çıkış kodu 3 olur. Orkestratör bekleyebilir ya da görevi Sol veya Sonnet'e verebilir.
+- Listeye yalnız bilinen ücretsiz model kimlikleri eklenebilir. Ücretli kimlik reddedilir.
+
+## Kullanım
+
+Proje klasöründe, değişiklikler commit edilmişken:
+
+```text
+python <kurulum>/engineering/workers.py run --task-file gorev.md
+python <kurulum>/engineering/workers.py status
+python <kurulum>/engineering/workers.py resume
+python <kurulum>/engineering/workers.py close <görev kimliği>
+```
+
+Görev metninde amacı, ilgili dosyaları, değişmeyecekleri, kabul koşulunu ve bilinen bütün kullanım yollarını yaz. İşçi önceki sohbeti görmez ve komut çalıştıramaz. Uzun bağlamı proje dosyalarına koyup yolunu ver.
+
+`resume`, bilgisayar kapandığı için yarım kalan ve hat bekleyen bütün görevleri sürdürür. Kendiliğinden çalışmaz; bir denetleyici veya kişi çağırır.
+
+## Denetim ve takılan görev
+
+1. `review` durumu işin bittiğini değil, incelemeye hazır olduğunu gösterir. İşçinin raporu kanıt değildir.
+2. Değişikliği işçiden başka bir model okur, testleri `worktree` klasöründe çalıştırır.
+3. Kabul edilen değişikliği orkestratör projeye alır, sonra `close` ile geçici kopyayı kaldırır. `close` kopyadaki alınmamış değişikliği de siler.
+4. Reddedilen görev önce orkestratöre döner. Görevi düzeltip `--skip <hat>` ile başka modele verir, zorsa Opus ya da Astra'ya yükseltir veya yeniden böler.
+5. Sahibe yalnız gerçekten onun karar vereceği ürün sorusu gider.
+
+## Sınırlar
+
+- İşçi ayrı bir Git çalışma kopyasında çalışır; yalnız commit edilmiş dosyaları görür.
+- OpenCode hatlarında klasör dışı, komut ve gizli dosya engeli kullanıcının `~/.config/opencode/opencode.jsonc` dosyasından gelir. Araç bu dosyanın varlığını denetler.
+- Antigravity'de gizli dosya ve komut yasağı her çalıştırmada verilir, klasör dışı erişim başsız kipte reddedilir. Antigravity sistemin geçici klasörünü çalışma alanı sayar; bu nedenle çalışma kopyaları orada tutulmaz.
+- Denetleyici tek başına kapanır, model süreci açık kalırsa `resume` öncesinde o süreç kapatılmalıdır. Bilgisayar kapanmasında bu durum oluşmaz.
