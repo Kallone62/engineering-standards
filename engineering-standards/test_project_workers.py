@@ -69,7 +69,7 @@ class WorkerDrafts(Base):
         state["workers"] = enabled
         # The queue contract is fixed at setup; repeat it for the edited row.
         from project_runtime import contracts, store
-        state["plan"] = contracts(self.repo, queue_rows(self.repo)[0], state["paths"])
+        state["plan"] = contracts(self.repo, queue_rows(self.repo)[0])
         store(self.root, self.repo, state)
         (self.repo / ".env").write_text("GIZLI=1", encoding="utf-8")
         return state

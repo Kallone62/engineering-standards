@@ -77,7 +77,7 @@ def setup_review_evidence(root, repo, binding):
             raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
         evidence["verified_findings"] = state["findings"]
         evidence["previous_contracts"] = state["plan"]
-        evidence["current_contracts"] = contracts(repo, rows, paths)
+        evidence["current_contracts"] = contracts(repo, rows)
     else:
         raise ValueError("Geçersiz kurulum işlemi")
     return evidence
@@ -104,14 +104,15 @@ def restore_publish(root, repo, state):
     store(root, repo, state)
 
 
-def contract_hash(repo, row, locations, *, include_decisions=True):
+def contract_hash(repo, row):
+    """Only what the project owns. The engine's own wording may change in an update."""
     return goal.json_hash([{k: v for k, v in row.items() if k != "durum"},
                            document(repo, row["spec"], row.get("bolum")),
-                           definition(repo, row, locations, include_decisions=include_decisions)])
+                           goal.spec(read_json(repo, row["hedef"]))])
 
 
-def contracts(repo, rows, locations):
-    return {name: contract_hash(repo, row, locations) for name, row in rows.items()}
+def contracts(repo, rows):
+    return {name: contract_hash(repo, row) for name, row in rows.items()}
 
 
 def blocked_targets(rows, opened):
@@ -151,7 +152,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     rows, final, opened, found, intake, entries = check(repo, record, state=state, setup=setup)
     if goal.json_hash(decision_rows(repo, record=record)) != state["inputs"]:
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
-    current = contracts(repo, rows, locations)
+    current = contracts(repo, rows)
     if list(found.values()) != state["findings"]:
         raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
     if setup:
@@ -164,17 +165,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
             for key in invalid:
                 del state["done"][key]
     elif locations != state["paths"] or list(current.items()) != list(state["plan"].items()):
-        legacy = {**current, final: contract_hash(repo, rows[final], locations, include_decisions=False)}
-        if locations != state["paths"] or list(legacy.items()) != list(state["plan"].items()):
-            raise ValueError("Doğrulanmış sıra veya spec değişti. revise gerekir.")
-        if final in state["jobs"]:
-            job_id = state["jobs"][final]["goal_id"]
-            active_path = goal.state_path(root, repo)
-            active = goal.load(root, repo) if active_path.exists() else None
-            if not active or active["goal_id"] != job_id or active["status"] not in goal.TERMINAL:
-                raise ValueError("Önce eski son denetimi Goal Engine üzerinden güvenli biçimde kapat.")
-            state["jobs"].pop(final)
-        state["done"].pop(final, None)
+        raise ValueError("Doğrulanmış sıra veya spec değişti. revise gerekir.")
     already_done = set(state["done"])
     if finished and finished != SETUP:
         state["done"][finished] = {"contract": current[finished],
@@ -192,7 +183,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
         status = queue_status(row, state, finishing=finished)
         if "durum" in row or status != "bekliyor":
             row["durum"] = status
-    state["plan"] = contracts(repo, {row["id"]: row for row in queued}, locations)
+    state["plan"] = contracts(repo, {row["id"]: row for row in queued})
     state["paths"] = locations
     state["sistem_kararlari"] = [goal.json_hash(entry) for entry in entries]
     state["findings"] = findings
@@ -256,7 +247,11 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
     job = state["jobs"].get(key)
     expected = goal.json_hash(spec)
     if job and job["spec_sha256"] != expected:
-        raise ValueError(f"Başlamış hedefin sözleşmesi değiştirildi: {key}")
+        if key == SETUP:
+            raise ValueError(f"Başlamış hedefin sözleşmesi değiştirildi: {key}")
+        # sync_plan has just verified the project's contract, so only the engine's wording
+        # moved. A started job finishes with the text it was approved with.
+        expected = job["spec_sha256"]
     if job and current and current["goal_id"] == job["goal_id"] and current["status"] == "abandoned":
         state["jobs"].pop(key)
         job = None
@@ -471,7 +466,10 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if key != SETUP:
             rows, _, opened = sync_plan(root, repo, state, history=native["history"])
             blocked = blocked_targets(rows, opened)
-            if native["status"] == "paused" and (key in blocked or waiting_for_repairs(state, key, rows, blocked)):
+            repair_first = waiting_for_repairs(state, key, rows, blocked)
+            # A stronger model meets the same wall when the defect is in another job's files.
+            if (native["status"] == "paused" and key in blocked) or (
+                    native["status"] in ("paused", "stalled") and repair_first):
                 if not requested_pause:
                     park_goal(root, repo, job, native)
                     continue

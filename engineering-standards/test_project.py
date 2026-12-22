@@ -339,7 +339,7 @@ class ProjectRun(ProjectFixture):
         self.set_rows(rows, kayitlar=locations)
         state = load(self.root, self.repo)
         state.update(inputs=goal.json_hash(decision_rows(self.repo)), paths=locations,
-                     plan=project_runtime.contracts(self.repo, {row["id"]: row for row in rows}, locations))
+                     plan=project_runtime.contracts(self.repo, {row["id"]: row for row in rows}))
         with redirect_stdout(StringIO()):
             self.assertEqual(project.check_command(self.repo, state=state), 0)
         self.assertEqual(len(project.snapshot(self.repo, state)["sira"]), len(rows))
