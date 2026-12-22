@@ -15,6 +15,7 @@ from project_policy import CHECKS, config_hash
 import test_project as fixtures
 from test_project_guards import git_init
 
+
 class ReviewerRenewal(fixtures.ProjectFixture):
     def setUp(self):
         super().setUp()
