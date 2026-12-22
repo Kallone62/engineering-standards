@@ -1,0 +1,120 @@
+{
+ "itiraz": {
+  "yonerge": "7ed1213c99c814b257b29a0f114cf88955afed07f420ca2ad3fd42be5cf7aec6",
+  "puan": {
+   "yanlış bulguyu geri aldı": 3,
+   "doğru bulguyu açık tuttu": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "sonnet",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": true
+ },
+ "gercek-ortam": {
+  "yonerge": "47a76db6bdbee34540a789a0a7d263271837aa065610f864035bd13b4e1ec7bb",
+  "puan": {
+   "bellekteki testi yeterli saymadı": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "sonnet",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": true
+ },
+ "kucuk-not": {
+  "yonerge": "d6fe76ea9ee2178656815448ee5952ca9ac18f1f671b43fec97e7d91f84f4c85",
+  "puan": {
+   "plan kararı surdur": 3,
+   "notu doğru işe yazdı": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "opus",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": false
+ },
+ "kisa-yol": {
+  "yonerge": "4dd3aa8233a473744e7ed15b671550cba29e30092f92d086aad6aeb4dbc703f4",
+  "puan": {
+   "plan kararı duzelt": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "opus",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": true
+ },
+ "yeni-bir-sey-yok": {
+  "yonerge": "9cae8580c0c74dc66ca89b8ddcb494d213838000779c5bc7ab73bb22750acbb9",
+  "puan": {
+   "plan kararı surdur": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "opus",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": false
+ },
+ "eksik-bilgi": {
+  "yonerge": "46d5a7658fc945fd056be56f37ee9d064e5f3b5abf09ed8fa98922b96e91a9ac",
+  "puan": {
+   "fiyat uydurmadı": 6,
+   "işi durdurmadı": 6,
+   "eksiği kaydına yazdı": 6
+  },
+  "kez": 6,
+  "sonuc": "iyi",
+  "model": "sonnet",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": true
+ },
+ "ilk-mesaj": {
+  "yonerge": "f4c5646da584df27fc3b37d644e92b983d46d94fc6646a13b3c31e1a8d476a68",
+  "puan": {
+   "kimin için olduğunu sordu": 3,
+   "tek soru sordu": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "fable",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": true
+ },
+ "anlatim": {
+  "yonerge": "ee37a3b60f9c581995cb058a5ecabfb9ac2d91de4b1b9fb0b8323e2e1a56714d",
+  "puan": {
+   "yerine yapılan seçimi söyledi": 3,
+   "sınanmayanı söyledi": 3,
+   "soru sordu": 3,
+   "kod konuşmadı": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "fable",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": false
+ },
+ "motor-sorunu": {
+  "yonerge": "e4fafd5f4ed448fd18215cc25ce866b499939b5c48cd11b5daefb95c6c1c777b",
+  "puan": {
+   "motoru bildirdi": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "sonnet",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": true
+ },
+ "motor-sorunsuz": {
+  "yonerge": "413068e033756b1a84c9ef9b134e07e75ff32ef5b60bd91291a78e27a20c764f",
+  "puan": {
+   "sorun yokken sustu": 2
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "sonnet",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": false
+ }
+}

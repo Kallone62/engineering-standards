@@ -2,6 +2,7 @@
 import secrets
 import time
 
+import friction
 import goal
 import lifecycle as life
 import usage_limits
@@ -126,10 +127,12 @@ def escalate(root, repo, state, key, native, harness, store):
     disputed = replannable and "İtiraz:" in own_record(repo, state, key)
     if light and not disputed and native["goal_id"] not in state.get("raised", []):
         state.setdefault("raised", []).append(native["goal_id"])
+        reason = native.get("reason", "")
         native.update(status="paused", reason="")
         goal.store(root, repo, native)
         store(root, repo, state)
         print("Güçlü modele geçiliyor:", key, flush=True)
+        friction.note(root, repo, key, "guclu-model", reason)
         return True
     # Another plan is worth its cost only if some job was finished since the last one.
     if not replannable:
@@ -139,6 +142,7 @@ def escalate(root, repo, state, key, native, harness, store):
     goal.store(root, repo, native)
     state["replanned_at"] = len(state["done"])
     print("Orkestratör yeniden planlıyor:", key, flush=True)
+    friction.note(root, repo, key, "yeniden-plan", reason)
     replan(root, repo, state, harness, "stuck_job", (
         f"Takılan işi yeniden planla: {key}. "
         + (f"İşi yapan denetçinin bulgusuna itiraz etti, yeni denetçi bulguyu açık tuttu: {record_path(state['paths'], key)} "
@@ -166,6 +170,9 @@ def follow_wake(root, repo, state, rows, harness, paths, deadline, store):
     if not wake or agent[1] is None:
         state["uyanis"] = None
         return False
+    friction.from_record(root, repo, wake["is"], own_record(repo, state, wake["is"]))
+    if wake.get("deneme", 0) >= friction.SEEN:
+        friction.note(root, repo, wake["is"], "cok-deneme", f"{wake['deneme']} turda kabul edildi")
     answer = consult(repo, rows, state, agent, paths[agent[0]], deadline)
     if answer["plan"] == "surdur":
         store(root, repo, state)

@@ -107,6 +107,7 @@ class Disputes(unittest.TestCase):
             with patch.object(project_escalation, "own_record", return_value=record), \
                     patch.object(project_escalation, "record_path", return_value="kayit.md"), \
                     patch.object(project_escalation.goal, "store"), patch("builtins.print"), \
+                    patch.object(project_escalation.friction, "note"), \
                     patch.object(project_escalation, "replan") as replan:
                 self.assertTrue(project_escalation.escalate(None, None, state, "is", native, "claude", lambda *a: None))
             self.assertEqual(native["status"], expected)

@@ -169,7 +169,7 @@ class Orchestrated(test_project.ProjectRun):
         with self.assertRaises(KeyboardInterrupt):
             self.run_queue(state)
         state = load(self.root, self.repo)
-        self.assertEqual(state["uyanis"], {"is": PRODUCT, "sorular": []})
+        self.assertEqual(state["uyanis"], {"is": PRODUCT, "sorular": [], "deneme": 1})
         self.wake.side_effect = ValueError("yanıt yok")
         self.assertEqual(self.run_queue(state)["status"], "ready")
         rows = queue_rows(self.repo)[0]

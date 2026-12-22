@@ -14,7 +14,8 @@ from project_plan import decision_rows, path_in, read, read_json
 WAKE_SECONDS = 300
 # The user reads no code: choices made in their place must be findable, not buried in a change list.
 RECORD = ("ne yaptın ve bunu seçerken ne düşündün; sözleşmeden nerede ve neden ayrıldın; kullanıcının yerine neyi seçtin; "
-          "neyi sınamadın; sonraki işleri etkileyen ne fark ettin.")
+          "neyi sınamadın; sonraki işleri etkileyen ne fark ettin. Seni üründen değil motorun kendisinden gelen bir şey "
+          "yavaşlattıysa (çelişen talimat, eksik izin, çalışmayan araç) onu 'Motor:' ile başlayan ayrı bir satıra yaz; yoksa yazma.")
 NOTE_CHARS = 600
 SYSTEM = (
     "Bir yazılım projesinin orkestratörüsün. Görevin projeyi ilerletmek ve doğru yönde geliştirilmesini sağlamak. "

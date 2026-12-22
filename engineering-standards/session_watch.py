@@ -75,12 +75,13 @@ def run(argv, *, cwd, input, env, timeout, watch=True):
         stop_tree(process)
 
 
-def persist(attempt):
+def persist(attempt, silent=lambda: None):
     """Start a silent session again; a third silence in a row is not a passing fault."""
     for left in reversed(range(TRIES)):
         try:
             return attempt()
         except SessionSilent:
+            silent()
             print(f"Oturum {SILENT_SECONDS // 60} dakika ilerlemedi ve kapatıldı.", "Yeniden başlıyor." if left else "", flush=True)
             if not left:
                 raise

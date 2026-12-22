@@ -464,7 +464,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 approve_product(root, repo, state, native, store, deadline)
             # Stored together with the finished job, so a crash cannot lose the wake-up.
             state["uyanis"] = (None if key == SETUP or key == final else
-                               {"is": key, "sorular": reviewer_questions(native["history"])})
+                               {"is": key, "sorular": reviewer_questions(native["history"]), "deneme": len(native["history"])})
             sync_plan(root, repo, state, finished=key, history=native["history"], setup=key == SETUP)
             if requested_pause:
                 return stop_status(root, repo, state, deadline, "paused")

@@ -29,11 +29,14 @@ UNATTENDED = (
 GOAL_INSTRUCTIONS = (
     "Apply the shared engineering standards and inspect project decision/tracking records. "
     + GOAL_ACTIONS + UNATTENDED)
+# The exam "eksik-bilgi" found every attempt inventing a price as if it were a small detail.
+FACTS = ("Fiyat, tarih, iletişim bilgisi veya verilen söz küçük ayrıntı değildir: kararlarda kesin değeri yoksa tahmin veya "
+         "geçici değer koyma, ürünün o yerinde bilginin beklendiği görünsün. ")
 JOB_INSTRUCTIONS = (
     "Büyük bir projenin tek bir işini yapıyorsun. Bilmen gereken her şey bu mesajda ve sözleşmenin gösterdiği "
     "dosyalarda; projenin kalanını ve diğer işleri okuma. Önce kullanıcının bu işten ne istediğini ve nedenini anla, "
     "sonra kararları içinde buna en iyi hizmet eden yolu seç; yöntem senin. Daha iyi bir yol bir kararı değiştirecekse "
-    "kararı uygula, önerini kaydına yaz. Olgu veya ürün kararı uydurma; eksik olanı kaydına tam olarak yaz. Sonradan "
+    "kararı uygula, önerini kaydına yaz. Olgu veya ürün kararı uydurma; eksik olanı kaydına tam olarak yaz. " + FACTS + "Sonradan "
     "kolayca değişecek küçük bir ayrıntıda veya gerçek durum sözleşmeden sapmayı zorunlu kılınca temkinli seçeneği al, "
     "kaydına yaz ve sürdür. Denetçi de yanılabilir: bulgusu yanlışsa veya çözümü bu işte mümkün değilse işi ona uydurma, "
     "kaydına 'İtiraz:' diye başlayıp kanıtını yaz; yeni bir denetçi bakar. Bu oturumda sana cevap verecek kimse yok: başka talimatlardaki durup sorma ve ana ajan "

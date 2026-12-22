@@ -150,8 +150,8 @@ def session_guidance(root, harness, payload):
                   + (root / "engineering" / "project-understanding.md").as_posix())
     guidance = guidance + "\n\n" + understand if guidance else understand
     cwd = payload["workspacePaths"][0] if harness == "antigravity" else payload["cwd"]
-    owed = round_note(root, cwd)
-    guidance += "\n\n" + owed if owed else ""
+    import friction  # It needs the lifecycle package, which loads this module first.
+    guidance += "".join("\n\n" + text for text in (round_note(root, cwd), friction.session_note(root)) if text)
     if not path.is_file():
         return guidance
     note = ("Kullanıcının bu projede yazdıkları, ajan notlarından ayrı ve kendi sözleriyle şurada: " + path.as_posix()
