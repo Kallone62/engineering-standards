@@ -189,13 +189,29 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(len(self.checks()), 1)
 
     def test_missing_independent_reviewer_blocks_without_starting_harness(self):
-        code, output = self.invoke(self.attempt, harness="claude")
+        code, output = self.invoke(self.attempt, harness="antigravity")
         report = self.status_report(output)
         self.assertEqual(report["status"], "blocked", output)
         self.assertEqual(code, 1, output)
         self.assertIn("Bağımsız inceleyici gerekli", report["reason"])
         self.assertEqual(self.calls, [])
         self.assertIsNone(life.policy(self.root, self.repo))
+
+    def test_claude_project_reviews_with_claude(self):
+        claude = self.native_executable.with_name("claude.exe")
+        claude.write_bytes(b"claude")
+        with patch.object(goal, "native_path", return_value=claude) as native:
+            code, output = self.invoke(self.attempt, harness="claude")
+        self.assertEqual(code, 0, output)
+        self.assertEqual({call.args[0] for call in native.call_args_list}, {"claude"})
+        reviewer = life.load(self.repo / CHECKS)["assurance"]["reviewer"]
+        self.assertEqual(reviewer, {"kind": "claude", "path": str(claude), "sha256": sha_file(claude)})
+        self.assertIs(project.load(self.root, self.repo)["approvals"][0]["automatic_codex"], True)
+        claude.write_bytes(b"updated")
+        with patch.object(goal, "native_path", return_value=claude):
+            code, output = self.invoke(self.attempt, action="run", harness="claude")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(life.load(self.repo / CHECKS)["assurance"]["reviewer"]["sha256"], sha_file(claude))
 
     def test_missing_worker_executable_blocks_before_bootstrap(self):
         with patch.object(goal, "native_path", side_effect=ValueError("Native CLI not found")):

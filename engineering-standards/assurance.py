@@ -15,8 +15,10 @@ import tempfile
 
 from hook_runtime import verify_runtime_module
 
-verify_runtime_module(Path(__file__).resolve().parent, "review_findings")
+for _module in ("review_findings", "review_session"):
+    verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import ReviewRejected, normalize, rejection, response_schema
+from review_session import KINDS, claude_call, codex_call
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
 STATES = ("verified", "hypothesis", "rejected")
@@ -141,13 +143,13 @@ class ReviewerChanged(ValueError):
 
 
 def reviewer_path(repo, config):
-    if not isinstance(config, dict) or not {"path", "sha256"} <= set(config) or set(config) - {"kind", "path", "sha256", "timeout_seconds"} or config.get("kind", "python") not in ("python", "codex") or not isinstance(config["path"], str):
-        raise ValueError("Reviewer must pin an external Python adapter or native Codex executable")
+    if not isinstance(config, dict) or not {"path", "sha256"} <= set(config) or set(config) - {"kind", "path", "sha256", "timeout_seconds"} or config.get("kind", "python") not in ("python", *KINDS) or not isinstance(config["path"], str):
+        raise ValueError("Reviewer must pin an external Python adapter or a native Codex or Claude executable")
     if "timeout_seconds" in config and (type(config["timeout_seconds"]) is not int or config["timeout_seconds"] <= 0):
         raise ValueError("Reviewer timeout must be a positive explicitly approved number of seconds")
     p = Path(config["path"])
     kind = config.get("kind", "python")
-    if not p.is_absolute() or (kind == "python" and p.suffix.lower() != ".py") or (kind == "codex" and p.suffix.lower() not in ("", ".exe")) or any(q.is_symlink() for q in (p, *p.parents)):
+    if not p.is_absolute() or (kind == "python" and p.suffix.lower() != ".py") or (kind in KINDS and p.suffix.lower() not in ("", ".exe")) or any(q.is_symlink() for q in (p, *p.parents)):
         raise ValueError("Reviewer must be an absolute, unlinked file of the approved kind")
     p = p.resolve(strict=True)
     if p.is_relative_to(repo) or not p.is_file():
@@ -164,31 +166,6 @@ def decisions(repo, config):
 def string_schema(keys):
     return {"type": "object", "properties": {k: {"type": "string"} for k in keys},
             "required": list(keys), "additionalProperties": False}
-
-
-def codex_call(executable, prompt, schema, *, timeout=None):
-    """Fresh approved read-only session; no prompt-size-derived deadline."""
-    with tempfile.TemporaryDirectory(prefix="engineering-review-") as folder:
-        base = Path(folder)
-        spec, result = base / "schema.json", base / "result.json"
-        spec.write_text(json.dumps(schema), encoding="utf-8")
-        argv = [str(executable), "exec", "--ephemeral", "--ignore-user-config",
-                "-c", "features.hooks=false", "-c", 'approval_policy="never"']
-        if sys.platform == "win32":
-            argv.extend(["-c", 'windows.sandbox="elevated"'])
-        argv.extend(["--sandbox", "read-only", "--skip-git-repo-check",
-                     "--output-schema", str(spec), "--output-last-message", str(result), "-"])
-        try:
-            proc = subprocess.run(argv, cwd=base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, timeout=timeout, check=False)
-        except subprocess.TimeoutExpired:
-            raise ValueError("Independent Codex review timed out; no verified evidence") from None
-        if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
-            raise ValueError("Independent Codex session failed or returned no evidence")
-        data = json.loads(result.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("Invalid independent Codex response")
-        return data
 
 
 # Qualitative assessment dimensions; never average away a binding violation.
@@ -245,7 +222,8 @@ def native_review_data(request):
             "\nRequest data: " + json.dumps(current, ensure_ascii=True))
 
 
-def codex_review(executable, request, key, *, timeout=None):
+def codex_review(executable, request, key, *, timeout=None, kind="codex"):
+    """The same review for every native tool; only the session call differs."""
     from hook_runtime import render_context, verify_runtime_module
     verify_runtime_module(Path(__file__).resolve().parent, "method_admission")
     from method_admission import method_review_scope, verification_advice
@@ -254,6 +232,12 @@ def codex_review(executable, request, key, *, timeout=None):
     required = request["required"]
     project = request["project"]
     scope = method_review_scope(request)
+
+    def call(prompt, answer):
+        if kind == "claude":
+            return claude_call(executable, prompt, answer, timeout=timeout, project=project)
+        return codex_call(executable, prompt, answer, timeout=timeout)
+
     standards = request.get("engineering_standards")
     if standards is not None:
         scope += ("\nThe runtime has supplied the exact integrity-checked shared engineering "
@@ -271,8 +255,7 @@ def codex_review(executable, request, key, *, timeout=None):
                         "dependencies, superseded decisions, unresolved issues and the next step. "
                         "Use the decision paths listed in the request data.")
         paths = {"project": project, "decisions": list(request["decisions"])}
-        blind = codex_call(executable, render_context(instructions, "Request data: " + json.dumps(paths)),
-                           string_schema(fields), timeout=timeout)
+        blind = call(render_context(instructions, "Request data: " + json.dumps(paths)), string_schema(fields))
         if set(blind) != set(fields) or any(not isinstance(blind[f], str) or not blind[f].strip() for f in fields):
             raise ValueError("Incomplete blind handoff reconstruction")
     schema = {"type": "object", "properties": {
@@ -429,7 +412,7 @@ def codex_review(executable, request, key, *, timeout=None):
         expected.add("finding_review")
     current = (verification_advice(request, criteria) + native_review_data(request) +
                "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
-    data = codex_call(executable, render_context(prompt, current), schema, timeout=timeout)
+    data = call(render_context(prompt, current), schema)
     if goal_review and goal_review.get("finding_protocol") == 1:
         finding_review = data.get("finding_review")
         prior = finding_review.get("prior") if isinstance(finding_review, dict) else None
@@ -475,9 +458,10 @@ def review(repo, config, request):
         raise ValueError("Review acceptance criteria do not match approved policy")
     raw = json.dumps(request, sort_keys=True, ensure_ascii=True).encode()
     key = digest(raw)
-    if config["reviewer"].get("kind", "python") == "codex":
+    kind = config["reviewer"].get("kind", "python")
+    if kind in KINDS:
         try:
-            data = codex_review(p, request, key, timeout=config["reviewer"].get("timeout_seconds"))
+            data = codex_review(p, request, key, timeout=config["reviewer"].get("timeout_seconds"), kind=kind)
         except ReviewRejected:
             reviewer_path(repo, config["reviewer"])
             raise

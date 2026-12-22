@@ -3,10 +3,8 @@
 It decides what comes next. It does not inspect the work; the independent reviewer
 did that and may only ask it whether the owner's intent was meant differently.
 """
-import json
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 import subprocess
-import tempfile
 
 import assurance
 import goal
@@ -78,15 +76,7 @@ def ask(agent, executable, text, timeout):
     if harness == "codex":
         # The approved reviewer uses the same isolated read-only call.
         return assurance.codex_call(executable, SYSTEM + "\n\n" + text, SCHEMA, timeout=timeout)
-    argv = [str(executable), "-p", "--model", model, "--strict-mcp-config", "--disable-slash-commands",
-            "--tools", "", "--settings", '{"disableAllHooks":true}', "--system-prompt", SYSTEM,
-            "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
-    with tempfile.TemporaryDirectory(prefix="engineering-orchestrator-") as folder:
-        done = subprocess.run(argv, cwd=Path(folder), input=text.encode("utf-8"), capture_output=True,
-                              timeout=timeout, check=False)
-    if done.returncode:
-        raise ValueError(f"Orkestratör yanıt vermedi (kod {done.returncode})")
-    return json.loads(done.stdout.decode("utf-8"))["structured_output"]
+    return assurance.claude_call(executable, text, SCHEMA, timeout=timeout, model=model, system=SYSTEM)
 
 
 def consult(repo, rows, state, agent, executable, deadline):
