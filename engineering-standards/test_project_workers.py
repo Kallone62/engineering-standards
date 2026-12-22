@@ -182,12 +182,12 @@ class WorkerDrafts(Base):
 
         def start(*args, **kwargs):
             record = original(*args, **kwargs)
-            self.write(OWNED, "sahibin")
+            self.write(OWNED, "kullanıcının")
             return record
 
         with patch.object(workers, "start", start):
             project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
-        self.assertEqual((self.repo / OWNED).read_text(encoding="utf-8"), "sahibin")
+        self.assertEqual((self.repo / OWNED).read_text(encoding="utf-8"), "kullanıcının")
         self.assertEqual(native["worker_draft"], "")
 
     def test_interrupted_draft_continues_the_same_run(self):

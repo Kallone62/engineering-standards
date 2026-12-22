@@ -3,7 +3,7 @@
 <!-- excerpt: ai-muhendislik-ilkeleri.md -->
 ## 4. Orkestrasyon
 
-**Proje yürütme imkânı:** Kurulu `project.py`, sohbetten verilen karar dosyalarıyla `init` üzerinden projeyi kurup hedefleri sırayla çalıştırabilir, `run` ile sürdürebilir ve sahibin geri bildirim metnini `revise --feedback-text` ile yeni hedeflere çevirebilir. Komutlar [Project Engine kılavuzunda](project-engine.md) açıklanır.
+**Proje yürütme imkânı:** Kurulu `project.py`, sohbetten verilen karar dosyalarıyla `init` üzerinden projeyi kurup hedefleri sırayla çalıştırabilir, `run` ile sürdürebilir ve kullanıcının geri bildirim metnini `revise --feedback-text` ile yeni hedeflere çevirebilir. Komutlar [Project Engine kılavuzunda](project-engine.md) açıklanır.
 
 **İşçi hatları:** Ortalama ve kolay kodlama görevleri, ana ajanın kullanım sınırını tüketmemek için kurulu `workers.py run` ile ücretsiz model hatlarına verilebilir. Araç açık hattı kendisi seçer ve sonucu ayrı bir çalışma kopyasında bırakır. Zorluk dağılımı, denetim ve takılan görevin yolu [işçi hatları kılavuzundadır](workers.md).
 

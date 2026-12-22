@@ -22,11 +22,11 @@ hook_runtime.dispatch → runner.dispatch (etkin proje / oturum)
 
 Goal Engine'in kesintisi ayrıca `interrupted` olarak kaydedilir. Bu şema tüm harness istisnalarını içermez.
 
-## Sahibin sözleri
+## Kullanıcının sözleri
 
-Sahibin yazdığı her mesaj, projenin kayıtlı olup olmadığına bakılmadan `owner_words.py` ile kurulum klasöründeki `owner-words/<proje>-<özet>.md` dosyasına kendi yazımıyla eklenir. Ajan cevapları ve notları bu dosyaya girmez; oldukları yerde kalırlar. Çelişkide sahibin sözü önce gelir. Ana ajan dosyanın yerini oturum başında ve sohbet özetlendiğinde öğrenir. İş ajanları, denetçiler ve otomatik bildirimler kaydedilmez.
+Kullanıcının yazdığı her mesaj, projenin kayıtlı olup olmadığına bakılmadan `owner_words.py` ile kurulum klasöründeki `owner-words/<proje>-<özet>.md` dosyasına kendi yazımıyla eklenir. Ajan cevapları ve notları bu dosyaya girmez; oldukları yerde kalırlar. Çelişkide kullanıcının sözü önce gelir. Ana ajan dosyanın yerini oturum başında ve sohbet özetlendiğinde öğrenir. İş ajanları, denetçiler ve otomatik bildirimler kaydedilmez.
 
-Dosya bu bilgisayarda kalır, commit edilmez. Yaygın anahtar biçimleri maskelenir; bu, her gizli bilginin yakalandığı anlamına gelmez. Bilinen sınırlar: Antigravity'de kayıt tutulur ama oturum başında yeri söylenmez; başka bir ajanın gerçek proje klasöründe elle başlattığı oturumun mesajı sahibinki sanılabilir.
+Dosya bu bilgisayarda kalır, commit edilmez. Yaygın anahtar biçimleri maskelenir; bu, her gizli bilginin yakalandığı anlamına gelmez. Bilinen sınırlar: Antigravity'de kayıt tutulur ama oturum başında yeri söylenmez; başka bir ajanın gerçek proje klasöründe elle başlattığı oturumun mesajı kullanıcınınki sanılabilir.
 
 ## Göreve göre ilk okunacak dosyalar
 

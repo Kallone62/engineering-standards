@@ -120,7 +120,7 @@ class ModelNotes(unittest.TestCase):
                 self.assertLess(len(text), 1200)  # The orchestrator picks a line or two; it is not a manual.
 
     def test_the_owners_way_of_choosing_reaches_only_jobs_they_will_see(self):
-        self.assertIn("**Sahip böyle seçer:**", (RUNTIME / "project-understanding.md").read_text(encoding="utf-8"))
+        self.assertIn("**Kullanıcı böyle seçer:**", (RUNTIME / "project-understanding.md").read_text(encoding="utf-8"))
         self.assertIn("onun göreceği bir şeyi (metin, görünüş, davranış) seçen işe ilgili satırlarını kat",
                       setup_definition("init", None)["constraints"][0])
 

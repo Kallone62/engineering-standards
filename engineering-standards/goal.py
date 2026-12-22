@@ -458,14 +458,14 @@ def run(root, repo, state, *, started=None, stop=None):
                                if state["status"] == "stalled" else "")
             if state["status"] == "stalled" and row.get("failed_checks"):
                 messages = ", ".join(check["message"] for check in row["failed_checks"])
-                state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Proje sahibi engeli gidermeli."
+                state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Kullanıcı engeli gidermeli."
             elif state["status"] == "stalled" and row.get("review_feedback"):
                 feedback = row["review_feedback"]
                 reason = feedback.get("blocking_reason") or feedback.get("findings")
                 if not reason:
                     reason = ", ".join(item[2] for item in review_obstacle(row, state["history"][:-1]))
                 state["reason"] = (f"Bağımsız incelemede aynı engel yeni mekanik kanıt olmadan tekrarlandı: {reason}. "
-                                   "Proje sahibi engeli incelemeli.")
+                                   "Kullanıcı engeli incelemeli.")
             if state["status"] != "running":
                 break
             state.update(started_at=None, remaining_seconds=max(0, deadline - time.monotonic()))

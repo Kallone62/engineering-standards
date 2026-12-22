@@ -43,7 +43,7 @@ def check_command(repo, lifecycle_check=False, state=None):
         return CHECK_ERROR
     blocking = [name for name, row in opened.items() if row["engelleyici"]]
     if blocking:
-        print(f"Sahibe soru var. {record_paths(repo)['sorular']}: " + ", ".join(blocking))
+        print(f"Kullanıcıya soru var. {record_paths(repo)['sorular']}: " + ", ".join(blocking))
         if not lifecycle_check:
             return OWNER_QUESTION
     print("Proje sözleşmesi geçerli.")
@@ -88,7 +88,7 @@ def execute(root, repo, args, started):
         return 0
     goal.check_controller_entry()
     if args.minutes is not None and args.minutes <= 0:
-        raise ValueError("Pozitif sahip süre bütçesi gerekli")
+        raise ValueError("Pozitif süre bütçesi gerekli")
     if args.action in ("init", "run"):
         sync = life.assurance.synchronize(life.vault_path(), preflight=True)
         if sync["status"] != "synced" and not sync.get("untracked_notes_only"):

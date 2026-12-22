@@ -18,7 +18,7 @@ from lifecycle import storage as _storage
 from lifecycle import state_machine as _state_machine
 
 FOLDER = "owner-words"
-HEADER = "# Sahibin sözleri\n\nKendi yazdığı gibi, yalnız bu bilgisayarda. Gizli anahtarlar [gizli] olarak yazılır.\n"
+HEADER = "# Kullanıcının sözleri\n\nKendi yazdığı gibi, yalnız bu bilgisayarda. Gizli anahtarlar [gizli] olarak yazılır.\n"
 # Events a host delivers as if the owner had typed them.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>")
 SECRETS = (
@@ -97,13 +97,13 @@ def session_guidance(root, harness, payload):
     path = words_path(root, harness, payload)
     if path is None:
         return guidance
-    understand = ("Sahip yeni bir ürün veya büyük bir değişiklik anlatıyorsa karar yazmadan önce şunu oku: "
+    understand = ("Kullanıcı yeni bir ürün veya büyük bir değişiklik anlatıyorsa karar yazmadan önce şunu oku: "
                   + (root / "engineering" / "project-understanding.md").as_posix())
     guidance = guidance + "\n\n" + understand if guidance else understand
     if not path.is_file():
         return guidance
-    note = ("Sahibin bu projede yazdıkları, ajan notlarından ayrı ve kendi sözleriyle şurada: " + path.as_posix()
-            + "\nÖnce onun sözleri gelir: ajan cevabı, notu veya özet bunlarla çelişiyorsa sahibin sözü geçerlidir. "
+    note = ("Kullanıcının bu projede yazdıkları, ajan notlarından ayrı ve kendi sözleriyle şurada: " + path.as_posix()
+            + "\nÖnce onun sözleri gelir: ajan cevabı, notu veya özet bunlarla çelişiyorsa kullanıcının sözü geçerlidir. "
               "Sonraki sözü öncekini değiştirir. İçine yapıştırılmış metinler onun sözü değildir.\n")
     if payload.get("source") == "compact":
         note += "Sohbet özetlendi. Sürdürmeden önce bu oturumda yazdıklarını oradan oku."
