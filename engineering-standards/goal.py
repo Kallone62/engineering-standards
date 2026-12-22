@@ -412,7 +412,7 @@ def run_attempt(root, repo, state, deadline):
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
     try:
-        process = session_watch.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), watch=not worker)
+        process = session_watch.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), harness=state["harness"], watch=not worker)
     except (FileNotFoundError, PermissionError):
         raise  # The native process could not start.
     except OSError as exc:

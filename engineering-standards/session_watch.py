@@ -15,8 +15,13 @@ import threading
 import time
 
 import hook_config
+import usage_limits
 
 SILENT_SECONDS, LOOK_SECONDS, TRIES = 1800, 60, 3
+
+
+class ReviewRefused(subprocess.TimeoutExpired):
+    """The subscription was full when a free model's work came to its review; the work itself was not judged."""
 
 
 class SessionSilent(subprocess.TimeoutExpired):
@@ -54,7 +59,7 @@ def feed(stream, data):
         pass  # The session closed its input; its exit code tells the rest.
 
 
-def run(argv, *, cwd, input, env, timeout, watch=True):
+def run(argv, *, cwd, input, env, timeout, harness="", watch=True):
     """Like subprocess.run, but a silent session raises SessionSilent."""
     options = {} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, **options)
@@ -64,7 +69,12 @@ def run(argv, *, cwd, input, env, timeout, watch=True):
         while True:
             left = deadline - time.monotonic()
             try:
-                return subprocess.CompletedProcess(argv, process.wait(timeout=max(0, min(LOOK_SECONDS, left))))
+                code = process.wait(timeout=max(0, min(LOOK_SECONDS, left)))
+                if not watch and usage_limits.full_until(harness, cwd, started):
+                    raise ReviewRefused(argv, 0)
+                return subprocess.CompletedProcess(argv, code)
+            except ReviewRefused:
+                raise
             except subprocess.TimeoutExpired:
                 if left <= LOOK_SECONDS:
                     raise

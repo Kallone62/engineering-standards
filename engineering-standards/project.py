@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Kararlardan proje kurulumu, doğrulanmış hedef sırası ve otomatik düzeltme."""
 import argparse
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import secrets
@@ -51,6 +52,13 @@ def check_command(repo, lifecycle_check=False, state=None):
     return 0
 
 
+def start_time(text):
+    """The next moment the clock shows this time."""
+    now = datetime.now()
+    moment = datetime.combine(now.date(), datetime.strptime(text, "%H:%M").time())
+    return moment if moment > now else moment + timedelta(days=1)
+
+
 def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="action", required=True)
@@ -71,6 +79,8 @@ def parser():
         command.add_argument("--executable", help="Native harness çalıştırılabilir dosyası")
         command.add_argument("--minutes", type=int, required=required)
         command.add_argument("--confirm-idle", action="store_true")
+        command.add_argument("--at", type=start_time, metavar="SS:DD",
+                             help="Bu saatte başla; bilgisayar açık ve uyanık kalmalı")
         command.add_argument("--workers", action=argparse.BooleanOptionalAction, default=None,
                              help="Kolay ve orta işlerin taslağını ücretsiz modeller yazar; varsayılan açık, müşteri "
                                   "projesinde kapalı. Proje içeriği dış sağlayıcılara gider. Seçim korunur")
@@ -97,6 +107,11 @@ def execute(root, repo, args, started):
         return 0
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
+    if args.at:
+        print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
+        while (left := (args.at - datetime.now()).total_seconds()) > 0:
+            time.sleep(min(30, left))
+        started = time.monotonic()
     if args.action in ("init", "run"):
         sync = life.assurance.synchronize(life.vault_path(), preflight=True)
         if sync["status"] != "synced" and not sync.get("untracked_notes_only"):

@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import time
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 import goal_roles
 import project_escalation as escalation
 import project_repairs
+import session_watch
 import usage_limits
 import write_guard
 
@@ -50,6 +52,22 @@ class Limits(unittest.TestCase):
         self.claude(self.now + 3 * HOUR)
         self.assertEqual(usage_limits.full_until("claude", self.repo, self.now - 5), self.now + 3 * HOUR)
 
+    def test_a_refused_review_does_not_count_against_the_free_models_work(self):
+        def review(reset):
+            folder = self.homes["claude"] / "projects/C--Temp-engineering-review-ab12"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "r.jsonl").write_text(json.dumps({"error": "rate_limit", "quotaLimits": {
+                "status": "rejected", "resetsAt": reset}}, separators=(",", ":")) + "\n")
+        run = lambda watch: session_watch.run([sys.executable, "-c", ""], cwd=self.base, input=b"", env=dict(os.environ),
+                                              timeout=30, harness="claude", watch=watch)
+        review(self.now - 5)
+        self.assertEqual(run(False).returncode, 0)
+        review(self.now + HOUR)
+        os.utime(self.homes["claude"] / "projects/C--Temp-engineering-review-ab12/r.jsonl", (self.now + 60, self.now + 60))
+        with self.assertRaises(session_watch.ReviewRefused):
+            run(False)
+        self.assertEqual(run(True).returncode, 0)
+
     def test_the_newest_codex_measurement_decides(self):
         self.codex(99, self.now + HOUR, "2026-12-22T10")
         self.assertEqual(usage_limits.full_until("codex", self.repo, 0), self.now + HOUR)
@@ -74,14 +92,17 @@ class Limits(unittest.TestCase):
             self.assertTrue(escalation.out_of_limit(None, self.repo, state, native, time.monotonic() - 5, lambda *a: saved.append(1)))
             self.assertEqual((native["status"], native["attempt"]), ("paused", None))
             self.assertFalse(escalation.out_of_limit(None, self.repo, {}, {**native, "status": "stalled"}, time.monotonic() - 5, None))
-        wait = lambda budget: escalation.wait_for_limit(None, self.repo, state, "is", {}, "claude",
-                                                        time.monotonic() + budget, lambda *a: None)
-        self.assertIn("run ile sürdür", wait(60))
+        wait = lambda: escalation.wait_for_limit(None, self.repo, state, "claude", lambda *a: None)
+        clock = [self.now]
         with patch.object(escalation.goal, "pause_path", return_value=self.base / "yok"), \
-                patch.object(escalation.time, "sleep", side_effect=lambda s: state["limitler"].update(claude=0)) as slept, \
-                patch.object(escalation.time, "time", side_effect=[self.now] * 6 + [self.now + 2 * HOUR] * 6):
-            self.assertEqual(wait(3 * HOUR), "")
-            self.assertTrue(slept.called)
+                patch.object(escalation.time, "sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
+                patch.object(escalation.time, "time", side_effect=lambda: clock[0]):
+            waited, reason = wait()
+            self.assertEqual(reason, "")
+            self.assertAlmostEqual(waited, HOUR + 60, delta=5)
+            self.assertEqual(wait(), (0, ""))
+            state["limitler"]["claude"] = clock[0] + 13 * HOUR
+            self.assertIn("run ile sürdür", wait()[1])
 
 
 class Ownership(unittest.TestCase):
