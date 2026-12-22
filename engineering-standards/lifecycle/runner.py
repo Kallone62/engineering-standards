@@ -5,9 +5,12 @@ import observations
 from . import storage as _storage
 from . import state_machine as _state_machine
 from . import gates as _gates
+import owner_words as _owner_words
 
 
 def dispatch(root, harness, event, payload, vault=None):
+    if event in ("UserPromptSubmit", "PreInvocation"):
+        _owner_words.record(root, harness, payload)  # Every project, registered or not.
     selected = _state_machine.scope(harness, payload)
     if selected is None:
         if event == "Stop":

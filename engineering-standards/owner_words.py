@@ -1,0 +1,107 @@
+"""Keep the owner's own messages verbatim and apart, one local file per project.
+
+Tool output and agent replies crowd the owner's few sentences out of a long
+session, and a summary keeps an agent's reading of them. Agent notes and summaries stay
+where they are; this file holds only the owner's words, and those come first.
+It stays in the installation directory on this computer and is never committed.
+"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import assurance
+from lifecycle import models as _models
+from lifecycle import storage as _storage
+from lifecycle import state_machine as _state_machine
+
+FOLDER = "owner-words"
+HEADER = "# Sahibin sözleri\n\nKendi yazdığı gibi, yalnız bu bilgisayarda. Gizli anahtarlar [gizli] olarak yazılır.\n"
+# Events a host delivers as if the owner had typed them.
+AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>")
+SECRETS = (
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
+    re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
+    re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}"),
+    re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
+)
+
+
+def without_secrets(text):
+    for pattern in SECRETS[:-1]:
+        text = pattern.sub("[gizli]", text)
+    return SECRETS[-1].sub(r"\1[gizli]", text)
+
+
+def words_path(root, harness, payload):
+    """One file per project; every worktree of a repository shares it."""
+    if harness == "antigravity":
+        paths = payload.get("workspacePaths")
+        cwd = paths[0] if isinstance(paths, list) and len(paths) == 1 else None
+    else:
+        cwd = payload.get("cwd")
+    if not isinstance(cwd, str) or not cwd:
+        return None
+    folder = Path(cwd).resolve()
+    # Engine reviews and wake-ups run in temporary folders; their prompts are not the owner's.
+    if folder.is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        return None
+    try:
+        common = _storage.git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        folder = Path(os.fsdecode(common.rstrip(b"\r\n"))).resolve()
+        folder = folder.parent if folder.name == ".git" else folder
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # A plain folder is its own project.
+    name = re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:40] or "proje"
+    return root / FOLDER / f"{name}-{_storage.sha(os.path.normcase(str(folder)).encode())[:8]}.md"
+
+
+def record(root, harness, payload):
+    """Append one message. A failure is reported and never blocks the owner's turn."""
+    if os.environ.get(_models.GOAL_ATTEMPT_ENV) or payload.get("agent_id"):
+        return
+    if harness == "antigravity" and (payload.get("invocationNum") != 0 or payload.get("continuationActive")):
+        return
+    text = payload.get("lastUserInput" if harness == "antigravity" else "prompt")
+    if not isinstance(text, str) or not text.strip() or text.lstrip().startswith(AUTOMATED):
+        return
+    try:
+        path = words_path(root, harness, payload)
+        if path is None:
+            return
+        if path.parent.is_symlink() or path.is_symlink():
+            raise ValueError("Linked owner words path")
+        path.parent.mkdir(exist_ok=True)
+        session = str(payload.get("conversationId" if harness == "antigravity" else "session_id") or "")[:8]
+        turn = payload.get("turn_id") if harness == "codex" else None
+        mark = f" · {harness} · {session}" + (f" · {turn}" if isinstance(turn, str) and turn else "")
+        with assurance.file_lock(path.with_suffix(".lock"), wait=True):
+            previous = path.read_text(encoding="utf-8") if path.exists() else ""
+            if turn and mark + "\n" in previous:
+                return  # The host delivered the same turn again.
+            with path.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(("" if previous else HEADER) + "\n## " + time.strftime("%Y-%m-%d %H:%M") + mark
+                             + "\n\n" + without_secrets(text.strip()) + "\n")
+    except (OSError, ValueError) as exc:
+        print("Owner words not recorded: " + type(exc).__name__, file=sys.stderr)
+
+
+def session_guidance(root, harness, payload):
+    """Lead startup guidance, with the place of the owner's words when there are any."""
+    guidance = _state_machine.session_guidance(root, harness, payload)
+    if os.environ.get(_models.GOAL_ATTEMPT_ENV):
+        return guidance
+    path = words_path(root, harness, payload)
+    if path is None or not path.is_file():
+        return guidance
+    note = ("Sahibin bu projede yazdıkları, ajan notlarından ayrı ve kendi sözleriyle şurada: " + path.as_posix()
+            + "\nÖnce onun sözleri gelir: ajan cevabı, notu veya özet bunlarla çelişiyorsa sahibin sözü geçerlidir. "
+              "Sonraki sözü öncekini değiştirir. İçine yapıştırılmış metinler onun sözü değildir.\n")
+    if payload.get("source") == "compact":
+        note += "Sohbet özetlendi. Sürdürmeden önce bu oturumda yazdıklarını oradan oku."
+    else:
+        note += "Niyetinden emin değilsen önce orada ara, dosyanın tamamını okuma."
+    return guidance + "\n\n" + note if guidance else note
