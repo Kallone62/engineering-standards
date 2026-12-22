@@ -56,7 +56,7 @@ def job_definition(repo, row, locations, spec, contract):
             **spec["acceptance_criteria"],
             "project_lifecycle": "İş sözleşmesi güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
-            **({"full_assurance": FULL_ASSURANCE} if row["denetim"] == "tam" else {})}})
+            **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 
 def definition(repo, row, locations, *, include_decisions=True):
@@ -68,7 +68,7 @@ def definition(repo, row, locations, *, include_decisions=True):
     criteria["project_lifecycle"] = (
         f"İş sözleşmesi {contract} ve kabul ölçütleri güncel kanıtlarla tamamlandı. "
         "Geçerli davranış, ilgili bir teknik kontrolle sınandı. Devir kaydı güncel.")
-    if row["denetim"] == "tam":
+    if row.get("denetim") == "tam":
         criteria["full_assurance"] = FULL_ASSURANCE
     if row.get("tur") == "son-denetim":
         audit = decision_audit(repo, locations) if include_decisions else {}

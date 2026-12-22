@@ -64,9 +64,10 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
         rows = []
         for index, (key, deps, kind) in enumerate(candidates):
             row = {"id": key, "spec": SPEC, "bolum": key,
-                   "hedef": f"görev girişi {index}.json", "depends_on": deps, "tur": kind,
-                   "denetim": "standart" if kind == "urun" else "tam"}
-            if kind == "urun":
+                   "hedef": f"görev girişi {index}.json", "depends_on": deps}
+            if kind != "urun":  # Defaults stay unwritten, as in a real plan.
+                row.update(tur=kind, denetim="tam")
+            else:
                 row["sahiplik"] = [f"src/İş {index}.py"]
                 row["karar_atiflari"] = [DECISION]
             rows.append(row)
