@@ -2,6 +2,10 @@
 
 Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal Engine hedefleri çıkarır. Bir iş, Goal Engine’in doğrulanmış tamamlanma makbuzuyla ilerler. Lifecycle kontrolleri, bağımsız inceleme ve hafıza mevcut mekanizmalarla yürür.
 
+## Önce sahibi anlamak
+
+Karar belgeleri sahiple yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Sahibin nasıl seçtiğini anlatan kısa bölümü orkestratör, yalnız sahibin göreceği bir şeyi seçen işlere aktarır. Bu adım ajanın muhakemesine dayanır; motor sohbetin yapıldığını denetlemez. Karar belgeleri hazırsa doğrudan başlatılabilir.
+
 ## Başlatma ve geçerli onaylar
 
 `init` ve `run` harness’i açmadan önce mühendislik hafızasını eşitler. Motor origin kimliğini, özel depoya erişimi, yerel ve uzak geçmişi ve uzak `main` ucunu denetler. Gönderilecek onaylı commit yoksa Git gönderim yolunu `--dry-run` ile yoklar. Denetim başarısızsa komut nedeni bildirir. Hafıza deposunun fetch ve push origin adreslerini, `main` dalını ve Git/GitHub kimlik bilgilerini denetleyip aynı komutu yeniden çalıştır. Uçlar eşleştiğinde yalnız izlenmeyen kavram notlarının bulunması kurulumu engellemez.

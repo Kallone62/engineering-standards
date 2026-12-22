@@ -90,12 +90,17 @@ def record(root, harness, payload):
 
 
 def session_guidance(root, harness, payload):
-    """Lead startup guidance, with the place of the owner's words when there are any."""
+    """Lead startup guidance: how to understand the owner, and where the owner's words are."""
     guidance = _state_machine.session_guidance(root, harness, payload)
     if os.environ.get(_models.GOAL_ATTEMPT_ENV):
         return guidance
     path = words_path(root, harness, payload)
-    if path is None or not path.is_file():
+    if path is None:
+        return guidance
+    understand = ("Sahip yeni bir ürün veya büyük bir değişiklik anlatıyorsa karar yazmadan önce şunu oku: "
+                  + (root / "engineering" / "project-understanding.md").as_posix())
+    guidance = guidance + "\n\n" + understand if guidance else understand
+    if not path.is_file():
         return guidance
     note = ("Sahibin bu projede yazdıkları, ajan notlarından ayrı ve kendi sözleriyle şurada: " + path.as_posix()
             + "\nÖnce onun sözleri gelir: ajan cevabı, notu veya özet bunlarla çelişiyorsa sahibin sözü geçerlidir. "
@@ -104,4 +109,4 @@ def session_guidance(root, harness, payload):
         note += "Sohbet özetlendi. Sürdürmeden önce bu oturumda yazdıklarını oradan oku."
     else:
         note += "Niyetinden emin değilsen önce orada ara, dosyanın tamamını okuma."
-    return guidance + "\n\n" + note if guidance else note
+    return guidance + "\n\n" + note

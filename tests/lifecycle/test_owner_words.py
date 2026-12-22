@@ -102,7 +102,9 @@ class OwnerWords(unittest.TestCase):
 
     def test_the_lead_is_told_where_the_words_are(self):
         payload = {"cwd": str(self.repo), "session_id": "abcdef123456"}
-        self.assertEqual(owner_words.session_guidance(self.root, "claude", payload), "")
+        first = owner_words.session_guidance(self.root, "claude", payload)
+        self.assertIn("engineering/project-understanding.md", first)
+        self.assertNotIn("owner-words", first)  # Nothing has been written yet.
         self.say("söz")
         start = owner_words.session_guidance(self.root, "claude", payload)
         self.assertIn(self.files()[0].as_posix(), start)
