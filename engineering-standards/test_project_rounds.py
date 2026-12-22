@@ -2,13 +2,15 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import time
+import unittest
 from unittest.mock import patch
 
 import goal
+import goal_roles
 import project
 import project_runtime
-from project_inputs import write_json
-from project_plan import registry, round_summary
+from project_inputs import RUNTIME, setup_definition, write_json
+from project_plan import LIGHT_AGENTS, STRONG_AGENTS, registry, round_summary
 from project_runtime import load
 import test_project
 from test_project import FINAL, MIDDLE, PRODUCT, QUESTIONS, SECOND
@@ -106,6 +108,21 @@ class Rounds(test_project.ProjectRun):
         self.assertEqual([name for name, _ in self.calls][1:], [SECOND, MIDDLE, FINAL])
 
 
+class ModelNotes(unittest.TestCase):
+    def test_every_agent_that_does_jobs_has_a_short_sourced_note(self):
+        setup = setup_definition("init", None)["constraints"][0]
+        for name in (*STRONG_AGENTS, *LIGHT_AGENTS, "ucretsiz"):
+            note = RUNTIME / f"model-{name}.md"
+            with self.subTest(name=name):
+                self.assertIn(note.name, setup)
+                text = note.read_text(encoding="utf-8")
+                self.assertRegex(text, r"Kaynak(lar)? \(.*20\d\d.*\).*https://")
+                self.assertLess(len(text), 1200)  # The orchestrator picks a line or two; it is not a manual.
+
+    def test_unattended_agents_know_that_nobody_can_answer(self):
+        for text in (goal_roles.GOAL_INSTRUCTIONS, goal_roles.JOB_INSTRUCTIONS):
+            self.assertIn("Nobody can answer you during this session", text)
+
+
 if __name__ == "__main__":
-    import unittest
     unittest.main()

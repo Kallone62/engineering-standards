@@ -215,7 +215,8 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
                "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "goal_roles", "goal_worker", "workers")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
-              "project-questions.md", "project-repair.md", "project-icm-license.txt", "worker_lanes.json")
+              "project-questions.md", "project-repair.md", "project-icm-license.txt", "worker_lanes.json",
+              "model-astra.md", "model-opus.md", "model-sol.md", "model-sonnet.md", "model-ucretsiz.md")
     files = [(runtime_source / (name + ".py"), name + "_sha256") for name in modules]
     files.extend((runtime_source / name, name + "_sha256") for name in assets)
     files.extend((runtime_source.parent / "docs" / name, name + "_sha256") for name in ("project-engine.md", "workers.md"))

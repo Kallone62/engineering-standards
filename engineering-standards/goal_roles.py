@@ -21,7 +21,8 @@ GOAL_ACTIONS = (
     "permissions, goal criteria or controller state. Do not commit/publish unless the "
     "owner's goal expressly authorizes it. Report concrete blockers and evidence. "
     "The independent reviewer, not your claim, evaluates the whole goal. "
-    "A verified increment may still leave the goal unfinished.")
+    "A verified increment may still leave the goal unfinished. Nobody can answer you during this session: "
+    "record a real product question where the project keeps them and finish everything it does not block.")
 GOAL_INSTRUCTIONS = (
     "Apply the shared engineering standards and inspect project decision/tracking records. "
     + GOAL_ACTIONS)
@@ -29,7 +30,7 @@ JOB_INSTRUCTIONS = (
     "You do one job of a larger project. This message and the inputs its contract names are all you need: "
     "read those, not the rest of the project, other jobs or their records. If something is missing, look "
     "where the contract points. If it is still missing, never guess; state exactly what is missing in your "
-    "record. The method is yours. Do the work and test it. Then write your own record in your own words: "
+    "record. Nobody can answer you during this session. The method is yours. Do the work and test it. Then write your own record in your own words: "
     "what you did, what you were thinking when you chose it, and anything you noticed that affects other jobs. "
     "Complete the learning reflection and decision review required by the lifecycle hook. Do not alter gates, "
     "permissions, goal criteria or controller state. Do not commit/publish unless the goal expressly "
