@@ -123,6 +123,11 @@ class ModelNotes(unittest.TestCase):
         for text in (goal_roles.GOAL_INSTRUCTIONS, goal_roles.JOB_INSTRUCTIONS):
             self.assertIn("Nobody can answer you during this session", text)
 
+    def test_a_job_agent_continues_on_details_but_never_invents_decisions(self):
+        # The model notes ask for reasonable assumptions; the fixed instructions must not forbid them.
+        self.assertIn("Never invent a fact or a product decision", goal_roles.JOB_INSTRUCTIONS)
+        self.assertIn("take the conservative option, record it and keep going", goal_roles.JOB_INSTRUCTIONS)
+
 
 if __name__ == "__main__":
     unittest.main()
