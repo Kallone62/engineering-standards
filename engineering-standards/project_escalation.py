@@ -17,6 +17,7 @@ AGENTS = {"fable": ("claude", "fable"), "opus": ("claude", "opus"), "astra": ("c
           "sol": ("codex", "gpt-6.2-sol"), "sonnet": ("claude", "sonnet")}
 # When one subscription is full, the job goes to its equal in the other tool.
 EQUALS = {"opus": "astra", "fable": "astra", "astra": "opus", "sol": "sonnet", "sonnet": "sol"}
+LONGEST_WAIT = 12 * 3600  # Longer than a night: a weekly window is the user's to plan around.
 # With --harness the whole project stays on one tool: its strong and its light model.
 SINGLE = {"codex": ("astra", "sol"), "claude": ("opus", "sonnet")}
 
@@ -53,24 +54,30 @@ def note_limit(state, harness, repo, since):
     return bool(reset)
 
 
-def wait_for_limit(root, repo, state, key, row, harness, deadline, store):
-    """Sleep until the needed tool opens. Return why the run must stop when it opens after the budget."""
+def pick_agent(repo, state, key, row, harness):
     if state.get("orchestrator") or harness == "codex":
         note_limit(state, "codex", repo, 0)
-    tool = choose_agent(state, key, row, harness)[0]
-    reset = state.get("limitler", {}).get(tool, 0)
-    if reset <= time.time():
-        return ""
+    return choose_agent(state, key, row, harness)
+
+
+def wait_for_limit(root, repo, state, tool, store):
+    """Sleep until the tool opens. Return the seconds slept and why the run must stop, if it must.
+
+    A free model has already written what it could; only the review and the paid agent need the
+    subscription. Waiting spends no tokens, so it is not taken from the user's budget."""
+    reset, started = state.get("limitler", {}).get(tool, 0), time.time()
+    if reset <= started:
+        return 0, ""
     store(root, repo, state)
     when = time.strftime("%d.%m %H:%M", time.localtime(reset))
-    if reset - time.time() >= goal.time_left(deadline):
-        return f"{tool} limiti {when} açılıyor; verilen süre ondan önce bitiyor. O saatten sonra run ile sürdür."
+    if reset - started > LONGEST_WAIT:
+        return 0, f"{tool} limiti {when} açılıyor. O saatten sonra run ile sürdür."
     print(f"{tool} limitinin açılması bekleniyor: {when}", flush=True)
     while time.time() < reset:
         if goal.pause_path(root, repo).exists():
-            return f"{tool} limiti beklenirken duraklatıldı."
+            return time.time() - started, f"{tool} limiti beklenirken duraklatıldı."
         time.sleep(min(30, max(1, reset - time.time())))
-    return ""
+    return time.time() - started, ""
 
 
 def out_of_limit(root, repo, state, native, started, store):

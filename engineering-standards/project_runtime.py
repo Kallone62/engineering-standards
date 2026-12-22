@@ -16,8 +16,8 @@ from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, pr
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_workers import draft
-from project_escalation import (SETUP, choose_agent, escalate, follow_wake, native_paths, out_of_limit, parked_path,
-                                retire_parked_jobs, wait_for_limit)  # noqa: F401
+from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
+                                pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
 
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
 
@@ -425,23 +425,23 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             goal.time_left(deadline)
             approved_product_checks(root, repo)
             spec = with_choices(repo, with_notes(definition(repo, rows[key], state["paths"]), state, key), rows[key], rows)
-        row = {} if key == SETUP else rows[key]
-        if waiting := wait_for_limit(root, repo, state, key, row, harness, deadline, store):
-            return stop_status(root, repo, state, deadline, "paused", waiting)
-        tool, model = choose_agent(state, key, row, harness)
+        tool, model = pick_agent(repo, state, key, {} if key == SETUP else rows[key], harness)
         native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
                 draft(root, repo, state, rows[key], native, deadline, store)
+            waited, reason = wait_for_limit(root, repo, state, tool, store)
+            deadline += waited
+            if reason:
+                return stop_status(root, repo, state, deadline, "paused", reason)
             started = time.monotonic()
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model,
                           desk=job_desk(repo, state, key, {} if key == SETUP else rows),
                           role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
             goal.store(root, repo, native)
-            stop = partial(stop_for_project_wait, root, repo, state, key)
-            native = goal.run(root, repo, native, started=started, stop=stop)
+            native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
             if out_of_limit(root, repo, state, native, started, store):
                 continue
             if native["status"] != "completed" and state["original_files"] is not None:

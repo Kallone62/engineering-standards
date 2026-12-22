@@ -25,9 +25,12 @@ def records(path, text):
 
 
 def claude_reset(home, cwd, since):
-    """The latest refusal in this project's sessions; an earlier session's refusal is not evidence for now."""
+    """The latest refusal in this project's sessions or in an independent review, which runs in its own folder.
+
+    A refusal from before `since` is not evidence for now."""
     resets = [0]
-    for path in (home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))).rglob("*.jsonl"):
+    own = (home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))).rglob("*.jsonl")
+    for path in (*own, *(home / "projects").glob("*-engineering-review-*/*.jsonl")):
         if path.stat().st_mtime >= since:
             for row in records(path, '"error":"rate_limit"'):
                 limit = row.get("quotaLimits") or {}

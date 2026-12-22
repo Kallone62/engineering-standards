@@ -119,6 +119,21 @@ class WorkerDrafts(Base):
         self.assertIn(record, self.tasks[0])
         self.assertIn("Boş özeti ayrı ele aldım.", self.wake.call_args_list[0].args[2])
 
+    def test_the_free_model_works_while_the_subscription_is_full_and_only_once(self):
+        state = self.plan()
+        with patch("project_runtime.wait_for_limit", return_value=(0, "limit dolu")):
+            stopped = self.run_queue(state, self.attempt)
+        self.assertEqual((stopped["status"], stopped["reason"]), ("paused", "limit dolu"))
+        self.assertEqual((self.repo / OWNED).read_text(encoding="utf-8"), "taslak = 1\n")
+        turns = []
+
+        def attempt(root, repo, native, deadline):
+            turns.append(goal_worker.first_turn(native))
+            return self.attempt(root, repo, native, deadline)
+        self.assertEqual(self.run_queue(load(self.root, self.repo), attempt)["status"], "ready")
+        self.assertTrue(turns[0])
+        self.assertEqual(len(self.tasks), 1)
+
     def test_the_record_is_always_the_free_models_own_words(self):
         for mode, words in (("report", "Son sözüm: test çalıştırmadım."), ("silent", None)):
             with self.subTest(mode):
