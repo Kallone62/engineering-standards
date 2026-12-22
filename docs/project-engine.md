@@ -182,7 +182,7 @@ Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`
 
 ### Harcama
 
-Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör, başlamamış bir işe küçük bilgiyi plan turu açmadan not olarak ekletir; kabul ölçütü değişmez.
+Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör başlamamış işe küçük bilgiyi plan turu açmadan not olarak ekletir; kabul ölçütü değişmez.
 
 ### Turlar: önce prototip
 
