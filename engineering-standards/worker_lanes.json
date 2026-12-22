@@ -7,11 +7,16 @@
     "longest_rest_seconds": 7200
   },
   "lanes": [
-    {"id": "nvidia-kimi", "adapter": "fcc", "model": "nvidia_nim/moonshotai/kimi-k3.1-pro"},
-    {"id": "openrouter-glm", "adapter": "fcc", "model": "open_router/z-ai/glm-5.3:free"},
+    {"id": "nvidia-kimi", "adapter": "fcc", "model": "nvidia_nim/moonshotai/kimi-k3.1-pro",
+     "not": "Şu sırayla ilerle: önce adı verilen girdileri oku, sonra örnek gösterilen dosyanın düzenini çıkar, sonra dosyaları yaz, en sonda her kabul ölçütüne tek tek bak."},
+    {"id": "openrouter-glm", "adapter": "fcc", "model": "open_router/z-ai/glm-5.3:free",
+     "not": "Yazmaya başlamadan önce kısa bir plan çıkar: hangi dosyada ne olacak. Sonra plana göre yaz ve sonucu bitiş koşullarıyla karşılaştır."},
     {"id": "zen-deepseek", "adapter": "zen", "model": "opencode/deepseek-v4.1-flash-free"},
-    {"id": "zen-muse", "adapter": "zen", "model": "opencode/muse-ember-1.1-free"},
-    {"id": "antigravity-hydrogen", "adapter": "antigravity", "model": "gemini-4-hydrogen-high"},
-    {"id": "antigravity-helium", "adapter": "antigravity", "model": "gemini-helium-high"}
+    {"id": "zen-muse", "adapter": "zen", "model": "opencode/muse-ember-1.1-free",
+     "not": "Bu tek ve sınırlı bir iş. Kapsamı genişletme; örnek gösterilen dosyanın düzenini izle ve istenen her dosyayı tamamla."},
+    {"id": "antigravity-hydrogen", "adapter": "antigravity", "model": "gemini-4-hydrogen-high",
+     "not": "Yukarıdaki sınırlar bağlayıcıdır. Eksik bir ayrıntıda makul bir varsayımla sürdür ve varsayımını kaydına yaz; işin bütün maddeleri bitmeden durma."},
+    {"id": "antigravity-helium", "adapter": "antigravity", "model": "gemini-helium-high",
+     "not": "Yukarıdaki sınırlar bağlayıcıdır. Eksik bir ayrıntıda makul bir varsayımla sürdür ve varsayımını kaydına yaz; işin bütün maddeleri bitmeden durma."}
   ]
 }

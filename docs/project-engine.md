@@ -174,7 +174,7 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 
 ### Modele göre iş metni
 
-Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`, `model-sol.md`, `model-sonnet.md`. Önce ücretsiz modele giden işler için tek ortak not `model-ucretsiz.md` kullanılır, çünkü çalışacak hat o anda seçilir. Orkestratör yalnız verdiği işlerin notlarını okur ve o işte gereken bir iki noktayı sözleşmeye kendi sözüyle katar. Notlar sağlayıcıların resmî kılavuzlarından çıkarılmıştır; kaynak, sürüm ve tarih dosyanın sonundadır. Yeni bir model kullanılmaya başlanınca notu kaynağından yenilenir.
+Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`, `model-sol.md`, `model-sonnet.md`. Önce ücretsiz modele giden işler için tek ortak not `model-ucretsiz.md` kullanılır; hangi hattın çalışacağı plan yazılırken bilinmez. O modele özel cümleyi motor, hattı seçtiği anda `worker_lanes.json` içindeki `not` alanından ekler; sıradaki hatta geçilince cümle de değişir. Orkestratör yalnız verdiği işlerin notlarını okur ve o işte gereken bir iki noktayı sözleşmeye kendi sözüyle katar. Notlar sağlayıcıların resmî kılavuzlarından çıkarılmıştır; kaynak, sürüm ve tarih dosyanın sonundadır. Yeni bir model kullanılmaya başlanınca notu kaynağından yenilenir.
 
 ### Turlar: önce prototip
 
