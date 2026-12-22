@@ -223,7 +223,7 @@ def native_review_data(request):
 
 
 def codex_review(executable, request, key, *, timeout=None, kind="codex"):
-    """One review for every native tool."""
+    """Review with any native tool."""
     from hook_runtime import render_context, verify_runtime_module
     verify_runtime_module(Path(__file__).resolve().parent, "method_admission")
     from method_admission import method_review_scope, verification_advice
