@@ -180,12 +180,9 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 
 Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`, `model-sol.md`, `model-sonnet.md`. Önce ücretsiz modele giden işler için tek ortak not `model-ucretsiz.md` kullanılır; hangi hattın çalışacağı plan yazılırken bilinmez. O modele özel cümleyi motor, hattı seçtiği anda `worker_lanes.json` içindeki `not` alanından ekler; sıradaki hatta geçilince cümle de değişir. Orkestratör yalnız verdiği işlerin notlarını okur ve o işte gereken bir iki noktayı sözleşmeye kendi sözüyle katar. Notlar sağlayıcıların resmî kılavuzlarından çıkarılmıştır; kaynak, sürüm ve tarih dosyanın sonundadır. Yeni bir model kullanılmaya başlanınca notu kaynağından yenilenir.
 
-### Harcamayı düşük tutan kurallar
+### Harcama
 
-- Düzeltme işi hafif modelle (Sol veya Sonnet) başlar; takılırsa güçlü modele yükselir.
-- Orkestratör, bekleyen bir işe eklenecek küçük bilgiyi kısa uyanışta not olarak bırakır. Motor notu o işin sınırlarına ekler, planlama turu açılmaz. Not kabul ölçütünü değiştirmez, başlamış veya bitmiş işe yazılmaz.
-- Son denetim, motorun zaten çalıştırdığı kontrolleri yinelemez ve yeni denetim aracı kurmaz; ürüne gözle bakar.
-- Kayıtlar kısa tutulur. 22 Aralık 2026 denemesinde güçlü modelin çıktısının yaklaşık dörtte biri proje kayıtlarına, yalnız %5'i ürüne gitmişti.
+Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör küçük bir bilgiyi, başlamamış işin sınırlarına not olarak ekletir; plan turu açılmaz ve kabul ölçütü değişmez. Son denetim, motorun çalıştırdığı kontrolleri yinelemez.
 
 ### Turlar: önce prototip
 
