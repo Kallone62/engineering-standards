@@ -28,6 +28,7 @@ from . import campaigns
 from . import release
 from . import state_machine
 from . import gates
+import owner_words
 from . import runner
 from . import cli
 
@@ -37,8 +38,9 @@ _OWNERS = {
     **dict.fromkeys(("evaluation_folder", "evaluation_start", "EVALUATION_FAILURES", "evaluation_failure_categories", "retain_process_review", "diagnostic_record", "diagnostic_report", "evaluation_finish", "evaluation_interrupt", "evaluation_report", "evaluation_all", "process_deficiencies", "project_samples", "cross_project_signals", "cross_project_evidence",), evaluation),
     **dict.fromkeys(("improvement_signals", "improvement_context", "campaign_area", "campaign_engine", "campaign_approval", "approve_campaign", "campaign_result_path", "run_approved_campaign", "campaign_context", "campaign_receipt", "DEPLOYMENT_WINDOW", "DEPLOYMENT_MIN_TURNS", "deployment_groups", "deployment_observations", "deployment_signals", "campaign_receipts", "acknowledge_campaigns", "standing_context",), campaigns),
     "adopt_campaign": release,
-    **dict.fromkeys(("scope", "active_turn", "turn_notes", "submit", "apply_submission", "session_guidance", "reflect", "resume_context", "restored_turn", "check_unresolved_stop_scope", "invalidate_failed_stop",), state_machine),
+    **dict.fromkeys(("scope", "active_turn", "turn_notes", "submit", "apply_submission", "reflect", "resume_context", "restored_turn", "check_unresolved_stop_scope", "invalidate_failed_stop",), state_machine),
     **dict.fromkeys(("mechanical_review_evidence",), gates),
+    "session_guidance": owner_words,
     **dict.fromkeys(("dispatch",), runner),
     **dict.fromkeys(("main",), cli),
 }
