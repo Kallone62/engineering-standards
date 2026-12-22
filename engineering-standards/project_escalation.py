@@ -24,7 +24,8 @@ def choose_agent(state, key, row, harness):
     strong, light = ("astra", "sol") if orchestrator else SINGLE[harness]
     if key == SETUP:
         return AGENTS[orchestrator or strong]
-    easy = row.get("zorluk") in ORDINARY and row.get("tur", "urun") == "urun"
+    # A repair has a known defect and evidence; if it proves hard, escalation still raises it.
+    easy = (row.get("zorluk") in ORDINARY and row.get("tur", "urun") == "urun") or row.get("tur") == "duzeltme"
     name = (row.get("yapan") if orchestrator else None) or (light if easy else strong)
     raised = state["jobs"].get(key, {}).get("goal_id") in state.get("raised", [])
     return AGENTS[strong if raised and name in LIGHT_AGENTS else name]

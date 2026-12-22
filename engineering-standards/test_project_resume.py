@@ -5,6 +5,7 @@ from unittest.mock import patch
 import goal
 import project_repairs
 import project_runtime
+from project_escalation import choose_agent
 from project_inputs import write_json
 from project_plan import registry
 from project_runtime import load
@@ -62,6 +63,37 @@ class ResumeAndRepairs(Base):
         with patch.object(project_repairs, "REVIEW", "Yeni motor cümlesi."):
             self.assertEqual(self.run_queue(load(self.root, self.repo), finish)["status"], "ready")
         self.assertEqual(told, [(MIDDLE, False), (FINAL, True)])
+
+    def test_a_small_remark_reaches_the_waiting_job_without_a_planning_turn(self):
+        state = self.install_plan()
+        told = {}
+        self.wake.side_effect = lambda agent, executable, text, timeout: {
+            "plan": "surdur", "siradaki": [], "neden": "Not yeter.",
+            "notlar": [{"is": MIDDLE, "not": "1024 genişliği de ölç."}, {"is": PRODUCT, "not": "Bitmiş işe not."},
+                       {"is": "uydurma", "not": "Yok."}] if f"Biten iş: {PRODUCT}" in text else []}
+
+        def attempt(root, repo, native, deadline):
+            told[native["spec"]["objective"]] = " ".join(native["spec"]["constraints"])
+            return self.receipt(native)
+
+        with patch.object(project_runtime, "approve_product"):
+            self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(list(told), [PRODUCT, MIDDLE, FINAL])
+        self.assertIn("1024 genişliği de ölç.", told[MIDDLE])
+        self.assertNotIn("1024", told[PRODUCT] + told[FINAL])
+        self.assertNotIn("Bitmiş işe not.", " ".join(told.values()))
+        first = load(self.root, self.repo)["orkestrator_kararlari"][0]
+        self.assertEqual(first["notlar"], [{"is": MIDDLE, "not": "1024 genişliği de ölç."}])
+
+    def test_a_repair_starts_light_and_is_raised_only_when_it_stalls(self):
+        for harness, models in (("claude", ["sonnet", "opus"]), ("codex", ["gpt-6.2-sol", "gpt-6.3-astra"])):
+            state = {"orchestrator": None, "jobs": {"d": {"goal_id": "g"}}, "raised": []}
+            row = {"tur": "duzeltme"}
+            chosen = [choose_agent(state, "d", row, harness)[1]]
+            state["raised"].append("g")
+            chosen.append(choose_agent(state, "d", row, harness)[1])
+            self.assertEqual(chosen, models)
+        self.assertEqual(choose_agent({"orchestrator": "opus", "jobs": {}}, "d", row, "claude")[1], "gpt-6.2-sol")
 
     def test_a_changed_project_contract_is_still_refused(self):
         state = self.install_plan()

@@ -4,7 +4,7 @@ Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal 
 
 ## Önce kullanıcıyı anlamak
 
-Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Orkestratör her işe, kararlardan ve tercihlerden yalnız o işi etkileyenleri nedenleriyle aktarır. İşi yapan niyeti anlayıp kararlar içinde en iyi yolu seçer; kararı değiştirecek bir öneriyi uygulamaz, kaydına yazar. Bu adım ajanın muhakemesine dayanır; motor sohbetin yapıldığını denetlemez. Karar belgeleri hazırsa doğrudan başlatılabilir.
+Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Orkestratör her işe, kararlardan ve tercihlerden yalnız o işi etkileyenleri nedenleriyle aktarır. İşi yapan niyeti anlayıp kararlar içinde en iyi yolu seçer; kararı değiştirecek bir öneriyi uygulamaz, kaydına yazar. Motor bu sohbetin yapıldığını denetlemez.
 
 ## Başlatma ve geçerli onaylar
 
@@ -179,6 +179,10 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 ### Modele göre iş metni
 
 Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`, `model-sol.md`, `model-sonnet.md`. Önce ücretsiz modele giden işler için tek ortak not `model-ucretsiz.md` kullanılır; hangi hattın çalışacağı plan yazılırken bilinmez. O modele özel cümleyi motor, hattı seçtiği anda `worker_lanes.json` içindeki `not` alanından ekler; sıradaki hatta geçilince cümle de değişir. Orkestratör yalnız verdiği işlerin notlarını okur ve o işte gereken bir iki noktayı sözleşmeye kendi sözüyle katar. Notlar sağlayıcıların resmî kılavuzlarından çıkarılmıştır; kaynak, sürüm ve tarih dosyanın sonundadır. Yeni bir model kullanılmaya başlanınca notu kaynağından yenilenir.
+
+### Harcama
+
+Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör başlamamış işe küçük bilgiyi plan turu açmadan not olarak ekletir; kabul ölçütü değişmez.
 
 ### Turlar: önce prototip
 
