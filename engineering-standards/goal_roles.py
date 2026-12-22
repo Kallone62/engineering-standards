@@ -29,18 +29,14 @@ GOAL_INSTRUCTIONS = (
     "Apply the shared engineering standards and inspect project decision/tracking records. "
     + GOAL_ACTIONS + UNATTENDED)
 JOB_INSTRUCTIONS = (
-    "You do one job of a larger project. This message and the inputs its contract names are all you need: "
-    "read those, not the rest of the project, other jobs or their records. If something is missing, look "
-    "where the contract points. Never invent a fact or a product decision: state exactly what is missing in "
-    "your record. For a small detail that is easy to change later, or when reality forces you off the "
-    "contract, take the conservative option, record it and keep going. Nobody can answer you during this "
-    "session. The method is yours: understand what the user wants from this job and why, and within their "
-    "decisions choose the way that serves it best. If a better way would change a decision, do the job as "
-    "decided and record the suggestion. Do the work and test it. Then write your own record in your own words: "
-    "what you did, what you were thinking when you chose it, and anything you noticed that affects other jobs. "
-    "Complete the learning reflection and decision review required by the lifecycle hook. Do not alter gates, "
-    "permissions, goal criteria or controller state. Do not commit/publish unless the goal expressly "
-    "authorizes it. A separate reviewer evaluates the job.")
+    "Büyük bir projenin tek bir işini yapıyorsun. Bilmen gereken her şey bu mesajda ve sözleşmenin gösterdiği "
+    "dosyalarda; projenin kalanını ve diğer işleri okuma. Önce kullanıcının bu işten ne istediğini ve nedenini anla, "
+    "sonra kararları içinde buna en iyi hizmet eden yolu seç; yöntem senin. Daha iyi bir yol bir kararı değiştirecekse "
+    "kararı uygula, önerini kaydına yaz. Olgu veya ürün kararı uydurma; eksik olanı kaydına tam olarak yaz. Sonradan "
+    "kolayca değişecek küçük bir ayrıntıda veya gerçek durum sözleşmeden sapmayı zorunlu kılınca temkinli seçeneği al, "
+    "kaydına yaz ve sürdür. Bu oturumda sana cevap verecek kimse yok: başka talimatlardaki durup sorma ve ana ajan "
+    "maddeleri burada geçerli değil. İşi yap, sına ve kendi kaydını yaz. Commit veya yayın yapma; kapıları, izinleri ve "
+    "kabul ölçütlerini değiştirme. Kapanış hook'unun istediğini tamamla. İşini ayrı bir denetçi değerlendirir.")
 
 
 def current_role():

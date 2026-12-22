@@ -56,11 +56,12 @@ def capture_tree(repo):
 
 def task_text(repo, row, record):
     target = read_json(repo, row["hedef"])
-    lines = [target["objective"], "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip()]
+    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip()]
     if row.get("karar_atiflari"):
         lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
-    lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"]),
-              "", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
+    if target["constraints"]:
+        lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"])]
+    lines += ["", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
               "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in row["sahiplik"]),
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
               "sonraki işleri etkileyen ne fark ettin. Testleri çalıştırmadığını açıkça belirt."]

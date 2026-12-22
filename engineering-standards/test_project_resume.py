@@ -3,8 +3,10 @@ import copy
 from unittest.mock import patch
 
 import goal
+import project_plan
 import project_repairs
 import project_runtime
+import project_workers
 from project_escalation import choose_agent
 from project_inputs import write_json
 from project_plan import registry
@@ -94,6 +96,39 @@ class ResumeAndRepairs(Base):
             chosen.append(choose_agent(state, "d", row, harness)[1])
             self.assertEqual(chosen, models)
         self.assertEqual(choose_agent({"orchestrator": "opus", "jobs": {}}, "d", row, "claude")[1], "gpt-6.2-sol")
+
+    def test_every_agent_hears_the_reason_and_each_limit_once(self):
+        state = self.install_plan()
+        messages = []
+
+        def attempt(root, repo, native, deadline):
+            messages.append((native["spec"]["objective"], native["spec"]["constraints"]))
+            return self.receipt(native)
+
+        with patch.object(project_runtime, "approve_product"):
+            self.run_queue(state, attempt)
+        self.assertEqual(messages[0][1][0], "Neden: Kullanıcı bir bakışta görsün.")
+        row = registry(self.repo)["sira"][0]
+        task = project_workers.task_text(self.repo, row, "is-kayitlari/x.md")
+        self.assertEqual(task.splitlines()[:2], [PRODUCT, "Neden: Kullanıcı bir bakışta görsün."])
+        self.assertNotIn("Sınırlar:", task)  # They are in the contract, not a second time here.
+
+    def test_a_new_plan_without_a_reason_or_with_repeated_limits_is_refused(self):
+        self.make_plan()
+        rows = registry(self.repo)["sira"]
+        for change, message in ((lambda row: row.pop("neden"), "neden alanına"),
+                                (lambda row: row.update(neden="  "), "neden alanına")):
+            changed = copy.deepcopy(rows)
+            change(changed[0])
+            self.set_rows(changed)
+            with self.assertRaisesRegex(ValueError, message):
+                project_plan.check(self.repo, setup=True)
+        self.set_rows(rows)
+        value = project_runtime.read_json(self.repo, rows[0]["hedef"])
+        write_json(self.repo, rows[0]["hedef"], {**value, "constraints": ["Alanı koru"]})
+        with self.assertRaisesRegex(ValueError, "sınırları yalnız sözleşmede yaz"):
+            project_plan.check(self.repo, setup=True)
+        project_plan.check(self.repo)  # A plan accepted before this rule keeps running.
 
     def test_a_changed_project_contract_is_still_refused(self):
         state = self.install_plan()
