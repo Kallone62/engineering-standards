@@ -151,3 +151,14 @@ uncertainty with missing-data sensitivity. Report task correctness, system
 reliability, quality, time, complete or explicitly missing cost/usage, human
 intervention and failures individually, never average away a binding violation.
 A small public pilot is not grounds to expand autonomous write scope.
+
+## Yönerge sınavları ve sürtünme döngüsü
+
+`engineering-standards/exams.py`, ajanlara giden yönergeleri o yönergeyi gerçekte alan modellerle, küçük ve uydurma durumlarda sınar. Cevabı düz kod denetler, sonuç yönergenin özetiyle birlikte `exam-results.json` dosyasına yazılır.
+
+- `python exams.py status` model çağırmadan hangi sınavın güncel olmadığını gösterir. Yönerge değişip sınavı yenilenmediyse birim testleri kalır.
+- `python exams.py run` yalnız güncel olmayanları çalıştırır ve abonelik limitinden harcar.
+- `python exams.py run --without-rule` ilgili kuralı çıkarıp sınavın bunu fark edip etmediğini ölçer. Kuralsız da geçilen sınav gerilemeyi yakalar, ama kuralın işe yaradığını kanıtlamaz.
+- Üç deneme küçük bir örnektir; tek cevabın değişmesi gürültü sayılır.
+
+`friction.py` motorun kendi sorunlarını yerel bir dosyada toplar: güçlü modele geçiş, yeniden planlama, çok turda kabul, sessiz oturum ve iş ajanının kaydında `Motor:` ile başlayan satırlar. En az üç kez ve iki ayrı işte görülen sorun oturum başında konuşan ortağa bildirilir. Motor kendini değiştirmez; kararı kullanıcı verir. Karar `friction.py close <kimlik> cozuldu|istemiyor` ile kaydedilir.

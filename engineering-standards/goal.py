@@ -21,9 +21,9 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard"):
+for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard", "friction"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
-import goal_roles, goal_worker, session_watch
+import friction, goal_roles, goal_worker, session_watch
 from clean_session import session_options
 from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
 from review_findings import evaluate_receipt, obstacle_key, open_findings, persistent, turn_history
@@ -450,7 +450,7 @@ def run(root, repo, state, *, started=None, stop=None):
             if pause_requested(root, repo, state) or (stop and stop(state)):
                 state.update(status="paused", reason="")
                 break
-            row = session_watch.persist(lambda: run_attempt(root, repo, state, deadline))
+            row = session_watch.persist(lambda: run_attempt(root, repo, state, deadline), lambda: friction.note(root, repo, state["goal_id"][:12], "sessiz-oturum"))
             time_left(deadline)
             state["status"] = record(state, row)
             print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)
