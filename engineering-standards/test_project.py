@@ -32,9 +32,7 @@ LOCATIONS = {"sorular": QUESTIONS, "bulgular": FINDINGS, "bulgu_girdileri": INTA
 
 class ProjectFixture(ProjectTestSupport, unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.repo = self.root / "sandbox"
         self.repo.mkdir()
         self.isolate_harness_fixture()
