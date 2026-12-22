@@ -278,6 +278,7 @@ class ProjectChecks(ProjectFixture):
 class ProjectRun(ProjectFixture):
     def setUp(self):
         super().setUp()
+        goal.configure_cli_output()  # The commands do this before any Turkish progress line.
         self.calls = []
         self.addCleanup(patch.stopall)
         patch.object(goal, "native_path", return_value=self.native_executable).start()
