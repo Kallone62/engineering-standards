@@ -10,6 +10,7 @@ import lifecycle as life
 from hook_runtime import configured_checks, read_text, validate_checks
 from project_inputs import RUNTIME, write_once
 from project_plan import QUEUE, path_in, registry, sha_file
+from review_session import KINDS
 
 CHECKS = "engineering/checks.json"
 CONTROL_LIST_CHANGED = "Kontrol listesi doğrulanmış kurulum makbuzundan sonra değişti. revise gerekir."
@@ -96,19 +97,20 @@ def refresh_reviewer(root, repo, state, owner_call, persist, confirm_idle):
     except (FileNotFoundError, assurance.ReviewerChanged):
         pass
     bootstrap = next((event for event in reversed(state["approvals"]) if event["kind"] == "bootstrap"), {})
-    if (state["managed_policy"] != approved or old.get("kind") != "codex"
+    if (state["managed_policy"] != approved or old.get("kind") not in KINDS
             or bootstrap.get("automatic_codex") is not True):
         raise ValueError(f"Onaylı bağımsız inceleyici silinmiş veya değişmiş ({old['path']}). "
                          "Otomatik olarak değiştirilemez. Onayladığınız sürümü aynı konuma geri yükleyin.")
     if goal.state_path(root, repo).exists():
         goal.recover(goal.load(root, repo), confirm_idle)
     try:
-        path = goal.native_path("codex", state.get("executables", {}).get("codex"))
+        path = goal.native_path(old["kind"], state.get("executables", {}).get(old["kind"]))
         new = {**old, "path": str(path), "sha256": sha_file(path)}
         assurance.reviewer_path(repo, new)
     except (OSError, ValueError) as exc:
-        raise ValueError("Bağımsız inceleme için güncel Codex bulunamadı veya doğrulanamadı. "
-                         "Codex kurulumunu kontrol edip projeyi yeniden sürdürün.") from exc
+        name = old["kind"].capitalize()
+        raise ValueError(f"Bağımsız inceleme için güncel {name} bulunamadı veya doğrulanamadı. "
+                         f"{name} kurulumunu kontrol edip projeyi yeniden sürdürün.") from exc
     config["assurance"]["reviewer"] = new
     authorize(root, repo, state, config, owner_call, persist, previous_policy=approved,
               reviewer_change={"old_reviewer": old, "new_reviewer": new})
@@ -123,16 +125,19 @@ def prepare_bootstrap(root, repo, state, reviewer, harness, persist):
         return
     automatic = reviewer is None
     if automatic:
-        if harness != "codex" and not state.get("orchestrator"):
+        # A project on one tool also reviews with it, in a separate session; mixed projects use Codex.
+        kind = "codex" if state.get("orchestrator") else harness
+        if kind not in KINDS:
             raise ValueError(f"Bağımsız inceleyici gerekli. {REVIEWER_HINT}")
         try:
-            reviewer = goal.native_path("codex", state.get("executables", {}).get("codex"))
+            reviewer = goal.native_path(kind, state.get("executables", {}).get(kind))
         except (OSError, ValueError) as exc:
-            raise ValueError(f"Bağımsız inceleyici için native Codex çalıştırılabilir dosyası gerekli. "
+            raise ValueError(f"Bağımsız inceleyici için native {kind.capitalize()} çalıştırılabilir dosyası gerekli. "
                              f"{REVIEWER_HINT} Ayrıntı: {exc}") from exc
     reviewer = Path(reviewer).absolute()
     try:
-        pinned = {"kind": "python" if reviewer.suffix.lower() == ".py" else "codex",
+        pinned = {"kind": "python" if reviewer.suffix.lower() == ".py" else
+                  "claude" if reviewer.stem.lower() == "claude" else "codex",
                   "path": str(reviewer), "sha256": sha_file(reviewer)}
         assurance.reviewer_path(repo, pinned)
     except (OSError, ValueError) as exc:
