@@ -38,7 +38,7 @@ OPENCODE_DENIED = {("external_directory", "*"), ("shell", "*"), ("execute", "*")
 ANTIGRAVITY_SETTINGS = {"permissions": {"deny": [
     "read_file(.env)", "read_file(ayarlar.yerel.json)", "command(*)", "unsandboxed(*)",
     "mcp(*)", "read_url(*)", "execute_url(*)"]}}
-RULES = """Sen tek bir görevi yapan görev ajanısın. Yalnız bulunduğun klasördeki dosyaları oku ve değiştir; komut çalıştırma, klasör dışına çıkma. Testleri görevi veren çalıştıracak. Test dosyalarını görev açıkça istemedikçe değiştirme. Bitince yaptığını ve emin olmadığın yeri kısaca yaz.
+RULES = """Sen tek bir görevi yapan görev ajanısın. Yalnız bulunduğun klasördeki dosyaları oku ve değiştir; komut çalıştırma, klasör dışına çıkma. Testleri görevi veren çalıştıracak. Test dosyalarını görev açıkça istemedikçe değiştirme. Görevin niyetini anla ve verilen kararlar içinde ona en iyi hizmet eden yolu seç; daha iyi bir yol bir kararı değiştirecekse kararı uygula, önerini yaz. Bitince yaptığını ve emin olmadığın yeri kısaca yaz.
 
 GÖREV
 """

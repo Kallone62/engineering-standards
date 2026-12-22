@@ -8,6 +8,7 @@ from unittest.mock import patch
 import goal
 import goal_roles
 import project
+import workers
 import project_runtime
 from project_inputs import RUNTIME, setup_definition, write_json
 from project_plan import LIGHT_AGENTS, STRONG_AGENTS, registry, round_summary
@@ -119,10 +120,12 @@ class ModelNotes(unittest.TestCase):
                 self.assertRegex(text, r"Kaynak(lar)? \(.*20\d\d.*\).*https://")
                 self.assertLess(len(text), 1200)  # The orchestrator picks a line or two; it is not a manual.
 
-    def test_the_owners_way_of_choosing_reaches_only_jobs_they_will_see(self):
+    def test_a_job_sees_the_intent_and_only_the_decisions_that_affect_it(self):
         self.assertIn("**Kullanıcı böyle seçer:**", (RUNTIME / "project-understanding.md").read_text(encoding="utf-8"))
-        self.assertIn("onun göreceği bir şeyi (metin, görünüş, davranış) seçen işe ilgili satırlarını kat",
+        self.assertIn("yalnız bu işi etkileyenleri, nedenleriyle birlikte kat",
                       setup_definition("init", None)["constraints"][0])
+        self.assertIn("within their decisions choose the way that serves it best", goal_roles.JOB_INSTRUCTIONS)
+        self.assertIn("kararı uygula, önerini yaz", workers.RULES)
 
     def test_unattended_agents_know_that_nobody_can_answer(self):
         for text in (goal_roles.GOAL_INSTRUCTIONS, goal_roles.JOB_INSTRUCTIONS):
