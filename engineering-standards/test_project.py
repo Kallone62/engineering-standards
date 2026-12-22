@@ -518,7 +518,8 @@ class ProjectRun(ProjectFixture):
         self.assertEqual(load(self.root, self.repo)["done"], {})
 
     def test_owner_question_yields_active_slot_and_independent_goals_run(self):
-        state = self.install_plan(second=True)
+        with patch("project_plan.check_rounds"):  # A plan accepted before rounds existed.
+            state = self.install_plan(second=True)
         def ask(root, repo, native, deadline):
             if native["spec"]["objective"] == PRODUCT:
                 self.calls.append((PRODUCT, deadline))

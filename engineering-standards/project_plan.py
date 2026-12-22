@@ -316,6 +316,40 @@ def questions(repo, rows, locations=None):
     return result
 
 
+def showings(repo, rows, locations):
+    """Jobs that end a round with something the owner can open, each with the question that waits for that look."""
+    asked = {item["id"]: item for item in read_json(repo, locations["sorular"])}
+    result = {}
+    for name, row in rows.items():
+        if not row.get("gosterim"):
+            continue
+        question = asked.get(row["gosterim"])
+        if row.get("tur", "urun") != "urun" or not question or not question.get("engelleyici"):
+            raise ValueError(f"gosterim, bir ürün işinde engelleyici bir sorunun kimliği olmalı: {name}")
+        if not nonempty(question.get("soru")):
+            raise ValueError(f"{question['id']} için soru alanına sahibin ürünü nasıl açacağını ve neye bakacağını yaz.")
+        result[name] = question
+    return result
+
+
+def check_rounds(repo, rows, locations):
+    """The first round ends with a prototype; nothing beyond a round starts before the owner has looked."""
+    shown = showings(repo, rows, locations)
+    if not shown and sum(row.get("tur", "urun") == "urun" for row in rows.values()) > 1:
+        raise ValueError("Birden çok ürün işi olan planda ilk tur prototiple bitmeli: prototip işine gosterim "
+                         "alanıyla sahibin onay sorusunun kimliğini yaz.")
+    for name, question in shown.items():
+        before, pending = set(), [name]
+        while pending:
+            key = pending.pop()
+            before.add(key)
+            pending.extend(set(rows[key].get("depends_on", [])) - before)
+        missing = rows.keys() - before - set(question.get("hedefler", []))
+        if question.get("yanit") is None and missing:
+            raise ValueError(f"{question['id']} sorusu {name} sonrasındaki bütün işleri bekletmeli. Eksik hedefler: "
+                             + ", ".join(sorted(missing)))
+
+
 def finding_rows(repo, rows, locations, *, inbox=False):
     name = locations["bulgu_girdileri" if inbox else "bulgular"]
     value = read_json(repo, name)
@@ -407,6 +441,8 @@ def check(repo, record=None, *, state=None, setup=False):
     document(repo, locations["devir"], locations.get("devir_bolumu"))
     check_specs(repo, rows, decisions, record)
     opened = questions(repo, rows, locations)
+    if setup or (state or {}).get("setup"):  # Plans accepted before this rule keep running.
+        check_rounds(repo, rows, locations)
     found = finding_rows(repo, rows, locations)
     intake = finding_rows(repo, rows, locations, inbox=True)
     for key in intake.keys() & found.keys():
@@ -414,3 +450,15 @@ def check(repo, record=None, *, state=None, setup=False):
             raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
     entries = system_decisions(repo, locations, rows, decisions, state, setup=setup)
     return rows, final, opened, found, intake, entries
+
+
+def round_summary(repo, state):
+    """What the owner needs for the look the queue is waiting for; empty when it waits for something else."""
+    rows, _, opened, *_ = check(repo, state=state)
+    locations = record_paths(repo)
+    for name, question in showings(repo, rows, locations).items():
+        if name in state["done"] and question["id"] in opened:
+            choices = "\n".join(f"- {key}: {result}" for key, result in question["secenekler"].items())
+            return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n\n"
+                    f"{question['soru'].strip()}\n{choices}\n\nYönü değiştirmek için revise --feedback-text ile yaz.")
+    return ""

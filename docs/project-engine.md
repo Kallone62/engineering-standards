@@ -163,7 +163,7 @@ Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlay
 Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesinde `--no-workers` ver. Müşteri projesinde kullanmak için sahibin açık onayıyla `--workers` ver. İki seçim de sonraki çağrılarda korunur.
 
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
-- Kurulum ajanı zor işi çekirdeğe indirir: tasarım, ortak iskelet ve örnek alınacak ilk parça. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
+- Kurulum ajanı zor işi çekirdeğe indirir. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
 - Kolay ve orta ürün işinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
@@ -171,6 +171,15 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 - Kaydını ücretsiz model kendisi yazar. Dosyayı yazmadıysa kapanış iletisi aynen kayıt olur.
 - Bütün hatlar kapalıysa, model takılırsa veya taslak alınamazsa işi ana ajan yapar. İşçiye kalan sürenin en çok yarısı verilir.
 - `status` çıktısındaki `isci_taslaklari` her taslağın sonucunu, modelini, denenen hatları ve alınan dosyaları gösterir.
+
+### Turlar: önce prototip
+
+Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tur, sahibin yönü görebileceği en küçük bütün ürünle biter; görünüş ve kapsam kaba kalabilir, sonradan değiştirmesi pahalı temel baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki turlardadır.
+
+- Prototip işi `gosterim` alanında engelleyici bir sorunun kimliğini taşır. Sorunun `soru` alanı sahibe ürünü nasıl açacağını, neye bakacağını ve neyin bilerek kaba olduğunu anlatır. Soru, prototipin öncesinde kalmayan bütün işleri hedefler.
+- Birden çok ürün işi olan planda bu alan veya sorunun bağları eksikse kurulum ve revizyon geçmez. Kural gelmeden önce kabul edilmiş planlar çalışmaya devam eder.
+- Prototip kapanınca motor `owner_question` ile durur ve soruyu yazar. Sahip beklediği yönü gördüyse yanıtı soru kaydına yazılır ve `run` sürdürür; görmediyse `revise --feedback-text` kalan turları yeniden planlar. Onaylanmış prototip yeniden yapılmaz.
+- Orkestratör, yönün yeniden değişebileceği sonraki bir turun son işine de `gosterim` verebilir.
 
 Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
