@@ -211,8 +211,11 @@ def setup_definition(action, feedback, *, mode=None):
                       "acceptance_criteria": {
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
                           "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu.",
-                          "product_checks": "Kayıttaki ürün kontrol komutlarının kapsamı, çağırdıkları kod ve "
-                                            "kanıtı bağımsız olarak incelendi. Yaşam döngüsü sınırları korunuyor.",
+                          "product_checks": "Kayıttaki ürün kontrol komutları ve çağırdıkları kod bağımsız olarak incelendi: "
+                                            "mevcut izinler ve yaşam döngüsü sınırları içinde çalışıyor ve sınadıkları "
+                                            "davranış kararlardan geliyor. Ürün henüz yokken kontrolün yakalamadığı "
+                                            "durumlar ret nedeni değildir. Kararlara uygunluk, işler ve son denetim "
+                                            "kapanırken ürünün kendisinde aranır.",
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor."}})
 
 

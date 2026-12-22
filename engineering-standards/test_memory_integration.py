@@ -90,10 +90,25 @@ class RealMemoryTests(unittest.TestCase):
             again = lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault,
                                                lifecycle.fingerprint(project))
             self.assertEqual(state["submission_sha256"], again["submission_sha256"])
+            # After a rejected review the same turn resubmits its own note as a whole new text.
+            proposal["notes"][0]["text"] = content.replace("submission fixture", "corrected ığüşöç fixture")
+            lifecycle.submit(root, token, proposal, project)
+            state = lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault,
+                                               lifecycle.fingerprint(project))
+            new_note = lifecycle.memory(vault, "note-read", new_source, "--must-exist")
+            self.assertIn("corrected ığüşöç fixture", new_note["content"])
+            self.assertNotIn("submission fixture", new_note["content"])
+            self.assertEqual(new_note["content"].count("# Synthetic learning"), 1)
+            self.assertEqual(state["reflection"]["notes"][new_source], new_note["sha256"])
+            # A later turn does not own the note and must edit it by version.
+            token = begin("d" * 64)
+            lifecycle.submit(root, token, dict(proposal, notes=[{"source": new_source, "text": content}]), project)
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault, lifecycle.fingerprint(project))
             token = begin("c" * 64)
             proposal = {"decision_review": "fixture", "experience": "synthetic test edit",
                         "notes": [{"source": new_source, "expected_sha256": new_note["sha256"],
-                                   "edits": [{"old": "synthetic submission fixture", "new": "synthetic revised fixture"}]}]}
+                                   "edits": [{"old": "synthetic corrected ığüşöç fixture", "new": "synthetic revised fixture"}]}]}
             lifecycle.submit(root, token, proposal, project)
             state = lifecycle.apply_submission(root, project, p, lifecycle.load(p), vault,
                                                lifecycle.fingerprint(project))

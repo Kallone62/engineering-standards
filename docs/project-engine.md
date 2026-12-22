@@ -161,6 +161,7 @@ Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlay
 Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesinde `--no-workers` ver. Müşteri projesinde kullanmak için sahibin açık onayıyla `--workers` ver. İki seçim de sonraki çağrılarda korunur.
 
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
+- Kurulum ajanı zor işi çekirdeğe indirir: tasarım, ortak iskelet ve örnek alınacak ilk parça. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
 - Kolay ve orta ürün işinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
@@ -168,6 +169,8 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 - Kaydını ücretsiz model kendisi yazar. Dosyayı yazmadıysa kapanış iletisi aynen kayıt olur.
 - Bütün hatlar kapalıysa, model takılırsa veya taslak alınamazsa işi ana ajan yapar. İşçiye kalan sürenin en çok yarısı verilir.
 - `status` çıktısındaki `isci_taslaklari` her taslağın sonucunu, modelini, denenen hatları ve alınan dosyaları gösterir.
+
+Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
 `standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
