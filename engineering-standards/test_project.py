@@ -84,7 +84,7 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
                  "gerekce": "Ürün tamamlanınca bağımsız gözlem gerekir.", "hedefler": [FINAL],
                  "ilkeler": ["Bağımsız doğrulama"], "dayandigi_kararlar": ["K1"],
                  "elenen_secenekler": {}, "secenek_yok_gerekcesi": "Son denetim zorunlu."}])
-        self.set_rows(rows, kayitlar=dict(LOCATIONS), urun_kontrolleri=[
+        self.set_rows(self.seen_prototype(rows, QUESTIONS), kayitlar=dict(LOCATIONS), urun_kontrolleri=[
             {"name": "ürün testi", "argv": ["python", "-m", "unittest"]}])
         return rows
 
@@ -518,8 +518,7 @@ class ProjectRun(ProjectFixture):
         self.assertEqual(load(self.root, self.repo)["done"], {})
 
     def test_owner_question_yields_active_slot_and_independent_goals_run(self):
-        with patch("project_plan.check_rounds"):  # A plan accepted before rounds existed.
-            state = self.install_plan(second=True)
+        state = self.install_plan(second=True)
         def ask(root, repo, native, deadline):
             if native["spec"]["objective"] == PRODUCT:
                 self.calls.append((PRODUCT, deadline))

@@ -22,6 +22,7 @@ class Rounds(test_project.ProjectRun):
     def rounds(self, targets=(SECOND, MIDDLE, FINAL), blocking=True, answer=None, marked=(PRODUCT,)):
         rows = self.make_plan(second=True)
         for row in rows:
+            row.pop("gosterim", None)
             if row["id"] in marked:
                 row["gosterim"] = ASK
         self.set_rows(rows)

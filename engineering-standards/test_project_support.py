@@ -4,6 +4,7 @@ import os
 from unittest.mock import patch
 
 import goal
+from project_inputs import write_json
 from project_plan import sha_file
 
 
@@ -18,6 +19,16 @@ class ProjectTestSupport:
         self.reviewer.write_text("# Independent reviewer fixture, not executed.\n", encoding="utf-8")
         self.native_executable = self.root / ("codex.exe" if os.name == "nt" else "codex")
         self.native_executable.write_bytes(b"Native harness fixture, not executed.\n")
+
+    def seen_prototype(self, rows, questions):
+        """Plans with several product jobs need a first round; here the owner has already looked at it."""
+        if sum("sahiplik" in row for row in rows) > 1:
+            rows[0]["gosterim"] = "Yön"
+            write_json(self.repo, questions, [{"id": "Yön", "engelleyici": True, "soru": "Özete bak.",
+                                               "hedefler": [row["id"] for row in rows[1:]],
+                                               "secenekler": {"Devam": "Sürer.", "Değişsin": "Yenilenir."},
+                                               "yanit": "Devam"}])
+        return rows
 
     def status_report(self, output):
         for line in reversed(output.splitlines()):
