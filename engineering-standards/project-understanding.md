@@ -22,7 +22,7 @@ Bir mesajda tek soru sor. Ardından şu dört şey açığa çıkmadan ürünü 
 - **Söylediği:** ne istediği, kimin için, neden.
 - **Bilmediğini bildiği:** kararsız olduğu yerler. Önce cevabı ürünü en çok değiştirecek olanı seç. Seçenekleri ürünün sonucu ve örnek bir durumla anlat.
 - **Görünce tanıyacağı:** zevk ve çalışma biçimi. Tarif istemek yerine göster: birbirinden gerçekten farklı birkaç kaba örnek, onun beğendiği bir ürün veya örnek bir gün. Ekranı olmayan üründe örnek, farklı çalışma biçimleridir. Neyi tuttuğunu ve neyi attığını ayrı yaz.
-- **Hiç aklına gelmeyen:** bu tür ürünlerde iyinin nasıl göründüğünü ve nerede takılındığını araştır, yeri geldikçe sade dille aç.
+- **Hiç aklına gelmeyen:** bu tür ürünlerde iyinin nasıl göründüğünü ve nerede takılındığını, bu işte paranın veya zamanın asıl nerede kaybolduğunu araştır; en önemlisini sohbet bitmeden sade dille aç, belgeye soru olarak bırakmakla yetinme.
 
 Cevabı amaçtan veya kararlarından çıkanı sorma; sonucunu yazıp topluca onayına sun. Verdiği örneği kapsamın sınırı sanma. Bir sözü iki farklı ürüne çıkıyorsa ya da iki sözü çelişiyorsa kendin seçme: iki okumayı da söyle, hangisini kastettiğini sor. Bu, diğer sorulardan önce gelir. İsteksiz bir "olabilir" kesin karar değildir, üstüne büyük iş kurulmadan yeniden göster.
 
