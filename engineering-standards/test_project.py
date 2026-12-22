@@ -84,7 +84,7 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
                  "gerekce": "Ürün tamamlanınca bağımsız gözlem gerekir.", "hedefler": [FINAL],
                  "ilkeler": ["Bağımsız doğrulama"], "dayandigi_kararlar": ["K1"],
                  "elenen_secenekler": {}, "secenek_yok_gerekcesi": "Son denetim zorunlu."}])
-        self.set_rows(rows, kayitlar=dict(LOCATIONS), urun_kontrolleri=[
+        self.set_rows(self.seen_prototype(rows, QUESTIONS), kayitlar=dict(LOCATIONS), urun_kontrolleri=[
             {"name": "ürün testi", "argv": ["python", "-m", "unittest"]}])
         return rows
 

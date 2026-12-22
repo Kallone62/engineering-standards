@@ -18,7 +18,7 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
 from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
-                          check, decision_rows, record_paths, registry)
+                          check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
                              setup_review_evidence, stop_status, store)
@@ -162,6 +162,7 @@ def execute(root, repo, args, started):
         if result["status"] == "ready":
             print(ready_summary(repo, load(root, repo)))
         if result["status"] == "owner_question":
+            print(round_summary(repo, load(root, repo)))
             return OWNER_QUESTION
         return 0 if result["status"] in ("ready", "paused") else CHECK_ERROR
 
