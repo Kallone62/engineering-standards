@@ -12,7 +12,6 @@ from pathlib import Path
 import queue
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -23,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assurance
 import goal
 from lifecycle import storage as life
+from session_watch import stop_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 LANES = Path(__file__).resolve().with_name("worker_lanes.json")
@@ -186,16 +186,6 @@ def read_event(line):
             return "error", str(result.get("error") or result.get("status"))
         return "done", str(result.get("response", ""))
     return None, ""
-
-
-def stop_tree(process):
-    if process.poll() is None:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        else:
-            os.killpg(process.pid, signal.SIGKILL)
-    process.wait(timeout=30)
 
 
 def attempt(argv, env, cwd, log, limits):

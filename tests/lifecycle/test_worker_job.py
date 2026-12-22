@@ -57,7 +57,7 @@ class WorkerJob(LifecycleFixture):
                 goal_worker.close(self.root, argv[-2], json.loads(argv[-1]), kwargs["input"].decode("utf-8"), self.repo)
             return subprocess.CompletedProcess(argv, 0)
 
-        with patch.object(goal.subprocess, "run", side_effect=launch), patch.object(goal.time, "sleep"), \
+        with patch.object(goal.session_watch, "run", side_effect=launch), patch.object(goal.time, "sleep"), \
                 patch.object(goal, "native_path", return_value=sys.executable):
             return goal.run(self.root, self.repo, state)
 

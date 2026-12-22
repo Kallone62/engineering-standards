@@ -21,12 +21,12 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles", "goal_worker", "clean_session"):
+for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
-import goal_roles, goal_worker
+import goal_roles, goal_worker, session_watch
 from clean_session import session_options
 from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
-from review_findings import evaluate_receipt, obstacle_key, open_findings, turn_history
+from review_findings import evaluate_receipt, obstacle_key, open_findings, persistent, turn_history
 
 ENV = GOAL_ATTEMPT_ENV
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
@@ -171,7 +171,7 @@ def review_request(root, repo, binding_value, *, turn=None):
 def native_argv(harness, executable, model=None, extra=()):
     """Provider commands contain only the executable and fixed options."""
     chosen = ["--model", model] if model else []
-    options = {"codex": ["exec", *chosen, "-"], "claude": ["-p", *chosen, *extra],
+    options = {"codex": ["exec", *chosen, *extra, "-"], "claude": ["-p", *chosen, *extra],
                "antigravity": [*chosen, "--input-format", "stream-json", "--output-format", "stream-json"]}
     return [str(executable), *options[harness]]
 
@@ -325,7 +325,7 @@ def record(state, row):
             if (obstacle and (repeated or obstacle == previous_obstacle)
                     and not any(item["status"] == "addressed" for item in addressed)):
                 return "stalled"
-    if sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
+    if persistent(history, STALL_LIMIT) or sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
     return "running"
 
@@ -412,7 +412,7 @@ def run_attempt(root, repo, state, deadline):
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
     try:
-        process = subprocess.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), check=False)
+        process = session_watch.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), watch=not worker)
     except (FileNotFoundError, PermissionError):
         raise  # The native process could not start.
     except OSError as exc:
@@ -450,7 +450,7 @@ def run(root, repo, state, *, started=None, stop=None):
             if pause_requested(root, repo, state) or (stop and stop(state)):
                 state.update(status="paused", reason="")
                 break
-            row = run_attempt(root, repo, state, deadline)
+            row = session_watch.persist(lambda: run_attempt(root, repo, state, deadline))
             time_left(deadline)
             state["status"] = record(state, row)
             print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)

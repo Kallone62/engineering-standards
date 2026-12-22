@@ -11,6 +11,9 @@ from pathlib import Path
 import hook_config
 
 TOOLS = "Read,Write,Edit,Bash,PowerShell,Grep,Glob"
+EFFORTS = ("low", "medium", "high", "xhigh")
+# The user: Sonnet and Sol on medium already do most of their work. Strong models keep the user's own setting.
+USUAL_EFFORT = {"sonnet": "medium", "gpt-6.2-sol": "medium"}
 PERSONAL = ("hooks", "enabledPlugins", "extraKnownMarketplaces")
 STATE = Path("engineering-state")
 # The engine's own shelf in the installation directory. The user decides what is on it.
@@ -99,7 +102,8 @@ def tools_of(repo, row, rows):
 def desk(repo, row, rows):
     """What the launcher needs: tool names and the folders of the chosen skills. No row is a planning turn."""
     papers = chosen(row)[0] if row else {}
-    return {"araclar": tools_of(repo, row, rows), "klasorler": [str(path.parent) for path in papers.values()]}
+    return {"araclar": tools_of(repo, row, rows), "klasorler": [str(path.parent) for path in papers.values()],
+            "dusunme": row.get("dusunme") if row else None}
 
 
 def with_choices(repo, spec, row, rows):
@@ -142,6 +146,10 @@ def claude_options(root, desk):
 
 def session_options(root, state):
     """Only Project Engine sessions carry a desk; a goal the user starts alone keeps their own environment."""
-    if state.get("desk") is None or state["harness"] != "claude":
+    if state.get("desk") is None or state["harness"] not in ("claude", "codex"):
         return (), {}
-    return claude_options(root, state["desk"])
+    effort = state["desk"].get("dusunme") or USUAL_EFFORT.get(state.get("model"))
+    if state["harness"] == "codex":
+        return (["-c", "model_reasoning_effort=" + effort] if effort else ()), {}
+    argv, env = claude_options(root, state["desk"])
+    return [*argv, *(["--effort", effort] if effort else [])], env

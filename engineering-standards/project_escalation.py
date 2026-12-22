@@ -5,7 +5,7 @@ import goal
 import lifecycle as life
 from project_inputs import setup_definition
 from project_orchestrator import consult, record_path
-from project_plan import LIGHT_AGENTS
+from project_plan import LIGHT_AGENTS, path_in
 from project_workers import ORDINARY
 
 SETUP = "@kurulum"
@@ -59,12 +59,20 @@ def retire_parked_jobs(root, repo, state):
     state["jobs"] = {key: job for key, job in state["jobs"].items() if key == SETUP}
 
 
+def own_record(repo, state, key):
+    path = path_in(repo, record_path(state["paths"], key))
+    return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+
+
 def escalate(root, repo, state, key, native, harness, store):
     """Stronger model first, then one new plan. Return False when only the owner is left."""
     if native["status"] != "stalled" or key == SETUP:
         return False
     light = (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
-    if light and native["goal_id"] not in state.get("raised", []):
+    replannable = state.get("replanned_at", -1) < len(state["done"])
+    # A stronger model cannot settle whether the job itself was described wrongly.
+    disputed = replannable and "İtiraz:" in own_record(repo, state, key)
+    if light and not disputed and native["goal_id"] not in state.get("raised", []):
         state.setdefault("raised", []).append(native["goal_id"])
         native.update(status="paused", reason="")
         goal.store(root, repo, native)
@@ -72,7 +80,7 @@ def escalate(root, repo, state, key, native, harness, store):
         print("Güçlü modele geçiliyor:", key, flush=True)
         return True
     # Another plan is worth its cost only if some job was finished since the last one.
-    if state.get("replanned_at", -1) >= len(state["done"]):
+    if not replannable:
         return False
     reason = native.get("reason", "")
     native["status"] = "abandoned"
@@ -80,7 +88,10 @@ def escalate(root, repo, state, key, native, harness, store):
     state["replanned_at"] = len(state["done"])
     print("Orkestratör yeniden planlıyor:", key, flush=True)
     replan(root, repo, state, harness, "stuck_job", (
-        f"Takılan işi yeniden planla: {key}. Güçlü model de ilerleyemedi. Engel: {reason[:700]} "
+        f"Takılan işi yeniden planla: {key}. "
+        + (f"İşi yapan denetçinin bulgusuna itiraz etti, yeni denetçi bulguyu açık tuttu: {record_path(state['paths'], key)} "
+           "kaydını oku. Denetimi yeniden yapma; işi veya ölçütü yanlış tarif edip etmediğine bak. "
+           if disputed else "Güçlü model de ilerleyemedi. ") + f"Engel: {reason[:700]} "
         "İşin sözleşmesini düzelt veya onu sınanabilir işlere yeniden böl. Kullanıcının kararlarını değiştirme, "
         "kapsamı ve kabul ölçütlerini yalnız geçmek için daraltma. Engel gerçekten kullanıcının vereceği bir ürün "
         "tercihiyse sorular kaydına seçenekleriyle ekle."), store)
