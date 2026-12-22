@@ -7,6 +7,7 @@ import tempfile
 import time
 
 import goal
+from clean_session import DOCS, chosen
 from project_orchestrator import record_path
 from project_plan import decision_rows, document, path_in, read_json, sha_file
 import workers
@@ -61,6 +62,9 @@ def task_text(repo, row, record):
         lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
     if target["constraints"]:
         lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"])]
+    for name, path in chosen(row)[0].items():  # A free model sees only its own copy of the project.
+        lines += ["", f"Bu iş için seçilen skill, {name}. İşine yarayan kısmını kullan; kararlarla çelişirse kararlar "
+                  "geçerlidir:", path.read_text(encoding="utf-8", errors="replace").strip()]
     lines += ["", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
               "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in row["sahiplik"]),
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
@@ -108,7 +112,7 @@ def draft(root, repo, state, row, native, deadline, store):
     entry = entries.get(native["goal_id"])
     if entry is None:
         if (row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
-                or not row.get("sahiplik") or native["history"]):
+                or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
         reason = kept_private(root, repo, state)
         if reason:

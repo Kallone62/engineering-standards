@@ -10,6 +10,7 @@ from string import Template
 
 import goal
 import lifecycle as life
+from clean_session import menu
 from hook_runtime import read_text
 from project_plan import QUEUE, decision_rows, path_in, registry, sha_file, windows_name_reserved
 
@@ -205,7 +206,7 @@ def setup_definition(action, feedback, *, mode=None):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
-        mode=mode, runtime=RUNTIME.as_posix(), registry=QUEUE, action=action,
+        mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
         risk=RISK, review=REVIEW)
     return goal.spec({"objective": mode, "constraints": [constraints],
                       "acceptance_criteria": {
