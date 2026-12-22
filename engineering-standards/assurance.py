@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 for _module in ("review_findings", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import ReviewRejected, normalize, rejection, response_schema
-from review_session import KINDS, claude_call, codex_call
+from review_session import KINDS, claude_call, codex_call, review_notes
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
 STATES = ("verified", "hypothesis", "rejected")
@@ -223,7 +223,7 @@ def native_review_data(request):
 
 
 def codex_review(executable, request, key, *, timeout=None, kind="codex"):
-    """The same review for every native tool; only the session call differs."""
+    """Review with any native tool."""
     from hook_runtime import render_context, verify_runtime_module
     verify_runtime_module(Path(__file__).resolve().parent, "method_admission")
     from method_admission import method_review_scope, verification_advice
@@ -410,7 +410,7 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
                        "explanation can pass. Publication of a submitted note follows independent review.")
         schema["required"].append("finding_review")
         expected.add("finding_review")
-    current = (verification_advice(request, criteria) + native_review_data(request) +
+    current = (verification_advice(request, criteria) + native_review_data(request) + review_notes(request, kind) +
                "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
     data = call(render_context(prompt, current), schema)
     if goal_review and goal_review.get("finding_protocol") == 1:
@@ -458,8 +458,7 @@ def review(repo, config, request):
         raise ValueError("Review acceptance criteria do not match approved policy")
     raw = json.dumps(request, sort_keys=True, ensure_ascii=True).encode()
     key = digest(raw)
-    kind = config["reviewer"].get("kind", "python")
-    if kind in KINDS:
+    if (kind := config["reviewer"].get("kind", "python")) in KINDS:
         try:
             data = codex_review(p, request, key, timeout=config["reviewer"].get("timeout_seconds"), kind=kind)
         except ReviewRejected:

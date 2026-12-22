@@ -1,7 +1,9 @@
 """The Claude review session: read-only, confined to the project, and never a partial answer."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -63,6 +65,29 @@ class ClaudeReviewer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 assurance.codex_review(Path("claude"), request, "bound", kind="claude")
             codex.assert_not_called()
+
+    def test_confined_reviewer_gets_exactly_the_submitted_notes(self):
+        vault = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        folder = vault / "knowledge" / "concepts"
+        folder.mkdir(parents=True)
+        (folder / "yeni.md").write_text("Öğrenim metni", encoding="utf-8")
+        (folder / "baska.md").write_text("İlgisiz proje notu", encoding="utf-8")
+        source = "knowledge/concepts/yeni.md"
+        request = {"required": ["learning"], "project": "/proje", "vault": str(vault),
+                   "notes": {source: hashlib.sha256((folder / "yeni.md").read_bytes()).hexdigest()}}
+        answer = {"verdict": "pass", "evidence": {"learning": "fixture"}, "findings": ""}
+        with patch.object(assurance, "claude_call", return_value=answer) as claude, \
+                patch.object(assurance, "codex_call", return_value=answer) as codex:
+            assurance.codex_review(Path("claude"), request, "bound", kind="claude")
+            prompt = claude.call_args.args[1]
+            self.assertIn("Öğrenim metni", prompt)
+            self.assertNotIn("İlgisiz proje notu", prompt)
+            assurance.codex_review(Path("codex"), request, "bound")
+            self.assertNotIn("Öğrenim metni", codex.call_args.args[1])
+            (folder / "yeni.md").write_text("Değişti", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "changed before review"):
+                assurance.codex_review(Path("claude"), request, "bound", kind="claude")
+            claude.assert_called_once()
 
 
 if __name__ == "__main__":

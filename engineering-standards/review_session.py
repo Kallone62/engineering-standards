@@ -1,4 +1,5 @@
 """One fresh read-only model session for an independent answer, from either native tool."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -34,6 +35,24 @@ def codex_call(executable, prompt, schema, *, timeout=None):
         if not isinstance(data, dict):
             raise ValueError("Invalid independent Codex response")
         return data
+
+
+def review_notes(request, kind):
+    """A reviewer confined to the project cannot open the shared memory; hand it only the submitted notes."""
+    if kind != "claude":
+        return ""
+    from lifecycle import note_path
+    texts = {}
+    for source, expected in sorted((request.get("notes") or {}).items()):
+        raw = note_path(Path(request["vault"]), source).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError("Learning note changed before review")
+        texts[source] = raw.decode("utf-8")
+    if not texts:
+        return ""
+    return ("\nThe shared memory is outside your read access. The runtime read these submitted notes and checked "
+            "them against the hashes in the request; judge them from this text: "
+            + json.dumps(texts, ensure_ascii=False))
 
 
 def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL, system=CLAUDE_SYSTEM, project=None):
