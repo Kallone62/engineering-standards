@@ -37,8 +37,10 @@ def codex_call(executable, prompt, schema, *, timeout=None):
         return data
 
 
-def notes_under_review(request):
+def review_notes(request, kind):
     """A reviewer confined to the project cannot open the shared memory; hand it only the submitted notes."""
+    if kind != "claude":
+        return ""
     from lifecycle import note_path
     texts = {}
     for source, expected in sorted((request.get("notes") or {}).items()):

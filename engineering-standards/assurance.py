@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 for _module in ("review_findings", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import ReviewRejected, normalize, rejection, response_schema
-from review_session import KINDS, claude_call, codex_call, notes_under_review
+from review_session import KINDS, claude_call, codex_call, review_notes
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
 STATES = ("verified", "hypothesis", "rejected")
@@ -223,7 +223,7 @@ def native_review_data(request):
 
 
 def codex_review(executable, request, key, *, timeout=None, kind="codex"):
-    """The same review for every native tool; only the session call differs."""
+    """One review for every native tool."""
     from hook_runtime import render_context, verify_runtime_module
     verify_runtime_module(Path(__file__).resolve().parent, "method_admission")
     from method_admission import method_review_scope, verification_advice
@@ -410,8 +410,7 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
                        "explanation can pass. Publication of a submitted note follows independent review.")
         schema["required"].append("finding_review")
         expected.add("finding_review")
-    current = (verification_advice(request, criteria) + native_review_data(request) +
-               (notes_under_review(request) if kind == "claude" else "") +
+    current = (verification_advice(request, criteria) + native_review_data(request) + review_notes(request, kind) +
                "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
     data = call(render_context(prompt, current), schema)
     if goal_review and goal_review.get("finding_protocol") == 1:
