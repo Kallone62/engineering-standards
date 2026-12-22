@@ -12,7 +12,7 @@ from project_inputs import verify_existing, write_json
 from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
                           questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
-from project_orchestrator import preferred, reviewer_questions
+from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, reconcile
 from project_workers import draft
 from project_escalation import (SETUP, choose_agent, escalate, follow_wake, native_paths, parked_path,
@@ -423,7 +423,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 return stop_status(root, repo, state, deadline, "ready")
             goal.time_left(deadline)
             approved_product_checks(root, repo)
-            spec = definition(repo, rows[key], state["paths"])
+            spec = with_notes(definition(repo, rows[key], state["paths"]), state, key)
         tool, model = choose_agent(state, key, {} if key == SETUP else rows[key], harness)
         native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]

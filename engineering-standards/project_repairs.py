@@ -47,7 +47,8 @@ def job_definition(repo, row, locations, spec, contract):
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             f"Kendi kaydını {record} dosyasına yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
-            "sonraki işleri etkileyen ne fark ettin.",
+            "sonraki işleri etkileyen ne fark ettin. Kısa tut, en çok on beş satır; ölçüm çıktısını, değişiklik "
+            "listesini ve sözleşmeyi kopyalama.",
             f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
             "alanlarıyla ve benzersiz kimlikle ekle. İşinin geçmesi başka bir işin dosyasını gerektiriyorsa da böyle "
             "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "
@@ -77,13 +78,16 @@ def definition(repo, row, locations):
         if criteria.keys() & audit.keys():
             raise ValueError("Son denetim için ayrılmış ölçüt adı hedef dosyasında yeniden kullanılmış")
         criteria.update(audit)
+    final = (["Kayıtlı ürün kontrollerini motor her turda çalıştırır; onları yineleme ve yeni bir denetim aracı kurma. "
+              "Emeğini kontrollerin göremeyeceğine ver: ürünü aç, kullan, ekran görüntülerine gözünle bak ve "
+              "kararlarla karşılaştır. Kaydı kısa tut."] if row.get("tur") == "son-denetim" else [])
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
             *spec["constraints"],
             f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
             f"Kullanıcı soruları {locations['sorular']}. Kayıt {QUEUE}.",
-            RISK, REVIEW,
+            RISK, REVIEW, *final,
             (f"Ürün sonucunu veya sonraki işleri etkileyen teknik seçimlerini gerekçeleriyle "
              f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."
              if "sistem_kararlari" in locations else
