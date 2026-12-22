@@ -492,4 +492,5 @@ def ready_summary(repo, state):
     result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
     if opened:
         result.extend(("", f"Açık ürün soruları {locations['sorular']} dosyasında."))
+    result.extend(("", "Kullanıcıya anlatırken project-understanding.md içindeki 'Büyük iş bitince' bölümünü izle."))
     return "\n".join(result)

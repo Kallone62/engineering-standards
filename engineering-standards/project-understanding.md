@@ -45,3 +45,11 @@ Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli ols
 Belgeyi bitirmeden ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Ardından kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir; oradan sürdür. Kullanıcı onaylayınca kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`.
 
 Kullanıcı prototipe veya bitmiş ürüne bakarken iş kayıtlarını ve sistem kararlarını oku. Onun yerine yapılmış seçimlerden ürünü en çok etkileyen birkaçını sade dille, sonucuyla söyle ve böyle isteyip istemediğini sor; fark etmediği bir seçimi onaylamış sayma. Geri bildirim verdiğinde aynı yoldan anla ve `project.py revise` ile ilet. "Bunu istemezdim" dediği her seçim, "Kullanıcı böyle seçer" bölümüne yeni bir satırdır. Bütün projelerinde geçerli bir alışkanlık gördüğünde `kullanici-profili.md` için öner, onaylarsa yaz.
+
+## Büyük iş bitince
+
+Bir ürün veya büyük bir revizyon bitince iki üç dakikalık bir anlama turu yap; küçük değişiklikte yapma. Amaç kullanıcının ürününe hâkim kalmasıdır, onu sınamak değil.
+
+- Devir belgesini ve iş kayıtlarını okuyup sade dille anlat: ne değişti, onun için ne demek, onun yerine ne seçildi, neyin sınanmadığı. Kod ve terim konuşma.
+- Ardından gerçek kullanımdan bir iki durum sor: "Şu olursa ürün ne yapar sence?" Tek tek sor. Beklentisi üründen farklıysa bu yanlış cevap değildir: ya eksik anlattın ya da ürün onun istediği gibi olmamış. Hangisi olduğunu konuş, ürün yanlışsa geri bildirim olarak ilet.
+- Tur hiçbir işi bekletmez. İstemezse ısrar etme.
