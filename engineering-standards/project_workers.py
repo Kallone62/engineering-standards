@@ -8,7 +8,7 @@ import time
 
 import goal
 from clean_session import DOCS, chosen
-from project_orchestrator import record_path
+from project_orchestrator import RECORD, record_path
 from project_plan import decision_rows, document, path_in, read_json, sha_file
 import workers
 
@@ -66,9 +66,9 @@ def task_text(repo, row, record):
         lines += ["", f"Bu iş için seçilen skill, {name}. İşine yarayan kısmını kullan; kararlarla çelişirse kararlar "
                   "geçerlidir:", path.read_text(encoding="utf-8", errors="replace").strip()]
     lines += ["", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
-              "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in row["sahiplik"]),
-              "", f"Son olarak {record} dosyasına kendi kaydını yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
-              "sonraki işleri etkileyen ne fark ettin. Testleri çalıştırmadığını açıkça belirt."]
+              "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
+              "", f"Son olarak {record} dosyasına kendi kaydını yaz: {RECORD} "
+              "En çok on beş satır. Testleri çalıştırmadığını açıkça belirt."]
     return "\n".join(lines)
 
 

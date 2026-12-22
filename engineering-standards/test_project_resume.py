@@ -111,13 +111,19 @@ class ResumeAndRepairs(Base):
         row = registry(self.repo)["sira"][0]
         task = project_workers.task_text(self.repo, row, "is-kayitlari/x.md")
         self.assertEqual(task.splitlines()[:2], [PRODUCT, "Neden: Kullanıcı bir bakışta görsün."])
+        said = " ".join(messages[0][1])
+        self.assertIn("Yazacağın dosyalar: " + row["sahiplik"][0], said)
+        self.assertIn("- is-kayitlari/x.md", task)  # The record is one of the files it may write.
+        for text in (said, task):
+            self.assertIn("kullanıcının yerine neyi seçtin", text)
         self.assertNotIn("Sınırlar:", task)  # They are in the contract, not a second time here.
 
     def test_a_new_plan_without_a_reason_or_with_repeated_limits_is_refused(self):
         self.make_plan()
         rows = registry(self.repo)["sira"]
         for change, message in ((lambda row: row.pop("neden"), "neden alanına"),
-                                (lambda row: row.update(neden="  "), "neden alanına")):
+                                (lambda row: row.update(neden="  "), "neden alanına"),
+                                (lambda row: row.pop("sahiplik"), "sahiplik listesine")):
             changed = copy.deepcopy(rows)
             change(changed[0])
             self.set_rows(changed)

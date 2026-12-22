@@ -342,6 +342,8 @@ def check_messages(repo, rows, done):
             continue
         if not nonempty(row.get("neden")):
             raise ValueError(f"{name}: neden alanına kullanıcının bu işten ne beklediğini ve nedenini yaz.")
+        if not row.get("sahiplik"):
+            raise ValueError(f"{name}: işin yazacağı dosyaları sahiplik listesine yaz.")
         if read_json(repo, row["hedef"])["constraints"]:
             raise ValueError(f"{name}: sınırları yalnız sözleşmede yaz, hedefin constraints listesini boş bırak.")
 
