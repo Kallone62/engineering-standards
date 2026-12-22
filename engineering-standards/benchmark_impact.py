@@ -54,12 +54,12 @@ def export_runtime(repo,revision,folder,deadline=None):
     findings_module = "engineering-standards/review_findings.py"
     session_module = "engineering-standards/review_session.py"
     words_module = "engineering-standards/owner_words.py"
-    desk_module = "engineering-standards/clean_session.py"
+    desk_modules = ("engineering-standards/clean_session.py", "engineering-standards/hook_config.py")
     roles_module = "engineering-standards/goal_roles.py"
     worker_module = "engineering-standards/goal_worker.py"
     suite_module = "engineering-standards/suite_paths.py"
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli, project_guide,
-                       *("engineering-standards/" + name for name in LATER_GUIDES), findings_module, session_module, words_module, desk_module, roles_module, worker_module, suite_module, *sorted(method_modules | project_files | worker_files))
+                       *("engineering-standards/" + name for name in LATER_GUIDES), findings_module, session_module, words_module, *desk_modules, roles_module, worker_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
     original_project = project_files - {"engineering-standards/project_policy.py",
                                         "engineering-standards/project_workers.py",
