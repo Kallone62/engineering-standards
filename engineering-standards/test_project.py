@@ -562,8 +562,8 @@ class ProjectRun(ProjectFixture):
         self.assertEqual(len(repairs), 2)
         self.assertTrue(all(row["spec"].startswith(REPAIRS + "/") for row in repairs))
         summary = ready_summary(self.repo, load(self.root, self.repo))
-        self.assertIn("geri bildirim bekleniyor", summary)
-        self.assertIn("Uygulamayı yerelde aç.", summary)
+        for expected in ("geri bildirim bekleniyor", "Uygulamayı yerelde aç.", "'Büyük iş bitince' bölümünü izle."):
+            self.assertIn(expected, summary)
 
     def test_incomplete_final_yields_to_repairs_and_stalled_repair_stays_open(self):
         state = self.install_plan()
