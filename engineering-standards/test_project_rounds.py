@@ -72,7 +72,7 @@ class Rounds(test_project.ProjectRun):
         self.assertEqual(result["status"], "owner_question")
         self.assertEqual([name for name, _ in self.calls], [PRODUCT])
         shown = round_summary(self.repo, load(self.root, self.repo))
-        for text in (PRODUCT, "Özeti aç ve yerine bak.", "Kalan turlar bu yönde sürer", "--feedback-text"):
+        for text in (PRODUCT, "Özeti aç ve yerine bak.", "Kalan turlar bu yönde sürer", QUESTIONS, "project.py run", "--feedback-text"):
             self.assertIn(text, shown)
         self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "owner_question")
         self.assertEqual(len(self.calls), 1)

@@ -3,10 +3,14 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import plan_files
 import project_inputs
-from project_plan import QUEUE, check, queue_rows, registry, sha_file
+from project_plan import QUEUE, check, queue_rows, registry, round_summary, sha_file
+from project_runtime import load
+import test_project
+from test_project_roles import only_own_tests
 
 PLAN = """# Kasa
 Dükkân için günlük kasa.
@@ -148,6 +152,27 @@ class PlainPlan(unittest.TestCase):
         (self.repo / "proje/isler/02_rapor.md").unlink()
         plan_files.compile_plan(self.repo)
         check(self.repo, setup=True)
+
+
+@only_own_tests
+class PlainRound(test_project.ProjectRun):
+    def test_saying_go_on_continues_without_building_the_approved_prototype_again(self):
+        self.write("kararlar/urun.md", "# Kasa\n")
+        for name, text in (("PLAN.md", PLAN), ("isler/01_prototip.md", FIRST), ("isler/02_rapor.md", SECOND)):
+            self.write(f"proje/{name}", text)
+        (self.repo / QUEUE).write_text(json.dumps({"kararlar": [
+            {"path": "kararlar/urun.md", "sha256": sha_file(self.repo / "kararlar/urun.md"), "source": None}]}), encoding="utf-8")
+        plan_files.compile_plan(self.repo)
+        with patch.object(self, "make_plan"):
+            self.assertEqual(self.run_queue(self.install_plan())["status"], "owner_question")
+        shown = round_summary(self.repo, load(self.root, self.repo))
+        self.assertIn("proje/isler/01_prototip.md dosyasının başına 'yanit: <seçenek>'", shown)
+        self.assertEqual(len(self.calls), 1)
+        self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "yanit: devam\nzorluk: zor"))
+        plan_files.compile_plan(self.repo)
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+        self.assertEqual([name for name, _ in self.calls][1:], ["günün raporu",
+                         "Bitmiş ürünü aç, kullan ve kullanıcının kararlarıyla karşılaştır."])
 
 
 if __name__ == "__main__":
