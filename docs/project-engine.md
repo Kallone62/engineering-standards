@@ -4,7 +4,7 @@ Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal 
 
 ## Önce kullanıcıyı anlamak
 
-Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Orkestratör her işe, kararlardan ve tercihlerden yalnız o işi etkileyenleri nedenleriyle aktarır. İşi yapan niyeti anlayıp kararlar içinde en iyi yolu seçer; kararı değiştirecek bir öneriyi uygulamaz, kaydına yazar. Bu adım ajanın muhakemesine dayanır; motor sohbetin yapıldığını denetlemez. Karar belgeleri hazırsa doğrudan başlatılabilir.
+Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Orkestratör her işe, kararlardan ve tercihlerden yalnız o işi etkileyenleri nedenleriyle aktarır. İşi yapan niyeti anlayıp kararlar içinde en iyi yolu seçer; kararı değiştirecek bir öneriyi uygulamaz, kaydına yazar. Motor bu sohbetin yapıldığını denetlemez.
 
 ## Başlatma ve geçerli onaylar
 
@@ -182,7 +182,7 @@ Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`
 
 ### Harcama
 
-Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör küçük bir bilgiyi, başlamamış işin sınırlarına not olarak ekletir; plan turu açılmaz ve kabul ölçütü değişmez. Son denetim, motorun çalıştırdığı kontrolleri yinelemez.
+Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör, başlamamış bir işe küçük bilgiyi plan turu açmadan not olarak ekletir; kabul ölçütü değişmez.
 
 ### Turlar: önce prototip
 
