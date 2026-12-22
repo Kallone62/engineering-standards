@@ -424,7 +424,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 return stop_status(root, repo, state, deadline, "ready")
             goal.time_left(deadline)
             approved_product_checks(root, repo)
-            spec = with_choices(with_notes(definition(repo, rows[key], state["paths"]), state, key), rows[key])
+            spec = with_choices(repo, with_notes(definition(repo, rows[key], state["paths"]), state, key), rows[key], rows)
         tool, model = choose_agent(state, key, {} if key == SETUP else rows[key], harness)
         native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]
@@ -434,7 +434,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 draft(root, repo, state, rows[key], native, deadline, store)
             started = time.monotonic()
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model,
-                          desk=desk(None if key == SETUP else rows[key]),
+                          desk=desk(repo, *((None, {}) if key == SETUP else (rows[key], rows))),
                           role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
             goal.store(root, repo, native)
 

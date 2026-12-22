@@ -7,7 +7,7 @@ import tempfile
 import time
 
 import goal
-from clean_session import chosen
+from clean_session import DOCS, chosen
 from project_orchestrator import record_path
 from project_plan import decision_rows, document, path_in, read_json, sha_file
 import workers
@@ -112,7 +112,7 @@ def draft(root, repo, state, row, native, deadline, store):
     entry = entries.get(native["goal_id"])
     if entry is None:
         if (row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
-                or not row.get("sahiplik") or row.get("araclar") or native["history"]):
+                or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
         reason = kept_private(root, repo, state)
         if reason:

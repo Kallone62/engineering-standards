@@ -31,13 +31,13 @@ class CleanSession(unittest.TestCase):
 
     def options(self, row):
         argv, env = clean_session.session_options(
-            self.root, {"harness": "claude", "desk": clean_session.desk(row)})
+            self.root, {"harness": "claude", "desk": clean_session.desk(self.base, row, {})})
         settings, servers = (json.loads(Path(argv[argv.index(name) + 1]).read_text(encoding="utf-8"))
                              for name in ("--settings", "--mcp-config"))
         return argv, env, settings, servers["mcpServers"]
 
     def test_a_plain_job_gets_an_empty_desk_and_keeps_the_users_prohibitions(self):
-        argv, env, settings, servers = self.options({"id": "a"})
+        argv, env, settings, servers = self.options({"id": "a", "araclar": []})
         self.assertEqual((env, servers), ({}, {}))
         self.assertEqual(settings["permissions"], {"deny": ["Read(//c/gizli/**)"], "allow": ["Bash(git *)"]})
         self.assertEqual(settings["modelSettings"], {"m": 1})
@@ -59,7 +59,7 @@ class CleanSession(unittest.TestCase):
             self.assertNotIn("cok-gizli", path.read_text(encoding="utf-8"))
         self.assertIn("mcp__context7", settings["permissions"]["allow"])
         self.assertEqual(argv[argv.index("--add-dir") + 1], str(self.root / "skills" / "yazim"))
-        told = " ".join(clean_session.with_choices({"constraints": []}, row)["constraints"])
+        told = " ".join(clean_session.with_choices(self.base, {"constraints": []}, row, {})["constraints"])
         self.assertIn("yazim/SKILL.md", told)
         self.assertIn("context7", told)
 
@@ -72,9 +72,40 @@ class CleanSession(unittest.TestCase):
 
     def test_the_orchestrator_knows_what_it_can_choose(self):
         text = setup_definition("init", None)["constraints"][0]
-        for expected in ("yazim", "context7, playwright", "Çoğu iş hiçbirini istemez"):
+        for expected in ("yazim", "context7, playwright, web", "Varsayılan yeterse araclar alanını yazma"):
             self.assertIn(expected, text)
-        self.assertEqual(clean_session.desk(None)["araclar"], ["context7"])
+
+    def test_every_role_has_its_own_usual_desk(self):
+        servers = {name: {"command": name} for name in ("context7", "playwright", "codebase-memory-mcp")}
+        rows = {"metin": {"id": "metin"}, "ekran": {"id": "ekran", "araclar": ["context7", "playwright"]},
+                "onarim": {"id": "onarim", "tur": "duzeltme", "depends_on": ["ekran"]},
+                "arastirma": {"id": "arastirma", "araclar": ["web"]}, "bos": {"id": "bos", "araclar": []},
+                "son": {"id": "son", "tur": "son-denetim"}}
+        with patch.object(clean_session, "connectors", return_value=servers), \
+                patch.object(clean_session, "large_code", return_value=False) as large:
+            tools = {name: clean_session.tools_of(self.base, row, rows) for name, row in rows.items()}
+            self.assertEqual(tools, {"metin": ["context7"], "ekran": ["context7", "playwright"], "bos": [],
+                                     "onarim": ["context7", "playwright"], "arastirma": ["web"], "son": ["playwright"]})
+            del rows["ekran"], rows["onarim"]
+            self.assertEqual(clean_session.tools_of(self.base, rows["son"], rows), [])
+            self.assertEqual(clean_session.tools_of(self.base, None, {}), [])
+            large.return_value = True
+            self.assertEqual(clean_session.tools_of(self.base, None, {}), ["codebase-memory-mcp"])
+        with patch.object(clean_session, "connectors", return_value={}):
+            self.assertEqual(clean_session.tools_of(self.base, {"id": "metin"}, rows), [])  # Nothing connected, nothing promised.
+
+    def test_the_browser_starts_empty_and_leaves_nothing_in_the_project(self):
+        servers = self.options({"id": "a", "araclar": ["playwright"]})[3]
+        self.assertEqual(servers["playwright"]["args"],
+                         ["p", "--isolated", "--output-dir", str(self.root / "engineering-state" / "browser")])
+
+    def test_web_is_opened_only_for_the_job_that_asks(self):
+        argv, _, settings, servers = self.options({"id": "a", "araclar": ["web"]})
+        self.assertTrue(argv[argv.index("--tools") + 1].endswith(",WebSearch,WebFetch"))
+        self.assertIn("WebFetch", settings["permissions"]["allow"])
+        self.assertEqual(servers, {})
+        argv, _, _, _ = self.options({"id": "a"})
+        self.assertNotIn("Web", argv[argv.index("--tools") + 1])
 
 
 if __name__ == "__main__":
