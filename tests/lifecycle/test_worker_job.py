@@ -94,6 +94,22 @@ class WorkerJob(LifecycleFixture):
                 self.assertEqual((len(native), len(state["history"])), (1, 1), state.get("reason"))
                 self.assertNotIn("completed", [row["status"] for row in state["history"]])
 
+    def test_a_finished_background_command_does_not_replace_the_managed_turn(self):
+        state = self.prepare("v2")
+        state.update(status="running", attempt="a" * 64)
+        goal.store(self.root, self.repo, state)
+        session = {**self.payload, "session_id": "managed"}
+        with patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + state["attempt"]}), \
+                patch.object(life, "memory", return_value={"records": []}):
+            life.dispatch(self.root, "codex", "UserPromptSubmit",
+                          {**session, "prompt": goal.prompt_for(state)}, self.vault)
+            path, = (p for p in life.state_dir(self.root).glob("turn-*.json"))
+            before = life.load(path)
+            self.assertIn("goal_binding", before)
+            answer = life.dispatch(self.root, "codex", "UserPromptSubmit", {
+                **session, "prompt": "<task-notification>\n<status>completed</status>\n</task-notification>"}, self.vault)
+        self.assertEqual((answer, life.load(path)), ({}, before))
+
     def test_missing_record_closes_the_gate_instead_of_interrupting(self):
         state = self.prepare("v2")
         (self.repo / RECORD).unlink()

@@ -49,7 +49,9 @@ def job_definition(repo, row, locations, spec, contract):
             f"Kendi kaydını {record} dosyasına yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
             "sonraki işleri etkileyen ne fark ettin.",
             f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
-            "alanlarıyla ve benzersiz kimlikle ekle. Sırayı ve bulgu sicilini değiştirme.",
+            "alanlarıyla ve benzersiz kimlikle ekle. İşinin geçmesi başka bir işin dosyasını gerektiriyorsa da böyle "
+            "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "
+            "yaptırır, sonra senin işini sürdürür. Sırayı ve bulgu sicilini değiştirme.",
             REVIEW,
         ],
         "acceptance_criteria": {
@@ -59,7 +61,7 @@ def job_definition(repo, row, locations, spec, contract):
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 
-def definition(repo, row, locations, *, include_decisions=True):
+def definition(repo, row, locations):
     spec = goal.spec(read_json(repo, row["hedef"]))
     contract = row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")
     if row.get("tur", "urun") in JOB_KINDS:
@@ -71,7 +73,7 @@ def definition(repo, row, locations, *, include_decisions=True):
     if row.get("denetim") == "tam":
         criteria["full_assurance"] = FULL_ASSURANCE
     if row.get("tur") == "son-denetim":
-        audit = decision_audit(repo, locations) if include_decisions else {}
+        audit = decision_audit(repo, locations)
         if criteria.keys() & audit.keys():
             raise ValueError("Son denetim için ayrılmış ölçüt adı hedef dosyasında yeniden kullanılmış")
         criteria.update(audit)

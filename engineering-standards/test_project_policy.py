@@ -15,7 +15,6 @@ import project
 from project_inputs import write_json
 from project_plan import QUEUE, document, registry, sha_file
 from project_policy import CHECKS, config_hash
-from project_runtime import contract_hash
 import test_project as fixtures
 
 REAL_NATIVE_PATH = goal.native_path
@@ -330,21 +329,6 @@ class ProjectApprovals(fixtures.ProjectFixture):
 
     def test_final_audit_passes_with_in_scope_decisions_covered(self):
         self.final_decision_attempt("pass")
-
-    def test_previous_delivery_is_reaudited_under_new_decision_criteria(self):
-        code, output = self.invoke(self.attempt)
-        self.assertEqual(code, 0, output)
-        state = project.load(self.root, self.repo)
-        final = next(row for row in registry(self.repo)["sira"] if row["id"] == fixtures.FINAL)
-        previous = contract_hash(self.repo, final, state["paths"], include_decisions=False)
-        state["plan"][fixtures.FINAL] = previous
-        state["done"][fixtures.FINAL]["contract"] = previous
-        project.store(self.root, self.repo, state)
-        self.calls.clear()
-        code, output = self.invoke(self.attempt, action="run")
-        self.assertEqual(code, 0, output)
-        self.assertEqual(self.status_report(output)["status"], "ready")
-        self.assertEqual(self.calls, [fixtures.FINAL])
 
     def test_revision_accepts_text_and_records_it_once(self):
         code, output = self.invoke(self.attempt)

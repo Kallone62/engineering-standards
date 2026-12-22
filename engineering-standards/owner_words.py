@@ -59,6 +59,11 @@ def words_path(root, harness, payload):
     return root / FOLDER / f"{name}-{_storage.sha(os.path.normcase(str(folder)).encode())[:8]}.md"
 
 
+def is_automated(harness, payload):
+    text = payload.get("lastUserInput" if harness == "antigravity" else "prompt")
+    return isinstance(text, str) and text.lstrip().startswith(AUTOMATED)
+
+
 def record(root, harness, payload):
     """Append one message. A failure is reported and never blocks the owner's turn."""
     if os.environ.get(_models.GOAL_ATTEMPT_ENV) or payload.get("agent_id"):
@@ -66,7 +71,7 @@ def record(root, harness, payload):
     if harness == "antigravity" and (payload.get("invocationNum") != 0 or payload.get("continuationActive")):
         return
     text = payload.get("lastUserInput" if harness == "antigravity" else "prompt")
-    if not isinstance(text, str) or not text.strip() or text.lstrip().startswith(AUTOMATED):
+    if not isinstance(text, str) or not text.strip() or is_automated(harness, payload):
         return
     try:
         path = words_path(root, harness, payload)

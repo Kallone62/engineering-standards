@@ -45,6 +45,8 @@ def dispatch(root, harness, event, payload, vault=None):
     vault = vault or _storage.vault_path()
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("UserPromptSubmit", "PreInvocation"):
+        if _owner_words.is_automated(harness, payload) and p.exists() and _storage.load(p).get("goal_binding"):
+            return {}  # A finished background command continues the managed turn; it never starts another.
         return _state_machine.start_turn(root, repo, p, active, harness, event, payload, vault)
     if event != "Stop":
         return None
