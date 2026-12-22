@@ -31,6 +31,8 @@ Kararı konuşurken projenin karar belgelerine yaz, sona bırakma. Fikri değiş
 - **Kullanıcı böyle seçer:** bu üründe küçük bir ayrıntıda kalan ajanın onun yerine seçebilmesi için birkaç satır. Yalnız ürünle ilgili tercihleri yaz, kişisel bilgi yazma.
 - Açık kalan sorular.
 
+Her kararın yanında nedenini yaz. Orkestratör işi yapan ajana yalnız o işi etkileyen kararları verir; ajan niyeti bu nedenlerden anlar ve daha iyi bir yolu ancak öyle bulabilir.
+
 Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli olsun.
 
 ## Ne zaman anladın
