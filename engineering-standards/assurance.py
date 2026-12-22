@@ -17,7 +17,7 @@ from hook_runtime import verify_runtime_module
 
 for _module in ("review_findings", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
-from review_findings import ReviewRejected, normalize, rejection, response_schema
+from review_findings import PRIOR_RULES, ReviewRejected, normalize, rejection, response_schema
 from review_session import KINDS, claude_call, codex_call, review_notes
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
@@ -402,7 +402,7 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
     if goal_review and goal_review.get("finding_protocol") == 1:
         open_ids = [row["id"] for row in goal_review.get("open_findings", [])]
         schema["properties"]["finding_review"] = response_schema(open_ids)
-        prompt += "\nReturn prior as an object keyed by each supplied open finding ID exactly once."
+        prompt += PRIOR_RULES
         from review_findings import MISSING_NOTE, missing_reference_request
         if missing_reference_request(request):
             prompt += (" If this turn genuinely requires a note reference and its absence blocks acceptance, "

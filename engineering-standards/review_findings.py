@@ -28,6 +28,14 @@ def obstacle_key(criterion, lens, description):
     return (criterion, lens, "" if criterion == MISSING_NOTE else " ".join(description.split()))
 
 
+PRIOR_RULES = (
+    "\nReturn prior as an object keyed by each supplied open finding ID exactly once. A finding can be mistaken, also "
+    "one from an earlier review. The author may dispute it in its own record under 'İtiraz:'. That is a claim, not proof: "
+    "check it against the sources yourself. If the finding was wrong or demands something no binding requirement asks "
+    "for, mark it addressed and begin its evidence with 'Withdrawn:' and the reason. If it is right but cannot be resolved "
+    "within this job, keep it open and add a question that names the part of the job or criterion the orchestrator must fix.")
+
+
 def response_schema(open_ids=None):
     def item(fields):
         return {"type": "object", "properties": {
@@ -139,6 +147,16 @@ def open_findings(history):
             active[key] = {**finding, "id": identity, "source_receipt": source}
             by_id[identity] = key
     return list(active.values())
+
+
+def persistent(history, limit):
+    """The newest review left open a finding that has now survived `limit` reviews, or a multiple of it.
+
+    Other findings may come and go, and short turns without a review may lie between."""
+    def left_open(row):
+        review = (row.get("review_feedback") or {}).get("finding_review") or {}
+        return {item["id"] for item in review.get("prior", []) if item["status"] != "addressed"}
+    return any(sum(name in left_open(row) for row in history) % limit == 0 for name in left_open(history[-1]))
 
 
 class ReviewRejected(ValueError):

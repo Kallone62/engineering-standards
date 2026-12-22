@@ -264,7 +264,7 @@ class GoalTests(unittest.TestCase):
         with patch.object(goal, "approval", return_value=self.state["approved_sha256"]), \
              patch.object(goal, "native_path", return_value=Path(sys.executable)), \
              patch.object(goal.life, "fingerprint", return_value=self.version), \
-             patch.object(goal.subprocess, "run", side_effect=launch):
+             patch.object(goal.session_watch, "run", side_effect=launch):
             result = goal.run(self.root, self.repo, self.state)
         return result, count
 
@@ -287,7 +287,7 @@ class GoalTests(unittest.TestCase):
              patch.object(goal, "native_path", return_value=Path(sys.executable)), \
              patch.object(goal.life, "fingerprint", return_value=self.version), \
              patch.object(goal.time, "sleep"), \
-             patch.object(goal.subprocess, "run", side_effect=launch):
+             patch.object(goal.session_watch, "run", side_effect=launch):
             result = goal.run(self.root, self.repo, self.state)
         self.assertEqual(len(set(calls)), 2)
         self.assertEqual(result.get("status"), "completed")
@@ -392,7 +392,7 @@ class GoalTests(unittest.TestCase):
                     self.save_receipt(self.receipt(status if first else "verified", complete=not first),
                                       "session-%s-%s" % (i, child.call_count))
                     return subprocess.CompletedProcess(argv, code if first else 0)
-                child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
+                child = stack.enter_context(patch.object(goal.session_watch, "run", side_effect=launch))
                 def cli(*args):
                     with patch.object(sys, "argv", ["goal.py", *args]):
                         goal.main()
@@ -426,7 +426,7 @@ class GoalTests(unittest.TestCase):
                     if failed_check:
                         raise ValueError("Version unavailable")
                     return self.version
-                child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
+                child = stack.enter_context(patch.object(goal.session_watch, "run", side_effect=launch))
                 stack.enter_context(patch.object(life, "fingerprint", side_effect=fingerprint))
                 result = goal.run(self.root, self.repo, self.state)
                 child.assert_called_once()
@@ -452,7 +452,7 @@ class GoalTests(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0)
                 stack.enter_context(patch.object(goal, "approval", side_effect=approval))
                 stack.enter_context(patch.object(life, "fingerprint", side_effect=fingerprint))
-                child = stack.enter_context(patch.object(goal.subprocess, "run", side_effect=launch))
+                child = stack.enter_context(patch.object(goal.session_watch, "run", side_effect=launch))
                 state = goal.run(self.root, self.repo, self.state)
                 self.assertEqual(child.call_count, int(phase == "verification"))
                 self.assertEqual((state.get("status"), state.get("remaining_seconds"), state.get("history")),
@@ -486,7 +486,7 @@ class GoalTests(unittest.TestCase):
     def test_pause_and_recovery_do_not_launch_another_process(self):
         goal.store(self.root, self.repo, self.state)
         life.save(goal.pause_path(self.root, self.repo), {"goal_id": self.state["goal_id"]})
-        with patch.object(goal.subprocess, "run") as child:
+        with patch.object(goal.session_watch, "run") as child:
             self.assertEqual(goal.run(self.root, self.repo, self.state).get("status"), "paused")
             child.assert_not_called()
         for status in ("interrupted", "blocked"):

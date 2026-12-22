@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
 import goal
-from clean_session import chosen
+from clean_session import EFFORTS, chosen
 
 QUEUE = ".engineering-project.json"
 DIGEST = r"[0-9a-f]{64}"
@@ -233,6 +233,8 @@ def queue_rows(repo, record=None):
             raise ValueError(f"Geçersiz denetim alanı: {name}")
         if row.get("zorluk", "zor") not in ("kolay", "orta", "zor"):
             raise ValueError(f"Geçersiz zorluk alanı: {name}")
+        if row.get("dusunme", EFFORTS[0]) not in EFFORTS:
+            raise ValueError(f"Geçersiz dusunme alanı: {name}")
         if "yapan" in row and row["yapan"] not in STRONG_AGENTS + LIGHT_AGENTS:
             raise ValueError(f"Geçersiz yapan alanı: {name}")
         if row.get("yapan") in LIGHT_AGENTS and row.get("zorluk", "zor") == "zor":

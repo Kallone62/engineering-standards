@@ -34,7 +34,8 @@ JOB_INSTRUCTIONS = (
     "sonra kararları içinde buna en iyi hizmet eden yolu seç; yöntem senin. Daha iyi bir yol bir kararı değiştirecekse "
     "kararı uygula, önerini kaydına yaz. Olgu veya ürün kararı uydurma; eksik olanı kaydına tam olarak yaz. Sonradan "
     "kolayca değişecek küçük bir ayrıntıda veya gerçek durum sözleşmeden sapmayı zorunlu kılınca temkinli seçeneği al, "
-    "kaydına yaz ve sürdür. Bu oturumda sana cevap verecek kimse yok: başka talimatlardaki durup sorma ve ana ajan "
+    "kaydına yaz ve sürdür. Denetçi de yanılabilir: bulgusu yanlışsa veya çözümü bu işte mümkün değilse işi ona uydurma, "
+    "kaydına 'İtiraz:' diye başlayıp kanıtını yaz; yeni bir denetçi bakar. Bu oturumda sana cevap verecek kimse yok: başka talimatlardaki durup sorma ve ana ajan "
     "maddeleri burada geçerli değil. İşi yap, sına ve kendi kaydını yaz. Commit veya yayın yapma; kapıları, izinleri ve "
     "kabul ölçütlerini değiştirme. Kapanış hook'unun istediğini tamamla. İşini ayrı bir denetçi değerlendirir.")
 

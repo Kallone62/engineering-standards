@@ -98,7 +98,7 @@ class Orchestrated(test_project.ProjectRun):
             self.assertIsNotNone(goal.binding(self.root, self.repo, "codex", goal.prompt_for(state)))
             self.assertIsNone(goal.binding(self.root, self.repo, "codex", goal.prompt_for({**state, "role": None})))
         for role, expected in ((JOB, JOB), (None, "")):
-            with patch.object(goal.subprocess, "run", side_effect=PermissionError) as run, patch.object(
+            with patch.object(goal.session_watch, "run", side_effect=PermissionError) as run, patch.object(
                     goal, "native_path", return_value=Path("codex")), patch.object(
                     goal, "approval", return_value="b" * 64), self.assertRaises(PermissionError):
                 goal.run_attempt(self.root, self.repo, {**state, "role": role, "executable": "codex"},
