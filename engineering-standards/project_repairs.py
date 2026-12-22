@@ -5,7 +5,7 @@ import re
 
 import goal
 from project_inputs import REVIEW, RISK, template, write_json, write_once
-from project_orchestrator import record_path
+from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, document, path_in, read, read_json, registry
 
 # These agents know only their own job. Audits compare the whole product with the decisions.
@@ -47,9 +47,9 @@ def job_definition(repo, row, locations, spec, contract):
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
-            f"Kendi kaydını {record} dosyasına yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "
-            "sonraki işleri etkileyen ne fark ettin. Kısa tut, en çok on beş satır; ölçüm çıktısını, değişiklik "
-            "listesini ve sözleşmeyi kopyalama.",
+            *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
+            f"Kendi kaydını {record} dosyasına yaz: {RECORD} Kısa tut, en çok on beş satır; ölçüm çıktısını, "
+            "değişiklik listesini ve sözleşmeyi kopyalama.",
             f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
             "alanlarıyla ve benzersiz kimlikle ekle. İşinin geçmesi başka bir işin dosyasını gerektiriyorsa da böyle "
             "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "
