@@ -53,3 +53,4 @@ Bir ürün veya büyük bir revizyon bitince iki üç dakikalık bir anlama turu
 - Devir belgesini ve iş kayıtlarını okuyup sade dille anlat: ne değişti, onun için ne demek, onun yerine ne seçildi, neyin sınanmadığı. Kod ve terim konuşma.
 - Ardından gerçek kullanımdan bir iki durum sor: "Şu olursa ürün ne yapar sence?" Tek tek sor. Beklentisi üründen farklıysa bu yanlış cevap değildir: ya eksik anlattın ya da ürün onun istediği gibi olmamış. Hangisi olduğunu konuş, ürün yanlışsa geri bildirim olarak ilet.
 - Tur hiçbir işi bekletmez. İstemezse ısrar etme.
+- Cevap verince proje klasöründe `project.py told --answer "<onun sözü, aynen>"` ile kapat. "Gerek yok" da cevaptır. Motor bu sözü ürün bittikten sonra yazdıkları arasında arar; bulamazsa tur açık kalır ve her oturumda hatırlatılır.

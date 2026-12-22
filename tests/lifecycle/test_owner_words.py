@@ -8,6 +8,7 @@ from unittest.mock import patch
 from hook_runtime import dispatch
 from lifecycle.models import GOAL_ATTEMPT_ENV
 import owner_words
+import project
 
 
 class OwnerWords(unittest.TestCase):
@@ -58,6 +59,9 @@ class OwnerWords(unittest.TestCase):
 
     def test_messages_that_are_not_the_owners_are_left_out(self):
         self.say("<task-notification>bitti</task-notification>")
+        self.say('<agent-message from="a1">rapor</agent-message>')
+        self.say("Below is a conversation log from a Claude Code coding session. Create a summary")
+        self.say("This is an app-generated request for a suggested next user message", "codex")
         self.say("[SYSTEM NOTIFICATION - NOT USER INPUT]")
         self.say("alt ajana verilen iş", agent_id="1")
         self.say("araç turu", "antigravity", invocationNum=1)
@@ -115,6 +119,41 @@ class OwnerWords(unittest.TestCase):
             self.assertIn("çelişiyorsa kullanıcının sözü geçerlidir", text)
         with patch.dict(os.environ, {GOAL_ATTEMPT_ENV: "x"}):
             self.assertEqual(owner_words.session_guidance(self.root, "claude", payload), "")
+
+    def test_a_finished_product_is_owed_until_the_owner_answers_after_it(self):
+        self.say("tamam güzel")
+        owner_words.owe_round(self.root, self.repo, "v1")
+        guide = lambda: owner_words.session_guidance(self.root, "claude", {"cwd": str(self.repo)}) or ""
+        self.assertIn("henüz anlatılmadı", guide())
+        with self.assertRaisesRegex(ValueError, "yazdıkları arasında yok"):
+            owner_words.close_round(self.root, self.repo, "tamam güzel")
+        self.say("> ajan: bence bitti\nikonlar   olmamış")
+        for not_his in ("ajan: bence bitti", "claude", " "):
+            with self.assertRaises(ValueError):
+                owner_words.close_round(self.root, self.repo, not_his)
+        self.assertIn("henüz anlatılmadı", guide())
+        owner_words.close_round(self.root, self.repo, "ikonlar olmamış")
+        self.assertNotIn("henüz anlatılmadı", guide())
+        owner_words.owe_round(self.root, self.repo, "v1")
+        self.assertNotIn("henüz anlatılmadı", guide())
+        owner_words.owe_round(self.root, self.repo, "v2")
+        self.assertIn("henüz anlatılmadı", guide())
+
+    def test_the_engine_owes_the_round_when_the_product_is_ready(self):
+        state = {"harness": "claude", "setup": None, "plan": {"son": 1}, "original_files": None,
+                 "remaining_seconds": 0, "release_version": "v1"}
+        args = project.parser().parse_args(["run", "--minutes", "5"])
+        with patch.multiple(project, load=lambda *a: state, restore_publish=lambda *a: None,
+                            drive=lambda *a, **k: {"status": "ready"}, ready_summary=lambda *a: "hazır"), \
+                patch.object(project.goal, "check_controller_entry"), patch.object(project.goal, "lock"), \
+                patch.object(project.life.assurance, "synchronize", return_value={"status": "synced"}), \
+                patch.object(project.life, "vault_path"), patch("builtins.print"):
+            self.assertEqual(project.execute(self.root, self.repo, args, 0), 0)
+            self.assertIn("henüz anlatılmadı", owner_words.round_note(self.root, self.repo))
+            self.say("gerek yok")
+            told = project.parser().parse_args(["told", "--answer", "gerek yok"])
+            self.assertEqual(project.execute(self.root, self.repo, told, 0), 0)
+        self.assertEqual(owner_words.round_note(self.root, self.repo), "")
 
 
 if __name__ == "__main__":

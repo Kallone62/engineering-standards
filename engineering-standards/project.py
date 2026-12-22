@@ -9,10 +9,11 @@ import time
 
 import goal
 import lifecycle as life
+import owner_words
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session"):
+               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
@@ -74,6 +75,8 @@ def parser():
                              help="Kolay ve orta işlerin taslağını ücretsiz modeller yazar; varsayılan açık, müşteri "
                                   "projesinde kapalı. Proje içeriği dış sağlayıcılara gider. Seçim korunur")
     commands.add_parser("status")
+    told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
+    told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--lifecycle", action="store_true",
                               help="Sözleşmeyi kontrol et, bekleyen ürün sorularını ve bulgu alımını bildir")
@@ -85,8 +88,13 @@ def execute(root, repo, args, started):
         return check_command(repo, args.lifecycle, load(root, repo))
     if args.action == "status":
         print(json.dumps(snapshot(repo, load(root, repo)), ensure_ascii=True, indent=2))
+        print(owner_words.round_note(root, repo), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
+    if args.action == "told":
+        owner_words.close_round(root, repo, args.answer)
+        print("Ürün anlatıldı ve kullanıcı cevap verdi.")
+        return 0
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.action in ("init", "run"):
@@ -161,6 +169,7 @@ def execute(root, repo, args, started):
         print(json.dumps(result, ensure_ascii=True))
         if result["status"] == "ready":
             print(ready_summary(repo, load(root, repo)))
+            owner_words.owe_round(root, repo, load(root, repo)["release_version"])
         if result["status"] == "owner_question":
             print(round_summary(repo, load(root, repo)))
             return OWNER_QUESTION

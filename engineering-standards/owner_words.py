@@ -5,6 +5,7 @@ session, and a summary keeps an agent's reading of them. Agent notes and summari
 where they are; this file holds only the owner's words, and those come first.
 It stays in the installation directory on this computer and is never committed.
 """
+import json
 import os
 from pathlib import Path
 import re
@@ -19,8 +20,10 @@ from lifecycle import state_machine as _state_machine
 
 FOLDER = "owner-words"
 HEADER = "# Kullanıcının sözleri\n\nKendi yazdığı gibi, yalnız bu bilgisayarda. Gizli anahtarlar [gizli] olarak yazılır.\n"
-# Events a host delivers as if the owner had typed them.
-AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>")
+# Text a host or plugin delivers as if the owner had typed it.
+AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
+             "<agent-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
+             "This is an app-generated request")
 SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
@@ -94,6 +97,47 @@ def record(root, harness, payload):
         print("Owner words not recorded: " + type(exc).__name__, file=sys.stderr)
 
 
+def round_path(root, repo):
+    path = words_path(root, "claude", {"cwd": str(repo)})
+    return path and path.with_suffix(".anlatim.json")
+
+
+def owe_round(root, repo, version):
+    """A finished product is owed to the owner until they answer; the same product is owed once."""
+    path = round_path(root, repo)
+    if path is None or (path.is_file() and json.loads(path.read_text(encoding="utf-8"))["surum"] == version):
+        return
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    path.parent.mkdir(exist_ok=True)
+    _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None})
+
+
+def close_round(root, repo, answer):
+    """Only the owner's own words, written after the product was finished, close the round."""
+    path = round_path(root, repo)
+    if path is None or not path.is_file():
+        raise ValueError("Anlatılmayı bekleyen biten ürün yok")
+    row = json.loads(path.read_text(encoding="utf-8"))
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    said = words.read_bytes()[row["basla"]:].decode("utf-8") if words.is_file() else ""
+    said = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", said, flags=re.S)
+    said = " ".join(" ".join(line for line in said.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
+    answer = " ".join(without_secrets(answer).split())
+    if not answer or answer not in said:
+        raise ValueError("Bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Önce ürünü ona anlat, "
+                         "sonra cevabını aynen yaz.")
+    _storage.save(path, {**row, "cevap": answer})
+
+
+def round_note(root, repo):
+    path = round_path(root, repo)
+    if path is None or not path.is_file() or json.loads(path.read_text(encoding="utf-8"))["cevap"] is not None:
+        return ""
+    return ("Biten ürün kullanıcıya henüz anlatılmadı. Uygun ilk anda "
+            + (root / "engineering" / "project-understanding.md").as_posix()
+            + " içindeki 'Büyük iş bitince' bölümünü izle. Başka bir iş istiyorsa onu bekletme.")
+
+
 def session_guidance(root, harness, payload):
     """Lead startup guidance: how to understand the owner, and where the owner's words are."""
     guidance = _state_machine.session_guidance(root, harness, payload)
@@ -105,6 +149,9 @@ def session_guidance(root, harness, payload):
     understand = ("Kullanıcı yeni bir ürün veya büyük bir değişiklik anlatıyorsa karar yazmadan önce şunu oku: "
                   + (root / "engineering" / "project-understanding.md").as_posix())
     guidance = guidance + "\n\n" + understand if guidance else understand
+    cwd = payload["workspacePaths"][0] if harness == "antigravity" else payload["cwd"]
+    owed = round_note(root, cwd)
+    guidance += "\n\n" + owed if owed else ""
     if not path.is_file():
         return guidance
     note = ("Kullanıcının bu projede yazdıkları, ajan notlarından ayrı ve kendi sözleriyle şurada: " + path.as_posix()
