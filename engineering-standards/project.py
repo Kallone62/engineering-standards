@@ -13,7 +13,7 @@ import owner_words
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words"):
+               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing

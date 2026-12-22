@@ -21,7 +21,7 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch"):
+for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 import goal_roles, goal_worker, session_watch
 from clean_session import session_options
@@ -407,7 +407,7 @@ def run_attempt(root, repo, state, deadline):
     worker = state["worker_job"]["model"] if goal_worker.first_turn(state) else None
     if worker:
         argv, data = goal_worker.command(root, state), prompt_for(state).encode("utf-8")
-    env = {**os.environ, **keys, ENV: GOAL_SESSION_SCOPE + state["attempt"], goal_roles.ROLE_ENV: state.get("role") or ""}
+    env = {**os.environ, **keys, ENV: GOAL_SESSION_SCOPE + state["attempt"], **goal_roles.environment(state)}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
