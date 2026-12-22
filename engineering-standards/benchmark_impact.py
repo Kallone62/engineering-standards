@@ -30,7 +30,7 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
                    "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
-                   "project_orchestrator.py",
+                   "project_orchestrator.py", "plan_files.py",
                    "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")

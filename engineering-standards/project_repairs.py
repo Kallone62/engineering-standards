@@ -62,7 +62,7 @@ def job_definition(repo, row, locations, spec, contract):
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
-            f"Kendi kaydını {record} dosyasına yaz: {RECORD} Kısa tut, en çok on beş satır; ölçüm çıktısını, "
+            f"Kendi kaydını {record} dosyasına yaz: {RECORD} En çok on beş satır ve 2500 harf; ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
             f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
             "alanlarıyla ve benzersiz kimlikle ekle. İşinin geçmesi başka bir işin dosyasını gerektiriyorsa da böyle "

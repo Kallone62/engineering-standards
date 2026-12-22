@@ -1,0 +1,154 @@
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import plan_files
+import project_inputs
+from project_plan import QUEUE, check, queue_rows, registry, sha_file
+
+PLAN = """# Kasa
+Dükkân için günlük kasa.
+## Aç
+index.html dosyasına çift tıkla.
+## Düzen
+Tek sayfa, çünkü sunucu gerekmiyor.
+## Bölme
+Önce yön görülür, sonra rapor eklenir.
+## Kontroller
+- Sayfa açılıyor: `python kontrol/ac.py --hizli` (60 sn)
+"""
+FIRST = """---
+zorluk: zor
+once:
+kararlar: kararlar/urun.md
+---
+# 01_prototip - kasaya kayıt girilen ilk sayfa
+## Neden
+Dükkâncı günü bir bakışta görsün.
+## İş
+Oku: `kararlar/urun.md`.
+Kayıt girme ve toplam. Giriş ekranı istenmiyor.
+## Yazar
+- `index.html`
+- `kasa.js` ve hesap
+## Bitti
+- Girilen tutar toplama
+  hemen eklenir.
+- Sayfa yenilenince kayıt durur.
+## Göster
+index.html dosyasını aç, bir tutar gir.
+Yön doğru mu?
+- devam: rapor eklenir
+- duzelt: önce istediğin değişir
+"""
+SECOND = """---
+zorluk: kolay
+once: 01_prototip
+---
+# 02_rapor - günün raporu
+## Neden
+Akşam kasayı kapatırken bakılır.
+## İş
+Oku: `kasa.js`.
+## Yazar
+- `rapor.js`
+## Bitti
+- Günün toplamı yazılır.
+"""
+
+
+class PlainPlan(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.write("kararlar/urun.md", "# Kasa\n")
+        (self.repo / QUEUE).write_text(json.dumps({"kararlar": [
+            {"path": "kararlar/urun.md", "sha256": sha_file(self.repo / "kararlar/urun.md"), "source": None}]}), encoding="utf-8")
+        self.write("proje/PLAN.md", PLAN)
+        self.write("proje/isler/01_prototip.md", FIRST)
+        self.write("proje/isler/02_rapor.md", SECOND)
+
+    def write(self, name, text):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def made(self, name):
+        return json.loads((self.repo / "proje/uretilen" / name).read_text(encoding="utf-8"))
+
+    def test_two_plain_files_become_a_plan_the_engine_accepts(self):
+        self.assertEqual(plan_files.compile_plan(self.repo), ["01_prototip", "02_rapor", "son-denetim"])
+        rows, final, opened, *_ = check(self.repo, setup=True)
+        self.assertEqual(final, "son-denetim")
+        self.assertEqual(rows["01_prototip"]["sahiplik"], ["index.html", "kasa.js"])
+        self.assertEqual(rows["02_rapor"]["depends_on"], ["01_prototip"])
+        self.assertEqual(opened["bakis-01_prototip"]["hedefler"], ["02_rapor", "son-denetim"])
+        self.assertIn("Yön doğru mu?", opened["bakis-01_prototip"]["soru"])
+        self.assertEqual(self.made("01_prototip.json")["acceptance_criteria"],
+                         {"bitti_1": "Girilen tutar toplama hemen eklenir.", "bitti_2": "Sayfa yenilenince kayıt durur."})
+        found = registry(self.repo)["urun_kontrolleri"][0]
+        self.assertEqual((found["name"], found["argv"][1:], found["timeout_seconds"]), ("Sayfa açılıyor", ["kontrol/ac.py", "--hizli"], 60))
+
+    def test_the_same_plan_gives_the_same_records_and_keeps_what_the_engine_added(self):
+        plan_files.compile_plan(self.repo)
+        first = registry(self.repo)
+        plan_files.compile_plan(self.repo)
+        self.assertEqual(registry(self.repo), first)
+        repair = {"id": "duzeltme-x", "spec": "a.md", "hedef": "a.json", "tur": "duzeltme", "depends_on": ["01_prototip"], "durum": "bekliyor"}
+        first["sira"][0]["durum"] = "tamamlandi"
+        first["sira"][1]["depends_on"].append("duzeltme-x")
+        first["sira"].insert(0, repair)
+        (self.repo / QUEUE).write_text(json.dumps(first), encoding="utf-8")
+        self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "zorluk: zor\nyanit: devam"))
+        self.write("proje/PLAN.md", PLAN.replace("sonra rapor", "ardından rapor"))
+        plan_files.compile_plan(self.repo)
+        rows, _ = queue_rows(self.repo)
+        self.assertEqual(rows["duzeltme-x"], repair)
+        self.assertEqual(rows["02_rapor"]["depends_on"], ["01_prototip", "duzeltme-x"])
+        self.assertEqual(rows["01_prototip"]["durum"], "tamamlandi")
+        self.assertEqual(self.made("sorular.json")[0]["yanit"], "devam")
+        self.assertEqual([(row["id"], row.get("gecersiz_kildigi")) for row in self.made("sistem-kararlari.json")],
+                         [("proje_duzeni-1", None), ("is_bolumu-1", None), ("is_bolumu-2", ["is_bolumu-1"])])
+
+    def test_a_mistake_names_its_file_and_writes_nothing(self):
+        for name, text, said in (
+                ("proje/isler/02_rapor.md", SECOND.replace("## Neden", "## Niye"), "02_rapor.md: '## Neden'"),
+                ("proje/isler/02_rapor.md", SECOND.replace("- `rapor.js`", "- rapor.js"), "Yazar bölümünde"),
+                ("proje/isler/02_rapor.md", SECOND.replace("zorluk", "zorlk"), "bilinmeyen alan: zorlk"),
+                ("proje/isler/01_prototip.md", FIRST.replace("kararlar: kararlar/urun.md\n", ""), "Hiçbir işin göstermediği"),
+                ("proje/PLAN.md", PLAN.replace("`python kontrol/ac.py --hizli`", "python"), "Kontroller satırı")):
+            before = (self.repo / name).read_text(encoding="utf-8")
+            self.write(name, text)
+            with self.assertRaisesRegex(ValueError, said):
+                plan_files.compile_plan(self.repo)
+            self.write(name, before)
+        self.assertFalse((self.repo / "proje/uretilen").exists())
+
+    def test_an_edited_plan_and_a_long_record_are_refused_but_the_status_section_is_free(self):
+        plan_files.compile_plan(self.repo)
+        self.write("proje/PLAN.md", PLAN + "## Durum\nHazır.\n")
+        check(self.repo, setup=True)
+        self.write("proje/is-kayitlari/01_prototip.md", "x" * 2501)
+        with self.assertRaisesRegex(ValueError, "en çok 2500 harf"):
+            check(self.repo, setup=True)
+        check(self.repo, state={"done": {"01_prototip": {}}, "setup": None, "sistem_kararlari": []})
+        self.write("proje/isler/02_rapor.md", SECOND + "- Bir madde daha.\n")
+        with self.assertRaisesRegex(ValueError, "project.py plan"):
+            check(self.repo, state={"done": {"01_prototip": {}}, "setup": None, "sistem_kararlari": []})
+
+    def test_the_setup_text_shows_exactly_the_accepted_form(self):
+        text = project_inputs.setup_definition("init", None)["constraints"][0]
+        plan, first = text.split("```\n")[1], text.split("```\n")[3]
+        self.write("proje/PLAN.md", plan.replace("kararlar/x.md", "kararlar/urun.md").split("## Kapsam dışı")[0])
+        self.write("proje/isler/01_prototip.md", first)
+        (self.repo / "proje/isler/02_rapor.md").unlink()
+        plan_files.compile_plan(self.repo)
+        check(self.repo, setup=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

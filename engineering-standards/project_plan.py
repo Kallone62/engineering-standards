@@ -468,6 +468,8 @@ def check(repo, record=None, *, state=None, setup=False):
         if any(found[key][field] != intake[key][field] for field in ("spec", "kusur", "kanit")):
             raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
     entries = system_decisions(repo, locations, rows, decisions, state, setup=setup)
+    import plan_files  # It builds on this module.
+    plan_files.verify(repo, record, (state or {}).get("done", {}))
     return rows, final, opened, found, intake, entries
 
 
