@@ -121,7 +121,9 @@ class ModelNotes(unittest.TestCase):
                 self.assertLess(len(text), 1200)  # The orchestrator picks a line or two; it is not a manual.
 
     def test_a_job_sees_the_intent_and_only_the_decisions_that_affect_it(self):
-        self.assertIn("**Kullanıcı böyle seçer:**", (RUNTIME / "project-understanding.md").read_text(encoding="utf-8"))
+        guide = (RUNTIME / "project-understanding.md").read_text(encoding="utf-8")
+        for expected in ("**Kullanıcı böyle seçer:**", "## Büyük iş bitince"):
+            self.assertIn(expected, guide)
         self.assertIn("yalnız bu işi etkileyenleri, nedenleriyle birlikte kat",
                       setup_definition("init", None)["constraints"][0])
         self.assertIn("nedenini anla, sonra kararları içinde buna en iyi hizmet eden yolu seç", goal_roles.JOB_INSTRUCTIONS)
