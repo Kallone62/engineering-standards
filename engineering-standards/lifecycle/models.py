@@ -144,6 +144,7 @@ LIFECYCLE_GUIDANCE = (
     "\"notes\":[{\"source\":\"knowledge/concepts/example.md\",\"text\":\"# Başlık\\n\\nStatus: hypothesis\\nOrigin: both\\nEvidence: ...\\nScope: ...\\nLimits: ...\"}]}. "
     "Var olan notu güncellemek için notu oku, mevcut engine SHA-256 ile "
     "{\"source\":\"knowledge/concepts/example.md\",\"expected_sha256\":\"...\",\"edits\":[{\"old\":\"benzersiz eski metin\",\"new\":\"yeni metin\"}]} kullan. "
+    "Bu turda oluşturduğun notu düzeltmek için aynı source ile notun yeni text değerinin tamamını da gönderebilirsin. "
     "Önceki turdan kalan izlenmeyen notu incelemeye sunmak için notes içinde source ve dosya baytlarının expected_sha256 değerini ver. "
     "Yeni öğrenim veya kayda değer kabiliyet değişikliği yoksa notes yerine \"none\":\"kısa gerekçe\" kullan. "
     'Gerekçe güncel bir kayda dayanıyorsa "existing_note":{"source":"knowledge/concepts/example.md","commit":"<tam hafıza commit kimliği>"} ekle. '

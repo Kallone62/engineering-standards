@@ -149,6 +149,8 @@ def apply_submission(root, repo, p, value, vault, current):
     applied = value.setdefault("submission_operations", {})
     if not isinstance(applied, dict):
         raise ValueError("Invalid applied operation ledger")
+    # Notes this turn created, by last written version; only these may be replaced whole.
+    created = value.setdefault("submission_created", {})
     # Preflight all operations, including existing note version and final body.
     prepared = []
     for item in entries:
@@ -159,11 +161,21 @@ def apply_submission(root, repo, p, value, vault, current):
         op = _storage.sha(json.dumps(item, sort_keys=True, ensure_ascii=True).encode())
         if set(item) == {"source", "expected_sha256"}:
             continue  # Read-only references are checked when binding the reflection.
+        own = target.is_file() and created.get(source) == _storage.sha(target.read_bytes())
         if op in applied:
-            if _storage.sha(_storage.note_path(vault, source).read_bytes()) != applied[op]:
+            if _storage.sha(_storage.note_path(vault, source).read_bytes()) == applied[op]:
+                continue
+            if not own:
                 raise ValueError("Previously submitted note changed; inspect conflict")
-            continue
         if "text" in item:
+            if own:
+                actual = _storage.memory(vault, "note-read", source, "--must-exist")
+                body = str(actual.get("content")).partition("\n---\n")[2].strip()
+                if actual.get("sha256") != created[source] or not body:
+                    raise ValueError("Learning note version conflict; read the current note")
+                prepared.append((item, op, "note-edit", {"source": source, "expected_sha256": created[source],
+                                                         "edits": [{"old": body, "new": item["text"].strip()}]}))
+                continue
             if target.exists():
                 raise ValueError("Note already exists; read and submit an exact versioned edit")
             prepared.append((item, op, "note-create", {"source": source, "text": item["text"],
@@ -193,6 +205,8 @@ def apply_submission(root, repo, p, value, vault, current):
         note = _storage.note_path(vault, item["source"])
         assurance.knowledge(note)
         applied[op] = _storage.sha(note.read_bytes())
+        if action == "note-create" or item["source"] in created:
+            created[item["source"]] = applied[op]
         save_current_turn(p, value)  # retain successful operations for a Stop retry
     if _storage.fingerprint(repo) != current or _storage.sha(path.read_bytes()) != key:
         raise ValueError("Project or submission changed while learning was applied")

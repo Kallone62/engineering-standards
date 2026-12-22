@@ -78,6 +78,41 @@ class StateMachineTests(fixture.LifecycleFixture):
         with self.assertRaises(ValueError):
             life.reflect(self.root, old, none="old", vault=self.vault, cwd=self.repo, decision_review="reviewed project decisions")
 
+    def test_turn_may_rewrite_only_the_note_it_created(self):
+        token = self.start()
+        source = "knowledge/concepts/yeni.md"
+        note = self.vault / source
+        text = "# Baslik\n\nStatus: hypothesis\nOrigin: both\nEvidence: {}\nScope: s\nLimits: l"
+
+        def memory(vault, action, *args):
+            if action == "note-read":
+                return {"source": source, "sha256": life.sha(note.read_bytes()),
+                        "content": note.read_bytes().decode("utf-8")}
+            request = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+            content = "---\n{}\n---\n" + request["text"] + "\n" if action == "note-create" else note.read_bytes().decode("utf-8")
+            for edit in request.get("edits", []):
+                self.assertEqual(content.count(edit["old"]), 1)
+                content = content.replace(edit["old"], edit["new"])
+            note.write_bytes(content.encode("utf-8"))
+            return {"status": "ok"}
+
+        def apply(evidence):
+            life.submit(self.root, token, {"decision_review": "d", "experience": "e", "notes": [
+                {"source": source, "text": text.format(evidence)}]}, self.repo)
+            return life.apply_submission(self.root, self.repo, self.p, life.load(self.p), self.vault,
+                                         life.fingerprint(self.repo))
+
+        with patch.object(life, "memory", side_effect=memory):
+            for evidence in ("ilk", "duzeltilmis", "ilk"):
+                apply(evidence)
+                self.assertEqual(note.read_bytes().decode("utf-8"), "---\n{}\n---\n" + text.format(evidence) + "\n")
+            changed = note.read_bytes() + b"baska oturum\n"
+            note.write_bytes(changed)
+            for evidence, error in (("yeni", "already exists"), ("duzeltilmis", "changed")):
+                with self.assertRaisesRegex(ValueError, error):
+                    apply(evidence)
+            self.assertEqual(note.read_bytes(), changed)
+
     def test_managed_receipt_lookup_is_local_and_checks_exact_nonce(self):
         import goal
         state = {"goal_id": "a" * 64, "attempt": "b" * 64, "spec_sha256": "c" * 64}
