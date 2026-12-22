@@ -162,7 +162,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.feedback = self.write("geri.md", "Özet testini ayrıntılı çalıştır.\n")
 
         def revise(root, repo, native, deadline):
-            if native["spec"]["objective"].startswith("Sahibin"):
+            if native["spec"]["objective"].startswith("Kullanıcının"):
                 record = registry(repo)
                 record["sira"][0]["karar_atiflari"].append("geri.md")
                 record["urun_kontrolleri"][0]["argv"].append("-v")
@@ -402,7 +402,7 @@ class ProjectPortability(fixtures.ProjectFixture):
             self.assertEqual(project.main(["check"]), 1)
             out.flush()
             err.flush()
-            self.assertIn("Sahibe soru var. sahip/Sorularım.data", stdout.getvalue().decode("utf-8"))
+            self.assertIn("Kullanıcıya soru var. kullanıcı/Sorularım.data", stdout.getvalue().decode("utf-8"))
             self.assertIn("Eksik proje dosyası: eksik-çağrı-şablonu.md", stderr.getvalue().decode("utf-8"))
 
     def test_goal_cli_preserves_turkish_errors_on_cp1252_stream(self):

@@ -1,6 +1,6 @@
 # İşçi hatları
 
-`workers.py`, kendi başına anlaşılır tek bir kodlama görevini sıradaki açık ücretsiz modele yaptırır. Amaç, ortalama ve kolay işlerin ana ajanın kullanım sınırını tüketmemesidir. Kaynak: sahibin 21 Aralık 2026 kararları.
+`workers.py`, kendi başına anlaşılır tek bir kodlama görevini sıradaki açık ücretsiz modele yaptırır. Amaç, ortalama ve kolay işlerin ana ajanın kullanım sınırını tüketmemesidir. Kaynak: kullanıcının 21 Aralık 2026 kararları.
 
 ## İşin dağılımı
 
@@ -8,15 +8,15 @@ Dağılım projeye göre değil, görevin zorluğuna göredir. Bir görevi tek a
 
 | İş | Yapan |
 |---|---|
-| Sahibi anlamak, anladığını yazıp ona onaylatmak | Claude Fable. Yalnız sahiple konuşur, görev bölmez |
+| Kullanıcıyı anlamak, anladığını yazıp ona onaylatmak | Claude Fable. Yalnız kullanıcıyla konuşur, görev bölmez |
 | Projeyi görevlere bölmek, her görevin modelini seçmek | Ayrı orkestratör: normalde Opus ya da Astra, yalnız karmaşık projede Fable |
 | Zor görev | Astra 6.3, Opus 5.5 |
 | Ortalama ve ortalama altı görev | İşçi hatları; ayrıca Sol ve Sonnet |
 
-- Model seçimi sahibe sorulmaz.
+- Model seçimi kullanıcıya sorulmaz.
 - Görevin büyüklüğünü modelin kalitesine göre belirle. Listedeki modeller sağlamdır; aşırı küçük bölme.
 - İşçiyle ulaşılmak istenen, önce çalışan üründür.
-- Müşteri verisi veya gizli bilgi içeren projeyi sahibin açık izni olmadan işçi hattına verme. Ücretsiz sağlayıcılar içeriği kaydedebilir ve eğitimde kullanabilir.
+- Müşteri verisi veya gizli bilgi içeren projeyi kullanıcının açık izni olmadan işçi hattına verme. Ücretsiz sağlayıcılar içeriği kaydedebilir ve eğitimde kullanabilir.
 
 ## Hat sırası
 
@@ -43,9 +43,9 @@ python <kurulum>/engineering/workers.py close <görev kimliği>
 
 Görev dosyası proje klasöründe bir `.md` dosyası olmalıdır; başka dosya kabul edilmez, çünkü içeriği dış sağlayıcıya gider. Görev metninde amacı, ilgili dosyaları, değişmeyecekleri, kabul koşulunu ve bilinen bütün kullanım yollarını yaz. İşçi önceki sohbeti görmez ve komut çalıştıramaz. Uzun bağlamı proje dosyalarına koyup yolunu ver.
 
-Komut uzun sürebilir. Orkestratör onu harness'ın arka plan görevi olarak başlatır, bitince sonucu alıp ilerler. Uzun süren bir iş veya kontrol için sahibinden "devam et" yazması istenmez.
+Komut uzun sürebilir. Orkestratör onu harness'ın arka plan görevi olarak başlatır, bitince sonucu alıp ilerler. Uzun süren bir iş veya kontrol için kullanıcıdan "devam et" yazması istenmez.
 
-`resume`, bilgisayar kapandığı için yarım kalan ve hat bekleyen bütün görevleri sürdürür. Bilgisayar yeniden açıldığında orkestratör, sahibin "devam et" demesiyle bunu çağırır.
+`resume`, bilgisayar kapandığı için yarım kalan ve hat bekleyen bütün görevleri sürdürür. Bilgisayar yeniden açıldığında orkestratör, kullanıcının "devam et" demesiyle bunu çağırır.
 
 Project Engine kolay ve orta işleri bu hatlara kendisi yaptırır: [Project Engine](project-engine.md).
 
@@ -57,7 +57,7 @@ Project Engine kolay ve orta işleri bu hatlara kendisi yaptırır: [Project Eng
 2. Değişikliği işçinin dışında, işe farklı bir açıdan bakan ayrı bir oturum okur, testleri `worktree` klasöründe çalıştırır.
 3. Kabul edilen değişikliği orkestratör projeye alır, sonra `close` ile geçici kopyayı kaldırır. `close` kopyadaki alınmamış değişikliği de siler.
 4. Reddedilen görev önce orkestratöre döner. Görevi düzeltip `--skip <hat>` ile başka modele verir, zorsa Opus ya da Astra'ya yükseltir veya yeniden böler.
-5. Sahibe yalnız gerçekten onun karar vereceği ürün sorusu gider.
+5. Kullanıcıya yalnız gerçekten onun karar vereceği ürün sorusu gider.
 
 ## Sınırlar
 

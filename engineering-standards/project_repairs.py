@@ -33,7 +33,7 @@ def decision_audit(repo, locations):
             f"kimliği, kusur ve kanıtıyla yazıldı. Açık uyumsuzlukta fail, yetersiz kanıtta insufficient. "
             f"Sonuç ve ürünü açma yolu {handoff} kaydında özetlendi.")
     criteria["urun_denetime_devir"] = (
-        f"{handoff} kaydı, karar karşılaştırmasının sonucunu, açık sınırları ve sahibin gerçek ürünü "
+        f"{handoff} kaydı, karar karşılaştırmasının sonucunu, açık sınırları ve kullanıcının gerçek ürünü "
         "nerede, nasıl açıp görebileceğini özetliyor.")
     return criteria
 
@@ -80,7 +80,7 @@ def definition(repo, row, locations, *, include_decisions=True):
         "constraints": [
             *spec["constraints"],
             f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
-            f"Sahip soruları {locations['sorular']}. Kayıt {QUEUE}.",
+            f"Kullanıcı soruları {locations['sorular']}. Kayıt {QUEUE}.",
             RISK, REVIEW,
             (f"Ürün sonucunu veya sonraki işleri etkileyen teknik seçimlerini gerekçeleriyle "
              f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."
@@ -146,7 +146,7 @@ def repair_files(repo, row, finding, original, locations):
         "constraints": [
             RISK,
             f"İlgili iş sözleşmesi {contract}. Bulgunun kanıtı: {finding['kanit']}",
-            "İlgili spec'in sahip olduğu kodu bu bulgu kapsamında düzelt. Yeni ürün tercihi yapma.",
+            "İlgili spec'in sorumlu olduğu kodu bu bulgu kapsamında düzelt. Yeni ürün tercihi yapma.",
             f"Başarısız ve başarılı çalıştırmaların komutunu ve gözlenen sonucu {evidence} dosyasına yaz.",
         ],
         "acceptance_criteria": {

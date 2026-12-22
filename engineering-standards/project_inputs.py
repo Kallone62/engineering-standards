@@ -20,7 +20,7 @@ RISK = ("Standart kapanmış parçalarda doğrulanmamış hata kalmış olabilir
 REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kusuru yapılandırılmış "
           "finding_review.new alanına yaz. description başlangıcında [spec:<kayıt kimliği>] ile ilgili "
           "spec kimliğini belirt. Aktif hedefe ait bağlayıcı bulgular için mevcut protokolü uygula. "
-          "İşi yapanın kaydındaki düşünce sahibin niyetinden farklı görünüyor ama bir ölçütü bozmuyorsa kusur yazma: "
+          "İşi yapanın kaydındaki düşünce kullanıcının niyetinden farklı görünüyor ama bir ölçütü bozmuyorsa kusur yazma: "
           "kind question ile 'Bunu böyle düşünmüş, ama şöyle mi yapmak istiyorduk?' diye sor. Soru orkestratöre gider, "
           "işi reddettirmez. Öncelik çalışan üründür: davranışı, güvenliği, veriyi veya bir ölçütü bozmayan kod temizliği "
           "önerisi ret nedeni değildir. Ret, gerçek kullanımda oluşabilecek ve ürünü, veriyi, güvenliği veya bir ölçütü "
@@ -198,12 +198,12 @@ def verify_existing(repo, baseline):
         if not unchanged:
             raise ValueError(f"Kurulum mevcut dosyayı değiştirdi veya taşıdı: {name}. "
                              "Bu dosya kurulumdan önce vardı ve sonradan değişti. "
-                             "Proje sahibi olarak eski haline getirin ya da projeyi yeniden kurun.")
+                             "Projenin kullanıcısı olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
 def setup_definition(action, feedback, *, mode=None):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
-                    else f"Sahibin {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
+                    else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), registry=QUEUE, action=action,
         risk=RISK, review=REVIEW)

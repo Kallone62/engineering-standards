@@ -80,8 +80,8 @@ def escalate(root, repo, state, key, native, harness, store):
     print("Orkestratör yeniden planlıyor:", key, flush=True)
     replan(root, repo, state, harness, "stuck_job", (
         f"Takılan işi yeniden planla: {key}. Güçlü model de ilerleyemedi. Engel: {reason[:700]} "
-        "İşin sözleşmesini düzelt veya onu sınanabilir işlere yeniden böl. Sahibin kararlarını değiştirme, "
-        "kapsamı ve kabul ölçütlerini yalnız geçmek için daraltma. Engel gerçekten sahibin vereceği bir ürün "
+        "İşin sözleşmesini düzelt veya onu sınanabilir işlere yeniden böl. Kullanıcının kararlarını değiştirme, "
+        "kapsamı ve kabul ölçütlerini yalnız geçmek için daraltma. Engel gerçekten kullanıcının vereceği bir ürün "
         "tercihiyse sorular kaydına seçenekleriyle ekle."), store)
     return True
 
@@ -111,6 +111,6 @@ def follow_wake(root, repo, state, rows, harness, paths, deadline, store):
         f"Planı güncelle. Biten iş: {wake['is']}. Gerekçen: {answer['neden']} "
         + (f"Denetçinin sorusu: {questions} " if questions else "")
         + f"İşi yapanın kaydı: {record_path(state['paths'], wake['is'])}. Yalnız etkilenen işleri değiştir veya "
-        "düzeltme işi ekle; biten ve etkilenmeyen işlerin sözleşmesine dokunma. Cevap sahibin kararlarında yoksa "
+        "düzeltme işi ekle; biten ve etkilenmeyen işlerin sözleşmesine dokunma. Cevap kullanıcının kararlarında yoksa "
         "ve gerçekten onun ürün tercihiyse sorular kaydına seçenekleriyle ekle."), store)
     return True

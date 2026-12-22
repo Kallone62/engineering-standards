@@ -327,7 +327,7 @@ def showings(repo, rows, locations):
         if row.get("tur", "urun") != "urun" or not question or not question.get("engelleyici"):
             raise ValueError(f"gosterim, bir ürün işinde engelleyici bir sorunun kimliği olmalı: {name}")
         if not nonempty(question.get("soru")):
-            raise ValueError(f"{question['id']} için soru alanına sahibin ürünü nasıl açacağını ve neye bakacağını yaz.")
+            raise ValueError(f"{question['id']} için soru alanına kullanıcının ürünü nasıl açacağını ve neye bakacağını yaz.")
         result[name] = question
     return result
 
@@ -337,7 +337,7 @@ def check_rounds(repo, rows, locations):
     shown = showings(repo, rows, locations)
     if not shown and sum(row.get("tur", "urun") == "urun" for row in rows.values()) > 1:
         raise ValueError("Birden çok ürün işi olan planda ilk tur prototiple bitmeli: prototip işine gosterim "
-                         "alanıyla sahibin onay sorusunun kimliğini yaz.")
+                         "alanıyla kullanıcının onay sorusunun kimliğini yaz.")
     for name, question in shown.items():
         before, pending = set(), [name]
         while pending:
@@ -390,7 +390,7 @@ def system_decisions(repo, locations, rows, decisions, state=None, *, setup=Fals
     path = locations["sistem_kararlari"]
     owners = {row["path"] for row in decisions}
     if path.casefold() in {owner.casefold() for owner in owners}:
-        raise ValueError(f"Sistem kararları yolu sahip dosyasıyla çakışıyor: {path}")
+        raise ValueError(f"Sistem kararları yolu kullanıcı dosyasıyla çakışıyor: {path}")
     entries = read_json(repo, path)
     if not isinstance(entries, list):
         raise ValueError("Sistem kararları bir liste olmalı")

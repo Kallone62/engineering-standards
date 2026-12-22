@@ -313,7 +313,7 @@ class GoalTests(unittest.TestCase):
         saved = goal.load(self.root, self.repo)
         self.assertEqual(saved["status"], "stalled")
         self.assertIn("başka", saved["reason"])
-        self.assertIn("Proje sahibi", saved["reason"])
+        self.assertIn("Kullanıcı", saved["reason"])
 
     def test_unresolved_prior_with_reworded_new_finding_stalls(self):
         state = {"history": []}
@@ -371,7 +371,7 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(launch.call_count, len(checks))
         self.assertEqual(saved["status"], "stalled")
         self.assertIn("Ürün testi: exit 1", saved["reason"])
-        self.assertIn("Proje sahibi", saved["reason"])
+        self.assertIn("Kullanıcı", saved["reason"])
 
     def test_uncertain_or_cancelled_start_cannot_relaunch_without_confirming_idle(self):
         definition = self.root / "definition.json"

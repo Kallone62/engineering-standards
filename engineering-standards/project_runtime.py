@@ -394,7 +394,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             setup = state["setup"]
             key, spec = SETUP, setup["definition"]
             if "owner_call" not in setup:
-                raise ValueError("Bekleyen kurulumun kayıtlı sahip çağrısı yok")
+                raise ValueError("Bekleyen kurulumun kayıtlı kullanıcı çağrısı yok")
             goal.time_left(deadline)
             if setup["action"] == "init":
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)

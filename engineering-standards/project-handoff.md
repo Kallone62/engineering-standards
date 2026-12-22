@@ -11,11 +11,11 @@
 
 ## Sonraki İş
 
-{{sıradaki iş, gerçek engel veya beklenen sahip geri bildirimi}}
+{{sıradaki iş, gerçek engel veya beklenen kullanıcı geri bildirimi}}
 
 ## Ürüne Bakış
 
-{{sahibin ürünü nerede ve nasıl açıp değerlendireceği}}
+{{kullanıcının ürünü nerede ve nasıl açıp değerlendireceği}}
 
 ## Açık Sınırlar
 

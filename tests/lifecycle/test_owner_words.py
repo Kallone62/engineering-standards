@@ -48,7 +48,7 @@ class OwnerWords(unittest.TestCase):
             self.say(text, harness)
         self.assertEqual(len(self.files()), 1)
         self.assertEqual(self.words().count(text), 3)
-        self.assertEqual(self.words().count("# Sahibin sözleri\n"), 1)
+        self.assertEqual(self.words().count("# Kullanıcının sözleri\n"), 1)
         for harness in ("claude", "codex", "antigravity"):
             self.assertRegex(self.words(), rf"## \d{{4}}-\d\d-\d\d \d\d:\d\d · {harness} · abcdef12\n")
 
@@ -112,7 +112,7 @@ class OwnerWords(unittest.TestCase):
         resumed = owner_words.session_guidance(self.root, "claude", {**payload, "source": "compact"})
         self.assertIn("Sürdürmeden önce", resumed)
         for text in (start, resumed):
-            self.assertIn("çelişiyorsa sahibin sözü geçerlidir", text)
+            self.assertIn("çelişiyorsa kullanıcının sözü geçerlidir", text)
         with patch.dict(os.environ, {GOAL_ATTEMPT_ENV: "x"}):
             self.assertEqual(owner_words.session_guidance(self.root, "claude", payload), "")
 

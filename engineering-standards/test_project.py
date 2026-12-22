@@ -21,7 +21,7 @@ from test_project_support import ProjectTestSupport
 PRODUCT, SECOND, MIDDLE, FINAL = "Ürün özeti", "İkinci iş", "Ara kontrol", "Son kabul"
 DECISION = "ürün tercihleri.md"
 SPEC = "Ürün planı.txt"
-QUESTIONS = "sahip/Sorularım.data"
+QUESTIONS = "kullanıcı/Sorularım.data"
 FINDINGS = "kanıtlar/Gözlemler.json"
 INTAKE = "bildirimler.data"
 REPAIRS = "kanıtlar/İyileştirmeler"
@@ -253,7 +253,7 @@ class ProjectChecks(ProjectFixture):
 
     def test_blocking_question_has_product_choices_and_distinct_exit(self):
         self.question()
-        self.reject(f"Sahibe soru var. {QUESTIONS}", 2)
+        self.reject(f"Kullanıcıya soru var. {QUESTIONS}", 2)
         self.assertEqual(self.cli_check(lifecycle=True)[0], 0)
         self.question(answer="A")
         self.assertEqual(self.cli_check()[0], 0)

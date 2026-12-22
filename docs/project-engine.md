@@ -2,9 +2,9 @@
 
 Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal Engine hedefleri çıkarır. Bir iş, Goal Engine’in doğrulanmış tamamlanma makbuzuyla ilerler. Lifecycle kontrolleri, bağımsız inceleme ve hafıza mevcut mekanizmalarla yürür.
 
-## Önce sahibi anlamak
+## Önce kullanıcıyı anlamak
 
-Karar belgeleri sahiple yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Sahibin nasıl seçtiğini anlatan kısa bölümü orkestratör, yalnız sahibin göreceği bir şeyi seçen işlere aktarır. Bu adım ajanın muhakemesine dayanır; motor sohbetin yapıldığını denetlemez. Karar belgeleri hazırsa doğrudan başlatılabilir.
+Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Kullanıcının nasıl seçtiğini anlatan kısa bölümü orkestratör, yalnız kullanıcının göreceği bir şeyi seçen işlere aktarır. Bu adım ajanın muhakemesine dayanır; motor sohbetin yapıldığını denetlemez. Karar belgeleri hazırsa doğrudan başlatılabilir.
 
 ## Başlatma ve geçerli onaylar
 
@@ -25,11 +25,11 @@ python "$engine/project.py" init --decisions ./kararlar --minutes 120
 
 Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz açılmamışsa motor ikinci turu başlatmadan durur. Codex’te `/hooks` ile güncel tanımları inceleyip güveni yenile. `install.py update` hook tanımını değiştirdiğinde ilgili harness’ı bildirir. [Codex hook güveni](https://learn.chatgpt.com/docs/hooks)
 
-Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için proje sahibinin müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür. Ürün işi sahibine gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
+Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için kullanıcının müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür. Ürün işi kullanıcısına gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
 
 Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi aynı yükseltme sırasına girer. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
 
-Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine’in proje dışında tuttuğu, hedefe bağlı kayıttan üretilir. İlk kurulumda özgün yollar, dosyaların uzunluk ve SHA-256 değerleri (bağlantılarda hedef yol) ile güncel karşılaştırmanın sonucu gönderilir. AGENTS.md için özgün baytlar önek olarak doğrulanır ve güncel dosyanın özeti ayrıca verilir. Eklenen metnin uygunluğunu inceleyici değerlendirir. Kurulum ve revizyonda karar kayıtları sahibin girdileriyle karşılaştırılır. Revizyonda önceki iş sözleşmelerinin özetleri ve doğrulanmış bulgu sicili de inceleyiciye ulaşır.
+Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine’in proje dışında tuttuğu, hedefe bağlı kayıttan üretilir. İlk kurulumda özgün yollar, dosyaların uzunluk ve SHA-256 değerleri (bağlantılarda hedef yol) ile güncel karşılaştırmanın sonucu gönderilir. AGENTS.md için özgün baytlar önek olarak doğrulanır ve güncel dosyanın özeti ayrıca verilir. Eklenen metnin uygunluğunu inceleyici değerlendirir. Kurulum ve revizyonda karar kayıtları kullanıcının girdileriyle karşılaştırılır. Revizyonda önceki iş sözleşmelerinin özetleri ve doğrulanmış bulgu sicili de inceleyiciye ulaşır.
 
 `--decisions` birden fazla Markdown dosyası veya klasör alır. Proje içindeki kararlar yerinde kalır. Dışarıdaki kararlar `alinan-kararlar/` klasörüne özgün adlarıyla alınır. Windows’ta geçersiz karakterler düzeltilir, ad çakışırsa kısa bir ek kullanılır. Kaynak yolu ve SHA-256 kaydedilir. Sonraki değişiklikleri proje içindeki kopyada yap. İlk kurulumda kaydedilmiş dosyalar aynı yolda ve içerikte kalmalı. Mevcut `AGENTS.md` dosyasında gerekirse sona kısa bir yönlendirme eklenebilir. Denetim yer ve içerik değişikliğini saptadığında kurulum kapanmaz. İşletim sistemi düzeyindeki yazma izinleri mevcut harness kurallarına bağlıdır.
 
@@ -41,11 +41,11 @@ Tek araçla yürüyen yeni projede (`--harness codex` veya `claude`) aynı arac�
 
 Aşağıdaki kural, motorun kendisinin seçtiği Claude denetçisi için de aynen geçerlidir. `automatic_codex` alanı iki araçta da motorun otomatik seçimini gösterir.
 
-17 Aralık 2026’daki denemede Codex güncellemesi `bin/79f2a96ec42073e9` klasörünü kaldırıp `bin/f97869c762977708` klasörünü oluşturdu. Bu yüzden sabitlenmiş inceleyiciye erişilemedi. Artık kurulumda Project Engine’in kendisinin seçtiği Codex silinirse veya aynı yoldaki dosyanın SHA-256 özeti değişirse, sahibin olağan `run` çağrısı ya da yarım kalan kurulumu sürdüren `init` güncel Codex’i ilk ajan turundan önce bulup onaylar. Ek işlem gerekmez. Codex bulunamazsa kurulumu kontrol edip projeyi yeniden sürdürün.
+17 Aralık 2026’daki denemede Codex güncellemesi `bin/79f2a96ec42073e9` klasörünü kaldırıp `bin/f97869c762977708` klasörünü oluşturdu. Bu yüzden sabitlenmiş inceleyiciye erişilemedi. Artık kurulumda Project Engine’in kendisinin seçtiği Codex silinirse veya aynı yoldaki dosyanın SHA-256 özeti değişirse, kullanıcının olağan `run` çağrısı ya da yarım kalan kurulumu sürdüren `init` güncel Codex’i ilk ajan turundan önce bulup onaylar. Ek işlem gerekmez. Codex bulunamazsa kurulumu kontrol edip projeyi yeniden sürdürün.
 
-`status` çıktısındaki `onaylar` bölümünde ilk kurulumun `automatic_codex` alanı seçim kaynağını gösterir. Her `reviewer_repin` olayı sahip çağrısını, önceki ve yeni politika özetlerini, `old_reviewer` ve `new_reviewer` içinde iki dosyanın yollarını ve SHA-256 özetlerini saklar. Hedef aynı kimlikle sürer. Ürün kontrolleri henüz onaylanmadan çalışma ağacı değişmişse kurulum hedefi yeni sürümde tekrar doğrulanır.
+`status` çıktısındaki `onaylar` bölümünde ilk kurulumun `automatic_codex` alanı seçim kaynağını gösterir. Her `reviewer_repin` olayı kullanıcı çağrısını, önceki ve yeni politika özetlerini, `old_reviewer` ve `new_reviewer` içinde iki dosyanın yollarını ve SHA-256 özetlerini saklar. Hedef aynı kimlikle sürer. Ürün kontrolleri henüz onaylanmadan çalışma ağacı değişmişse kurulum hedefi yeni sürümde tekrar doğrulanır.
 
-`--reviewer` ile seçilen dosyalar, dışarıdan yönetilen politikalar ve seçim kaynağı kaydedilmemiş eski kurulumlar otomatik değiştirilmez. Sahip aynı Codex yolunu açıkça seçmiş olabileceğinden yol tek başına seçim kaynağını kanıtlamaz. Bu durumda onaylanan dosyayı aynı konuma geri yükleyin.
+`--reviewer` ile seçilen dosyalar, dışarıdan yönetilen politikalar ve seçim kaynağı kaydedilmemiş eski kurulumlar otomatik değiştirilmez. Kullanıcı aynı Codex yolunu açıkça seçmiş olabileceğinden yol tek başına seçim kaynağını kanıtlamaz. Bu durumda onaylanan dosyayı aynı konuma geri yükleyin.
 
 ## Proje kendi düzenini seçer
 
@@ -56,7 +56,7 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
 ```json
 {
   "kayitlar": {
-    "sorular": "Sahibin karar bekleyen soruları.json",
+    "sorular": "Kullanıcının karar bekleyen soruları.json",
     "bulgular": "kanıt/bulgular.json",
     "bulgu_girdileri": "kanıt/inceleme notları.json",
     "sistem_kararlari": "tasarım/Teknik seçimler.json",
@@ -71,7 +71,7 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
       "bolum": "Özet görünümü",
       "hedef": "işler/özet.json",
       "sahiplik": ["src/özet.ps1"],
-      "karar_atiflari": ["Sahibin tercihleri.md"]
+      "karar_atiflari": ["Kullanıcının tercihleri.md"]
     },
     {
       "id": "Teslim kontrolü",
@@ -87,7 +87,7 @@ Aşağıdaki makine kaydı, ortak bir ürün belgesinden yararlanan küçük bir
 
 Örnek, `init` tarafından eklenen `kararlar` dizisinin üstüne eklenir. Karar kayıtları proje göreli `path`, `sha256` ve varsa dış `source` taşır. Bağlı işlerde `karar_atiflari` kullanılır. Gerekçeli kapsam dışı kararlar kökteki `kapsam_disi` nesnesinde yol ve gerekçe olarak kaydedilir. `depends_on` diğer işlerin kimliklerini, `sahiplik` sorumlu olunan dosya yollarını belirtir. Hedef dosyası mevcut Goal Engine’in `objective`, `constraints` ve `acceptance_criteria` sözleşmesini kullanır.
 
-Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu dosyaya atıf verir. JSON listesinde her teknik kararın benzersiz `id`, `konu`, `karar`, `gerekce` ve etkilediği sıra kimliklerini içeren `hedefler` listesi bulunur. Dayanak olarak `karar_atiflari` içinde kayıtlı sahip dosyalarının yolları veya `ilkeler` içinde mühendislik ilkeleri verilir. İkisi birlikte kullanılabilir. `elenen_secenekler` nesnesinde anahtar seçeneği, değer ret gerekçesini belirtir. Seçenek yoksa boş nesneyle birlikte `secenek_yok_gerekcesi` yazılır.
+Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu dosyaya atıf verir. JSON listesinde her teknik kararın benzersiz `id`, `konu`, `karar`, `gerekce` ve etkilediği sıra kimliklerini içeren `hedefler` listesi bulunur. Dayanak olarak `karar_atiflari` içinde kayıtlı kullanıcı dosyalarının yolları veya `ilkeler` içinde mühendislik ilkeleri verilir. İkisi birlikte kullanılabilir. `elenen_secenekler` nesnesinde anahtar seçeneği, değer ret gerekçesini belirtir. Seçenek yoksa boş nesneyle birlikte `secenek_yok_gerekcesi` yazılır.
 
 `init` ve `revise` kapanışında en az `proje_duzeni` ve `is_bolumu` konularının gerekçeleri bulunur. İnceleyici doğrulanan yolu ve kararları `mechanical_evidence.project_setup.system_decisions_verified` içinde görür. İş ajanı, ürünü veya sonraki işleri etkileyen seçimini kendi iş kaydına yazar. Önceki kararlara `dayandigi_kararlar`, yerini aldığı kararlara `gecersiz_kildigi` kimlik listesiyle bağlanır. Her iki ilişki de döngüsüz olmalıdır. Motor sıra eşitlemesinde doğruladığı kararların özetlerini proje dışında saklar. Sonraki kontroller eski satırların silinmesini, taşınmasını veya değiştirilmesini reddeder. Bu kaydı içermeyen eski projeler `status`, `run` ve `check` ile sürdürülebilir. İlk revizyonda kayıt eklenir.
 
@@ -112,7 +112,7 @@ Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `
 
 ### Her işin modeli ve takılan iş
 
-Projenin tek orkestratörü vardır. Projeyi böler, her işin `zorluk` değerini ve işi yapacak modeli (`yapan`) seçer, takılan işi yeniden planlar. Sahibe model sorulmaz. İşi yapanlar orkestratörün araç ailesinden olmak zorunda değildir: Opus, zor işi Astra'ya verebilir.
+Projenin tek orkestratörü vardır. Projeyi böler, her işin `zorluk` değerini ve işi yapacak modeli (`yapan`) seçer, takılan işi yeniden planlar. Kullanıcıya model sorulmaz. İşi yapanlar orkestratörün araç ailesinden olmak zorunda değildir: Opus, zor işi Astra'ya verebilir.
 
 ```powershell
 python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --minutes 120
@@ -126,7 +126,7 @@ python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --mi
 
 Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
 
-Motor araçların izinlerini değiştirmez. Claude başsız çalışırken izin soramadığı için projede sahibin verdiği yazma ve kontrol komutu izinleri bulunmalıdır; yoksa dosya yazamaz. Örnek `.claude/settings.json`:
+Motor araçların izinlerini değiştirmez. Claude başsız çalışırken izin soramadığı için projede kullanıcının verdiği yazma ve kontrol komutu izinleri bulunmalıdır; yoksa dosya yazamaz. Örnek `.claude/settings.json`:
 
 ```json
 {"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(python *)", "PowerShell(python *)"]}}
@@ -136,7 +136,7 @@ Takılan (`stalled`) iş şu sırayla yükselir:
 
 1. Kolay veya orta işi güçlü model sürdürür.
 2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
-3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni sahibe bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
+3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni kullanıcıya bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
 
 ### Herkes yalnız kendi işine gerekeni bilir
 
@@ -153,7 +153,7 @@ Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
 - İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur.
 - Her tamamlanan işten sonra orkestratör araçsız, kısa bir çağrıyla uyanır. Planı ve o işin kaydını okur, denetim yapmaz. Sıradaki işi seçer veya planı düzeltmeye karar verir. Kararları `status` çıktısında `orkestrator_kararlari` altında görünür.
 - Çağrı yanıtsız kalırsa yazılı plan sürer. Cevap bekleyen bir denetçi sorusu varsa tam planlama turu açılır.
-- Denetçi hatayı işi yapana döndürür. İşin niyetinden şüphelenirse `kind: question` ile orkestratöre sorar. Soru işi reddettirmez. Orkestratör cevabı kararlarda arar; yalnız gerçek bir ürün tercihi sahibe gider.
+- Denetçi hatayı işi yapana döndürür. İşin niyetinden şüphelenirse `kind: question` ile orkestratöre sorar. Soru işi reddettirmez. Orkestratör cevabı kararlarda arar; yalnız gerçek bir ürün tercihi kullanıcıya gider.
 - `--harness antigravity` ile yürüyen projede bu kısa çağrı yapılmaz, yazılı sıra izlenir.
 
 Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymadan ve kendi bakış açısıyla yapılır. İnceleyenin farklı bir model olması şart değildir.
@@ -164,7 +164,7 @@ Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim h
 
 Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlayıcılara gittiği için müşteri projeleri ayrılır. Müşteri adlarını `~/.engineering-standards/customer-projects.txt` dosyasına, her satıra bir ad gelecek şekilde yaz (`#` ile başlayan satır açıklamadır). Bu adlardan biri proje klasörünün yolunda, git uzak adresinde veya karar belgelerinde geçiyorsa ücretsiz modeller kullanılmaz. Liste dosyası yoksa müşteri projesi ayırt edilemez ve hiçbir projede kullanılmaz; müşterin yoksa boş dosya yeterlidir. Güncelleme bu dosyaya dokunmaz.
 
-Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesinde `--no-workers` ver. Müşteri projesinde kullanmak için sahibin açık onayıyla `--workers` ver. İki seçim de sonraki çağrılarda korunur.
+Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesinde `--no-workers` ver. Müşteri projesinde kullanmak için kullanıcının açık onayıyla `--workers` ver. İki seçim de sonraki çağrılarda korunur.
 
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
 - Kurulum ajanı zor işi çekirdeğe indirir. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
@@ -182,18 +182,18 @@ Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`
 
 ### Turlar: önce prototip
 
-Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tur, sahibin yönü görebileceği en küçük bütün ürünle biter; görünüş ve kapsam kaba kalabilir, sonradan değiştirmesi pahalı temel baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki turlardadır.
+Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tur, kullanıcının yönü görebileceği en küçük bütün ürünle biter; görünüş ve kapsam kaba kalabilir, sonradan değiştirmesi pahalı temel baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki turlardadır.
 
-- Prototip işi `gosterim` alanında engelleyici bir sorunun kimliğini taşır. Sorunun `soru` alanı sahibe ürünü nasıl açacağını, neye bakacağını ve neyin bilerek kaba olduğunu anlatır. Soru, prototipin öncesinde kalmayan bütün işleri hedefler.
+- Prototip işi `gosterim` alanında engelleyici bir sorunun kimliğini taşır. Sorunun `soru` alanı kullanıcıya ürünü nasıl açacağını, neye bakacağını ve neyin bilerek kaba olduğunu anlatır. Soru, prototipin öncesinde kalmayan bütün işleri hedefler.
 - Birden çok ürün işi olan planda bu alan veya sorunun bağları eksikse kurulum ve revizyon geçmez. Kural gelmeden önce kabul edilmiş planlar çalışmaya devam eder.
-- Prototip kapanınca motor `owner_question` ile durur ve soruyu yazar. Sahip beklediği yönü gördüyse yanıtı soru kaydına yazılır ve `run` sürdürür; görmediyse `revise --feedback-text` kalan turları yeniden planlar. Onaylanmış prototip yeniden yapılmaz.
+- Prototip kapanınca motor `owner_question` ile durur ve soruyu yazar. Kullanıcı beklediği yönü gördüyse yanıtı soru kaydına yazılır ve `run` sürdürür; görmediyse `revise --feedback-text` kalan turları yeniden planlar. Onaylanmış prototip yeniden yapılmaz.
 - Orkestratör, yönün yeniden değişebileceği sonraki bir turun son işine de `gosterim` verebilir.
 
 Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
 `standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
-Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve sahibin ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
+Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve kullanıcının ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
 
 ## Kaynaklar
 
