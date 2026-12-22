@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
 import goal
+from clean_session import chosen
 
 QUEUE = ".engineering-project.json"
 DIGEST = r"[0-9a-f]{64}"
@@ -335,6 +336,8 @@ def showings(repo, rows, locations):
 def check_messages(repo, rows, done):
     """Each waiting job says why it exists, and says every limit once. Written advice alone was not followed."""
     for name, row in rows.items():
+        if name not in done:
+            chosen(row)
         if row.get("tur", "urun") != "urun" or name in done:
             continue
         if not nonempty(row.get("neden")):

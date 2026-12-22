@@ -21,17 +21,16 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles", "goal_worker"):
+for module in ("review_findings", "goal_roles", "goal_worker", "clean_session"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
-import goal_roles
-import goal_worker
+import goal_roles, goal_worker
+from clean_session import session_options
 from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
 from review_findings import evaluate_receipt, obstacle_key, open_findings, turn_history
 
 ENV = GOAL_ATTEMPT_ENV
 HARNESSES = {"codex": "codex", "claude": "claude", "antigravity": "agy"}
-STALL_LIMIT = 3
-HISTORY_LIMIT = 12
+STALL_LIMIT, HISTORY_LIMIT = 3, 12
 TERMINAL = {"completed", "abandoned"}
 
 def json_hash(value):
@@ -169,10 +168,10 @@ def review_request(root, repo, binding_value, *, turn=None):
             "review_base_commit": state.get("review_base_commit")}
 
 
-def native_argv(harness, executable, model=None):
+def native_argv(harness, executable, model=None, extra=()):
     """Provider commands contain only the executable and fixed options."""
     chosen = ["--model", model] if model else []
-    options = {"codex": ["exec", *chosen, "-"], "claude": ["-p", *chosen],
+    options = {"codex": ["exec", *chosen, "-"], "claude": ["-p", *chosen, *extra],
                "antigravity": [*chosen, "--input-format", "stream-json", "--output-format", "stream-json"]}
     return [str(executable), *options[harness]]
 
@@ -402,12 +401,13 @@ def run_attempt(root, repo, state, deadline):
         raise ValueError("Approved project policy changed")
     executable = native_path(state["harness"], state["executable"])
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
-    argv = native_argv(state["harness"], executable, state.get("model"))
+    extra, keys = session_options(root, state)
+    argv = native_argv(state["harness"], executable, state.get("model"), extra)
     data = native_input(state["harness"], prompt_for(state))
     worker = state["worker_job"]["model"] if goal_worker.first_turn(state) else None
     if worker:
         argv, data = goal_worker.command(root, state), prompt_for(state).encode("utf-8")
-    env = {**os.environ, ENV: GOAL_SESSION_SCOPE + state["attempt"], goal_roles.ROLE_ENV: state.get("role") or ""}
+    env = {**os.environ, **keys, ENV: GOAL_SESSION_SCOPE + state["attempt"], goal_roles.ROLE_ENV: state.get("role") or ""}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
