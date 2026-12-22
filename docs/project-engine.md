@@ -172,6 +172,10 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 - Bütün hatlar kapalıysa, model takılırsa veya taslak alınamazsa işi ana ajan yapar. İşçiye kalan sürenin en çok yarısı verilir.
 - `status` çıktısındaki `isci_taslaklari` her taslağın sonucunu, modelini, denenen hatları ve alınan dosyaları gösterir.
 
+### Modele göre iş metni
+
+Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`, `model-sol.md`, `model-sonnet.md`. Önce ücretsiz modele giden işler için tek ortak not `model-ucretsiz.md` kullanılır; hangi hattın çalışacağı plan yazılırken bilinmez. O modele özel cümleyi motor, hattı seçtiği anda `worker_lanes.json` içindeki `not` alanından ekler; sıradaki hatta geçilince cümle de değişir. Orkestratör yalnız verdiği işlerin notlarını okur ve o işte gereken bir iki noktayı sözleşmeye kendi sözüyle katar. Notlar sağlayıcıların resmî kılavuzlarından çıkarılmıştır; kaynak, sürüm ve tarih dosyanın sonundadır. Yeni bir model kullanılmaya başlanınca notu kaynağından yenilenir.
+
 ### Turlar: önce prototip
 
 Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tur, sahibin yönü görebileceği en küçük bütün ürünle biter; görünüş ve kapsam kaba kalabilir, sonradan değiştirmesi pahalı temel baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki turlardadır.

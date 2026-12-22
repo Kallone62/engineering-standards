@@ -34,6 +34,7 @@ PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "projec
                    "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")
+MODEL_NOTES = tuple("model-" + name + ".md" for name in ("astra", "opus", "sol", "sonnet", "ucretsiz"))
 
 
 def export_runtime(repo,revision,folder,deadline=None):
@@ -55,7 +56,7 @@ def export_runtime(repo,revision,folder,deadline=None):
     worker_module = "engineering-standards/goal_worker.py"
     suite_module = "engineering-standards/suite_paths.py"
     optional = set(git("ls-tree", "--name-only", revision, "--", goal_module, goal_cli, project_guide,
-                       findings_module, session_module, roles_module, worker_module, suite_module, *sorted(method_modules | project_files | worker_files))
+                       *("engineering-standards/" + name for name in MODEL_NOTES), findings_module, session_module, roles_module, worker_module, suite_module, *sorted(method_modules | project_files | worker_files))
                    .decode("utf-8").splitlines())
     original_project = project_files - {"engineering-standards/project_policy.py",
                                         "engineering-standards/project_workers.py",

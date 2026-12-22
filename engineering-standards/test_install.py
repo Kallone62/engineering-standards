@@ -80,7 +80,8 @@ class InstallerTests(unittest.TestCase):
         manifest = json.loads(files[MANIFEST])
         for name in ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
                      "project-questions.md", "project-repair.md", "project-icm-license.txt", "project-engine.md",
-                     "worker_lanes.json", "workers.md"):
+                     "worker_lanes.json", "workers.md", "model-astra.md", "model-opus.md", "model-sol.md",
+                     "model-sonnet.md", "model-ucretsiz.md"):
             self.assertIn("engineering/" + name, files)
             self.assertIn(name + "_sha256", manifest)
         self.assertIn(b"Copyright (c) 2026 Jake Van Clief", files["engineering/project-icm-license.txt"])

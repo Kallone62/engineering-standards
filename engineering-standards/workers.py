@@ -53,7 +53,7 @@ def read_lanes(path):
     if not isinstance(lanes, list) or not lanes:
         raise ValueError("At least one lane is required")
     for lane in lanes:
-        if (not isinstance(lane, dict) or set(lane) != {"id", "adapter", "model"}
+        if (not isinstance(lane, dict) or set(lane) - {"not"} != {"id", "adapter", "model"}
                 or any(not isinstance(value, str) or not value for value in lane.values())
                 or lane["adapter"] not in ("fcc", "zen", "antigravity")):
             raise ValueError("Invalid lane")
@@ -316,7 +316,9 @@ def work(folder, record, limits, lanes):
         life.save(path, record)
         print("Deneniyor:", lane["id"], file=sys.stderr, flush=True)
         try:
-            argv, env = launch(lane, RULES + record["task"], run)
+            # Only now is it known which model works, so its own note is added here.
+            note = "\n\n" + lane["not"] if lane.get("not") else ""
+            argv, env = launch(lane, RULES + record["task"] + note, run)
             git(repo, "-c", "core.autocrlf=false", "worktree", "add", "--quiet", "-b", branch, str(tree), record["base"])
             outcome, message = attempt(argv, env, tree, run / (str(number) + ".log"),
                                        {**limits, "total_seconds": total})

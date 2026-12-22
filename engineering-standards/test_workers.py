@@ -198,6 +198,24 @@ class Lanes(unittest.TestCase):
             self.run_task("good")
         self.assertEqual(self.calls, [])
 
+    def test_the_running_model_gets_only_its_own_note(self):
+        sent = []
+        real = self.launch
+
+        def launch(lane, prompt, scratch):
+            sent.append(prompt)
+            return real(lane, prompt, scratch)
+
+        lanes = [{"id": "a", "adapter": "fcc", "model": "limit", "not": "Birinci modele."},
+                 {"id": "b", "adapter": "fcc", "model": "good", "not": "İkinci modele."}]
+        with mock.patch.object(workers, "launch", launch):
+            record = workers.start(self.root, self.repo, "Görev", (), LIMITS, lanes, step=workers.work)
+        self.assertEqual((record["status"], record["lane"], len(sent)), ("review", "b", 2))
+        for text, own, other in zip(sent, ("Birinci", "İkinci"), ("İkinci", "Birinci")):
+            self.assertTrue(text.endswith("Görev\n\n" + own + " modele."))
+            self.assertNotIn(other, text)
+        self.assertEqual(record["task"], "Görev")  # The note never becomes part of the job itself.
+
 
 class Configuration(unittest.TestCase):
     def read(self, *lanes):

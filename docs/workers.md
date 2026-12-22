@@ -49,6 +49,8 @@ Komut uzun sürebilir. Orkestratör onu harness'ın arka plan görevi olarak ba�
 
 Project Engine kolay ve orta işleri bu hatlara kendisi yaptırır: [Project Engine](project-engine.md).
 
+`worker_lanes.json` içindeki her hat isteğe bağlı bir `not` taşır. Araç bu kısa cümleyi yalnız o hatta giden görevin sonuna ekler.
+
 ## Denetim ve takılan görev
 
 1. `review` durumu işin bittiğini değil, incelemeye hazır olduğunu gösterir. İşçinin raporu kanıt değildir.
