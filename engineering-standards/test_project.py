@@ -68,9 +68,9 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
             if kind != "urun":
                 row.update(tur=kind, denetim="tam")
             else:  # Defaults stay unwritten, as in a real plan.
-                row.update(sahiplik=[f"src/İş {index}.py"], karar_atiflari=[DECISION])
+                row.update(sahiplik=[f"src/İş {index}.py"], karar_atiflari=[DECISION], neden="Kullanıcı bir bakışta görsün.")
             rows.append(row)
-            write_json(self.repo, row["hedef"], {"objective": key, "constraints": ["Alanı koru"],
+            write_json(self.repo, row["hedef"], {"objective": key, "constraints": [],
                        "acceptance_criteria": {"contract": "Davranış gözlendi"}})
         if not (self.repo / SPEC).exists():
             self.write(SPEC, "\n\n".join(f"## {row['id']}\nİlgili davranışı gözle." for row in rows)

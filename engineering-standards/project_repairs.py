@@ -44,6 +44,7 @@ def job_definition(repo, row, locations, spec, contract):
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
+            *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             f"Kendi kaydını {record} dosyasına yaz: ne yaptın, seçerken ne düşündün, neyi eksik buldun, "

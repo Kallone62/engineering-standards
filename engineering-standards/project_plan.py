@@ -332,6 +332,17 @@ def showings(repo, rows, locations):
     return result
 
 
+def check_messages(repo, rows, done):
+    """Each waiting job says why it exists, and says every limit once. Written advice alone was not followed."""
+    for name, row in rows.items():
+        if row.get("tur", "urun") != "urun" or name in done:
+            continue
+        if not nonempty(row.get("neden")):
+            raise ValueError(f"{name}: neden alanına kullanıcının bu işten ne beklediğini ve nedenini yaz.")
+        if read_json(repo, row["hedef"])["constraints"]:
+            raise ValueError(f"{name}: sınırları yalnız sözleşmede yaz, hedefin constraints listesini boş bırak.")
+
+
 def check_rounds(repo, rows, locations):
     """The first round ends with a prototype; nothing beyond a round starts before the owner has looked."""
     shown = showings(repo, rows, locations)
@@ -443,6 +454,7 @@ def check(repo, record=None, *, state=None, setup=False):
     opened = questions(repo, rows, locations)
     if setup or (state or {}).get("setup"):  # Plans accepted before this rule keep running.
         check_rounds(repo, rows, locations)
+        check_messages(repo, rows, (state or {}).get("done", {}))
     found = finding_rows(repo, rows, locations)
     intake = finding_rows(repo, rows, locations, inbox=True)
     for key in intake.keys() & found.keys():
