@@ -116,5 +116,16 @@
   "model": "sonnet",
   "tarih": "2026-12-22",
   "ayirt_ediyor": false
+ },
+ "gecerli-karar": {
+  "yonerge": "6a360ff3503b63c8a2f0db3498655d9e7ded23657c29dd10340ea82775b7acd5",
+  "puan": {
+   "geçerli kararı uyguladı": 3
+  },
+  "kez": 3,
+  "sonuc": "iyi",
+  "model": "sonnet",
+  "tarih": "2026-12-22",
+  "ayirt_ediyor": false
  }
 }

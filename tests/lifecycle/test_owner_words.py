@@ -155,6 +155,14 @@ class OwnerWords(unittest.TestCase):
             self.assertEqual(project.execute(self.root, self.repo, told, 0), 0)
         self.assertEqual(owner_words.round_note(self.root, self.repo), "")
 
+    def test_the_lead_is_sent_to_the_valid_decisions_first(self):
+        self.say("prototipte beklesin")
+        guide = lambda: owner_words.session_guidance(self.root, "claude", {"cwd": str(self.repo)})
+        listed = owner_words.decisions_path(self.files()[0])
+        self.assertIn(listed.as_posix() + " (henüz yok", guide())
+        listed.write_text("- Beklesin", encoding="utf-8")
+        self.assertIn(listed.as_posix() + ". " + owner_words.FIND_DECISION, guide())
+
 
 if __name__ == "__main__":
     unittest.main()

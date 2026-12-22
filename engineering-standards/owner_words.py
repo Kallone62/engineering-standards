@@ -20,6 +20,12 @@ from lifecycle import state_machine as _state_machine
 
 FOLDER = "owner-words"
 HEADER = "# Kullanıcının sözleri\n\nKendi yazdığı gibi, yalnız bu bilgisayarda. Gizli anahtarlar [gizli] olarak yazılır.\n"
+# Measured on the user's real past decisions: agents that searched the raw words found old sentences and applied
+# them; agents that looked at a list of the decisions valid today answered every question correctly.
+FIND_DECISION = ("Bir kararın ne olduğunu önce geçerli kararlar listesinde ara; konu orada varsa o geçerlidir, eski sözlere "
+                 "dönme. Yoksa ham sözlerde ara: sonraki söz öncekini değiştirir, sözün hangi konu için söylendiğine bak.")
+KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince listeyi o an güncelle: tek satırda karar, kendi sözü ve tarih. "
+                  "Değişen kararın eski satırını sil; ham söz zaten durur. Kendi çıkarımını karar diye yazma.")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
@@ -60,6 +66,10 @@ def words_path(root, harness, payload):
         pass  # A plain folder is its own project.
     name = re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:40] or "proje"
     return root / FOLDER / f"{name}-{_storage.sha(os.path.normcase(str(folder)).encode())[:8]}.md"
+
+
+def decisions_path(words):
+    return words.with_name(words.stem + "-kararlar.md")
 
 
 def is_automated(harness, payload):
@@ -160,5 +170,8 @@ def session_guidance(root, harness, payload):
     if payload.get("source") == "compact":
         note += "Sohbet özetlendi. Sürdürmeden önce bu oturumda yazdıklarını oradan oku."
     else:
-        note += "Niyetinden emin değilsen önce orada ara, dosyanın tamamını okuma."
+        note += "Dosyanın tamamını okuma."
+    listed = decisions_path(path)
+    note += (f"\nGeçerli kararlar listesi: {listed.as_posix()}" + ("" if listed.is_file() else " (henüz yok, ilk kararda oluştur)")
+             + ". " + FIND_DECISION + " " + KEEP_DECISIONS)
     return guidance + "\n\n" + note
