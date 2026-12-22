@@ -5,6 +5,7 @@ import re
 
 import goal
 from project_inputs import REVIEW, RISK, template, write_json, write_once
+from clean_session import desk
 from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, document, path_in, read, read_json, registry
 
@@ -36,6 +37,19 @@ def decision_audit(repo, locations):
         f"{handoff} kaydı, karar karşılaştırmasının sonucunu, açık sınırları ve kullanıcının gerçek ürünü "
         "nerede, nasıl açıp görebileceğini özetliyor.")
     return criteria
+
+
+def job_desk(repo, state, key, rows):
+    """The chosen tools, and for a product job which files are its own and which belong to another job."""
+    row = rows.get(key)
+    result = desk(repo, row, rows if row else {})
+    if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
+        findings = state["paths"]["bulgu_girdileri"]
+        result["dosyalar"] = {
+            "benim": [*row["sahiplik"], record_path(state["paths"], key), findings], "bulgular": findings,
+            "baskasinin": {name: other for other, item in rows.items() if other != key
+                           for name in item.get("sahiplik", []) if name not in row["sahiplik"]}}
+    return result
 
 
 def job_definition(repo, row, locations, spec, contract):

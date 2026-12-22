@@ -8,6 +8,7 @@ import os
 
 from hook_runtime import NAMES, antigravity_goal_context, render_context, selected_rules
 from review_findings import open_findings
+from write_guard import FILES_ENV
 
 ROLE_ENV = "ENGINEERING_GOAL_ROLE"
 JOB = "is"
@@ -38,6 +39,12 @@ JOB_INSTRUCTIONS = (
     "kaydına 'İtiraz:' diye başlayıp kanıtını yaz; yeni bir denetçi bakar. Bu oturumda sana cevap verecek kimse yok: başka talimatlardaki durup sorma ve ana ajan "
     "maddeleri burada geçerli değil. İşi yap, sına ve kendi kaydını yaz. Commit veya yayın yapma; kapıları, izinleri ve "
     "kabul ölçütlerini değiştirme. Kapanış hook'unun istediğini tamamla. İşini ayrı bir denetçi değerlendirir.")
+
+
+def environment(state):
+    """What the hooks of one session know about the job it is doing."""
+    return {ROLE_ENV: state.get("role") or "",
+            FILES_ENV: json.dumps((state.get("desk") or {}).get("dosyalar") or {}, ensure_ascii=True)}
 
 
 def current_role():

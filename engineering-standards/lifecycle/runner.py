@@ -6,6 +6,7 @@ from . import storage as _storage
 from . import state_machine as _state_machine
 from . import gates as _gates
 import owner_words as _owner_words
+import write_guard as _write_guard
 
 
 def dispatch(root, harness, event, payload, vault=None):
@@ -41,7 +42,7 @@ def dispatch(root, harness, event, payload, vault=None):
                     _storage.save(folder / "coverage-error.json", {"error": type(exc).__name__})
                 except (OSError, ValueError, KeyError, UnboundLocalError):
                     pass
-        return {"decision": "allow"} if harness == "antigravity" and event == "PreToolUse" else {}
+        return {"decision": "allow"} if harness == "antigravity" and event == "PreToolUse" else _write_guard.decide(event, payload, repo)
     vault = vault or _storage.vault_path()
     quiet = {"decision": "stop"} if harness == "antigravity" and event == "Stop" else {}
     if event in ("UserPromptSubmit", "PreInvocation"):
