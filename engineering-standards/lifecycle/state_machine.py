@@ -149,8 +149,7 @@ def apply_submission(root, repo, p, value, vault, current):
     applied = value.setdefault("submission_operations", {})
     if not isinstance(applied, dict):
         raise ValueError("Invalid applied operation ledger")
-    # Notes this turn created, by last written version; only these may be replaced whole.
-    created = value.setdefault("submission_created", {})
+    created = value.setdefault("submission_created", {})  # only this turn's own notes may be replaced whole
     # Preflight all operations, including existing note version and final body.
     prepared = []
     for item in entries:
