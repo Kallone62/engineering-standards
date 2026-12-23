@@ -214,8 +214,9 @@ class ProjectApprovals(fixtures.ProjectFixture):
             self.assertEqual(self.init_command(harness="codex"), ("blocked", []))
             self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "yalnız Claude ile.*yalnız codex.*--no-research")
             state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600}}
-            with redirect_stdout(StringIO()):
+            with redirect_stdout(StringIO()) as said:
                 stopped = project.drive(self.root, self.repo, state, "claude", time.monotonic() + 60)
+        self.assertRegex(said.getvalue(), "limitini bekliyor.*run --no-research")
         self.assertEqual((stopped["status"], waits, self.researches), ("paused", ["claude"], []))  # Never its equal, which has an open shell.
 
     def test_a_map_that_came_with_git_is_replaced_once_and_locks_nothing(self):
@@ -223,11 +224,23 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(self.init_command()[0], "ready")
         self.assertEqual(len(self.researches), 1)
         self.assertEqual((self.repo / "proje/HARITA.md").read_bytes(), plain.MAP.encode())
+        self.assertIn("site.org/eski", (self.repo / "proje/HARITA.onceki.md").read_text(encoding="utf-8"))
+
+    def test_a_map_that_does_not_hold_in_the_project_stops_the_turn_after_one_session(self):
+        for number in (1, 2):  # Each run of the user may try once.
+            with patch.object(plain.plan_files, "mapped", side_effect=ValueError("harita geçmedi")):
+                status, desks = self.init_command() if number == 1 else self.command("run")
+            self.assertEqual((status, desks, len(self.researches)), ("blocked", [], number))
+            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "harita geçmedi.*--no-research")
+
+    def test_other_letters_in_the_users_folder_open_no_second_session(self):
+        (self.repo / "Proje").mkdir(exist_ok=True)
+        self.assertEqual((self.init_command()[0], len(self.researches)), ("ready", 1))
 
     def test_a_limit_that_opens_too_late_stops_the_turn_before_the_research(self):
         with patch.object(project_runtime, "wait_for_limit", return_value=(0, "claude limiti cuma açılıyor")):
             self.assertEqual(self.init_command(), ("paused", []))
-        self.assertIn("cuma", project.load(self.root, self.repo)["last"]["reason"])
+        self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "cuma.*run --no-research")
         self.assertEqual(self.researches, [])
         self.assertEqual(self.command("run")[0], "ready")
 

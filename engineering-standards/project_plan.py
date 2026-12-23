@@ -220,9 +220,13 @@ def saved_paths(text):
 
 
 def source_path(base, name):
-    """A downloaded file or folder by its exact name; Windows would also open it in other letters, Git would not."""
-    path = path_in(base, name)
-    return path if name.startswith(SOURCES + "/") and path.exists() and path.resolve().as_posix().endswith("/" + name) else None
+    """A downloaded file or folder by its exact name; Windows would also open it in other letters, Git would not.
+
+    The folders above the sources are the user's, and so are their letters."""
+    path, shelf = path_in(base, name), path_in(base, SOURCES)
+    exact = (name.startswith(SOURCES + "/") and path.exists()
+             and path.resolve().relative_to(shelf.resolve()).as_posix() == name.removeprefix(SOURCES + "/"))
+    return path if exact else None
 
 
 def given_source(row):

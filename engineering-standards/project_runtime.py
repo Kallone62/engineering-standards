@@ -18,7 +18,7 @@ from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, pr
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
-from project_research import HARNESS, check_tool, due, gather
+from project_research import HARNESS, NO_RESEARCH, check_tool, due, gather
 from project_workers import draft
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -394,10 +394,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
                 check_tool(state, harness)
+                if state.get("limitler", {}).get(HARNESS, 0) > time.time():
+                    print("Araştırma Claude limitini bekliyor.", NO_RESEARCH, flush=True)
                 waited, reason = wait_for_limit(root, repo, state, HARNESS, store)
                 deadline += waited
                 if reason:
-                    return stop_status(root, repo, state, deadline, "paused", reason)
+                    return stop_status(root, repo, state, deadline, "paused", f"{reason} {NO_RESEARCH}")
                 gather(root, repo, state, paths[HARNESS], deadline, store)
                 continue  # Without a map the subscription was full: wait again.
         else:

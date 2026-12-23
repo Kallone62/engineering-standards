@@ -19,7 +19,7 @@ import clean_session
 import lifecycle as life
 from lifecycle.review_evidence import capture
 import project_research as research
-from project_inputs import existing_files
+from project_inputs import existing_files, verify_existing
 from project_plan import MAP, QUEUE, SOURCES, sha_file
 from project_workers import capture_tree
 import review_session
@@ -131,9 +131,11 @@ class Research(unittest.TestCase):
                 self.work(folder)
                 self.write(name, "yeni\n")
             return step
-        with self.assertRaisesRegex(ValueError, "karar dosyası değişti.*karar.md"):
+        with self.assertRaisesRegex(ValueError, "kayıttan farklı: karar.md.*eski hâline.*run çalıştır.*bitince revise"):
             self.gather(edit("karar.md"))
         self.nothing_came()
+        with self.assertRaisesRegex(ValueError, "eski hâline"):  # Changed before the session: none is opened.
+            self.gather()
         self.write("karar.md", "Kasa tutsun.\n")
         self.gather(edit("urun.py"))
         self.assertIn("harita", self.state)
@@ -154,6 +156,59 @@ class Research(unittest.TestCase):
                                  "GEMINI.md.kaynak", ".claude.kaynak/a.json", ".cursor.kaynak/rules/a.md", ".cursorrules.kaynak",
                                  ".github/copilot-instructions.md.kaynak"})
         self.assertNotIn(".kaynaklar", self.git("status", "--porcelain", "-uall"))
+
+    def test_new_sources_take_the_place_of_the_old_whatever_their_letters(self):
+        (self.repo / "Proje").mkdir()  # The user's own folder; on Windows it is the same one.
+        for name in ("Kasa/src/eski.js", ".gitignore"):
+            self.write(f"{SOURCES}/{name}", "eski")
+        self.gather(self.work)
+        self.assertFalse(research.due(self.repo, self.state))
+        found = {path.relative_to(self.repo / SOURCES).as_posix() for path in (self.repo / SOURCES).rglob("*") if path.is_file()}
+        self.assertEqual(found, {".gitignore", *(name.removeprefix(SOURCES + "/") for name in DOWNLOADED)})
+        self.assertEqual({path.name for path in (self.repo / "proje").iterdir()}, {".kaynaklar", "HARITA.md"})
+        tree = capture_tree(self.repo, [CODE])
+        self.assertIn(".kaynaklar/kasa/src/toplam.js", self.git("ls-tree", "-r", "--name-only", tree))
+
+    def test_sources_that_cannot_be_brought_in_leave_the_old_ones_whole(self):
+        self.gather(self.work)
+        (self.repo / MAP).unlink()
+
+        def half(source, target, **options):
+            self.write("yarim.js", "x", Path(target))
+            raise OSError("disk dolu")
+        with patch.object(research.shutil, "copytree", side_effect=half), self.assertRaisesRegex(OSError, "disk dolu"):
+            self.gather(self.work)
+        self.assertTrue((self.repo / CODE).is_file())
+        self.assertFalse(list(self.repo.rglob("yarim.js")))
+        self.assertTrue(research.due(self.repo, self.state))
+
+    def test_a_map_the_engine_did_not_write_is_kept_aside(self):
+        for number, name in enumerate(("HARITA.onceki.md", "HARITA.onceki-2.md"), 1):
+            self.write(MAP, f"kullanıcının {number}. haritası")
+            before = existing_files(self.repo)
+            self.gather(self.work)
+            self.assertEqual((self.repo / "proje" / name).read_text(encoding="utf-8"), f"kullanıcının {number}. haritası")
+            del before[MAP]
+            verify_existing(self.repo, before)
+        (self.repo / CODE).unlink()
+        self.gather(self.work)  # The engine's own map needs no copy.
+        self.assertEqual(len(list((self.repo / "proje").glob("HARITA*"))), 3)
+
+    def test_an_older_name_gives_way_and_a_renamed_folder_is_still_looked_into(self):
+        def step(folder):
+            self.work(folder)
+            for name in (".claude/alt/CLAUDE.md", ".claude.kaynak", "b/.claude/yeni", "b/.claude.kaynak/eski", "b/AGENTS.md", "b/AGENTS.md.kaynak/eski"):
+                self.write(f"{SOURCES}/{name}", "x", folder)
+        self.gather(step)
+        found = {path.relative_to(self.repo / SOURCES).as_posix() for path in (self.repo / SOURCES).rglob("*") if path.is_file()}
+        self.assertEqual({name for name in found if "claude" in name or "AGENTS" in name},
+                         {".claude.kaynak/alt/CLAUDE.md.kaynak", "b/.claude.kaynak/yeni", "b/AGENTS.md.kaynak"})
+
+    def test_sources_that_cannot_be_cleaned_are_refused_with_the_way_out(self):
+        with patch.object(research.os, "replace", side_effect=PermissionError("dosya açık")), \
+                self.assertRaisesRegex(ValueError, "dosya açık.*--no-research"):
+            self.gather(lambda folder: (self.work(folder), self.write(SOURCES + "/AGENTS.md", "x", folder)))
+        self.nothing_came()
 
     def test_a_folder_named_like_the_ignore_file_does_not_stop_the_engine_from_writing_its_own(self):
         def step(folder):
@@ -289,9 +344,31 @@ class Download(unittest.TestCase):
         for mark, place in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
             locked[locked.find(mark) + place] |= 1
         start = whole.find(b"d/a") + 3
-        for body in (bytes(locked), whole[:start] + b"\xff\xff\xff" + whole[start + 3:]):
+        two = archive("d/saglam", "d/b", body="x" * 500)
+        second = two.rfind(b"d/b", 0, two.find(b"PK\x01\x02")) + 3
+        for body in (bytes(locked), whole[:start] + b"\xff\xff\xff" + whole[start + 3:], two[:second] + b"\xff\xff\xff" + two[second + 3:]):
             with self.assertRaisesRegex(ValueError, "arşiv şifreli ya da bozuk"):
                 self.get(body)
+            self.assertEqual(self.files(), set())  # No map can show a file that was cut short.
+
+    def test_a_file_that_could_not_be_written_whole_is_neither_counted_nor_kept(self):
+        real = research.shutil.copyfileobj
+
+        def full(source, target):
+            real(source, target)
+            if str(getattr(target, "name", "")).endswith("b.py"):
+                raise OSError("disk dolu")
+        with patch.object(research.shutil, "copyfileobj", side_effect=full):
+            said = self.get(archive("d/a.py", "d/b.py"))
+        self.assertRegex(said, "^1 dosya indi.*Atlanan 1: depo/b.py")
+        self.assertEqual(self.files(), {SOURCES + "/depo/a.py"})
+
+    def test_a_download_leaves_alone_what_another_one_is_still_writing(self):
+        other = self.folder / SOURCES / "baska/AGENTS.md"
+        other.parent.mkdir(parents=True)
+        other.write_text("yazılıyor", encoding="utf-8")
+        self.assertIn("depo/CLAUDE.md.kaynak", self.get(b"x", "depo/CLAUDE.md"))
+        self.assertEqual(self.files(), {SOURCES + "/baska/AGENTS.md", SOURCES + "/depo/CLAUDE.md.kaynak"})
 
     def test_a_large_archive_does_not_fill_the_memory(self):
         body = archive("d/buyuk.bin", body=b"\0" * (64 << 20))
@@ -303,7 +380,8 @@ class Download(unittest.TestCase):
 
     def test_it_reaches_only_the_open_web_at_every_step(self):
         self.names.update({"yerel.org": "127.0.0.1", "ev.org": "192.168.1.1", "bulut.org": "169.254.169.254", "alti.org": "::1",
-                           "esli.org": "::ffff:10.0.0.1"})
+                           "esli.org": "::ffff:10.0.0.1",
+                           "cogul.org": "224.0.0.1", "ceviri.org": "64:ff9b::7f00:1"})
         for address in ("http://site.org/a", "file:///C:/Windows/win.ini", "https://site.org/a?q=karar",
                         *(f"https://{name}/a" for name in self.names)):
             with self.subTest(address), self.assertRaises(ValueError):
@@ -312,10 +390,12 @@ class Download(unittest.TestCase):
         for number, target in enumerate(("http://site.org/b", *(f"https://{name}/a" for name in self.names))):
             with self.subTest(target), self.assertRaises(ValueError):
                 self.get(target, address=f"https://site.org/yon{number}")
-        self.assertEqual(self.asked, [f"https://site.org/yon{number}" for number in range(6)])
+        self.assertEqual(self.asked, [f"https://site.org/yon{number}" for number in range(8)])
         self.web["https://site.org/son"] = b"x"
         self.get("https://site.org/son", "son.txt", "https://site.org/ilk")
-        self.assertEqual(self.files(), {SOURCES + "/son.txt"})
+        self.names["acik.org"] = "64:ff9b::808:808"
+        self.get(b"x", "acik.txt", "https://acik.org/a")
+        self.assertEqual(self.files(), {SOURCES + "/son.txt", SOURCES + "/acik.txt"})
 
     def test_a_name_may_not_leave_the_sources(self):
         for name in ("../a", "C:/a", ".git/a"):
