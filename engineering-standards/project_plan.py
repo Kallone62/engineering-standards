@@ -350,9 +350,17 @@ def check_messages(repo, rows, done):
             raise ValueError(f"{name}: sınırları yalnız sözleşmede yaz, hedefin constraints listesini boş bırak.")
 
 
-def check_rounds(repo, rows, locations):
+def check_rounds(repo, rows, locations, state):
     """The first round ends with a prototype; nothing beyond a round starts before the owner has looked."""
     shown = showings(repo, rows, locations)
+    if state.get("yarim_onay"):  # The owner only half approved, so even a single job waits for their look.
+        if not shown:
+            raise ValueError("Kullanıcı kesin onay vermedi: tek iş de olsa plan prototiple bitmeli. Prototip işine gosterim "
+                             "alanıyla (iş dosyasında Göster bölümüyle) kullanıcının onay sorusunu yaz.")
+        early = [name for name, question in shown.items()
+                 if question.get("yanit") is not None and name not in state.get("done", {})]
+        if early:
+            raise ValueError("Kullanıcı kesin onay vermedi; görmediği prototipin sorusu cevaplanmış olamaz: " + ", ".join(early))
     if not shown and sum(row.get("tur", "urun") == "urun" for row in rows.values()) > 1:
         raise ValueError("Birden çok ürün işi olan planda ilk tur prototiple bitmeli: prototip işine gosterim "
                          "alanıyla kullanıcının onay sorusunun kimliğini yaz.")
@@ -460,7 +468,7 @@ def check(repo, record=None, *, state=None, setup=False):
     check_specs(repo, rows, decisions, record)
     opened = questions(repo, rows, locations)
     if setup or (state or {}).get("setup"):  # Plans accepted before this rule keep running.
-        check_rounds(repo, rows, locations)
+        check_rounds(repo, rows, locations, state or {})
         check_messages(repo, rows, (state or {}).get("done", {}))
     found = finding_rows(repo, rows, locations)
     intake = finding_rows(repo, rows, locations, inbox=True)

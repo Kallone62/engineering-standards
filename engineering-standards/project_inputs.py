@@ -128,7 +128,10 @@ def example_file(repo, entry):
 
 
 def close_understanding(root, repo, step, answer, files):
-    """Only the owner's own words, a decision that did not change, or a real example closes a step."""
+    """Only the owner's own words, a decision that did not change, or a real example closes a step.
+
+    Returns the level of the approval; the engine reads it from the owner's messages, never from the agent.
+    """
     _, path, record = understanding(root, repo)
     begun = record.get("anlatim" if step == "ornek" else step)
     if begun is None:
@@ -137,7 +140,9 @@ def close_understanding(root, repo, step, answer, files):
         if step != "ornek":
             raise ValueError("--files yalnız ornek adımını kapatır. Bu adımı kullanıcının sözü kapatır: --answer")
         life.save(path, {**record, step: {"dosyalar": [example_file(repo, entry) for entry in files]}})
-        return
+        return None
+    if step == "anlatim" and "tahmin" in record:  # An answer to the exam is not an approval of the telling.
+        raise ValueError("Tahmin sınavı başladı; geri anlatımın onayı artık değişmez. Yeniden sormak için: " + UNDERSTAND[step])
     said = owner_words.said_after(root, repo, begun["basla"], answer)
     if not said:
         raise ValueError("Bu söz, adım başladıktan sonra kullanıcının yazdıkları arasında yok. Önce ona sor, "
@@ -145,7 +150,18 @@ def close_understanding(root, repo, step, answer, files):
     if step == "tahmin" and decisions_digest([Path(p) for p in begun["kararlar"]]) != begun["ozet"]:
         raise ValueError("Kararlar tahmin sınavı sırasında değişti. Sınavı yeni kararlarla yeniden başlat: "
                          + UNDERSTAND["tahmin"])
-    life.save(path, {**record, step: {"cevap": said} if step == "ornek" else {**begun, "cevap": said}})
+    if step == "ornek":
+        life.save(path, {**record, step: {"cevap": said}})
+        return None
+    level = "kesin" if owner_words.fully_approved(root, repo, begun["basla"]) else "yarim"
+    life.save(path, {**record, step: {**begun, "cevap": said, "duzey": level}})
+    return level
+
+
+def half_approvals(root, repo):
+    """The steps the owner answered without a full approval, with their own words."""
+    _, _, record = understanding(root, repo)
+    return {step: record[step]["cevap"] for step in ("anlatim", "tahmin") if record[step].get("duzey") != "kesin"}
 
 
 def understanding_gap(root, repo, digest=None):
@@ -289,13 +305,17 @@ def verify_existing(repo, baseline):
                              "Projenin kullanıcısı olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
-def setup_definition(action, feedback, *, mode=None):
+def setup_definition(action, feedback, *, mode=None, half=None):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
         risk=RISK, review=REVIEW)
-    return goal.spec({"objective": mode, "constraints": [constraints],
+    asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
+    unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, plan yalnız ucuz ve "
+              "geri alınabilir bir prototiple başlasın ve Göster bölümü bu konuyu ona yeniden göstersin."
+              for step, said in (half or {}).items()]
+    return goal.spec({"objective": mode, "constraints": [constraints, *unsure],
                       "acceptance_criteria": {
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
                           "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu.",
@@ -307,7 +327,7 @@ def setup_definition(action, feedback, *, mode=None):
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor."}})
 
 
-def prepare_inputs(repo, action, paths):
+def prepare_inputs(repo, action, paths, *, half=None):
     record = registry(repo) if path_in(repo, QUEUE).exists() else {}
     existing = decision_rows(repo, verify=action == "init", record=record) if record else []
     if action == "init":
@@ -328,4 +348,4 @@ def prepare_inputs(repo, action, paths):
             write_once(repo, QUEUE, json.dumps(record, ensure_ascii=False) + "\n")
         else:
             write_json(repo, QUEUE, record)
-    return setup_definition(action, feedback)
+    return setup_definition(action, feedback, half=half)

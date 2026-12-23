@@ -19,7 +19,7 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (begin_understanding, close_understanding, decisions_digest, existing_files, prepare_inputs,
-                            save_feedback_text, understanding_gap, verify_existing)
+                            half_approvals, save_feedback_text, understanding_gap, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -136,8 +136,12 @@ def execute(root, repo, args, started):
             begin_understanding(root, repo, args.step, args.decisions)
             print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
         else:
-            close_understanding(root, repo, args.step, args.answer, args.files)
-            print(f"{args.step} adımı kapandı.")
+            level = close_understanding(root, repo, args.step, args.answer, args.files)
+            print(f"{args.step} adımı " + {
+                None: "kapandı.", "kesin": "kesin onayla kapandı.",
+                "yarim": "yarım onayla kapandı: iş yalnız prototipe kadar ilerler, konu orada kullanıcıya yeniden gösterilir. "
+                         "Kesin onay için kullanıcının tek başına şunu yazması gerekir: "
+                         + " veya ".join(f'"{text}"' for text in owner_words.FULL_APPROVAL)}[level])
         return 0
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
@@ -179,13 +183,15 @@ def execute(root, repo, args, started):
             if state["plan"] or (pending and pending["action"] != "init"):
                 raise ValueError("Proje daha önce kurulmuş. Geri bildirim için revise kullan.")
             require_understanding(root, repo, state, args.decisions)
+            if not pending:  # Fixed here; later changes to the owner's record do not reach this project.
+                state["yarim_onay"] = half_approvals(root, repo)
             if state["original_files"] is None:
                 baseline = existing_files(repo)
                 if any(name.casefold() == QUEUE.casefold() for name in baseline):
                     raise ValueError(f"Mevcut proje kayıt dosyası korunuyor: {QUEUE}")
                 state["original_files"] = baseline
                 store(root, repo, state)
-            definition = prepare_inputs(repo, "init", args.decisions)
+            definition = prepare_inputs(repo, "init", args.decisions, half=state.get("yarim_onay"))
         elif args.action == "revise":
             if not state["plan"]:
                 raise ValueError("Geri bildirimden önce kurulumu tamamla")

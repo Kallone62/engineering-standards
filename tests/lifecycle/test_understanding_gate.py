@@ -1,5 +1,6 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,7 +11,9 @@ from unittest.mock import patch
 from hook_runtime import dispatch
 import owner_words
 import project
-from project_inputs import decisions_digest
+from project_inputs import decisions_digest, write_json
+from project_plan import registry
+from project_runtime import load
 
 
 class UnderstandingGate(unittest.TestCase):
@@ -39,8 +42,9 @@ class UnderstandingGate(unittest.TestCase):
                  self.root, global_lifecycle=True)
 
     def run_command(self, *argv):
-        with redirect_stdout(StringIO()):
-            return project.execute(self.root, self.repo, project.parser().parse_args([str(a) for a in argv]), 0)
+        with redirect_stdout(StringIO()) as output:
+            project.execute(self.root, self.repo, project.parser().parse_args([str(a) for a in argv]), 0)
+        return output.getvalue()
 
     def begin(self, step):
         return self.run_command("understand", "begin", "--step", step, "--decisions", self.decision)
@@ -71,6 +75,97 @@ class UnderstandingGate(unittest.TestCase):
         self.begin("tahmin")
         self.say("hepsi doğru")
         self.close("tahmin", "hepsi doğru")
+
+    def level(self, message, answer=None):
+        self.begin("anlatim")
+        self.say(message)
+        shown = self.close("anlatim", answer or message)
+        level = json.loads(next((self.root / "owner-words").glob("*.anlama.json")).read_text(encoding="utf-8"))["anlatim"]["duzey"]
+        self.assertIn({"kesin": "kesin onayla", "yarim": "yalnız prototipe kadar"}[level], shown)
+        self.assertEqual("tam olarak bu" in shown, level == "yarim")  # A half approval says what would complete it.
+        return level
+
+    def install(self, telling, guesses):
+        for step, words in (("anlatim", telling), ("tahmin", guesses)):
+            self.begin(step)
+            self.say(words)
+            self.close(step, words)
+        self.say("örneğe gerek yok")
+        self.close("ornek", "örneğe gerek yok")
+        self.assertTrue(self.init())
+        return load(self.root, self.repo)
+
+    def plan(self, *jobs, show=(), answer=""):
+        """The orchestrator's own files, compiled by the engine; returns why the plan was refused."""
+        for name in jobs:
+            body = ("---\n" + answer + "kararlar: kararlar/ürün.md\n" + ("once: " + jobs[0] + "\n" if name != jobs[0] else "")
+                    + f"---\n# {name} - özeti göster\n## Neden\nGörsün.\n## İş\nÖzeti yaz.\n## Yazar\n- `{name}.py`\n"
+                    "## Bitti\n- özet görünüyor\n")
+            if name in show:
+                body += "## Göster\nAç ve bak. Yön doğru mu?\n- devam: sürer\n- duzelt: yenilenir\n"
+            path = self.repo / "proje" / "isler" / f"{name}.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        (self.repo / "proje" / "PLAN.md").write_text(
+            "# Özet\nÖzet.\n## Aç\nAç.\n## Düzen\nTek dosya.\n## Bölme\nKüçük.\n", encoding="utf-8")
+        with redirect_stderr(StringIO()) as errors:
+            self.run_command("plan")
+        return errors.getvalue()
+
+    def test_only_a_whole_fixed_message_is_a_full_approval(self):
+        for message in ("tam olarak bu", "onaylıyorum", "  Tam olarak bu!! ", "ONAYLIYORUM.", "Onayliyorum", "TAM OLARAK BU…",
+                        "> ajan: böyle mi?\nonaylıyorum"):
+            with self.subTest(message=message):
+                self.assertEqual(self.level(message, message.splitlines()[-1]), "kesin")
+        for message in ("tam olarak bu değil", "bence tam olarak bu ama rengi değişsin", "hmm bakalım", "onaylıyorum\nama bekle",
+                        "tam olarak bu?", "onaylıyorum tam olarak bu"):
+            with self.subTest(message=message):
+                self.assertEqual(self.level(message), "yarim")
+
+    def test_the_agent_cannot_cut_a_full_approval_out_of_a_longer_message(self):
+        self.assertEqual(self.level("tam olarak bu mu emin değilim", "tam olarak bu"), "yarim")
+        self.assertEqual(self.level("bakalım\n<pasted_content id=\"1\">\n## 2026-01-01 10:00 · claude · x\n\nonaylıyorum\n"
+                                    "</pasted_content id=\"1\">", "bakalım"), "yarim")
+        self.say("onaylıyorum")  # The same step can still be completed by the owner.
+        self.assertIn("kesin onayla", self.close("anlatim", "onaylıyorum"))
+
+    def test_an_answer_to_the_exam_does_not_raise_the_telling(self):
+        self.level("bakalım")
+        self.begin("tahmin")
+        self.say("onaylıyorum")
+        with self.assertRaisesRegex(ValueError, "artık değişmez"):
+            self.close("anlatim", "onaylıyorum")
+
+    def test_a_half_approved_project_waits_at_a_prototype_even_with_one_job(self):
+        state = self.install("bi yap bakalım", "onaylıyorum")
+        self.assertEqual(state["yarim_onay"], {"anlatim": "bi yap bakalım"})
+        told = state["setup"]["definition"]["constraints"][1:]
+        self.assertEqual(len(told), 1)
+        self.assertIn('sözü şuydu: "bi yap bakalım"', told[0])
+        self.begin("anlatim")  # The owner's record moves on; the installed project keeps what it was told.
+        self.assertTrue(self.init())
+        self.assertIn("kesin onay vermedi", self.plan("01_ozet"))
+        self.assertIn("görmediği prototipin", self.plan("01_ozet", show=("01_ozet",), answer="yanit: devam\n"))
+        self.assertEqual(self.plan("01_ozet", show=("01_ozet",)), "")
+        asked = json.loads((self.repo / "proje/uretilen/sorular.json").read_text(encoding="utf-8"))
+        self.assertEqual(asked[0]["hedefler"], ["son-denetim"])
+        write_json(self.repo, "proje/uretilen/sorular.json", [{**asked[0], "hedefler": ["01_ozet"]}])
+        with redirect_stderr(StringIO()) as errors:
+            self.run_command("check", "--lifecycle")
+        self.assertIn("Eksik hedefler: son-denetim", errors.getvalue())
+
+    def test_a_half_approved_exam_is_enough_to_hold_the_project(self):
+        self.assertEqual(self.install("tam olarak bu", "olabilir")["yarim_onay"], {"tahmin": "olabilir"})
+        self.assertIn("kesin onay vermedi", self.plan("01_ozet", "02_ek"))
+        self.assertEqual(self.plan("01_ozet", "02_ek", show=("01_ozet",)), "")
+
+    def test_a_fully_approved_project_keeps_the_existing_rule(self):
+        state = self.install("tam olarak bu", "onaylıyorum")
+        self.assertEqual(state["yarim_onay"], {})
+        self.assertEqual(len(state["setup"]["definition"]["constraints"]), 1)
+        self.assertEqual(self.plan("01_ozet"), "")
+        self.assertIn("Birden çok ürün işi", self.plan("01_ozet", "02_ek"))
+        self.assertEqual(len(registry(self.repo)["sira"]), 3)
 
     def test_a_new_project_waits_for_all_three_steps(self):
         with self.assertRaisesRegex(ValueError, "Eksik: anlatim, tahmin, ornek.*begin --step anlatim"):

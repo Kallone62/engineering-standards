@@ -42,11 +42,18 @@ Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli ols
 
 ## Ne zaman anladın
 
-Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım sırayla kapanmadan motor yeni projeyi kurmaz. Komutları proje klasöründe çalıştır; `begin` her zaman ona yazmadan önce gelir, çünkü motor cevabı ondan sonra yazdıkları arasında arar.
+Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım kapanmadan motor yeni projeyi kurmaz. Tahmin sınavı geri anlatım kapanınca başlar; örnek, geri anlatım başladıktan sonra herhangi bir anda kapanır. Komutları proje klasöründe çalıştır; `begin` her zaman ona yazmadan önce gelir, çünkü motor cevabı ondan sonra yazdıkları arasında arar.
 
 1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<onun sözü, aynen>"`.
 2. **Tahmin sınavı:** `project.py understand begin --step tahmin --decisions <karar belgeleri>`. Kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir: kararları düzelt ve sınavı yeniden başlat. Hepsi tutunca `project.py understand close --step tahmin --answer "<onun sözü, aynen>"`. Kararlar sonradan değişirse sınav yeniden yapılır.
 3. **Örnek:** beğendiği örneği proje içine koy ve `project.py understand close --step ornek --files <örnek dosyaları>` ile kaydet. Bu üründe örnek gerekmediğini kendisi söylediyse `--files` yerine `--answer "<onun sözü, aynen>"` yaz.
+
+İlk iki adımda onayın düzeyini motor belirler:
+
+- **Kesin onay:** mesajının tamamı "tam olarak bu" veya "onaylıyorum". Sorarken bunu ona söyle: kesin onaylıyorsa yalnız bunlardan birini yazsın; yoksa sabit sözü bilemez.
+- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama iş yalnız prototipe kadar ilerler; bu sözü karar sayma, konuyu prototipte yeniden göster.
+
+Bir düzeltme veya itiraz yarım onay değildir: adımı kapatma, kararı düzelt ve adımı yeniden başlat.
 
 Ardından kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`.
 

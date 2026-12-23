@@ -22,7 +22,7 @@ class ProjectTestSupport:
         self.native_executable.write_bytes(b"Native harness fixture, not executed.\n")
 
     def understood(self, *decisions):
-        """The owner approved the telling, answered the guesses and needs no example."""
+        """The owner fully approved the telling and the guesses, and needs no example."""
         words = self.root / "owner-words" / "proje.md"
         words.parent.mkdir(exist_ok=True)
         # Real words are never kept for a project in the temporary directory, where this fixture lives.
@@ -31,8 +31,8 @@ class ProjectTestSupport:
             if step != "ornek":
                 begin_understanding(self.root, self.repo, step, decisions)
             with words.open("a", encoding="utf-8") as handle:
-                handle.write(f"\n{step} tamam\n")
-            close_understanding(self.root, self.repo, step, f"{step} tamam", None)
+                handle.write("\n## 2026-01-01 10:00 · claude · abcdef12\n\nonaylıyorum\n")
+            close_understanding(self.root, self.repo, step, "onaylıyorum", None)
 
     def seen_prototype(self, rows, questions):
         """Plans with several product jobs need a first round; here the owner has already looked at it."""

@@ -9,10 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
+import string
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import assurance
 from lifecycle import models as _models
 from lifecycle import storage as _storage
@@ -26,6 +28,8 @@ FIND_DECISION = ("Bir kararın ne olduğunu önce geçerli kararlar listesinde a
                  "dönme. Yoksa ham sözlerde ara: sonraki söz öncekini değiştirir, sözün hangi konu için söylendiğine bak.")
 KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince listeyi o an güncelle: tek satırda karar, kendi sözü ve tarih. "
                   "Değişen kararın eski satırını sil; ham söz zaten durur. Kendi çıkarımını karar diye yazma.")
+# Only a whole message that says exactly this is a full approval; the agent never judges what other words mean.
+FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
@@ -122,14 +126,27 @@ def owe_round(root, repo, version):
     _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None})
 
 
-def said_after(root, repo, start, answer):
-    """The answer if the owner typed it after this point in their raw words; otherwise empty."""
+def messages_after(root, repo, start):
+    """What the owner typed after this point, one line per message, without quotes and pasted text."""
     words = words_path(root, "claude", {"cwd": str(repo)})
     said = words.read_bytes()[start:].decode("utf-8") if words.is_file() else ""
     said = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", said, flags=re.S)
-    said = " ".join(" ".join(line for line in said.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
+    return [" ".join(" ".join(line for line in message.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
+            for message in re.split(r"^(?=## \d{4}-\d\d-\d\d \d\d:\d\d · )", said, flags=re.M)]
+
+
+def said_after(root, repo, start, answer):
+    """The answer if the owner typed it after this point in their raw words; otherwise empty."""
     answer = " ".join(without_secrets(answer).split())
-    return answer if answer in said else ""
+    return answer if answer in " ".join(" ".join(messages_after(root, repo, start)).split()) else ""
+
+
+def fully_approved(root, repo, start):
+    """Whether one whole message after this point is a fixed approval. A question mark makes it a question."""
+    def plain(text):  # The four Turkish i letters count as one; many keyboards and phones mix them up.
+        text = re.sub("[İIı]", "i", unicodedata.normalize("NFC", text)).lower()
+        return text.strip(string.punctuation.replace("?", "") + "…“”‘’«»–— ")
+    return any(plain(message) in map(plain, FULL_APPROVAL) for message in messages_after(root, repo, start))
 
 
 def close_round(root, repo, answer):

@@ -4,7 +4,7 @@ Project Engine, Markdown kararlarından projeye özgü bir iş sırası ve Goal 
 
 ## Önce kullanıcıyı anlamak
 
-Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Orkestratör her işe, kararlardan ve tercihlerden yalnız o işi etkileyenleri nedenleriyle aktarır. İşi yapan niyeti anlayıp kararlar içinde en iyi yolu seçer; kararı değiştirecek bir öneriyi uygulamaz, kaydına yazar. `init`, geri anlatım onayı, tahmin sınavı ve örnek adımları `project.py understand` ile kapanmadan yeni proje kurmaz; onay ve cevapları kullanıcının ham sözlerinde arar.
+Karar belgeleri kullanıcıyla yapılan sohbetten çıkar. Konuşan ortak bu sohbeti [project-understanding.md](../engineering-standards/project-understanding.md) yönergesine göre yürütür ve kararları orkestratöre verir. Claude ve Codex ana oturumları yönergenin yerini oturum başında öğrenir. Orkestratör her işe, kararlardan ve tercihlerden yalnız o işi etkileyenleri nedenleriyle aktarır. İşi yapan niyeti anlayıp kararlar içinde en iyi yolu seçer; kararı değiştirecek bir öneriyi uygulamaz, kaydına yazar. `init`, geri anlatım onayı, tahmin sınavı ve örnek adımları `project.py understand` ile kapanmadan yeni proje kurmaz; onay ve cevapları kullanıcının ham sözlerinde arar. Kullanıcı kesin onay sözünü yazmadıysa proje yarım onaylı kurulur: tek işlik plan bile prototiple başlar ve kullanıcı bakana kadar bekler.
 
 ## Başlatma ve geçerli onaylar
 
