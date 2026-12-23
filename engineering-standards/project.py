@@ -18,7 +18,8 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
+from project_inputs import (begin_understanding, close_understanding, decisions_digest, existing_files, prepare_inputs,
+                            save_feedback_text, understanding_gap, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -51,6 +52,12 @@ def check_command(repo, lifecycle_check=False, state=None):
             return OWNER_QUESTION
     print("Proje sözleşmesi geçerli.")
     return 0
+
+
+def require_understanding(root, repo, state, decisions):
+    """A new installation waits for the owner's answers; one that already started does not."""
+    if not state["plan"] and not state["setup"] and (gap := understanding_gap(root, repo, decisions_digest(decisions))):
+        raise ValueError(gap)
 
 
 def start_time(text):
@@ -89,6 +96,17 @@ def parser():
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
+    understand = commands.add_parser("understand", help="Kurulumdan önce kullanıcıyı anlama adımları: "
+                                                        "geri anlatım ve onay, tahmin sınavı, örnek")
+    moves = understand.add_subparsers(dest="move", required=True)
+    begin = moves.add_parser("begin", help="Kullanıcıya anlatmadan veya sormadan hemen önce")
+    begin.add_argument("--step", choices=("anlatim", "tahmin"), required=True)
+    begin.add_argument("--decisions", type=Path, nargs="+", required=True)
+    close = moves.add_parser("close", help="Kullanıcı cevap verince")
+    close.add_argument("--step", choices=("anlatim", "tahmin", "ornek"), required=True)
+    proof = close.add_mutually_exclusive_group(required=True)
+    proof.add_argument("--answer", help="Kullanıcının adım başladıktan sonra yazdığı söz, aynen")
+    proof.add_argument("--files", type=Path, nargs="+", help="Proje içindeki örnek dosyaları; yalnız ornek adımı")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--lifecycle", action="store_true",
                               help="Sözleşmeyi kontrol et, bekleyen ürün sorularını ve bulgu alımını bildir")
@@ -102,17 +120,30 @@ def execute(root, repo, args, started):
         print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo)))
         return check_command(repo, True, load(root, repo))
     if args.action == "status":
-        print(json.dumps(snapshot(repo, load(root, repo)), ensure_ascii=True, indent=2))
+        state = load(root, repo)
+        print(json.dumps(snapshot(repo, state), ensure_ascii=True, indent=2))
         print(owner_words.round_note(root, repo), end="", file=sys.stderr)
+        if not state["plan"] and not state["setup"]:
+            print(understanding_gap(root, repo), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
     if args.action == "told":
         owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
         return 0
+    if args.action == "understand":
+        if args.move == "begin":
+            begin_understanding(root, repo, args.step, args.decisions)
+            print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
+        else:
+            close_understanding(root, repo, args.step, args.answer, args.files)
+            print(f"{args.step} adımı kapandı.")
+        return 0
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
+        if args.action == "init":  # Nobody is there to answer when the start time comes.
+            require_understanding(root, repo, load(root, repo), args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
             time.sleep(min(30, left))
@@ -147,6 +178,7 @@ def execute(root, repo, args, started):
         if args.action == "init":
             if state["plan"] or (pending and pending["action"] != "init"):
                 raise ValueError("Proje daha önce kurulmuş. Geri bildirim için revise kullan.")
+            require_understanding(root, repo, state, args.decisions)
             if state["original_files"] is None:
                 baseline = existing_files(repo)
                 if any(name.casefold() == QUEUE.casefold() for name in baseline):

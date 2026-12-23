@@ -4,7 +4,8 @@ import os
 from unittest.mock import patch
 
 import goal
-from project_inputs import write_json
+import owner_words
+from project_inputs import begin_understanding, close_understanding, write_json
 from project_plan import sha_file
 
 
@@ -19,6 +20,19 @@ class ProjectTestSupport:
         self.reviewer.write_text("# Independent reviewer fixture, not executed.\n", encoding="utf-8")
         self.native_executable = self.root / ("codex.exe" if os.name == "nt" else "codex")
         self.native_executable.write_bytes(b"Native harness fixture, not executed.\n")
+
+    def understood(self, *decisions):
+        """The owner approved the telling, answered the guesses and needs no example."""
+        words = self.root / "owner-words" / "proje.md"
+        words.parent.mkdir(exist_ok=True)
+        # Real words are never kept for a project in the temporary directory, where this fixture lives.
+        self.enterContext(patch.object(owner_words, "words_path", return_value=words))
+        for step in ("anlatim", "tahmin", "ornek"):
+            if step != "ornek":
+                begin_understanding(self.root, self.repo, step, decisions)
+            with words.open("a", encoding="utf-8") as handle:
+                handle.write(f"\n{step} tamam\n")
+            close_understanding(self.root, self.repo, step, f"{step} tamam", None)
 
     def seen_prototype(self, rows, questions):
         """Plans with several product jobs need a first round; here the owner has already looked at it."""

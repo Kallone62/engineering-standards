@@ -22,6 +22,7 @@ class ReviewerRenewal(fixtures.ProjectFixture):
         git_init(self.repo)
         install.run("install", self.root)
         self.decision = self.write(fixtures.DECISION, "Ürün özet göstersin.\n")
+        self.understood(self.decision)
         os.environ["LOCALAPPDATA"] = str(self.root)
         self.binary = self.codex("79f2a96ec42073e9")
         self.enterContext(patch("shutil.which", side_effect=lambda name: (

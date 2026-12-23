@@ -42,7 +42,13 @@ Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli ols
 
 ## Ne zaman anladın
 
-Belgeyi bitirmeden ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Ardından kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir; oradan sürdür. Kullanıcı onaylayınca kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`.
+Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım sırayla kapanmadan motor yeni projeyi kurmaz. Komutları proje klasöründe çalıştır; `begin` her zaman ona yazmadan önce gelir, çünkü motor cevabı ondan sonra yazdıkları arasında arar.
+
+1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<onun sözü, aynen>"`.
+2. **Tahmin sınavı:** `project.py understand begin --step tahmin --decisions <karar belgeleri>`. Kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir: kararları düzelt ve sınavı yeniden başlat. Hepsi tutunca `project.py understand close --step tahmin --answer "<onun sözü, aynen>"`. Kararlar sonradan değişirse sınav yeniden yapılır.
+3. **Örnek:** beğendiği örneği proje içine koy ve `project.py understand close --step ornek --files <örnek dosyaları>` ile kaydet. Bu üründe örnek gerekmediğini kendisi söylediyse `--files` yerine `--answer "<onun sözü, aynen>"` yaz.
+
+Ardından kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`.
 
 Kullanıcı prototipe veya bitmiş ürüne bakarken iş kayıtlarını ve sistem kararlarını oku. Onun yerine yapılmış seçimlerden ürünü en çok etkileyen birkaçını sade dille, sonucuyla söyle ve böyle isteyip istemediğini sor; fark etmediği bir seçimi onaylamış sayma. Geri bildirim verdiğinde aynı yoldan anla ve `project.py revise` ile ilet. "Bunu istemezdim" dediği her seçim, "Kullanıcı böyle seçer" bölümüne yeni bir satırdır. Bütün projelerinde geçerli bir alışkanlık gördüğünde `kullanici-profili.md` için öner, onaylarsa yaz.
 

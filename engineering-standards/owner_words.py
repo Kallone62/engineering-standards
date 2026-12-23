@@ -122,18 +122,24 @@ def owe_round(root, repo, version):
     _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None})
 
 
+def said_after(root, repo, start, answer):
+    """The answer if the owner typed it after this point in their raw words; otherwise empty."""
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    said = words.read_bytes()[start:].decode("utf-8") if words.is_file() else ""
+    said = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", said, flags=re.S)
+    said = " ".join(" ".join(line for line in said.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
+    answer = " ".join(without_secrets(answer).split())
+    return answer if answer in said else ""
+
+
 def close_round(root, repo, answer):
     """Only the owner's own words, written after the product was finished, close the round."""
     path = round_path(root, repo)
     if path is None or not path.is_file():
         raise ValueError("Anlatılmayı bekleyen biten ürün yok")
     row = json.loads(path.read_text(encoding="utf-8"))
-    words = words_path(root, "claude", {"cwd": str(repo)})
-    said = words.read_bytes()[row["basla"]:].decode("utf-8") if words.is_file() else ""
-    said = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", said, flags=re.S)
-    said = " ".join(" ".join(line for line in said.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
-    answer = " ".join(without_secrets(answer).split())
-    if not answer or answer not in said:
+    answer = said_after(root, repo, row["basla"], answer)
+    if not answer:
         raise ValueError("Bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Önce ürünü ona anlat, "
                          "sonra cevabını aynen yaz.")
     _storage.save(path, {**row, "cevap": answer})

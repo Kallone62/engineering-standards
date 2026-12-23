@@ -352,6 +352,7 @@ class ProjectRun(ProjectFixture):
 
     def test_init_and_revise_use_same_setup_and_owner_budget(self):
         decision = self.write(DECISION, "# Tasarım\nÜrün özet göstersin.\n")
+        self.understood(decision)
         args = project.parser().parse_args(["init", "--decisions", str(decision),
                                            "--harness", "codex", "--minutes", "2"])
         def setup(root, repo, native, deadline):
@@ -389,6 +390,7 @@ class ProjectRun(ProjectFixture):
 
     def test_init_preserves_existing_layout_and_appends_to_agents(self):
         decision = self.write(DECISION, "Ürün özet göstersin.\n")
+        self.understood(decision)
         source = self.write("mevcut düzen/eski.py", "DATA = 1\n")
         agents = self.write("AGENTS.md", "# Mevcut proje\n\nBu düzeni koru.\n")
         original = agents.read_bytes()
@@ -432,6 +434,7 @@ class ProjectRun(ProjectFixture):
 
     def test_setup_cannot_claim_success_after_overwriting_existing_file(self):
         decision = self.write(DECISION, "Ürün özeti göster.\n")
+        self.understood(decision)
         existing = self.write("mevcut/ürün.py", "DATA = 1\n")
         args = project.parser().parse_args(["init", "--decisions", str(decision),
                                             "--harness", "codex", "--minutes", "2"])
