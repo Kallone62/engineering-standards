@@ -76,10 +76,10 @@ SOURCES = """## Araştırma
 Kasa tutan iki proje okundu.
 - `https://github.com/ornek/kasa` | `src/toplam.js` | alındı: tutarı kuruş olarak
   tam sayı tutma
-- `baska/defter` | `README, Kurulum` | alınmadı: sürekli açık sunucu istiyor
+- `https://github.com/baska/defter` | `README, Kurulum` | alınmadı: sürekli açık sunucu istiyor
 """
-REJECTED = {"baska/defter (README, Kurulum)": "sürekli açık sunucu istiyor"}
-PLANNING = {"research": True, "setup": {"action": "init"}}
+REJECTED = {"https://github.com/baska/defter (README, Kurulum)": "sürekli açık sunucu istiyor"}
+PLANNING = {"research": True, "setup": {"action": "init", "definition": {"acceptance_criteria": {"arastirma": "x"}}}}
 BROWSER = {name: {"command": "npx", "args": []} for name in ("context7", "playwright")}
 
 
@@ -235,23 +235,47 @@ class PlainPlan(unittest.TestCase):
             plan_files.compile_plan(self.repo)
 
     def test_planning_without_real_sources_is_refused_and_writes_nothing(self):
-        repo, other = "- `ornek/kasa` | `src/a.js` | alındı: x\n", "- `baska/defter` | `README` | alınmadı: y\n"
+        repo = "- `https://github.com/ornek/kasa` | `src/a.js` | alındı: x\n"
+        other = "- `https://gitlab.com/baska/defter` | `README` | alınmadı: y\n"
+        example = project_inputs.RESEARCH.split("```\n")[1]
+        missing, few, unread = "bölümü bulunamadı; başlık satırı tam olarak '## Araştırma'", "en az iki ayrı kaynak gerekli, ", "okunamayan satır"
         for text, said in (
-                ("", "en az iki ayrı kaynak gerekli, 0 var"),
-                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", "en az iki ayrı kaynak gerekli, 0 var"),
-                ("## Araştırma\n- Araştırdım, uygun bir şey yok.\n", "Araştırma satırı"),
-                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", "en az iki ayrı kaynak gerekli, 0 var"),
-                ("## Araştırma\n" + repo, "en az iki ayrı kaynak gerekli, 1 var"),
-                ("## Araştırma\n" + repo + "- `https://github.com/Ornek/kasa/blob/main/b.js` | `b.js` | alınmadı: y\n", "1 var"),
-                ("## Araştırma\n" + repo + "- `internet` | `README` | alınmadı: y\n", "Araştırma satırı.*internet"),
-                ("## Araştırma\n" + repo + other.replace("`README`", "` `"), "Araştırma satırı"),
-                ("## Araştırma\n" + repo + other.replace(": y", ":"), "Araştırma satırı"),
+                ("", missing), ("## araştırma\n" + repo + other, missing), ("### Araştırma\n" + repo + other, missing),
+                ("## Araştırma:\n" + repo + other, missing), (example, unread),
+                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", few + "0 var"),
+                ("## Araştırma\n" + (repo + other).replace("- `", "1. `"), few + "0 var.*Her kaynak ayrı satırda: '- `https"),
+                ("## Araştırma\n- Araştırdım, uygun bir şey yok.\n", unread),
+                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", few + "0 var"),
+                ("## Araştırma\n" + repo, few + "1 var"),
+                ("## Araştırma\n" + repo + other.replace("`README`", "` `"), unread),
+                ("## Araştırma\n" + repo + other.replace(": y", ":"), unread),
                 ("## Araştırma\n" + repo.replace("alındı", "alınmadı") + other, "'- hiçbiri: neden"),
                 ("## Araştırma\n" + repo + other + "- hiçbiri: z\n", "ikisi birlikte olmaz")):
             self.write("proje/PLAN.md", PLAN + text)
             with self.subTest(text), self.assertRaisesRegex(ValueError, said):
                 plan_files.compile_plan(self.repo, PLANNING)
         self.assertFalse((self.repo / "proje/uretilen").exists())
+
+    def test_one_source_is_counted_once_and_two_repositories_are_two(self):
+        same = (("https://github.com/ornek/kasa", "http://www.GitHub.com/Ornek/KASA/", "https://github.com/ornek/kasa.git",
+                 "https://github.com/ornek/kasa/blob/main/b.js#L3", "https://raw.githubusercontent.com/ornek/kasa/main/b.js"),
+                ("https://gitlab.com/a/b", "https://gitlab.com/a/b.git", "https://gitlab.com/a/b/-/blob/m/x.py"),
+                ("https://site.org/belge", "http://www.site.org/belge/", "https://site.org/belge#a", "https://site.org/belge?b=1"),
+                ("https://github.com/ornek/baska",), ("https://codeberg.org/ornek/kasa",), ("https://site.org/diger",))
+        names = [{plan_files.origin(address) for address in group} for group in same]
+        self.assertEqual([len(group) for group in names], [1] * len(same))
+        self.assertEqual(len(set.union(*names)), len(same))
+        for address in ("ornek/kasa", "github.com/google/re2", "kararlar/urun.md", "n/a", "yok/yok", "../..", "https://github.com/ornek",
+                        "https://github.com/<sahip>/<depo>", "https://...", "https://localhost/a"):
+            self.assertEqual(plan_files.origin(address), "", address)
+
+    def test_no_reason_is_lost_from_the_record(self):
+        line = "- `https://github.com/a/b` | `x` | alınmadı: "
+        found = plan_files.research({"Araştırma": line + "birinci\n" + line + "ikinci\n- `https://github.com/c/d` | `y` | alınmadı: üçüncü\n"
+                                                  "- hiçbiri: ihtiyaç tek sayfa"})
+        self.assertEqual(found, {"elenen_secenekler": {
+            "https://github.com/a/b (x)": "birinci; ikinci", "https://github.com/c/d (y)": "üçüncü",
+            "İncelenen kaynaklardan parça almak": "ihtiyaç tek sayfa"}})
 
     def test_what_was_not_taken_becomes_the_rejected_options_of_the_decisions(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -271,14 +295,15 @@ class PlainPlan(unittest.TestCase):
         self.assertIn("tutarı kuruş olarak tam sayı tutma", last["secenek_yok_gerekcesi"])
         self.write("proje/PLAN.md", PLAN + SOURCES.replace("alındı:", "alınmadı:") + "- hiçbiri: ihtiyaç tek sayfa\n")
         plan_files.compile_plan(self.repo, PLANNING)
-        self.assertEqual(len(self.made("sistem-kararlari.json")[-1]["elenen_secenekler"]), 2)
+        self.assertEqual(len(self.made("sistem-kararlari.json")[-1]["elenen_secenekler"]), 3)
 
     def test_switched_off_or_never_chosen_the_plan_is_what_it_was(self):
         plan_files.compile_plan(self.repo)
         before = registry(self.repo), self.made("sistem-kararlari.json")
         self.assertEqual({entry["secenek_yok_gerekcesi"] for entry in before[1]},
                          {"Sade planda yalnız seçilen yol ve nedeni yazılır."})
-        for state in ({"setup": {"action": "revise"}}, {**PLANNING, "research": False}):
+        # The last turn began before research was switched on.
+        for state in ({"setup": {"action": "revise"}}, {**PLANNING, "research": False}, {"research": True, "setup": {"action": "init"}}):
             plan_files.compile_plan(self.repo, state)
             check(self.repo, state=state, setup=True)
             self.assertEqual((registry(self.repo), self.made("sistem-kararlari.json")), before)
@@ -289,8 +314,16 @@ class PlainPlan(unittest.TestCase):
         check(self.repo, state=between)
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "zorluk: zor\nyanit: devam"))
         plan_files.compile_plan(self.repo, between)  # The owner's answer is no planning turn.
-        with self.assertRaisesRegex(ValueError, "Araştırma"):
+        entries = self.made("sistem-kararlari.json")
+        self.write("proje/PLAN.md", PLAN + "## Araştırma\nKullanıcıyla konuşuldu.\n")
+        plan_files.compile_plan(self.repo, between)  # A note under that heading is no reason to stop a finished plan.
+        check(self.repo, state=between)
+        self.assertEqual(self.made("sistem-kararlari.json"), entries)
+        with self.assertRaisesRegex(ValueError, "0 var"):
             check(self.repo, state=PLANNING)
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        plan_files.compile_plan(self.repo, between)
+        self.assertEqual(self.made("sistem-kararlari.json")[-1]["elenen_secenekler"], REJECTED)
         record = registry(self.repo)
         del record["plan_ozeti"]  # Records written by hand do not go around it.
         (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
@@ -305,11 +338,17 @@ class PlainPlan(unittest.TestCase):
         self.assertEqual(asked["acceptance_criteria"].keys() - plain["acceptance_criteria"].keys(), {"arastirma"})
         example = asked["constraints"][0].split("```\n")[3]
         self.assertTrue(example.startswith("## Araştırma"))
+        for blank, filled in (("<sahip>/<depo>", "a/b"), ("<başka kaynak>", "site.org/belge")):
+            example = example.replace(blank, filled)
         self.write("proje/PLAN.md", PLAN + example)
         plan_files.compile_plan(self.repo, PLANNING)
         with patch.object(clean_session, "large_code", return_value=False):
-            self.assertEqual([project_repairs.job_desk(self.repo, state, "@kurulum", {})["araclar"] for state in (PLANNING, {})],
-                             [["web"], []])
+            self.assertEqual([project_repairs.job_desk(self.repo, state, "@kurulum", {})["araclar"] for state in (PLANNING, {}, {**PLANNING, "research": False})],
+                             [["web"], [], []])
+            plan_files.compile_plan(self.repo, PLANNING)
+            rows, state = queue_rows(self.repo)[0], {**PLANNING, "paths": registry(self.repo)["kayitlar"]}
+            for name in rows:  # Those who do the jobs and the audit get no web from this choice.
+                self.assertNotIn("web", project_repairs.job_desk(self.repo, state, name, rows)["araclar"])
 
     def test_the_setup_text_shows_exactly_the_accepted_form(self):
         text = project_inputs.setup_definition("init", None)["constraints"][0]

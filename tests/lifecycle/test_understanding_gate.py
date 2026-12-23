@@ -135,9 +135,29 @@ class UnderstandingGate(unittest.TestCase):
         self.assertTrue(self.init(research=()))
         self.assertEqual(shown(), "kapali")
 
+    def test_a_setup_begun_before_the_option_is_never_switched_on_by_itself(self):
+        self.tell()
+        self.guess()
+        self.no_example()
+        self.assertTrue(self.init())
+        state = load(self.root, self.repo)
+        del state["research"]  # As an older engine left it.
+        project.store(self.root, self.repo, state)
+        self.assertTrue(self.init(research=()))
+        with patch.object(project, "drive", return_value={"status": "paused"}):
+            self.run_command("run", "--minutes", "5")
+        self.assertNotIn("research", load(self.root, self.repo))
+        self.assertEqual(self.plan("01_ozet", show=("01_ozet",)), "")
+
     def test_an_early_stop_keeps_the_choice_and_a_managed_agent_cannot_change_it(self):
         with self.assertRaisesRegex(ValueError, "Kullanıcıyı anlama adımları"):
             self.init()
+        self.assertIs(load(self.root, self.repo)["research"], False)
+        with self.assertRaisesRegex(ValueError, "Kullanıcıyı anlama adımları"):
+            self.init("--at", "03:00", research=("--research",))
+        self.assertIs(load(self.root, self.repo)["research"], True)
+        with self.assertRaisesRegex(ValueError, "Kullanıcıyı anlama adımları"):
+            self.init("--at", "03:00")
         self.assertIs(load(self.root, self.repo)["research"], False)
         with patch.object(project.goal, "check_controller_entry", side_effect=ValueError("managed goal")), \
                 self.assertRaisesRegex(ValueError, "managed goal"):

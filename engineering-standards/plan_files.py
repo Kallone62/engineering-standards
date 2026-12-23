@@ -11,7 +11,7 @@ import sys
 
 from clean_session import BROWSER, DOCS, connectors
 import goal
-from project_inputs import write_json
+from project_inputs import researching, write_json
 from project_plan import (QUEUE, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
                           read_json, registry)
 
@@ -23,7 +23,11 @@ FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 RESEARCH = "Araştırma"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
-REPOSITORY = re.compile(r"(?:https?://(?:www\.)?github\.com/)?([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/#?].*)?", re.I)
+ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[\w-]+)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
+RAW_FILES = "raw.githubusercontent.com"
+CODE_HOSTS = ("github.com", RAW_FILES, "gitlab.com", "bitbucket.org", "codeberg.org")
+SOURCE_FORM = ("Her kaynak ayrı satırda: '- `https://...` | `okunan dosya veya bölüm` | alındı: ne' ya da "
+               "'... | alınmadı: neden'.")
 AUDIT = """# Son denetim
 
 Bitmiş ürünü ilk kez gören biri gibi aç, kullan ve kullanıcının kararlarıyla karşılaştır. Ürünü değiştirme.
@@ -187,36 +191,64 @@ def before(rows, key):
     return seen
 
 
+def origin(address):
+    """What makes two addresses one source: the repository on a code host, the page elsewhere. Empty when it is no address."""
+    found = ADDRESS.fullmatch(address)
+    if not found:
+        return ""
+    host, parts = found[1].casefold(), [part for part in found[2].casefold().split("/") if part]
+    if host in CODE_HOSTS:
+        if len(parts) < 2:
+            return ""
+        host, parts = "github.com" if host == RAW_FILES else host, parts[:2]
+    return "/".join([host, *parts]).removesuffix(".git")
+
+
 def research(plan):
     """What was read before planning, as the alternatives of the decisions it led to. Only the trace can be checked here."""
+    if RESEARCH not in plan:
+        raise ValueError(f"{PLAN}: planlamada araştırma açık ama '## {RESEARCH}' bölümü bulunamadı; başlık satırı tam olarak "
+                         f"'## {RESEARCH}' olmalı. {SOURCE_FORM}")
     taken, rejected, origins, nothing = [], {}, set(), False
-    for item in bullets(plan.get(RESEARCH, "")):
-        if re.match(r"hiçbiri *: *\S", item, re.I):
+
+    def reject(name, reason):
+        rejected[name] = "; ".join(dict.fromkeys(filter(None, (rejected.get(name), reason))))
+    for item in bullets(plan[RESEARCH]):
+        if scratch := re.fullmatch(r"hi[çc]biri *: *(.+)", item, re.I):
             nothing = True
+            reject("İncelenen kaynaklardan parça almak", scratch[1])
             continue
         found = SOURCE.fullmatch(item)
-        address = found[1].strip() if found else ""
-        repository = REPOSITORY.fullmatch(address)
-        if not repository and not re.fullmatch(r"https?://[^\s/]+\.[^\s/]+(/\S*)?", address, re.I):
-            raise ValueError(f"{PLAN}: {RESEARCH} satırı '- `URL veya sahip/depo` | `okunan dosya veya bölüm` | alındı: ne' ya da "
-                             f"'... | alınmadı: neden' olmalı: {item}")
-        # Two files of one repository are still one source.
-        origins.add((repository[1] if repository else address.rstrip("/")).casefold())
-        source = f"{address} ({found[2].strip()})"
+        source = origin(found[1].strip()) if found else ""
+        if not source:
+            raise ValueError(f"{PLAN}: {RESEARCH} bölümünde okunamayan satır: {item}. {SOURCE_FORM}")
+        origins.add(source)
+        name = f"{found[1].strip()} ({found[2].strip()})"
         if "mad" in found[3].casefold():
-            rejected[source] = found[4]
+            reject(name, found[4])
         else:
-            taken.append(f"{source}: {found[4]}")
+            taken.append(f"{name}: {found[4]}")
     if len(origins) < 2:
-        raise ValueError(f"{PLAN}: planlamada araştırma açık; '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, "
-                         f"{len(origins)} var. Her satır: '- `URL veya sahip/depo` | `okunan dosya veya bölüm` | alındı: ne' ya da "
-                         "'... | alınmadı: neden'.")
+        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, {len(origins)} var. Aynı deponun "
+                         f"dosyaları tek kaynaktır. {SOURCE_FORM}")
     if bool(taken) == nothing:
         raise ValueError(f"{PLAN}: {RESEARCH} bölümünde ya en az bir kaynak 'alındı' olmalı ya da hiçbirinden bir şey "
                          "alınmadıysa '- hiçbiri: neden sıfırdan yazıldığı' satırı bulunmalı; ikisi birlikte olmaz.")
     if rejected:
         return {"elenen_secenekler": rejected}
     return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}
+
+
+def studied_sources(plan, state):
+    """Only a planning turn that was asked for research is refused without it."""
+    if researching(state):
+        return research(plan)
+    if state.get("research") and not state.get("setup"):
+        try:
+            return research(plan)
+        except ValueError:
+            pass  # The accepted decisions stay as they are.
+    return None
 
 
 def digest(repo):
@@ -245,8 +277,7 @@ def build(repo, state):
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
-    # A plan accepted before the user switched research on is not refused outside a planning turn.
-    studied = research(plan) if state.get("research") and (state.get("setup") or RESEARCH in plan) else None
+    studied = studied_sources(plan, state)
     old = {row["id"]: row for row in record.get("sira", [])}
     built = [job(repo, name, old, decisions) for name in files(repo, JOBS)]
     if not built:
@@ -336,7 +367,7 @@ def verify(repo, record, state=None):
     for row in record["sira"]:
         if row.get("ekran"):
             check_words(repo, row, decisions)
-    researched = (state or {}).get("research") and state.get("setup")
+    researched = researching(state or {})
     if record.get("plan_ozeti") is None:
         if researched:
             raise ValueError(f"Planlamada araştırma açık; araştırma yalnız {PLAN} dosyasından project.py plan ile üretilen "

@@ -25,11 +25,12 @@ class ClaudeSession(unittest.TestCase):
             finally:
                 self.run_call = run.call_args
 
-    def test_reads_only_the_project_without_commands_or_hooks(self):
+    def test_reads_only_the_project_and_the_web_without_commands_or_hooks(self):
         self.assertEqual(self.call(reply({"structured_output": {"fixture": "pass"}}), project="/proje", timeout=9),
                          {"fixture": "pass"})
         argv = self.run_call.args[0]
-        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob,WebSearch,WebFetch")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "WebSearch,WebFetch")
         self.assertEqual(argv[argv.index("--add-dir") + 1], "/proje")
         self.assertIn("--restricted", argv)
         self.assertIn("--strict-mcp-config", argv)
@@ -45,6 +46,7 @@ class ClaudeSession(unittest.TestCase):
         argv = self.run_call.args[0]
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertNotIn("--add-dir", argv)
+        self.assertNotIn("--allowedTools", argv)
 
     def test_failure_timeout_or_free_text_is_not_evidence(self):
         for answer in (reply({"structured_output": {"fixture": "pass"}}, 1), reply({"result": "pass"}),

@@ -11,7 +11,7 @@ import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import existing_files, verify_existing, write_json
+from project_inputs import existing_files, researching, verify_existing, write_json
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
@@ -67,7 +67,7 @@ def setup_review_evidence(root, repo, binding):
         "entries": system_decisions(repo, paths, rows, decisions, state),
         "path": paths["sistem_kararlari"]}
     if "research" in state:
-        evidence["research_required"] = state["research"]
+        evidence["research_required"] = researching(state)
     if action == "init":
         baseline = state["original_files"]
         if not isinstance(baseline, dict):

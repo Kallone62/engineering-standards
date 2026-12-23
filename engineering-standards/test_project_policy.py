@@ -12,9 +12,12 @@ import goal_cli
 from hook_runtime import configured_checks
 import lifecycle as life
 import project
+import project_escalation
+import project_runtime
 from project_inputs import write_json
 from project_plan import QUEUE, document, registry, sha_file
 from project_policy import CHECKS, config_hash
+import test_plan_files as plain
 import test_project as fixtures
 
 REAL_NATIVE_PATH = goal.native_path
@@ -88,6 +91,90 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(product["receipt"]["nonce"], "f" * 64)
         self.assertEqual(product["receipt"]["review_sha256"], "e" * 64)
         self.assertEqual(product["policy_sha256"], config_hash(self.repo))
+
+    def command(self, *argv, attempt=None):
+        """The user's command with fake agents; says how it ended and with which tools each session was opened."""
+        desks, output = [], StringIO()
+
+        def run(root, repo, native, deadline):
+            desks.append((self.is_setup_attempt(native), native["desk"]["araclar"]))
+            return (attempt or self.planned)(root, repo, native, deadline)
+        with patch.object(goal, "run_attempt", side_effect=run), redirect_stdout(output):
+            project.execute(self.root, self.repo, project.parser().parse_args(
+                [argv[0], "--harness", "codex", "--minutes", "2", *map(str, argv[1:])]), time.monotonic())
+        return self.status_report(output.getvalue())["status"], desks
+
+    def planned(self, root, repo, native, deadline):
+        """An orchestrator that studies two sources and lets the engine compile its plan, as its instructions say."""
+        if self.is_setup_attempt(native):
+            asked = "arastirma" in native["spec"]["acceptance_criteria"]
+            self.assertEqual(asked, "## Araştırma" in native["spec"]["constraints"][0])
+            self.write("proje/PLAN.md", plain.PLAN.split("## Kontroller")[0] + "## Kontroller\n- Açılıyor: `python ac.py`\n"
+                       + (plain.SOURCES if asked else ""))
+            self.write("proje/isler/01_ozet.md", plain.SECOND.replace("02_rapor", "01_ozet").replace("once: 01_prototip", "once:").replace(
+                "zorluk: kolay", "zorluk: zor\nkararlar: " + ", ".join(row["path"] for row in registry(repo)["kararlar"])))
+            plain.plan_files.compile_plan(repo, project.load(root, repo))
+        return self.receipt(native)
+
+    def init_command(self, *extra, **options):
+        return self.command("init", "--decisions", self.decision, "--reviewer", self.reviewer, *extra, **options)
+
+    def test_a_new_project_is_researched_planned_and_finished_by_default(self):
+        status, desks = self.init_command()
+        self.assertEqual((status, [(setup, "web" in tools) for setup, tools in desks]), ("ready", [(True, True), (False, False), (False, False)]))
+        for entry in json.loads((self.repo / "proje/uretilen/sistem-kararlari.json").read_text(encoding="utf-8")):
+            self.assertEqual(entry["elenen_secenekler"], plain.REJECTED)
+
+    def test_a_planning_turn_ends_with_the_choice_it_started_with(self):
+        approve, stops = project.drive.__globals__["approve_product"], [goal.BudgetExhausted("süre bitti")]
+
+        def once(*args):
+            if stops:
+                raise stops.pop()
+            return approve(*args)
+        with patch.object(project_runtime, "approve_product", side_effect=once):
+            self.assertEqual(self.init_command("--no-research")[0], "budget_exhausted")
+            self.assertIsNotNone(project.load(self.root, self.repo)["setup"])
+            status, desks = self.command("run", "--research")
+        self.assertEqual((status, [setup for setup, _ in desks]), ("ready", [False, False]))
+        feedback = self.write("geri.md", "Bir satır daha.\n")
+        status, desks = self.command("revise", "--feedback", feedback)
+        self.assertEqual((status, desks[0][0], "web" in desks[0][1]), ("ready", True, True))
+
+    def test_the_reviewer_is_told_whether_research_is_still_asked(self):
+        seen = []
+
+        def attempt(root, repo, native, deadline):
+            row = self.planned(root, repo, native, deadline)
+            if self.is_setup_attempt(native):
+                for choice in (True, False, None):
+                    state = project.load(root, repo)
+                    state["research"] = choice
+                    if choice is None:
+                        del state["research"]
+                    project.store(root, repo, state)
+                    seen.append(project.setup_review_evidence(root, repo, native).get("research_required", "yok"))
+                project.store(root, repo, {**state, "research": True})
+            return row
+        self.assertEqual(self.init_command(attempt=attempt)[0], "ready")
+        self.assertEqual(seen, [True, False, "yok"])
+
+    def test_a_turn_the_engine_opens_asks_for_research_too(self):
+        self.init_command()
+        for choice, asked in ((True, True), (False, False)):
+            state = {**project.load(self.root, self.repo), "research": choice}
+            project_escalation.replan(self.root, self.repo, state, "codex", "stuck_job", "Yeniden planla.", project.store)
+            self.assertEqual("arastirma" in state["setup"]["definition"]["acceptance_criteria"], asked)
+
+    def test_a_project_with_older_records_is_refused_before_a_turn_is_spent(self):
+        self.assertEqual(self.invoke(self.attempt)[0], 0)
+        feedback = self.write("geri.md", "Bir satır daha.\n")
+        with self.assertRaisesRegex(ValueError, "eski plan biçiminde.*--no-research"):
+            self.command("revise", "--feedback", feedback, "--research")
+        state = project.load(self.root, self.repo)
+        self.assertIsNone(state["setup"])
+        project_escalation.replan(self.root, self.repo, state, "codex", "stuck_job", "Yeniden planla.", project.store)
+        self.assertNotIn("arastirma", state["setup"]["definition"]["acceptance_criteria"])
 
     def test_completion_claim_without_receipt_does_not_approve_product_checks(self):
         def forged(root, repo, native, deadline):

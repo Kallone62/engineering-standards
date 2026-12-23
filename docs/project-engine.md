@@ -35,7 +35,7 @@ Kurulum incelemesinde `mechanical_evidence.project_setup` alanı Project Engine�
 
 Bu çağrı kurulumu doğrular ve kalan süreyle ürün hedeflerine geçer. Mevcut onaylı `engineering/checks.json` aynen kullanılır. Yeni projede `init`, proje sözleşmesi kontrolünü ve karar kaydını mevcut lifecycle onay işlemiyle etkinleştirir. Kurulum ajanı ürün kontrol komutlarını proje kaydındaki `urun_kontrolleri` alanına yazabilir. Project Engine kendi yönettiği politikaya bu komutları ancak kayıt, bağımsız inceleme dahil doğrulanmış kurulum veya revizyon makbuzuyla birebir eşleştiğinde ekler. Sonradan değişen kontrol listesi yeniden `revise` ile doğrulanır. `status` başlangıç çağrısını, uygulanan politika özetlerini ve ürün kontrol onayının makbuzunu gösterir.
 
-Tek araçla yürüyen yeni projede (`--harness codex` veya `claude`) aynı aracın kurulu native sürümü, ayrı ve salt okunur bir bağımsız oturum için sabitlenir; işi onaylayanın farklı model olması gerekmez. Claude denetçisi `sonnet` ile yalnız proje dosyalarını okur, komut çalıştıramaz; kontrolleri motor çalıştırır ve sonuçlarını ona verir. Başka bir inceleyici istersen ilk çağrıda `--reviewer` ile proje dışındaki native Codex veya Claude executable'ını ya da lifecycle uyumlu Python adaptörünü belirt. Diğer harness’larda mevcut politika bir inceleyici sağlamıyorsa aynı seçenek gerekir. Mevcut politika onaysız, değişmiş veya inceleyicisi eksikse, ya da onaylı bir ürün kontrolü sunmuyorsa, o politikanın yetkili lifecycle yapılandırması tamamlanmadan ilgili iş ilerleyemez. [Lifecycle kullanımı](lifecycle.md) · [Bağımsız güvence](lifecycle/assurance.md)
+Tek araçla yürüyen yeni projede (`--harness codex` veya `claude`) aynı aracın kurulu native sürümü, ayrı ve salt okunur bir bağımsız oturum için sabitlenir; işi onaylayanın farklı model olması gerekmez. Claude denetçisi `sonnet` ile yalnız proje dosyalarını ve web sayfalarını okur, dosya yazamaz, komut çalıştıramaz; kontrolleri motor çalıştırır ve sonuçlarını ona verir. Başka bir inceleyici istersen ilk çağrıda `--reviewer` ile proje dışındaki native Codex veya Claude executable'ını ya da lifecycle uyumlu Python adaptörünü belirt. Diğer harness’larda mevcut politika bir inceleyici sağlamıyorsa aynı seçenek gerekir. Mevcut politika onaysız, değişmiş veya inceleyicisi eksikse, ya da onaylı bir ürün kontrolü sunmuyorsa, o politikanın yetkili lifecycle yapılandırması tamamlanmadan ilgili iş ilerleyemez. [Lifecycle kullanımı](lifecycle.md) · [Bağımsız güvence](lifecycle/assurance.md)
 
 ### Codex veya Claude güncellendiğinde
 
@@ -188,11 +188,13 @@ python "$engine/project.py" run --review-mode orta --minutes 180
 python "$engine/project.py" init --decisions ./kararlar --no-research --minutes 120
 ```
 
-`--research` açıkken orkestratör planı yazmadan önce var olan açık kaynak çözümleri inceler ve `proje/PLAN.md` içindeki `## Araştırma` bölümüne yazar. En az iki ayrı kaynak, her birinde okunan dosya veya bölüm ve ne alındığı ya da neden alınmadığı yoksa kurulum veya revizyon planı reddedilir. Alınmayan kaynaklar sistem kararlarının `elenen_secenekler` alanına geçer.
+`--research` açıkken orkestratör planı yazmadan önce var olan açık kaynak çözümleri inceler ve `proje/PLAN.md` içindeki `## Araştırma` bölümüne yazar. En az iki ayrı kaynak (tam `https://` adresiyle; aynı deponun dosyaları tek kaynaktır), her birinde okunan dosya veya bölüm ve ne alındığı ya da neden alınmadığı yoksa kurulum veya revizyon planı reddedilir. Alınmayan kaynaklar sistem kararlarının `elenen_secenekler` alanına geçer.
 
 - Yeni projede açıktır; bu seçenekten önce kurulmuş projede kapalıdır. Seçim `init`, `run` ve `revise` ile yapılır, korunur ve `status` çıktısında `arastirma` olarak görünür.
-- Bitmiş plan, seçenek sonradan açıldı diye durmaz; araştırma sıradaki planlamada istenir. Süren kurulumda kapatmak hemen geçerlidir.
-- Motor yalnız yazılanın biçimine bakar, adresi açmaz. Kaynağın söyleneni içerip içermediğine plan denetçisi, açabildiği kadarıyla bakar.
+- Bir planlama turu başladığı andaki seçimle biter; açmak bir sonraki planlamadan geçerlidir. Kapatmak süren turda da hemen geçerlidir.
+- Revizyonda PLAN.md'de duran eski Araştırma bölümü yeterli sayılır; motor yeni araştırma istemez.
+- Eski biçimli projede (`plan_ozeti` olmayan kayıt) araştırma denetlenemez; `revise` bunu tur açmadan söyler.
+- Motor yalnız yazılanın biçimine bakar, adresi açmaz. Kaynağın söyleneni içerip içermediğine plan denetçisi web'den bakar; açamadığını bulgu olarak yazar.
 
 ### Ekran işi kullanıcının kendi sözleriyle yapılır
 

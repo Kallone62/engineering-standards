@@ -8,7 +8,7 @@ import lifecycle as life
 import usage_limits
 from project_inputs import setup_definition
 from project_orchestrator import consult, record_path
-from project_plan import LIGHT_AGENTS, path_in
+from project_plan import LIGHT_AGENTS, path_in, registry
 from project_workers import ORDINARY
 
 SETUP = "@kurulum"
@@ -164,7 +164,9 @@ def escalate(root, repo, state, key, native, harness, store):
 def replan(root, repo, state, harness, action, mode, store):
     """Open one full planning turn for the orchestrator."""
     retire_parked_jobs(root, repo, state)
-    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode, research=state.get("research")),
+    # Hand-written records of an older project have no place for research.
+    research = state.get("research") and registry(repo).get("plan_ozeti") is not None
+    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode, research=research),
                       "owner_call": {"id": secrets.token_hex(16), "action": action, "harness": harness, "minutes": None,
                                      "inputs_sha256": state["inputs"]}}
     store(root, repo, state)

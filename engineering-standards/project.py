@@ -152,6 +152,9 @@ def execute(root, repo, args, started):
     if args.at:
         waiting = load(root, repo)
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
+            if args.research is not None:
+                with goal.lock(root, repo):
+                    store(root, repo, {**load(root, repo), "research": args.research})
             require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
@@ -215,6 +218,9 @@ def execute(root, repo, args, started):
                 raise ValueError("Geri bildirimden önce kurulumu tamamla")
             if pending:
                 raise ValueError("Bekleyen revizyon var. run ile sürdür.")
+            if state.get("research") and registry(repo).get("plan_ozeti") is None:
+                raise ValueError("Bu proje eski plan biçiminde; planlamada araştırma onda denetlenemez. Aynı revise komutunu "
+                                 "--no-research ile çalıştır.")
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)

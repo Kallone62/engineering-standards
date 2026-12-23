@@ -36,13 +36,19 @@ Planı yazmadan önce aynı işi yapan açık kaynak çözümleri ara, ilgili ko
 
 ```
 ## Araştırma
-- `https://github.com/sahip/depo` | `src/kuyruk.py` | alındı: yeniden deneme yöntemi
-- `sahip/baska-depo` | `README, Kurulum` | alınmadı: sürekli açık sunucu istiyor
+- `https://github.com/<sahip>/<depo>` | `<okuduğun dosya>` | alındı: <ne>
+- `https://<başka kaynak>` | `<okuduğun bölüm>` | alınmadı: <neden>
 ```
 
 Yalnız gerçekten okuduğunu yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan parçayı kullanacak işin dosyasında kaynağı ve lisansını göster.
 
 """
+
+
+def researching(state):
+    """A planning turn ends with the choice it started with; only switching research off reaches a turn already open."""
+    definition = (state.get("setup") or {}).get("definition", {})
+    return bool(state.get("research")) and RESEARCH_CRITERION in definition.get("acceptance_criteria", {})
 
 
 def template(name):
@@ -387,8 +393,9 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False):
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor.",
                           **({RESEARCH_CRITERION: (
                               "PLAN.md Araştırma bölümünde gösterilen dosya veya bölüm, o kaynaktan alındığı ya da alınmadığı "
-                              "söylenen şeyi gerçekten içeriyor. Açabildiğin kaynağı aç; iddia kaynakla veya planla çelişiyorsa "
-                              "reddet. Açamadığın kaynağı findings alanına yaz, yalnız bu nedenle reddetme. "
+                              "söylenen şeyi gerçekten içeriyor. Her kaynağı web'de aç; iddia kaynakla veya planla çelişiyorsa "
+                              "reddet. Ağ hatası veya kapalı erişim yüzünden açamadığını findings alanına yaz, yalnız bu "
+                              "nedenle reddetme. "
                               "project_setup.research_required false ise kullanıcı araştırmayı kapatmıştır, ölçüt geçer.")}
                              if research else {})}})
 
