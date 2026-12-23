@@ -180,7 +180,7 @@ def session_guidance(root, harness, payload):
     note += (f"\nGeçerli kararlar listesi: {listed.as_posix()}" + ("" if listed.is_file() else " (henüz yok; ilk komut oluşturur)")
              + ". " + FIND_DECISION + " " + KEEP_DECISIONS + f'\npython "{(root / "engineering" / "decisions.py").as_posix()}" '
              + f'--liste "{listed.as_posix()}" ekle METIN_DOSYASI\n'
-             + "Aynı komutla: degistir KİMLİK METIN_DOSYASI, kaldir KİMLİK, goster (kararları kimlikleriyle gösterir).")
+             + "Aynı komutla: degistir KİMLİK METIN_DOSYASI, kaldir KİMLİK. Kimlik, listede satırın sonundaki k ile başlayan işarettir.")
     if archive_path(path).is_file():
         note += (f"\nGeçerliliği bitmiş kararlar ayrı arşivde: {archive_path(path).as_posix()}. Bugünkü iş için açma; yalnız "
                  "kullanıcı geçmişi sorarsa veya bir kararın neden değiştiğini özellikle arıyorsan oku. Listede olmayan bir kararı "

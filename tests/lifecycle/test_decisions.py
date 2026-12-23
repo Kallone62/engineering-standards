@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,8 @@ START = f"# Geçerli kararlar\n\n## Denetim\n{OLD}\n\n## Görünüş\n{OTHER}\n"
 def says(section="", **named):
     """An archivist that names decisions by their text."""
     def ask(items, text):
-        return {key: [item for item in items if str(item) in named.get(key, ())] for key in decisions.KEYS}, section
+        return {key: [item for item in items if isinstance(item, decisions.Decision) and item.text in named.get(key, ())]
+                for key in decisions.KEYS}, section
     return ask
 
 
@@ -36,15 +38,19 @@ class DecisionTests(unittest.TestCase):
     def fill(self, text):
         self.listed.write_text(text, encoding="utf-8")
 
+    def raw(self):
+        return self.listed.read_text(encoding="utf-8")
+
     def text(self, path=None):
+        """What a reader sees; the marks are checked where they matter."""
         path = path or self.listed
-        return path.read_text(encoding="utf-8") if path.exists() else ""
+        return re.sub(r" <!-- k[0-9a-f]{6} -->", "", path.read_text(encoding="utf-8")) if path.exists() else ""
 
     def add(self, text, ask=says()):
         return "\n".join(decisions.add(self.root, self.listed, text, ask))
 
     def key(self, line):
-        return next(item.id for item in decisions.parse(self.text()) if str(item) == line)
+        return next(item.mark for item in decisions.parse(self.raw()) if isinstance(item, decisions.Decision) and item.text == line)
 
     def test_a_replaced_decision_moves_to_the_archive_with_what_replaced_it(self):
         told = self.add(NEW, says(yerine=[OLD]))
@@ -81,7 +87,7 @@ class DecisionTests(unittest.TestCase):
         self.add("Bir")
         self.fill("- Üçüncü\n- Bir\n")
         for _ in range(3):
-            self.assertEqual(self.add("Bir"), "Bu karar listede zaten var.")
+            self.assertIn("listede zaten var", self.add("Bir"))
         archived = self.text(self.archive)
         self.assertEqual([archived.count(item) for item in ("* Yıldızlı", "1. Numaralı", "- Üçüncü")], [1, 1, 0])
 
@@ -119,13 +125,73 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(all(f"- Karar {number}\n" in self.text() for number in range(6)))
 
     def test_the_same_words_under_two_headings_are_two_decisions(self):
-        self.fill("## Web\n- Zemin koyu\n\n## Mobil\n- Zemin koyu\n")
-        web = decisions.parse(self.text())[1]
-        self.add("Web zemini açık", lambda items, text: ({"yerine": [web], "kismen": [], "belirsiz": []}, ""))
-        self.assertEqual(self.text(), "## Web\n- Web zemini açık\n\n## Mobil\n- Zemin koyu\n")
-        self.assertIn("· Web: yerine", self.text(self.archive))
+        self.fill("## Web\n### Görünüş\n- Zemin koyu\n\n## Mobil\n### Görünüş\n- Zemin koyu\n")
+        self.add("Web zemini açık", lambda items, text: ({"yerine": [items[2]], "kismen": [], "belirsiz": []}, ""))
+        self.assertEqual(self.text(), "## Web\n### Görünüş\n- Web zemini açık\n\n## Mobil\n### Görünüş\n- Zemin koyu\n")
+        self.assertIn("· Görünüş: yerine", self.text(self.archive))
+        self.fill(self.raw() + "- Zemin koyu\n")
+        self.add("Bir")
+        self.fill(self.raw().replace("- Zemin koyu", "- X", 1).replace("- X", "", 1))
+        self.add("İki")
+        self.assertEqual(self.text(self.archive).count("- Zemin koyu\n"), 2)
+
+    def test_a_line_rewritten_or_copied_by_hand(self):
+        self.add("Bir")
+        self.fill(self.raw().replace("Zemin koyu", "Zemin açık"))
+        self.add("İki")
+        self.assertIn(OTHER + "\n  - 2", self.text(self.archive))
+        self.assertIn("elle değiştirildi; yeni hâli: - Zemin açık", self.text(self.archive))
+        self.fill(self.text())  # Saved by a tool that dropped the marks: still the same decisions.
+        line = next(line for line in self.raw().splitlines() if "Bir" in line)
+        self.fill(self.raw() + line + "\n")
+        self.add("Üç")
+        marks = re.findall(r"<!-- (\w+) -->", self.raw())
+        self.assertEqual((len(marks), len(set(marks))), (6, 6))
+        self.assertEqual(self.text(self.archive).count("\n  - 2"), 1)
+
+    def test_two_changes_at_once_leave_one_valid_decision(self):
+        self.fill("## Ödeme\n- Kartla ödenir\n\n## Son\n- Başka\n")
+
+        def second(items, text):  # While this one is judged, another decision replaces it.
+            self.add("Nakit ödenir", says(yerine=["- Havaleyle ödenir"]))
+            return says("Ödeme", yerine=["- Kartla ödenir"])(items, text)
+        self.add("Havaleyle ödenir", second)
+        self.assertEqual(re.findall(r"- (\w+) ödenir", self.text()), ["Nakit"])
+        self.assertEqual(re.findall(r"^- (\w+) ödenir", self.text(self.archive), re.M), ["Havaleyle", "Kartla"])
+
+        def first(items, text):  # The other way round: this one has moved to its section before the other is judged.
+            found = says(yerine=["- Nakit ödenir"])(items, text)
+            self.fill(self.raw().replace("## Ödeme", "## Tahsilat"))
+            return found
+        self.add("Taksitle ödenir", first)
+        self.assertEqual(re.findall(r"- (\w+) ödenir", self.text()), ["Taksitle"])
+
+    def test_the_same_command_again_finishes_an_interrupted_one(self):
+        def killed(items, text):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.add(NEW, killed)
+        self.add(NEW, says(yerine=[OLD]))
+        self.assertEqual(self.text(), START.replace(OLD, "- " + NEW))
+
+    def test_a_failed_write_reports_and_archives_nothing_false(self):
+        with patch.object(decisions.os, "replace", side_effect=PermissionError("açık")), patch.object(decisions.time, "sleep"):
+            with self.assertRaises(PermissionError):
+                self.add("Yazılamayan")
+        self.add("Bir")
+        self.assertFalse(self.archive.exists())
+
+    def test_code_and_loose_lines(self):
+        code = "## Kurulum\n```sh\n# Kurulum\n- seçenek\n```\n"
+        self.fill(code + "- Ödeme kartla\n\n  - taksit yok\nyalnız TL ile\n- Başka\n")
+        self.add("Ödeme havaleyle", says(yerine=["- Ödeme kartla\n\n  - taksit yok\nyalnız TL ile"]))
+        self.assertEqual(self.text(), code + "- Ödeme havaleyle\n- Başka\n")
+        self.add("Kurulum tek adım", says("Kurulum"))
+        self.assertTrue(self.text().endswith("- Başka\n- Kurulum tek adım\n"))
 
     def test_the_agent_can_settle_a_decision_itself(self):
+        with self.assertRaisesRegex(ValueError, "yeniden oku"):  # A list from before the marks gets them now.
+            decisions.change(self.root, self.listed, "", NEW)
         decisions.change(self.root, self.listed, self.key(OLD), NEW)
         self.assertEqual(self.text(), START.replace(OLD, "- " + NEW))
         self.assertEqual(decisions.change(self.root, self.listed, self.key(OTHER), OTHER), ["Karar zaten böyle."])
@@ -133,7 +199,7 @@ class DecisionTests(unittest.TestCase):
         self.assertNotIn(OTHER, self.text())
         self.assertIn("iptal edildi", self.text(self.archive))
         with self.assertRaisesRegex(ValueError, "Bu kimlikte karar yok"):
-            decisions.change(self.root, self.listed, "00000000", NEW)
+            decisions.change(self.root, self.listed, "k000000", NEW)
 
     def test_a_first_decision_needs_no_archivist(self):
         self.listed.unlink()
@@ -142,18 +208,22 @@ class DecisionTests(unittest.TestCase):
         self.assertTrue(self.text().endswith("\n\n- İlk karar\n"))
 
     def test_words_are_kept_except_real_secrets(self):
-        self.assertEqual(decisions.clean("- Fiyat $50 `sabit`,\n  \"ayda $9\""), "- Fiyat $50 `sabit`, \"ayda $9\"")
-        self.assertEqual(decisions.clean("Design token: renkler koyu"), "- Design token: renkler koyu")
-        self.assertEqual(decisions.clean("sifre: abc123XYZ, anahtar sk-abcdefghijklmnop"), "- sifre: [gizli], anahtar [gizli]")
+        for said, kept in (("- Fiyat $50 `sabit`,\n  \"ayda $9\"", "Fiyat $50 `sabit`, \"ayda $9\""),
+                           ("3. aşamaya geçmeden onay al", "3. aşamaya geçmeden onay al"),
+                           ("Design token: spacing8 olsun", "Design token: spacing8 olsun"),
+                           ("parola: gizliparola, anahtar sk-abcdefghijklmnop", "parola: [gizli], anahtar [gizli]")):
+            self.assertEqual(decisions.clean(said).text, "- " + kept)
         for text in ("  \n", "x" * 2000):
             with self.assertRaisesRegex(ValueError, "Karar"):
                 decisions.clean(text)
 
     def test_lists_saved_by_windows_editors_are_read(self):
-        for raw in (START.replace("\n", "\r\n").encode("utf-8-sig"), START.encode("utf-16"), START.encode("cp1254")):
+        for raw in (START.replace("\n", "\r\n").encode("utf-8-sig"), START.encode("utf-16"), START.encode("cp1254"),
+                    START.encode() + "- Ölçü\r\n".encode("cp1254")):
             self.listed.write_bytes(raw)
             self.add("Yeni karar")
             self.assertIn(OLD, self.text())
+        self.assertIn("- Ölçü\n", self.text())
 
     def test_a_briefly_locked_file_is_waited_for(self):
         real, calls = os.replace, []
@@ -174,7 +244,7 @@ class DecisionTests(unittest.TestCase):
               patch.object(decisions.assurance, "claude_call", return_value=reply) as call):
             found, section = decisions.archivist(items, NEW)
         self.assertIn("4. " + OLD, call.call_args.args[1])
-        return {key: list(map(str, value)) for key, value in found.items()}, section
+        return {key: [item.text for item in value] for key, value in found.items()}, section
 
     def test_an_odd_answer_moves_no_more_than_it_clearly_names(self):
         found, section = self.answer(yerine=[1, 4, 4, 99, -1], bolum="## Denetim")

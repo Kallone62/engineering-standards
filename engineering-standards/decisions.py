@@ -7,10 +7,10 @@ them. What someone changes or deletes by hand is archived too, so a decision nev
 Agents read the list; the archive is opened only on purpose.
 """
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -22,6 +22,8 @@ import owner_words
 HEADER = "# Geçerli kararlar\n\nKullanıcının bugün geçerli kararları. Eskiler arşivdedir; ham sözler ayrı dosyada durur.\n"
 OLD_HEADER = "# Karar arşivi\n\nArtık geçerli olmayan kararlar. Bugünkü iş için kullanma; yalnız geçmişi özellikle arayan okur.\n"
 START = re.compile(r"(?:[-*+]|\d+[.)])\s+(?=\S)")
+MARK = re.compile(r"\s*<!-- (k[0-9a-f]{6}) -->\s*$")
+FENCE = re.compile(r"\s*(```|~~~)")
 SECONDS, MANY, LONGEST = 45, 5, 1500
 SYSTEM = (
     "Bir kullanıcının geçerli kararlar listesinin arşivcisisin. Tek işin, yeni kararın listedeki hangi kararları geçersiz "
@@ -36,13 +38,15 @@ SCHEMA = {"type": "object", "properties": {**{key: {"type": "array", "items": {"
           "required": [*KEYS, "bolum"], "additionalProperties": False}
 
 
-class Decision(str):
-    """One decision with its indented lines, and the heading it stands under."""
-    section = ""
+class Decision:
+    """One decision: its own words with the lines that belong to it, a lasting mark, and the heading it stands under."""
 
-    @property
-    def id(self):
-        return hashlib.sha256(f"{self.section}\n{self}".encode()).hexdigest()[:8]
+    def __init__(self, text, mark="", section=""):
+        self.text, self.mark, self.section = text, mark, section
+
+    def __str__(self):
+        first, line, rest = self.text.partition("\n")
+        return first + (f" <!-- {self.mark} -->" if self.mark else "") + line + rest
 
 
 def paths(root, name):
@@ -59,30 +63,58 @@ def text_of(path):
     raw = path.read_bytes() if path.is_file() else b""
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
         return raw.decode("utf-16")
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1254", errors="replace")  # Saved by a Windows editor in the Turkish code page.
+    lines = []
+    for line in raw.removeprefix(b"\xef\xbb\xbf").split(b"\n"):
+        try:
+            lines.append(line.decode("utf-8"))
+        except UnicodeDecodeError:  # A Windows tool may add one line in the Turkish code page to a UTF-8 file.
+            lines.append(line.decode("cp1254", errors="replace"))
+    return "\n".join(lines)
 
 
 def parse(text):
-    """Headings, blank lines and prose stay as they are; a decision keeps its indented lines."""
-    items, section = [], ""
-    for line in text.splitlines():
-        line = line.rstrip()
-        if items and isinstance(items[-1], Decision) and line[:1] in (" ", "\t"):
-            items[-1] = Decision(items[-1] + "\n" + line)
+    """Headings, prose and code stay as they are; a decision keeps the lines that Markdown counts as its own."""
+    items, section, fence, seen = [], "", "", set()
+    lines = [line.rstrip() for line in text.splitlines()]
+    for number, line in enumerate(lines):
+        last = items[-1] if items and isinstance(items[-1], Decision) else None
+        opened = FENCE.match(line)
+        if fence:  # Code is not read; it belongs to whatever it stands in.
+            fence = "" if opened and opened[1] == fence else fence
+            if last:
+                last.text += "\n" + line
+            else:
+                items[-1] += "\n" + line
+            continue
+        fence = opened[1] if opened else ""
+        following = next((item for item in lines[number:] if item), "")
+        plain = line and not (opened or line.startswith("#") or START.match(line))
+        if last and (following[:1] in (" ", "\t") or plain):
+            last.text += "\n" + line
+        elif START.match(line):
+            found = MARK.search(line)
+            mark = found[1] if found and found[1] not in seen else ""  # A copied line is a decision of its own.
+            seen.add(mark)
+            items.append(Decision(MARK.sub("", line), mark, section))
         else:
-            items.append(Decision(line) if START.match(line) else line)
             section = line.lstrip("# ") if line.startswith("#") else section
-        if isinstance(items[-1], Decision):
-            items[-1].section = section
+            items.append(line)
+    return items
+
+
+def marked(items):
+    used = {item.mark for item in items if isinstance(item, Decision)}
+    for item in items:
+        while isinstance(item, Decision) and not item.mark:
+            mark = "k" + secrets.token_hex(3)
+            item.mark = "" if mark in used else mark
+            used.add(mark)
     return items
 
 
 def write(path, items):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
-        handle.write(("\n".join(items).rstrip("\n") + "\n").encode("utf-8"))
+        handle.write(("\n".join(map(str, items)).rstrip("\n") + "\n").encode("utf-8"))
     try:
         for attempt in range(20):
             try:
@@ -96,9 +128,8 @@ def write(path, items):
 
 
 def save(listed, last, items):
-    """The copy goes first: a stop in between makes the next command archive a line, never lose it."""
-    write(last, items)
     write(listed, items)
+    write(last, items)
 
 
 def put_away(archive, gone, reason):
@@ -112,19 +143,28 @@ def put_away(archive, gone, reason):
 def current(listed, archive, last):
     """The list as it is now, after archiving what was changed in it by hand since the last command."""
     items = parse(text_of(listed) or HEADER)
-    now = [item.id for item in items if isinstance(item, Decision)]
-    gone = [item for item in parse(text_of(last)) if isinstance(item, Decision) and item.id not in now]
-    if gone:
-        kept = {str(item) for item in items if isinstance(item, Decision)}
-        put_away(archive, [item for item in gone if str(item) not in kept],
-                 "listeden elle silindi veya değiştirildi; yerine ne geldiği yazılmadı")
-        write(last, items)
+    before = [item for item in parse(text_of(last)) if isinstance(item, Decision)]
+    now = {item.mark: item for item in items if isinstance(item, Decision) and item.mark}
+    unmarked = [item for item in items if isinstance(item, Decision) and not item.mark]
+    for old in before:  # Someone rewrote the line without its mark; the same words are the same decision.
+        same = next((item for item in unmarked if item.text == old.text), None) if old.mark not in now else None
+        if same:
+            same.mark, now[old.mark] = old.mark, same
+            unmarked.remove(same)
+    for old in before:
+        if old.mark not in now:
+            put_away(archive, [old], "listeden elle silindi; yerine ne geldiği yazılmadı")
+        elif now[old.mark].text != old.text:
+            put_away(archive, [old], "elle değiştirildi; yeni hâli: " + now[old.mark].text)
+    marked(items)
+    if "\n".join(map(str, items)).rstrip("\n") != text_of(last).rstrip("\n"):
+        save(listed, last, items)
     return items
 
 
 def archivist(items, text):
     """One answer about one decision, from whichever native tool is installed."""
-    numbered = "\n".join(f"{number}. {item}" if isinstance(item, Decision) else item for number, item in enumerate(items, 1) if item)
+    numbered = "\n".join(f"{number}. {item.text}" if isinstance(item, Decision) else item for number, item in enumerate(items, 1) if item)
     prompt = f"Liste:\n{numbered}\n\nYeni karar:\n{text}"
     try:
         answer = assurance.claude_call(goal.native_path("claude"), prompt, SCHEMA, timeout=SECONDS, system=SYSTEM)
@@ -141,29 +181,32 @@ def archivist(items, text):
 
 
 def clean(text):
-    """One line without keys. 'Token: koyu' is a design word, so a named value counts as secret only with a digit in it."""
+    """The user's words without keys and line breaks. 'Token: spacing8' is a design word, a long token value is not."""
     for pattern in owner_words.SECRETS[:-1]:
         text = pattern.sub("[gizli]", text)
-    text = owner_words.SECRETS[-1].sub(lambda found: found[1] + ("[gizli]" if re.search(r"\d", found[2]) else found[2]), text)
-    text = START.sub("", " ".join(text.split()), count=1)
+    text = owner_words.SECRETS[-1].sub(lambda found: found[0] if found[1].lower().startswith("token") and len(found[2]) < 16
+                                       else found[1] + "[gizli]", text)
+    text = " ".join(MARK.sub("", text).split()).removeprefix("- ")
     if not text or len(text) > LONGEST:
         raise ValueError("Karar boş" if not text else f"Karar {len(text)} harf; en çok {LONGEST} harfle, tek karar olarak yaz")
     return Decision("- " + text)
 
 
-def settle(items, new, replaced, section):
-    """Take out what was replaced and put the new decision in its place, else at the end of its section."""
-    old = {item.id for item in replaced}
-    spot = next((number for number, item in enumerate(items) if isinstance(item, Decision) and item.id in old), None)
+def moved(items, new, gone, section):
+    """The list without what was replaced; the new decision takes that place, else the end of its section."""
+    gone = {item.mark for item in gone}
+    is_gone = lambda item: isinstance(item, Decision) and item.mark in gone
+    spot = next((number for number, item in enumerate(items) if is_gone(item)), None)
     if spot is None:
-        start = next((number for number, item in enumerate(items) if section and item.startswith("#") and item.lstrip("# ") == section), None)
+        heads = [number for number, item in enumerate(items) if isinstance(item, str) and item.startswith("#")]
+        start = next((number for number in heads if section and items[number].lstrip("# ") == section), None)
         if start is None:
             return items
-        spot = next((number for number in range(start + 1, len(items)) if items[number].startswith("#")), len(items))
-        while not items[spot - 1]:
+        spot = next((number for number in heads if number > start), len(items))
+        while items[spot - 1] == "":
             spot -= 1
-    rest = [(number, item) for number, item in enumerate(items) if not (isinstance(item, Decision) and (item.id in old or item.id == new.id))]
-    return [*(item for number, item in rest if number < spot), new, *(item for number, item in rest if number >= spot)]
+    keep = lambda item: not is_gone(item) and item is not new
+    return [*filter(keep, items[:spot]), new, *filter(keep, items[spot:])]
 
 
 def add(root, name, text, ask=archivist):
@@ -171,56 +214,54 @@ def add(root, name, text, ask=archivist):
     listed, archive, last = paths(root, name)
     lock = listed.with_suffix(".lock")
     with assurance.file_lock(lock, wait=True):
-        before = current(listed, archive, last)
-        if str(new) in map(str, before):
-            return ["Bu karar listede zaten var."]
-        while before and not before[-1]:
-            before.pop()
-        gap = [""] if before and not isinstance(before[-1], Decision) else []
-        after = parse("\n".join([*before, *gap, new]))
-        save(listed, last, after)  # Written before anyone is asked: a slow or killed archivist cannot lose it.
-    new, told = after[-1], ["Yazıldı: " + new[2:]]
-    if not any(isinstance(item, Decision) for item in before):
+        items = current(listed, archive, last)
+        same = next((item for item in items if isinstance(item, Decision) and item.text == new.text), None)
+        told = ["Bu karar listede zaten var; yerine geçtikleri yeniden arandı."] if same else ["Yazıldı: " + new.text[2:]]
+        if same is None:  # Written before anyone is asked: a slow or killed archivist cannot lose it.
+            while items and items[-1] == "":
+                items.pop()
+            items = marked([*items, *([""] if items and not isinstance(items[-1], Decision) else []), new])
+            save(listed, last, items)
+    new = same or new
+    others = [item for item in items if item is not new]
+    if not any(isinstance(item, Decision) for item in others):
         return told
     try:
-        found, section = ask(before, new[2:])
+        found, section = ask(others, new.text[2:])
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         return [*told, f"Arşivci çalışmadı ({exc}). Karar yazıldı; neyin yerine geçtiğine listeden kendin bak."]
     with assurance.file_lock(lock, wait=True):
         items = current(listed, archive, last)  # The list may have changed while the archivist was reading.
-        here = {item.id for item in items if isinstance(item, Decision)}
-        replaced = [item for item in found["yerine"] if item.id in here] if new.id in here else []
-        put_away(archive, replaced, "yerine geçti: " + new[2:])
-        if new.id in here:
-            save(listed, last, settle(items, new, replaced, section))
-    label = lambda item: f"[{item.id}] {item}"
-    return [*told, *("Arşive taşındı: " + label(item) for item in replaced),
+        named = {item.mark for item in found["yerine"]}
+        gone = [item for item in items if isinstance(item, Decision) and item.mark in named]
+        put_away(archive, gone, "yerine geçti: " + new.text[2:])
+        here = next((item for item in items if isinstance(item, Decision) and item.mark == new.mark), None)
+        if here:
+            items = moved(items, here, gone, "" if same else section)
+        else:  # Another decision has already replaced the new one; what it replaced stays replaced.
+            items = [item for item in items if item not in gone]
+        save(listed, last, items)
+    label = lambda item: f"[{item.mark}] {item.text}"
+    return [*told, *("Arşive taşındı: " + label(item) for item in gone),
             *("Bir kısmı artık geçersiz; kalanını `degistir` ile yeniden yaz: " + label(item) for item in found["kismen"]),
             *("Birlikte geçerli mi belli değil; kullanıcıya hangisini kastettiğini sor: " + label(item) for item in found["belirsiz"])]
 
 
-def change(root, name, key, text=None):
+def change(root, name, mark, text=None):
     """The agent already knows what replaces what, for example from the user's answer."""
     listed, archive, last = paths(root, name)
     new = clean(text) if text is not None else None
     with assurance.file_lock(listed.with_suffix(".lock"), wait=True):
         items = current(listed, archive, last)
-        spots = [number for number, item in enumerate(items) if isinstance(item, Decision) and item.id == key]
-        if not spots:
-            raise ValueError("Bu kimlikte karar yok; `goster` ile bak")
-        old = items[spots[0]]
-        if new is not None and str(new) == str(old):
+        old = next((item for item in items if isinstance(item, Decision) and item.mark == mark), None)
+        if old is None:
+            raise ValueError("Bu kimlikte karar yok; listeyi yeniden oku, kimlik satırın sonundaki k ile başlayan işarettir")
+        if new and new.text == old.text:
             return ["Karar zaten böyle."]
-        put_away(archive, [old], "yerine geçti: " + new[2:] if new else "iptal edildi; yerine karar gelmedi")
-        repeated = new is None or str(new) in map(str, items)
-        items = [new if number == spots[0] and not repeated else item for number, item in enumerate(items)
-                 if number not in spots or number == spots[0] and not repeated]
-        save(listed, last, items)
-    return ["Arşive taşındı: " + old, *(["Yazıldı: " + new[2:]] if new else [])]
-
-
-def show(root, name):
-    return [f"[{item.id}] {item}" if isinstance(item, Decision) else item for item in parse(text_of(paths(root, name)[0]))]
+        put_away(archive, [old], "yerine geçti: " + new.text[2:] if new else "iptal edildi; yerine karar gelmedi")
+        repeated = new is None or any(isinstance(item, Decision) and item.text == new.text for item in items)
+        save(listed, last, marked([new if item is old else item for item in items if item is not old or not repeated]))
+    return ["Arşive taşındı: " + old.text, *(["Yazıldı: " + new.text[2:]] if new else [])]
 
 
 def main():
@@ -233,18 +274,19 @@ def main():
     one.add_argument("kimlik")
     one.add_argument("dosya", **text)
     commands.add_parser("kaldir", help="İptal edilen kararı arşivle").add_argument("kimlik")
-    commands.add_parser("goster", help="Kararları kimlikleriyle göster")
     args = parser.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
         sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     root = Path(__file__).resolve().parent.parent
     try:
-        if os.environ.get(goal.GOAL_ATTEMPT_ENV) and args.action != "goster":
+        if os.environ.get(goal.GOAL_ATTEMPT_ENV):
             raise ValueError("Kararları yalnız kullanıcıyla konuşan ajan yazar; işinde seçtiğini iş kaydına yaz.")
+        if "dosya" in args and not args.dosya.is_file():
+            raise ValueError(f"Metin dosyası yok: {args.dosya}")
         words = text_of(args.dosya) if "dosya" in args else None
         told = {"ekle": lambda: add(root, args.liste, words), "degistir": lambda: change(root, args.liste, args.kimlik, words),
-                "kaldir": lambda: change(root, args.liste, args.kimlik), "goster": lambda: show(root, args.liste)}[args.action]()
+                "kaldir": lambda: change(root, args.liste, args.kimlik)}[args.action]()
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1
