@@ -507,7 +507,7 @@ def check(repo, record=None, *, state=None, setup=False):
             raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
     entries = system_decisions(repo, locations, rows, decisions, state, setup=setup)
     import plan_files  # It builds on this module.
-    plan_files.verify(repo, record, (state or {}).get("done", {}))
+    plan_files.verify(repo, record)
     return rows, final, opened, found, intake, entries
 
 
@@ -520,7 +520,9 @@ def round_summary(repo, state):
             choices = "\n".join(f"- {key}: {result}" for key, result in question["secenekler"].items())
             answer = (f"{rows[name]['spec']} dosyasının başına 'yanit: <seçenek>' yaz, project.py plan çalıştır" if plain
                       else f"{locations['sorular']} içinde yanit alanına seçeneği yaz")
-            return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n\n"
+            unseen = [key for key, proof in state["done"].items() if proof.get("denetim")]
+            warning = f"Bağımsız denetimden geçmedi: {', '.join(unseen)}.\n" if unseen else ""
+            return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n{warning}\n"
                     f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {answer}, sonra project.py run ile sürdür; "
                     "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz.")
     return ""

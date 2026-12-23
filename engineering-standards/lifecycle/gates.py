@@ -109,6 +109,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             return quiet
         value.pop("local_verified_version", None)
         value.pop("independent_evidence", None)
+        value.pop("unreviewed", None)
         value.pop("observations", None)
         value.pop("mechanical_evidence", None)
         value.pop("rejected_review", None)
@@ -170,6 +171,17 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                         "message": f"{failure} ({details})" if details else failure})
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
+        # Said together with the checks: the agent has one correction in this session.
+        if value.get("goal_binding") is not None:
+            import goal
+            from project_orchestrator import long_note
+            from project_review import missing_looks
+            job = goal.load(root, repo)
+            if unseen := missing_looks(repo, job):
+                failures.append(unseen)
+            if not continued and (told := long_note(repo, job)):
+                value["long_note"] = True
+                failures.append(told)
         try:
             value["observations"] = observations.summary(root, value)
         except (OSError, ValueError, TypeError, KeyError):
@@ -212,11 +224,20 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 required.append("learning")
         if any(assurance.knowledge(_storage.note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
+        if not failures and goal_request is not None and job.get("review") is False:
+            from project_review import strayed
+            value["strayed"] = value.get("strayed") or strayed(repo, job)
+            if not value["strayed"] or job.get("review_closed"):  # Closed stays closed; the record still names the files.
+                # The user's mode keeps this job from the reviewer. A note for the shared memory still needs one.
+                required = [name for name in required if name in ("learning", "knowledge")] if note_evidence or receipts else []
+                goal_request, value["unreviewed"] = None, True
         if not _state_machine.current_turn(p, value):
             return superseded()
         if not failures and required:
             value["mechanical_evidence"] = mechanical_review_evidence(
                 root,repo,active,cfg,value,current,checks,executed_checks)
+            if value.get("strayed"):
+                value["mechanical_evidence"]["changed_outside_ownership"] = value["strayed"]
             if goal_request is not None:
                 # The installed Project Engine verifies its runtime before reading its external journal.
                 import project

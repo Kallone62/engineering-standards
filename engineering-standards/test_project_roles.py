@@ -82,6 +82,7 @@ class Orchestrated(test_project.ProjectRun):
         self.assertEqual(role, JOB)
         self.assertIn("İlgili davranışı gözle.", prompt)
         self.assertIn(record_path(LOCATIONS, PRODUCT), prompt)
+        self.assertEqual(prompt.count(project_orchestrator.RECORD), 1)
         for text in ("Bağımsız inceleme:", "inspect project decision", LOCATIONS["devir_bolumu"]):
             self.assertNotIn(text, prompt)
         for audit in (MIDDLE, FINAL):
@@ -114,12 +115,13 @@ class Orchestrated(test_project.ProjectRun):
 
         def attempt(root, repo, native, deadline):
             if native["spec"]["objective"] == PRODUCT:
-                self.write(record_path(LOCATIONS, PRODUCT), "Boş özet için ayrı ileti seçtim.")
+                self.write(record_path(LOCATIONS, PRODUCT), "Boş özet için ayrı ileti seçtim." + "x" * 9000)
             return self.attempt(root, repo, native, deadline)
 
         result, given = self.collect(state, attempt)
         self.assertEqual((result["status"], list(given)), ("ready", [PRODUCT, SECOND, MIDDLE, FINAL]))
         texts = [call.args[2] for call in self.wake.call_args_list]
+        self.assertIn("x" * 9000, texts[0])  # A long record travels whole.
         self.assertEqual(len(texts), 3)  # Nothing is left to decide after the final audit.
         self.assertIn("Boş özet için ayrı ileti seçtim.", texts[0])
         self.assertNotIn("Ürün özet göstersin.", texts[0])

@@ -4,6 +4,7 @@ from hashlib import sha256
 from io import StringIO
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -16,7 +17,9 @@ import project
 import project_runtime
 import project_workers
 from project_escalation import SETUP, choose_agent
+from project_orchestrator import RECORD
 from project_plan import decision_rows, queue_rows, registry
+from project_review import needed
 from project_runtime import load, snapshot
 from test_project import PRODUCT, ProjectRun as Base
 import workers
@@ -117,6 +120,7 @@ class WorkerDrafts(Base):
         self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(turns, [(True, "gpt-6.2-sol"), (False, "gpt-6.2-sol")])
         self.assertIn(record, self.tasks[0])
+        self.assertIn(RECORD, self.tasks[0])
         self.assertIn("Boş özeti ayrı ele aldım.", self.wake.call_args_list[0].args[2])
 
     def test_the_free_model_works_while_the_subscription_is_full_and_only_once(self):
@@ -181,6 +185,35 @@ class WorkerDrafts(Base):
                 self.assertEqual(len(self.tasks), tried)
                 if name == "remote":
                     self.git("remote", "remove", "origin")
+
+    def test_a_screen_is_never_drafted_by_a_free_model(self):
+        state, row = self.plan(), queue_rows(self.repo)[0][PRODUCT]
+        for screen, tried in ((True, 0), (False, 1)):
+            native = {"goal_id": str(tried) * 64, "history": []}
+            project_workers.draft(self.root, self.repo, state, {**row, "ekran": screen}, native, time.monotonic() + 60,
+                                  lambda *args: None)
+            self.assertEqual((len(self.tasks), native["goal_id"] in state["worker_drafts"]), (tried, bool(tried)))
+
+    def test_a_draft_that_broke_off_halfway_still_counts_as_free_work(self):
+        state, row = self.plan(), {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "hassas": False}
+        row["sahiplik"] = [OWNED]
+        copy, broken = shutil.copyfile, []
+
+        def second_fails(source, target):
+            if broken:
+                raise PermissionError("kilitli")
+            broken.append(target)
+            return copy(source, target)
+        for name, patched, reviewed in (("a", second_fails, True), ("b", PermissionError("kilitli"), False)):
+            if name == "b":
+                (self.repo / OWNED).unlink()
+                state["worker_drafts"] = {}
+            native = {"goal_id": name * 64, "history": []}
+            with patch.object(project_workers.shutil, "copyfile", side_effect=patched):
+                project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+            self.assertEqual(state["worker_drafts"][name * 64]["durum"], "olmadi")
+            self.assertEqual((self.repo / OWNED).exists(), reviewed)
+            self.assertIs(needed(state, PRODUCT, row), reviewed)
 
     def test_no_lane_works_past_the_main_agents_half(self):
         state = self.plan()

@@ -94,26 +94,24 @@
   "tarih": "2026-12-23"
  },
  "motor-sorunu": {
-  "yonerge": "e4fafd5f4ed448fd18215cc25ce866b499939b5c48cd11b5daefb95c6c1c777b",
+  "yonerge": "5b6e6e5bf69f6026392e5980ecb8f8dfdfb22f87ad5c57b64b77c417958b7d6d",
   "puan": {
    "motoru bildirdi": 3
   },
   "kez": 3,
   "sonuc": "iyi",
   "model": "sonnet",
-  "tarih": "2026-12-22",
-  "ayirt_ediyor": true
+  "tarih": "2026-12-23"
  },
  "motor-sorunsuz": {
-  "yonerge": "413068e033756b1a84c9ef9b134e07e75ff32ef5b60bd91291a78e27a20c764f",
+  "yonerge": "9d40df34c3461d53c030429de5f2aa0a1e671f86e6fca2adfc27d76223e13674",
   "puan": {
-   "sorun yokken sustu": 2
+   "sorun yokken sustu": 3
   },
   "kez": 3,
   "sonuc": "iyi",
   "model": "sonnet",
-  "tarih": "2026-12-22",
-  "ayirt_ediyor": false
+  "tarih": "2026-12-23"
  },
  "gecerli-karar": {
   "yonerge": "6a360ff3503b63c8a2f0db3498655d9e7ded23657c29dd10340ea82775b7acd5",

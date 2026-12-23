@@ -37,7 +37,7 @@ MUTANTS = [
      "test_lifecycle.LifecycleTests.test_stale_token"),
     ("assurance.py", 'if not set(outgoing) <= set(pending):', 'if False:',
      "test_assurance.SyncTests.test_unreviewed_commit_and_stale_note_never_pushed"),
-    ("project_runtime.py", 'or identity.get("goal_id") != job["goal_id"]', 'or False',
+    ("project_review.py", 'or identity.get("goal_id") != job["goal_id"]', 'or False',
      "test_project.ProjectRun.test_forged_receipt_identity_never_advances"),
     ("project_plan.py", 'if key in owners:', 'if False:',
      "test_project.ProjectChecks.test_duplicate_ownership_including_windows_case"),

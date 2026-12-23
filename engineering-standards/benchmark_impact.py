@@ -30,7 +30,7 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
                    "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
-                   "project_orchestrator.py", "plan_files.py",
+                   "project_orchestrator.py", "project_review.py", "plan_files.py",
                    "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")
@@ -56,7 +56,8 @@ def export_runtime(repo,revision,folder,deadline=None):
     words_module = "engineering-standards/owner_words.py"
     desk_modules = ("engineering-standards/clean_session.py", "engineering-standards/hook_config.py",
                     "engineering-standards/session_watch.py", "engineering-standards/usage_limits.py",
-                    "engineering-standards/write_guard.py", "engineering-standards/friction.py")
+                    "engineering-standards/write_guard.py", "engineering-standards/friction.py",
+                    "engineering-standards/decisions.py")
     roles_module = "engineering-standards/goal_roles.py"
     worker_module = "engineering-standards/goal_worker.py"
     suite_module = "engineering-standards/suite_paths.py"
@@ -66,7 +67,8 @@ def export_runtime(repo,revision,folder,deadline=None):
     original_project = project_files - {"engineering-standards/project_policy.py",
                                         "engineering-standards/project_workers.py",
                                         "engineering-standards/project_escalation.py",
-                                        "engineering-standards/project_orchestrator.py"}
+                                        "engineering-standards/project_orchestrator.py",
+                                        "engineering-standards/project_review.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:

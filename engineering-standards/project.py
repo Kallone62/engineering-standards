@@ -15,7 +15,7 @@ import plan_files
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files"):
+               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (accepted_understanding, begin_understanding, close_understanding, existing_files, prepare_inputs,
@@ -24,6 +24,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
+from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
                              setup_review_evidence, stop_status, store)
 
@@ -86,6 +87,9 @@ def parser():
         command.add_argument("--workers", action=argparse.BooleanOptionalAction, default=None,
                              help="Kolay ve orta işlerin taslağını ücretsiz modeller yazar; varsayılan açık, müşteri "
                                   "projesinde kapalı. Proje içeriği dış sağlayıcılara gider. Seçim korunur")
+        command.add_argument("--review-mode", choices=MODES,
+                             help="Bağımsız denetçiye giden işler: hiçbiri, ekran ve hassas işler ile son denetim "
+                                  "(varsayılan orta), hepsi. Seçim korunur")
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
@@ -174,6 +178,9 @@ def execute(root, repo, args, started):
                 return CHECK_ERROR
         if args.workers is not None:
             state["workers"] = args.workers
+        if args.review_mode:
+            state["review_mode"] = args.review_mode
+            store(root, repo, state)  # A run that stops early must not lose the user's choice.
         if args.executable:
             state.setdefault("executables", {})[harness] = args.executable
         if args.action == "init":

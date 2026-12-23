@@ -27,6 +27,8 @@ Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. K
 
 ```
 ---
+ekran: evet
+hassas: hayir
 zorluk: zor
 once: 
 kararlar: kararlar/urun.md
@@ -37,6 +39,8 @@ Kullanıcı bu işten ne bekliyor, ürün için neden gerekli: bir iki cümle.
 ## İş
 Oku: `kararlar/urun.md`. Okuma: gereksiz yere açacağı dosyalar.
 Ne istendiği ve özellikle neyin istenmediği.
+## Kullanıcının sözleri
+- `kararlar/urun.md`: Görünüş
 ## Yazar
 - `public/index.html`
 ## Bitti
@@ -47,7 +51,11 @@ Ne istendiği ve özellikle neyin istenmediği.
 - duzelt: kullanıcının göreceği sonuç
 ```
 
-Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekranlı üründe son denetime playwright kendiliğinden açılır; görünüşü baştan kuran işe context7, playwright yaz. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+
+**Ekran.** Kullanıcının göreceği veya dokunacağı bir şey yapan her işe `ekran: evet`, diğerlerine `ekran: hayir` yaz; yazılmazsa plan derlenmez. Ekran işinde Kullanıcının sözleri bölümü, görünüş ve kullanım sözlerinin durduğu karar dosyasını ve bölüm başlığını gösterir; birden çok satır olabilir, başlık yazılmazsa dosyanın tamamı alınır. Kullanıcının örnek görsellerini de `yol` ile ekle. Motor bu sözleri işi yapana ve denetçiye aynen verir, playwright'ı açar ve şunu ölçüt yapar: ekran telefon ve bilgisayar genişliğinde, ürünün dillerinde açıldı, görüntüsüne bakıldı, bu sözlerle karşılaştırıldı. Bunları özetleme, Bitti'ye yeniden yazma. Bu bölüm yalnız ekran işinde bulunur.
+
+**Denetim.** Müşteri veya işletme verisini ayıran, para, kimlik veya güvenlik içeren işe `hassas: evet`, diğerlerine `hassas: hayir` yaz; yazılmazsa iş hassas sayılır. İşin bağımsız denetçiye gidip gitmeyeceğini bu etiketler ve kullanıcının seçtiği denetim modu belirler; `denetim: tam` yalnız doğrulamanın ağırlığını artırır, denetçiye gidip gitmeyeceğini değiştirmez. Etiketi işin gerçek içeriğine göre yaz: planı inceleyen denetçi yanlış etiketi kusur sayar; .html, .css, .tsx gibi ekran dosyası yazan iş `ekran: hayir` olsa da denetlenir. Modu sen değiştiremezsin. Denetlenmeyen iş Yazar listesi dışında dosya değiştirirse yine denetçiye gider.
 
 Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç: başta `isler: 01_prototip`, sonra Göster'deki gibi soru ve seçenekler.
 
@@ -57,7 +65,7 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 - İlk iş prototiptir: kullanıcının yönü görebileceği en küçük bütün ürün. Görünüş ve kapsam kaba kalabilir; sonradan değiştirmesi pahalı temel (ör. verinin nasıl tutulduğu) baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki işlerdedir.
 - Çalışacağı bilinmeyen servis veya yönteme dayanan üründe onu önce en küçük denemeyle sına. Kullanıcının yalnız görünüşe bakacağı yerde gerçeğe benzeyen örnek veri kullan ve Göster'de bunu söyle.
 - Prototipin yönünü değiştirecek ve cevabı kararlarda olmayan ürün tercihi varsa en önemlilerini, en çok üç tane sor. Yoksa soru açma. Teknik seçimi kendin yap.
-- Kolay ve orta işi önce ücretsiz model yapar; komut çalıştıramaz, ürünün kontrollerini motor çalıştırır. Yalnız çekirdeği, belirsiz, güvenlik veya mimari kararı gerektiren işi zor say.
+- Ekran olmayan kolay ve orta işi önce ücretsiz model yapar; komut çalıştıramaz, ürünün kontrollerini motor çalıştırır. Yalnız çekirdeği, belirsiz, güvenlik veya mimari kararı gerektiren işi zor say.
 - Ürün veri saklıyor veya servise bağlanıyorsa bir işin Bitti bölümünde bunun gerçek türünden bir deneme ortamında çalıştığını iste. Yayındaki sistemi ve gerçek müşteri verisini kullandırma.
 
 ## İşi yapana yazmak
@@ -68,12 +76,12 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 - Kullanıcının kararlarından yalnız bu işi etkileyenleri, nedenleriyle birlikte kat; ajan niyeti anlarsa daha iyi yolu bulabilir. Karar metnini kopyalama, yerini göster. Görünüşü belirleyen işe tasarım kararının tamamını okut.
 - Yöntemi ona bırak: adım, araç ve kod ayrıntısı dayatma.
 - Bitti maddesi yalnız iş başlarken var olan veya bu işin üreteceği şeye dayansın. Denetçi komut çalıştıramaz; ona kanıt olan, motorun çalıştırdığı kontroldür.
-- İşi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından oku, kolay ve orta işte model-ucretsiz.md dosyasından; gereken bir iki noktayı kendi sözünle kat.
+- İşi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından oku, ekran olmayan kolay ve orta işte model-ucretsiz.md dosyasından; gereken bir iki noktayı kendi sözünle kat.
 - Göndermeden önce dosyayı işi hiç bilmeyen biri gibi oku: tahmin etmek zorunda kaldığın yeri tamamla, tekrarı sil.
 
 ## Revizyon
 
-Kullanıcının baktığı işin yanıtını yaz, yalnız etkilenen iş dosyalarını değiştir; biten ve etkilenmeyen dosyalara dokunma. Önce biten işlerin proje/is-kayitlari altındaki kayıtlarını oku; öğrenileni yalnız ilgilendirdiği işe bir cümleyle taşı. Yön kökten değiştiyse yeni bir prototip işi aç. Kayıtta sira olup plan_ozeti yoksa proje eski biçimdedir: kayıtlarını yerinde güncelle, bu biçime çevirme.
+Kullanıcının baktığı işin yanıtını yaz, yalnız etkilenen iş dosyalarını değiştir; biten ve etkilenmeyen dosyalara dokunma. Biten eski işe ekran veya hassas etiketi ekleme, gerekmez; ekran etiketi eklenen biten iş baştan yapılır. Önce biten işlerin proje/is-kayitlari altındaki kayıtlarını oku; öğrenileni yalnız ilgilendirdiği işe bir cümleyle taşı. Yön kökten değiştiyse yeni bir prototip işi aç. Kayıtta sira olup plan_ozeti yoksa proje eski biçimdedir: kayıtlarını yerinde güncelle, bu biçime çevirme.
 
 $risk
 $review

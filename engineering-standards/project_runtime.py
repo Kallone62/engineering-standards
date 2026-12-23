@@ -11,12 +11,13 @@ import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import verify_existing, write_json
-from project_plan import (DIGEST, QUEUE, check, decision_rows, document, matches, path_in,
-                          question_hash, questions, queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
+from project_inputs import existing_files, verify_existing, write_json
+from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
+                          queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
+from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_workers import draft
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -159,8 +160,10 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if list(found.values()) != state["findings"]:
         raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
     if setup:
-        state["done"] = {key: proof for key, proof in state["done"].items()
-                         if key != final and proof["contract"] == current.get(key)}
+        # Only adding the sensitivity label to a finished job changes nothing that was built.
+        bare = contracts(repo, {key: {k: v for k, v in row.items() if k != "hassas"} for key, row in rows.items()})
+        state["done"] = {key: {**proof, "contract": current[key]} for key, proof in state["done"].items()
+                         if key != final and proof["contract"] in (current.get(key), bare.get(key))}
         while True:
             invalid = {key for key in state["done"] if set(rows[key].get("depends_on", [])) - state["done"].keys()}
             if not invalid:
@@ -172,7 +175,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     already_done = set(state["done"])
     if finished and finished != SETUP:
         state["done"][finished] = {"contract": current[finished],
-                                    "goal_id": state["jobs"][finished]["goal_id"]}
+                                    "goal_id": state["jobs"][finished]["goal_id"], **mark(history)}
     for name, proof in state["done"].items() if state.get("yarim_onay") else ():
         asked = opened.get(rows[name].get("gosterim"))
         if asked and proof.get("soru") != question_hash(asked):  # The owner's look at this question comes after this point.
@@ -227,26 +230,10 @@ def snapshot(repo, state):
             "acik_sorular": opened,
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
+            "denetim_modu": mode(state), "denetlenmeyen_isler": unreviewed_jobs(state),
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
             "kalan_saniye": state["remaining_seconds"]}
-
-
-def verify_completion(native, job):
-    if native["status"] != "completed":
-        return False
-    last = native["history"][-1] if native["history"] else {}
-    identity = last.get("receipt_identity", {})
-    results = last.get("results", {})
-    if (last.get("status") != "completed" or native["goal_id"] != job["goal_id"]
-            or native["spec_sha256"] != job["spec_sha256"]
-            or identity.get("goal_id") != job["goal_id"]
-            or identity.get("spec_sha256") != job["spec_sha256"]
-            or identity.get("attempt") != native.get("attempt")
-            or not matches(DIGEST, identity.get("nonce")) or not matches(DIGEST, last.get("review_sha256"))
-            or results != dict.fromkeys(native["spec"]["acceptance_criteria"], "pass")):
-        raise ValueError("Goal Engine tamamlanma makbuzu hedef veya kabul ölçütleriyle eşleşmiyor")
-    return True
 
 
 def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, executable):
@@ -444,9 +431,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if reason:
                 return stop_status(root, repo, state, deadline, "paused", reason)
             started = time.monotonic()
-            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model,
+            reviewed = needed(state, key, {} if key == SETUP else rows[key])
+            if not reviewed:
+                print(f"Bağımsız denetim yok ({mode(state)}):", key, flush=True)
+            native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, review=reviewed,
+                          review_closed=mode(state) == "kapali",
                           desk=job_desk(repo, state, key, {} if key == SETUP else rows),
                           role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
+            if key != SETUP and not native["history"]:  # Later turns are compared with the job's own beginning.
+                native.setdefault("onceki", existing_files(repo))
             goal.store(root, repo, native)
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
             if out_of_limit(root, repo, state, native, started, store):
@@ -499,7 +492,9 @@ def ready_summary(repo, state):
         raise ValueError("Ürün özeti için sıra, bulgular ve son denetim kapanmış olmalı")
     locations = record_paths(repo)
     result = ["Ürün hazır, geri bildirim bekleniyor.", "", "Tamamlanan işler"]
-    result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}" for name in state["done"])
+    unreviewed = unreviewed_jobs(state)
+    result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}"
+                  + (" | bağımsız denetimden geçmedi" if name in unreviewed else "") for name in state["done"])
     result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
     if opened:
         result.extend(("", f"Açık ürün soruları {locations['sorular']} dosyasında."))

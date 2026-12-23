@@ -1,0 +1,198 @@
+"""How the closing hook treats a product job: its own record, and work nobody reviews."""
+import json
+import os
+import struct
+import sys
+from unittest.mock import patch
+import zlib
+
+import goal
+import lifecycle as life
+from project_inputs import existing_files
+from project_orchestrator import RECORD_CHARS
+from project_review import strayed
+from tests.lifecycle.fixture import LifecycleFixture
+
+RECORD = "is-kayitlari/is.md"
+SHOTS = "ekran-goruntuleri/is/"
+
+
+class JobClose(LifecycleFixture):
+    def prepare(self, **fields):
+        """A running job of a project whose reviewer leaves a mark every time it is asked."""
+        self.asked = self.root / "asked.txt"
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text(
+            "import sys,json,hashlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            f"open({str(self.asked)!r},'a').write(','.join(req['required'])+'\\n')\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{name:'fixture' for name in req['required']},"
+            "'goal_results':{'whole':{'status':'pass','evidence':'app.txt'}}}))\n", encoding="utf-8")
+        check = "import pathlib,sys; sys.exit(pathlib.Path('app.txt').read_text() == 'kirmizi')"
+        config = self.repo / "engineering" / "checks.json"
+        config.parent.mkdir()
+        (self.repo / "decisions.md").write_text("Karar", encoding="utf-8")
+        config.write_text(json.dumps({"checks": [{"name": "test", "argv": [sys.executable, "-c", check]}], "assurance": {
+            "decision_records": ["decisions.md"],
+            "reviewer": {"path": str(reviewer), "sha256": life.sha(reviewer.read_bytes())}}}), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "fixture")
+        life.enable(self.root, self.repo, approve=True)
+        self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
+                                "acceptance_criteria": {"whole": "app.txt v2"}}, 5, "claude", sys.executable)
+        self.goal.update(status="running", attempt="1" * 64, prompt_format=4, onceki=existing_files(self.repo),
+                         desk={"kayit": RECORD, "yazabilir": ["app.txt", RECORD]}, **fields)
+        goal.store(self.root, self.repo, self.goal)
+        self.enterContext(patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + self.goal["attempt"]}))
+        self.payload["prompt"] = goal.prompt_for(self.goal)
+        with patch.object(life, "memory", return_value={"records": []}):
+            self.event("UserPromptSubmit")
+        self.path, = (path for path in life.state_dir(self.root).glob("turn-*.json"))
+
+    def work(self, text="v2", record="Yaptım."):
+        """What the agent does before it stops: its files, its record and the learning hand-in."""
+        self.file.write_text(text, encoding="utf-8")
+        path = self.repo / RECORD
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(record, encoding="utf-8")
+        self.hand_in()
+
+    def hand_in(self):
+        turn = life.load(self.path)
+        life.submit(self.root, self.path.stem.removeprefix("turn-") + "." + turn["nonce"], {
+            "decision_review": "Karar korunuyor.", "experience": "app.txt yazıldı.", "none": "Yeni bilgi yok."}, self.repo)
+
+    def test_unreviewed_work_still_passes_the_checks_and_never_looks_reviewed(self):
+        self.prepare(review=False)
+        self.work(text="kirmizi")
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.assertEqual(self.closed()["status"], "unverified")
+        self.assertIsNone(goal.verified_at(self.root, self.repo, self.goal))  # The agent is still repairing it.
+        self.work()
+        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        row = self.closed()
+        self.assertEqual(goal.verified_at(self.root, self.repo, self.goal), self.path.stat().st_mtime)
+        self.assertIsNone(goal.verified_at(self.root, self.repo, {**self.goal, "attempt": "2" * 64}))
+        self.assertFalse(self.asked.exists())
+        self.assertEqual((row["status"], row["results"], row["unreviewed"]), ("completed", {"whole": "denetlenmedi"}, True))
+        self.assertNotIn("review_sha256", row)
+        self.goal["review"] = True  # A receipt without a review cannot finish a job that needs one.
+        with self.assertRaisesRegex(ValueError, "no independent task evidence"):
+            self.closed()
+
+    def test_an_unreviewed_job_that_changed_another_jobs_file_goes_to_the_reviewer(self):
+        self.prepare(review=False)
+        (self.repo / "decisions.md").write_text("Karar", encoding="utf-8")  # Written again, not changed.
+        (self.repo / "odeme.py").write_text("baska is", encoding="utf-8")
+        self.work()
+        self.assertEqual(self.event("Stop"), {})
+        self.assertTrue(self.asked.exists())
+        row = self.closed()
+        self.assertEqual((row["results"], row["strayed"]), ({"whole": "pass"}, ["odeme.py"]))
+        self.assertNotIn("unreviewed", row)
+        # Taking the change back later does not hide that it happened.
+        self.assertEqual(strayed(self.repo, {**self.goal, "onceki": existing_files(self.repo), "history": [row]}), ["odeme.py"])
+
+    def test_closed_review_stays_closed_but_records_the_other_files(self):
+        self.prepare(review=False, review_closed=True)
+        (self.repo / "odeme.py").write_text("baska is", encoding="utf-8")
+        self.work()
+        self.assertEqual(self.event("Stop"), {})
+        self.assertFalse(self.asked.exists())
+        row = self.closed()
+        self.assertEqual((row["unreviewed"], row["strayed"]), (True, ["odeme.py"]))
+
+    def test_an_unreviewed_job_cannot_share_a_note_without_a_reviewer(self):
+        self.prepare(review=False)
+        turn = life.load(self.path)
+        turn["reflection"] = {"notes": {"knowledge/concepts/lesson.md": life.sha(self.note.read_bytes())}}
+        self.work()
+        with patch.object(life, "apply_submission", side_effect=lambda root, repo, p, value, vault, current: {
+                **value, **turn, "reflection_version": current, "decision_review_sha256": "a" * 64, "policy_sha256":
+                life.policy(self.root, self.repo)["checks_sha256"], "experience": "Not yazıldı.",
+                "decision_snapshot": life.assurance.decisions(self.repo, life.assurance.settings(
+                    self.repo, life.policy(self.root, self.repo)["checks_sha256"]))}), \
+                patch.object(life.assurance, "knowledge", return_value={"Status": "hypothesis"}):
+            self.assertEqual(self.event("Stop"), {})
+        self.assertEqual(self.asked.read_text().split(), ["learning"])
+        self.assertEqual(self.closed()["results"], {"whole": "denetlenmedi"})
+
+    def closed(self):
+        receipt = life.load(self.path)
+        return goal.evaluate_receipt(self.goal, receipt, life.fingerprint(self.repo))
+
+    def test_a_long_record_is_returned_to_its_author_once_and_never_blocks(self):
+        self.prepare()
+        self.work(record="x" * (RECORD_CHARS + 1))
+        told = self.event("Stop")
+        self.assertEqual(told["decision"], "block")
+        self.assertIn(f"{RECORD} {RECORD_CHARS + 1} harf", told["reason"])
+        self.assertFalse(self.asked.exists())  # Nobody reviews work that is about to change.
+        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        row = self.closed()
+        self.assertEqual((row["status"], row["long_note"]), ("completed", True))
+        self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), RECORD_CHARS + 1)
+
+    def picture(self, name, width, height=844, whole=True, age=0):
+        """A plain but real PNG, as if taken this many seconds before the screen was last changed."""
+        chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff" * width) * height)) + chunk(b"IEND", b""))
+        path = self.repo / SHOTS / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if whole else data[:-20])
+        moment = self.file.stat().st_mtime_ns - age * 10**9
+        os.utime(path, ns=(moment, moment))
+
+    def test_a_screen_nobody_pictured_is_not_finished_in_any_mode(self):
+        for review in (True, False):
+            with self.subTest(review=review):
+                self.setUp()
+                self.prepare(review=review)
+                self.goal["desk"].update(yazabilir=["app.txt", RECORD, SHOTS], ekran={"klasor": SHOTS, "dosyalar": ["app.txt", "yok.js"]})
+                goal.store(self.root, self.repo, self.goal)
+                phone, computer = "telefon (390) genişliğinde görüntü yok", "bilgisayar (1440) genişliğinde görüntü yok"
+                stale = "bilgisayar (1440) görüntüsü işin dosyalarındaki son değişiklikten eski"
+                steps = ((lambda: None, [phone, computer], []),
+                         (lambda: (self.picture("390.png", 1440), self.picture("1440.png", 390, whole=False)), [phone], [computer]),
+                         (lambda: (self.picture("390.png", 390), self.picture("1440.png", 1440, age=5)), [stale], [phone]),
+                         (lambda: self.picture("1440.png", 1440), [], []))
+                self.work()
+                for take, said, unsaid in steps:
+                    take()
+                    self.hand_in()
+                    answer = self.event("Stop")
+                    if not said:
+                        self.assertEqual(answer, {})
+                        break
+                    for text in said:
+                        self.assertIn(text, answer["reason"])
+                    for text in unsaid:
+                        self.assertNotIn(text, answer["reason"])
+                    self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
+                self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
+
+    def test_a_long_record_does_not_hide_a_failing_check(self):
+        self.prepare()
+        self.work(text="kirmizi", record="x" * (RECORD_CHARS + 1))
+        told = self.event("Stop")["reason"]
+        self.assertIn("harfe kendin kısalt", told)
+        self.assertIn("test: exit 1", told)
+        self.assertFalse(self.asked.exists())
+        self.work()
+        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        self.assertEqual(self.closed()["status"], "completed")
+
+    def test_the_next_session_of_the_same_job_is_not_told_again(self):
+        self.prepare(history=[{"status": "unverified", "version": "v", "results": {}, "long_note": True}])
+        self.work(record="x" * (RECORD_CHARS + 1))
+        self.assertEqual(self.event("Stop"), {})
+
+    def test_a_record_within_the_limit_closes_at_once(self):
+        self.prepare()
+        self.work(record="x" * RECORD_CHARS)
+        self.assertEqual(self.event("Stop"), {})
+
+
+del LifecycleFixture

@@ -103,7 +103,7 @@ class UnderstandingGate(unittest.TestCase):
     def plan(self, *jobs, show=(), answer="", chain=False):
         """The orchestrator's own files, compiled by the engine; returns why the plan was refused."""
         for number, name in enumerate(jobs):
-            body = ("---\n" + answer + "kararlar: kararlar/ürün.md\n"
+            body = ("---\n" + answer + "kararlar: kararlar/ürün.md\nekran: hayir\n"
                     + ("once: " + jobs[number - 1 if chain else 0] + "\n" if number else "")
                     + f"---\n# {name} - özeti göster\n## Neden\nGörsün.\n## İş\nÖzeti yaz.\n## Yazar\n- `{name}.py`\n"
                     "## Bitti\n- özet görünüyor\n")

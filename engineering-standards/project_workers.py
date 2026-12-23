@@ -68,7 +68,7 @@ def task_text(repo, row, record):
     lines += ["", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
               "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: {RECORD} "
-              "En çok on beş satır. Testleri çalıştırmadığını açıkça belirt."]
+              "Testleri çalıştırmadığını açıkça belirt."]
     return "\n".join(lines)
 
 
@@ -111,7 +111,8 @@ def draft(root, repo, state, row, native, deadline, store):
     entries = state.setdefault("worker_drafts", {})
     entry = entries.get(native["goal_id"])
     if entry is None:
-        if (row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
+        # The user rejected a free model's screen and liked the same words done by Opus.
+        if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
         reason = kept_private(root, repo, state)
@@ -146,7 +147,9 @@ def draft(root, repo, state, row, native, deadline, store):
             else:
                 entry["durum"] = record["status"]
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            entry.update(durum="olmadi", neden=str(exc)[:500])
+            # A copy that broke off halfway leaves the free model's files behind.
+            left = [name for name, old in entry["onceki"].items() if digest(path_in(repo, name)) != old]
+            entry.update(durum="olmadi", neden=str(exc)[:500], dosyalar=left)
         store(root, repo, state)
         print("Ücretsiz taslak:", row["id"], "-", entry["durum"], entry.get("model", entry.get("neden", "")), flush=True)
         try:

@@ -9,16 +9,17 @@ import re
 import shlex
 import sys
 
+from clean_session import BROWSER, DOCS, connectors
 import goal
 from project_inputs import write_json
-from project_plan import (QUEUE, decision_rows, markdown_heading, markdown_lines, path_in, read,
+from project_plan import (QUEUE, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
                           read_json, registry)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
-RECORD_FOLDER, RECORD_CHARS = "proje/is-kayitlari", 2500
 FINAL = "son-denetim"
 TIME = re.compile(r"\((\d+) sn\)\s*$")
-FIELDS = {"zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
+WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
+FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 AUDIT = """# Son denetim
 
@@ -96,7 +97,56 @@ def question(name, key, labels, text, targets):
             "yanit": labels.get("yanit")}
 
 
-def job(repo, name):
+def yes_or_no(name, labels, key, meaning):
+    value = labels.get(key, "").replace("ı", "i")
+    if value not in ("evet", "hayir"):
+        raise ValueError(f"{name}: baştaki alanlara '{key}: evet' veya '{key}: hayir' yaz. {meaning}")
+    return value == "evet"
+
+
+def own_words(repo, name, parts, decisions):
+    """A screen is made from the user's own words, so the job points at them instead of retelling them."""
+    words, pictures = [], []
+    for item in bullets(parts.get(WORDS, "")):
+        found = re.match(r"`([^`]+)`\s*(?::\s*(.+))?$", item)
+        if not found:
+            raise ValueError(f"{name}: {WORDS} satırı '- `karar yolu`: Bölüm başlığı' veya '- `görsel yolu`' olmalı: {item}")
+        path, section = found.groups()
+        if path.lower().endswith(IMAGES):
+            if not path_in(repo, path).is_file():
+                raise ValueError(f"{name}: örnek görsel bulunamadı: {path}")
+            pictures.append(path)
+        elif path not in decisions:
+            raise ValueError(f"{name}: {WORDS} yalnız kayıtlı karar dosyasını gösterebilir: {path}")
+        else:
+            document(repo, path, section)
+            words.append([path, section])
+    if not words:
+        raise ValueError(f"{name}: ekran işinde '## {WORDS}' bölümüne görünüş ve kullanım sözlerinin yerini "
+                         "'- `karar yolu`: Bölüm başlığı' biçiminde yaz.")
+    return {"sozler": words, "ornekler": pictures}
+
+
+def labelled(repo, name, labels, parts, decisions, required=False):
+    """What the job file says about the screen and the review; the registry may say nothing else."""
+    row = {}
+    if required or "ekran" in labels:
+        row["ekran"] = yes_or_no(name, labels, "ekran", "Kullanıcının göreceği veya dokunacağı bir şey yapan iş ekran işidir.")
+    if "hassas" in labels:
+        row["hassas"] = yes_or_no(name, labels, "hassas", "Yazılmazsa iş hassas sayılır ve denetlenir.")
+    return {**row, **(own_words(repo, name, parts, decisions) if row.get("ekran") else {})}
+
+
+def browser_tools(name, row):
+    known = connectors()
+    if BROWSER not in known:
+        raise ValueError(f"{name}: ekran işini yapan ürünü tarayıcıda açmalı ama Claude Code'da kullanıcı düzeyinde "
+                         f"{BROWSER} bağlantısı yok. Bağlantı eklenince yeniden çalıştır.")
+    tools = row.get("araclar", [DOCS] if DOCS in known else [])
+    return list(dict.fromkeys([*tools, BROWSER]))
+
+
+def job(repo, name, old, decisions):
     labels, text = split(repo, name)
     unknown = labels.keys() - FIELDS - {"yanit"}
     if unknown:
@@ -113,6 +163,10 @@ def job(repo, name):
     row.update({field: labels[field] for field in ("yapan", "dusunme", "denetim") if field in labels})
     row.update({target: [item.strip() for item in labels[field].split(",") if item.strip()]
                 for field, target in LISTS.items() if field in labels})
+    # Jobs planned before the screen label keep running without it.
+    row.update(labelled(repo, name, labels, parts, decisions, required="ekran" in old.get(key, {"ekran": None})))
+    if row.get("ekran"):
+        row["araclar"] = browser_tools(name, row)
     done = bullets(need(name, parts, "Bitti"))
     target = goal.spec({"objective": purpose, "constraints": [],
                         "acceptance_criteria": {f"bitti_{number}": item for number, item in enumerate(done, 1)}})
@@ -154,11 +208,11 @@ def build(repo):
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
-    built = [job(repo, name) for name in files(repo, JOBS)]
+    old = {row["id"]: row for row in record.get("sira", [])}
+    built = [job(repo, name, old, decisions) for name in files(repo, JOBS)]
     if not built:
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
-    old = {row["id"]: row for row in record.get("sira", [])}
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
         added = [name for name in old.get(key, {}).get("depends_on", []) if name in repairs]
@@ -227,13 +281,30 @@ def compile_plan(repo):
     return [row["id"] for row in record["sira"]]
 
 
-def verify(repo, record, done):
+def check_words(repo, row, decisions):
+    """A registry written by hand can call a job a screen without saying whose words it follows."""
+    words = row.get("sozler")
+    if row["ekran"] is not True or not isinstance(words, list) or not words or any(
+            not isinstance(item, list) or len(item) != 2 or item[0] not in decisions for item in words):
+        raise ValueError(f"{row['id']}: ekran işinde (ekran: true) sozler alanına kullanıcının sözlerinin yerini "
+                         '[["karar yolu", "Bölüm başlığı"]] biçiminde yaz; ekran işi değilse ekran: false yaz.')
+    for path, section in words:
+        document(repo, path, section)
+
+
+def verify(repo, record):
+    decisions = [row["path"] for row in record["kararlar"]]
+    for row in record["sira"]:
+        if row.get("ekran"):
+            check_words(repo, row, decisions)
     if record.get("plan_ozeti") is None:
         return  # A project set up before this plan format keeps its own records.
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
-    for row in record["sira"]:
-        path = path_in(repo, f"{RECORD_FOLDER}/{row['id']}.md")
-        if row["id"] not in done and path.is_file() and len(path.read_text(encoding="utf-8-sig")) > RECORD_CHARS:
-            raise ValueError(f"{RECORD_FOLDER}/{row['id']}.md en çok {RECORD_CHARS} harf olmalı. Yalnız sonraki işin "
-                             "ve kullanıcının bilmesi gerekeni bırak.")
+    rows = {row["spec"]: row for row in record["sira"]}
+    for name in files(repo, JOBS):
+        labels, text = split(repo, name)
+        said, kept = labelled(repo, name, labels, sections(text), decisions), rows.get(name, {})
+        if any(said.get(key) != kept.get(key) for key in ("ekran", "hassas", "sozler", "ornekler")):
+            raise ValueError(f"{QUEUE} içindeki kayıt {name} dosyasındaki etiketlerden farklı. Kaydı elle değiştirme; "
+                             "project.py plan çalıştır.")

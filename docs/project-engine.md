@@ -122,7 +122,7 @@ python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --mi
 |---|---|---|
 | Orkestratör (`--orchestrator`) | `opus`; karmaşık projede `fable`; `astra` | `opus` |
 | Zor iş, düzeltme, denetim (`yapan`) | `astra`, `opus` | `astra` |
-| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; işi önce ücretsiz model yapar, reddedilirse bunlar devralır | `sol` |
+| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; ekran işi değilse önce ücretsiz model yapar, reddedilirse bunlar devralır | `sol` |
 
 Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
 
@@ -150,7 +150,7 @@ Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
 | Ara ve son denetim | Orkestratörle aynı geniş görünüm; bütün kararlar |
 
 - Orkestratör iş sözleşmesini kısa yazar: neyi ve neden, ne isteniyor, ne istenmiyor. Yöntemi işi yapan seçer. Ürünün görünüşünü belirleyen iş tasarım kararının tamamını okur.
-- İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur.
+- İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur. 2500 harfi geçen kaydı kapanış denetimi yazanına bir kez kısalttırır; uyarı ürün kontrollerinin sonucuyla birlikte gelir, ikinci kez engellemez. Uzun kalan kayıt projeyi durdurmaz, olduğu gibi sonrakine geçer.
 - Her tamamlanan işten sonra orkestratör araçsız, kısa bir çağrıyla uyanır. Planı ve o işin kaydını okur, denetim yapmaz. Sıradaki işi seçer veya planı düzeltmeye karar verir. Kararları `status` çıktısında `orkestrator_kararlari` altında görünür.
 - Çağrı yanıtsız kalırsa yazılı plan sürer. Cevap bekleyen bir denetçi sorusu varsa tam planlama turu açılır.
 - Denetçi hatayı işi yapana döndürür. İşin niyetinden şüphelenirse `kind: question` ile orkestratöre sorar. Soru işi reddettirmez. Orkestratör cevabı kararlarda arar; yalnız gerçek bir ürün tercihi kullanıcıya gider.
@@ -159,6 +159,39 @@ Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
 Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymadan ve kendi bakış açısıyla yapılır. İnceleyenin farklı bir model olması şart değildir.
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
+
+### Bağımsız denetimin üç modu
+
+```powershell
+python "$engine/project.py" run --review-mode orta --minutes 180
+```
+
+| Mod | Bağımsız denetçiye giden |
+|---|---|
+| `kapali` | Hiçbir iş. Ürünün kendi testleri ve kontrolleri yine çalışır |
+| `orta` (varsayılan) | Ekran işleri, hassas işler, ücretsiz modelin yazdığı işler ve bitmiş ürünün son denetimi |
+| `max` | Her iş |
+
+- Seçim `init`, `run` ve `revise` ile yapılır, sonraki çağrılarda korunur ve projenin dışında saklanır. Yönetilen bir ajan oturumu bu komutu çalıştıramaz; plan dosyaları modu değiştirmez.
+- Orkestratör müşteri veya işletme verisini ayıran, para, kimlik veya güvenlik içeren işe `hassas: evet`, diğerlerine `hassas: hayir` yazar. Etiket yoksa iş denetlenir; etiketten önce kurulmuş planlar bu yüzden eskisi gibi her işi denetler.
+- `ekran: hayir` yazılmış olsa da `.html`, `.css`, `.jsx`, `.tsx`, `.vue`, `.svelte` gibi bir ekran dosyası sahiplenen iş `orta` modda denetlenir. `.js` ve `.ts` dosyasının ekran olup olmadığı uzantıdan anlaşılmadığı için orada etiket geçerlidir.
+- `.engineering-project.json` içindeki etiketler iş dosyasındakinden farklıysa proje durur ve `project.py plan` çalıştırılmasını söyler.
+- `denetim: standart|tam` iş etiketi doğrulamanın ağırlığıdır; işin denetçiye gidip gitmeyeceğini mod belirler.
+- Düzeltme işi, düzelttiği işin etiketlerini taşır ve `orta` modda her zaman denetlenir.
+- Denetlenmeyecek iş, kendi dosyaları ve kaydı dışında bir proje dosyasını değiştirdiyse denetimsiz kapanmaz, denetçiye gider. `kapali` modda gitmez; değişen dosyalar yalnız kayda yazılır. Karşılaştırma işin başındaki dosya özetleriyledir; Git'in yok saydığı dosyalar görülmez.
+- Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
+- Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
+
+### Ekran işi kullanıcının kendi sözleriyle yapılır
+
+Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan derlenmez. Bu etiketten önce kurulmuş projelerin işleri olduğu gibi sürer. Ekran işinde:
+
+- İş dosyasındaki `## Kullanıcının sözleri` bölümü, görünüş ve kullanım sözlerinin hangi karar dosyasının hangi bölümünde olduğunu ve varsa örnek görselleri gösterir. Motor bu metni özetlemeden işi yapana ve bağımsız denetçiye verir. Örnek görsel proje klasöründe olmalıdır.
+- İşi yapana playwright açılır; Claude Code'da kullanıcı düzeyinde playwright bağlantısı yoksa plan derlenmez. Codex'e aynı bağlantı yalnız o oturum için verilir.
+- Kabul ölçütü: ekran telefon ve bilgisayar genişliğinde, ürünün her dilinde açıldı, görüntüsüne bakıldı ve sözlerle karşılaştırıldı. Görüntüler iş kayıtlarının yanındaki `ekran-goruntuleri/<iş>/` klasöründe durur.
+- Motor görüntüleri kapanışta her denetim modunda kendisi de denetler: telefon (320-480) ve bilgisayar (1024 ve üstü) genişliğinde birer PNG bulunmalı, ikisi de işin dosyalarındaki son değişiklikten yeni olmalı (testler ve `.md` dosyaları sayılmaz). Genişlik dosyanın kendisinden okunur. Eksikse iş tamamlanmaz ve ajana neyin eksik olduğu söylenir. Motor görüntünün içeriğine ve ürünün bütün dillerinin çekilip çekilmediğine bakmaz.
+- Denetçi ürünü tarayıcıda açamaz. Kaydedilen görüntülere bakar, neyi göremediğini raporuna yazar. Görüntü dosyasını da açamıyorsa bunu söyler ve koddan değerlendirir.
+- Ekran işinde bulunan kusurun düzeltmesi aynı sözleri ve aynı ölçütü taşır.
 
 ### Kolay ve orta işleri ücretsiz modeller yapar
 
@@ -169,7 +202,8 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
 - Kurulum ajanı zor işi çekirdeğe indirir. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
-- Kolay ve orta ürün işinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
+- Ekran işi ücretsiz modele verilmez; `zorluk` ne olursa olsun baştan ana ajan yapar.
+- Diğer kolay ve orta ürün işlerinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
 - Ücretsiz modelin işi doğrudan aynı kapıya gider: onaylı kontroller ve bağımsız inceleme. Geçerse iş biter, Sol veya Sonnet hiç açılmaz. Geçmezse onlar ret gerekçesini görerek işi düzeltir. Makbuz ve bağımsız inceleme kuralları değişmez.
 - Kaydını ücretsiz model kendisi yazar. Dosyayı yazmadıysa kapanış iletisi aynen kayıt olur.
@@ -195,7 +229,7 @@ Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tu
 
 Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
-`standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
+`standart` işlerde mevcut onaylı kontroller ve [modun gerektirdiği](#bağımsız-denetimin-üç-modu) bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
 Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve kullanıcının ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
 
