@@ -25,7 +25,7 @@ HEADER = "# Kullanıcının sözleri\n\nKendi yazdığı gibi, yalnız bu bilgis
 FIND_DECISION = ("Bir kararın ne olduğunu önce geçerli kararlar listesinde ara; konu orada varsa o geçerlidir, eski sözlere "
                  "dönme. Yoksa ham sözlerde ara: sonraki söz öncekini değiştirir, sözün hangi konu için söylendiğine bak.")
 KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince o an şu komutla yaz, dosyayı elle düzenleme: tek satırda karar, "
-                  "kendi sözü ve tarih. Yerine geçtiği eski kararı ayrı bir arşivci bulup arşive taşır; komutun sana "
+                  "kendi sözü ve tarih. Metni önce geçici bir dosyaya yaz; kabuk $ ve tırnak işaretini bozar. Yerine geçtiği eski kararı ayrı bir arşivci bulup arşive taşır; komutun sana "
                   "söylediğini yap. Kendi çıkarımını karar diye yazma.")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
@@ -177,10 +177,12 @@ def session_guidance(root, harness, payload):
     else:
         note += "Dosyanın tamamını okuma."
     listed = decisions_path(path)
-    note += (f"\nGeçerli kararlar listesi: {listed.as_posix()}" + ("" if listed.is_file() else " (henüz yok, ilk kararda oluştur)")
+    note += (f"\nGeçerli kararlar listesi: {listed.as_posix()}" + ("" if listed.is_file() else " (henüz yok; ilk komut oluşturur)")
              + ". " + FIND_DECISION + " " + KEEP_DECISIONS + f'\npython "{(root / "engineering" / "decisions.py").as_posix()}" '
-             + f'--liste "{listed.as_posix()}" ekle "karar metni"')
+             + f'--liste "{listed.as_posix()}" ekle METIN_DOSYASI\n'
+             + "Aynı komutla: degistir KİMLİK METIN_DOSYASI, kaldir KİMLİK, goster (kararları kimlikleriyle gösterir).")
     if archive_path(path).is_file():
         note += (f"\nGeçerliliği bitmiş kararlar ayrı arşivde: {archive_path(path).as_posix()}. Bugünkü iş için açma; yalnız "
-                 "kullanıcı geçmişi sorarsa veya bir kararın neden değiştiğini özellikle arıyorsan oku.")
+                 "kullanıcı geçmişi sorarsa veya bir kararın neden değiştiğini özellikle arıyorsan oku. Listede olmayan bir kararı "
+                 "ham sözlerde bulduysan uygulamadan önce arşivde iptal edilmiş mi diye ara.")
     return guidance + "\n\n" + note
