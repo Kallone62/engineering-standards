@@ -314,17 +314,13 @@ def addresses(text):
     return {origin(address.rstrip(".,;:!?*_)")) for address in found} | {origin(address) for address in found}
 
 
-def check_excerpt(repo, name, text, wanted):
+def check_excerpt(name, text, wanted):
     """A job that builds on someone's code holds what it needs of it, or says where in the project it was saved."""
     lines = list(markdown_lines(need(name, sections(text), EXCERPT)))
     parts = [kind for kind, run in groupby(lines, lambda item: "kod" if not item[1] else ">" if item[0].startswith(">") else "")
              if kind and any(line.strip(" >") and not line.lstrip().startswith(("```", "~~~")) for line, _ in run)]
     prose = "\n".join(line for line, outside in lines if outside)
     saved = saved_paths(prose)
-    for path in saved:
-        if not source_path(repo, path):
-            raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya {SOURCES}/ altında bulunamadı: {path}. "
-                             "Yolu haritadaki gibi, harfi harfine yaz.")
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
         missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
@@ -344,9 +340,14 @@ def handed_out(repo, sources, rows):
         raise ValueError(f"{PLAN}: 'alındı' denen kaynak hiçbir işe verilmemiş: {', '.join(lost)}. Parçayı yazacak işin {JOBS} "
                          f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini, alınacak kısmı ve nedenini yaz.")
     finished = {row["spec"] for row in rows if row.get("durum") == "tamamlandi"}
-    for name, wanted in given.items():
-        if wanted and name not in finished:
-            check_excerpt(repo, name, texts[name], wanted)
+    for name in sorted(given.keys() - finished):
+        # Research may have replaced the sources of a job whose plan no longer names them.
+        for path in saved_paths(sections(texts[name]).get(EXCERPT, "")):
+            if not source_path(repo, path):
+                raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya {SOURCES}/ altında bulunamadı: {path}. "
+                                 "Yolu haritadaki gibi, harfi harfine yaz; kaynak artık kullanılmıyorsa bölümü sil.")
+        if given[name]:
+            check_excerpt(name, texts[name], given[name])
 
 
 def studied_sources(plan, state):

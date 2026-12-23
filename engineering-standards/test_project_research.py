@@ -176,11 +176,46 @@ class Research(unittest.TestCase):
         def half(source, target, **options):
             self.write("yarim.js", "x", Path(target))
             raise OSError("disk dolu")
-        with patch.object(research.shutil, "copytree", side_effect=half), self.assertRaisesRegex(OSError, "disk dolu"):
+        with patch.object(research.shutil, "copytree", side_effect=half), self.assertRaisesRegex(ValueError, "disk dolu.*kapatıp run çalıştır.*--no-research"):
             self.gather(self.work)
         self.assertTrue((self.repo / CODE).is_file())
         self.assertFalse(list(self.repo.rglob("yarim.js")))
         self.assertTrue(research.due(self.repo, self.state))
+
+    def test_a_folder_held_by_another_program_is_waited_for_and_never_lost(self):
+        self.gather(self.work)
+        real, tries = os.replace, []
+
+        def held(name, times):
+            def replace(source, target):
+                if Path(source).name == name and len(tries) < times:
+                    tries.append(name)
+                    raise PermissionError("klasör açık")
+                real(source, target)
+            return replace
+        for name in (".kaynaklar", ".kaynaklar.yeni"):
+            for times, passes in ((2, True), (99, False)):
+                (self.repo / MAP).unlink(missing_ok=True)
+                self.write(SOURCES + "/kasa/eski.js", "eski")
+                tries.clear()
+                with self.subTest(name=name, passes=passes), patch.object(research.time, "sleep") as slept, \
+                        patch.object(research.os, "replace", side_effect=held(name, times)):
+                    if passes:
+                        self.gather(self.work)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "klasör açık.*kapatıp run çalıştır.*--no-research"):
+                            self.gather(self.work)
+                        self.assertLessEqual(sum(call.args[0] for call in slept.call_args_list), 2)
+                    self.assertTrue((self.repo / CODE).is_file())
+                    self.assertEqual((self.repo / SOURCES / "kasa/eski.js").exists(), not passes)
+                    self.assertEqual([path.name for path in (self.repo / "proje").glob(".kaynaklar*")], [".kaynaklar"])
+
+    def test_what_a_cut_off_run_left_is_cleared_first(self):
+        for left in (".kaynaklar.yeni", ".kaynaklar.eski"):
+            self.write(f"proje/{left}/artik.js", "x")
+        self.gather(self.work)
+        self.assertEqual([path.name for path in (self.repo / "proje").glob(".kaynaklar*")], [".kaynaklar"])
+        self.assertFalse(list(self.repo.rglob("artik.js")))
 
     def test_a_map_the_engine_did_not_write_is_kept_aside(self):
         for number, name in enumerate(("HARITA.onceki.md", "HARITA.onceki-2.md"), 1):

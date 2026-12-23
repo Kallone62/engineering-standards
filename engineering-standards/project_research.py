@@ -154,6 +154,16 @@ def decisions(repo):
                          "getirip run çalıştır; değişikliği bu planlama bitince revise ile ver.") from exc
 
 
+def move(source, target):
+    """An editor or a virus scanner may hold a folder for a moment."""
+    for pause in (.2, .5, 1):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            time.sleep(pause)
+    os.replace(source, target)
+
+
 def install(base, repo, state):
     """Put the new sources in place of the old ones; the folder in the project is always a whole one."""
     shelf, sheet = path_in(repo, SOURCES), path_in(repo, MAP)
@@ -168,8 +178,13 @@ def install(base, repo, state):
         (fresh / ".gitignore").write_text("*\n", encoding="utf-8")
         shutil.copytree(base / SOURCES, fresh, ignore=shutil.ignore_patterns(".git"), dirs_exist_ok=True)
         if shelf.exists():
-            os.replace(shelf, old)
-        os.replace(fresh, shelf)
+            move(shelf, old)
+        try:
+            move(fresh, shelf)
+        except OSError:
+            if old.exists():
+                os.replace(old, shelf)
+            raise
     finally:
         shutil.rmtree(fresh, ignore_errors=True)
     shutil.rmtree(old, ignore_errors=True)
@@ -239,7 +254,11 @@ def gather(root, repo, state, executable, deadline, store):
                     raise ValueError(f"Araştırma geçerli bir harita vermedi. {exc} Oturumun notu: {answer.get('not', '')[:500]} "
                                      f"{WAY_OUT}") from exc
                 prompt += f"\n\n{MAP} kabul edilmedi, indirilenler yerinde duruyor. Yalnız şunları düzelt: {exc}"
-        state["harita"] = install(base, repo, state)
+        try:
+            state["harita"] = install(base, repo, state)
+        except OSError as exc:
+            raise ValueError(f"Araştırma bitti ama sonucu projeye alınamadı: {exc}. {SOURCES} klasörünü kullanan programı "
+                             f"kapatıp run çalıştır. {NO_RESEARCH}") from exc
     store(root, repo, state)
     try:
         plan_files.mapped(repo, state)

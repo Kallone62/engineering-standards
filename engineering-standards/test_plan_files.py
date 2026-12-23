@@ -450,6 +450,18 @@ class PlainPlan(unittest.TestCase):
         path.write_text(MAP.replace("toplam.js:2", "toplam.js:1-2"), encoding="utf-8")
         self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": "MIT", "github.com/baska/defter": "MIT", "site.org/belge": ""})
 
+    def test_a_job_may_not_keep_pointing_at_a_source_that_new_research_removed(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)  # Names nothing the second job points at.
+        self.write("proje/isler/02_rapor.md", SECOND + "## Kaynak\nhttps://github.com/eski/kaynak (MIT)\ndosya: proje/.kaynaklar/eski/a.js\nneden: x\n")
+        for refused in (lambda: plan_files.compile_plan(self.repo, PLANNING), lambda: check(self.repo, state=PLANNING, setup=True)):
+            with self.assertRaisesRegex(ValueError, "02_rapor.md.*altında bulunamadı: proje/.kaynaklar/eski/a.js.*bölümü sil"):
+                refused()
+            plan_files.compile_plan(self.repo)
+        record = registry(self.repo)
+        record["sira"][1]["durum"] = "tamamlandi"  # What is built stays built.
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        plan_files.compile_plan(self.repo, PLANNING)
+
     def test_a_finished_job_is_not_asked_for_what_it_was_built_without(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
         self.write("proje/isler/01_prototip.md", FIRST.replace(EXCERPT, "").replace("Oku: ", "Oku: https://github.com/ornek/kasa, "))
