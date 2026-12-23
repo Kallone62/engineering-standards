@@ -28,7 +28,7 @@ class SilentSessions(unittest.TestCase):
         homes = {"claude": self.base / "claude", "codex": self.base / "codex"}
         self.talks = homes["claude"] / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(self.repo))
         for patched in (patch.object(session_watch.hook_config, "global_dirs", return_value=homes),
-                        patch.multiple(session_watch, SILENT_SECONDS=1.5, LOOK_SECONDS=.1)):
+                        patch.multiple(session_watch, SILENT_SECONDS=1.5, FINISHED_SECONDS=.6, LOOK_SECONDS=.1)):
             patched.start()
             self.addCleanup(patched.stop)
 
@@ -42,6 +42,17 @@ class SilentSessions(unittest.TestCase):
         with self.assertRaises(session_watch.SessionSilent):
             self.session(2, 60)
         self.assertLess(time.monotonic() - started, 15)
+
+    def test_a_finished_session_held_open_by_its_own_server_is_not_done_again(self):
+        self.talks.mkdir(parents=True)
+        self.assertEqual(self.session(2, 60, finished=lambda: 1).returncode, 0)
+        for finished in (lambda: None, lambda: time.time()):  # Not passed, or passed only this moment.
+            with self.assertRaises(session_watch.SessionSilent):
+                self.session(2, 60, finished=finished)
+        with patch.object(session_watch, "last_step", return_value=1):  # Another session's old transcript.
+            self.assertEqual(self.session(1, 1, finished=lambda: 1).returncode, 0)
+            with self.assertRaises(session_watch.SessionSilent):
+                self.session(1, 60, finished=lambda: 1)
 
     def test_a_working_a_free_and_an_unreadable_session_are_left_alone(self):
         self.talks.mkdir(parents=True)

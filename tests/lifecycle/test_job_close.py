@@ -68,9 +68,12 @@ class JobClose(LifecycleFixture):
         self.work(text="kirmizi")
         self.assertEqual(self.event("Stop")["decision"], "block")
         self.assertEqual(self.closed()["status"], "unverified")
+        self.assertIsNone(goal.verified_at(self.root, self.repo, self.goal))  # The agent is still repairing it.
         self.work()
         self.assertEqual(self.event("Stop", stop_hook_active=True), {})
         row = self.closed()
+        self.assertEqual(goal.verified_at(self.root, self.repo, self.goal), self.path.stat().st_mtime)
+        self.assertIsNone(goal.verified_at(self.root, self.repo, {**self.goal, "attempt": "2" * 64}))
         self.assertFalse(self.asked.exists())
         self.assertEqual((row["status"], row["results"], row["unreviewed"]), ("completed", {"whole": "denetlenmedi"}, True))
         self.assertNotIn("review_sha256", row)
