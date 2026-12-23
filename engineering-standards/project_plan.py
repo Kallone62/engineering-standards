@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
 import goal
+import owner_words
 from clean_session import EFFORTS, chosen
 
 QUEUE = ".engineering-project.json"
@@ -350,17 +351,30 @@ def check_messages(repo, rows, done):
             raise ValueError(f"{name}: sınırları yalnız sözleşmede yaz, hedefin constraints listesini boş bırak.")
 
 
-def check_rounds(repo, rows, locations, state):
+def check_half_approval(repo, rows, locations, state):
+    """The owner only half approved: the first product job is a prototype, and only their look opens the rest."""
+    from plan_files import before  # Both build on this module.
+    from project_runtime import contract_hash
+    done = {name: proof for name, proof in state["done"].items()
+            if name in rows and proof["contract"] == contract_hash(repo, rows[name])}
+    shown = showings(repo, rows, locations)
+    if not any(all(key in done or key == name or rows[key].get("tur", "urun") != "urun" for key in before(rows, name))
+               for name in shown):
+        raise ValueError("Kullanıcı kesin onay vermedi: tek iş de olsa ilk ürün işi prototip olmalı. O işe gosterim alanıyla "
+                         "(iş dosyasında Göster bölümüyle) kullanıcının onay sorusunu yaz; ondan önce başka ürün işi olmasın.")
+    for name, question in shown.items():
+        if question.get("yanit") is None:
+            continue
+        if name not in done:
+            raise ValueError("Kullanıcı kesin onay vermedi; yapılmamış prototipin sorusu cevaplanmış olamaz, yanıtı sil: " + name)
+        if not owner_words.wrote_since(done[name].get("sozler", {})):
+            raise ValueError(f"Kullanıcı {name} bittikten sonra bir şey yazmadı; sorusu cevaplanmış olamaz. Prototipi ona "
+                             "göster. Mesajının aranacağı dosyalar: " + ", ".join(done[name].get("sozler", {})))
+
+
+def check_rounds(repo, rows, locations):
     """The first round ends with a prototype; nothing beyond a round starts before the owner has looked."""
     shown = showings(repo, rows, locations)
-    if state.get("yarim_onay"):  # The owner only half approved, so even a single job waits for their look.
-        if not shown:
-            raise ValueError("Kullanıcı kesin onay vermedi: tek iş de olsa plan prototiple bitmeli. Prototip işine gosterim "
-                             "alanıyla (iş dosyasında Göster bölümüyle) kullanıcının onay sorusunu yaz.")
-        early = [name for name, question in shown.items()
-                 if question.get("yanit") is not None and name not in state.get("done", {})]
-        if early:
-            raise ValueError("Kullanıcı kesin onay vermedi; görmediği prototipin sorusu cevaplanmış olamaz: " + ", ".join(early))
     if not shown and sum(row.get("tur", "urun") == "urun" for row in rows.values()) > 1:
         raise ValueError("Birden çok ürün işi olan planda ilk tur prototiple bitmeli: prototip işine gosterim "
                          "alanıyla kullanıcının onay sorusunun kimliğini yaz.")
@@ -467,8 +481,10 @@ def check(repo, record=None, *, state=None, setup=False):
     document(repo, locations["devir"], locations.get("devir_bolumu"))
     check_specs(repo, rows, decisions, record)
     opened = questions(repo, rows, locations)
+    if (state or {}).get("yarim_onay"):
+        check_half_approval(repo, rows, locations, state)
     if setup or (state or {}).get("setup"):  # Plans accepted before this rule keep running.
-        check_rounds(repo, rows, locations, state or {})
+        check_rounds(repo, rows, locations)
         check_messages(repo, rows, (state or {}).get("done", {}))
     found = finding_rows(repo, rows, locations)
     intake = finding_rows(repo, rows, locations, inbox=True)

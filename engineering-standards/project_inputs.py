@@ -87,36 +87,46 @@ def decisions_digest(paths):
 
 UNDERSTAND = {
     "anlatim": "ürünü kullanıcıya anlatmadan önce `project.py understand begin --step anlatim --decisions <karar belgeleri>`, "
-               "o onaylayınca `project.py understand close --step anlatim --answer \"<sözü, aynen>\"`",
+               "o onaylayınca `project.py understand close --step anlatim --answer \"<son mesajı, aynen>\"`",
     "tahmin": "tahminlerini kullanıcıya sormadan önce `project.py understand begin --step tahmin --decisions <karar belgeleri>`, "
-              "o cevap verince `project.py understand close --step tahmin --answer \"<sözü, aynen>\"`",
-    "ornek": "`project.py understand close --step ornek --files <projedeki örnekler>` ya da kullanıcı örnek gerekmediğini "
-             "söylediyse `--answer \"<sözü, aynen>\"`",
+              "o cevap verince `project.py understand close --step tahmin --answer \"<son mesajı, aynen>\"`",
+    "ornek": "`project.py understand close --step ornek --files <projedeki örnekler>` ya da örnek gerekip gerekmediğini sormadan "
+             "önce `project.py understand begin --step ornek`, kullanıcı gerekmediğini söyleyince "
+             "`project.py understand close --step ornek --answer \"<son mesajı, aynen>\"`",
 }
-NO_WORDS = "Geçici klasördeki projede kullanıcının sözleri kaydedilmez. Projeyi kalıcı bir klasöre taşı."
+NO_WORDS = "Geçici klasörde kullanıcının sözleri kaydedilmez. Projeyi ve konuşmayı kalıcı bir klasöre taşı."
 
 
 def understanding(root, repo):
-    """The project's raw words, and the record of the owner's answers kept next to them."""
+    """The record of the owner's answers, kept next to the project's raw words."""
     words = owner_words.words_path(root, "claude", {"cwd": str(repo)})
     if words is None:
         raise ValueError(NO_WORDS)
     path = words.with_suffix(".anlama.json")
-    return words, path, json.loads(read_text(path)) if path.is_file() else {}
+    return path, json.loads(read_text(path)) if path.is_file() else {}
 
 
-def begin_understanding(root, repo, step, paths):
-    words, path, record = understanding(root, repo)
-    if step == "tahmin" and not record.get("anlatim", {}).get("cevap"):
-        raise ValueError("Tahmin sınavı, kullanıcı geri anlatımı onaylamadan başlamaz. Sıradaki: " + UNDERSTAND["anlatim"])
-    row = {"basla": words.stat().st_size if words.is_file() else 0, "kararlar": [str(p.absolute()) for p in paths],
-           "ozet": decisions_digest(paths), "cevap": None}
+def begin_understanding(root, repo, step, paths, conversation=None):
+    path, record = understanding(root, repo)
+    if step != "anlatim" and not record.get("anlatim", {}).get("cevap"):
+        raise ValueError("Bu adım, kullanıcı geri anlatımı onaylamadan başlamaz. Sıradaki: " + UNDERSTAND["anlatim"])
+    if step == "ornek" and "tahmin" in record and not record["tahmin"]["cevap"]:
+        raise ValueError("Tahmin sınavı sürüyor; aynı söz iki adımı kapatamaz. Önce sınavı kapat.")
+    if step != "ornek" and not paths:
+        raise ValueError("Bu adım için --decisions gerekli")
+    conversation = (conversation or repo).resolve(strict=True)
+    words = owner_words.words_path(root, "claude", {"cwd": str(conversation)})
+    if words is None:
+        raise ValueError(NO_WORDS)
+    row = {"sozler": str(words), "basla": owner_words.size(words), "cevap": None}
+    if step != "ornek":
+        row.update(kararlar=[str(p.absolute()) for p in paths], ozet=decisions_digest(paths))
     path.parent.mkdir(exist_ok=True)
-    # A new telling reopens everything that was built on the previous one.
-    life.save(path, {step: row} if step == "anlatim" else {**record, step: row})
+    # A new telling reopens everything that was built on the previous one. The step begun last stays last.
+    life.save(path, {**({} if step == "anlatim" else {k: v for k, v in record.items() if k != step}), step: row})
 
 
-def example_file(repo, entry):
+def example_file(repo, entry, decisions):
     path = Path.cwd().resolve() / entry
     if not path.is_relative_to(repo):
         raise ValueError(f"Örnek proje içinde olmalı: {entry}")
@@ -124,62 +134,90 @@ def example_file(repo, entry):
     path = path_in(repo, name)
     if not path.is_file() or not path.read_bytes().strip():
         raise ValueError(f"Örnek dosyası yok veya boş: {name}")
+    if path in decisions:
+        raise ValueError(f"Karar dosyası örnek sayılmaz: {name}")
     return name
 
 
 def close_understanding(root, repo, step, answer, files):
-    """Only the owner's own words, a decision that did not change, or a real example closes a step.
+    """The owner's whole last message, for decisions that did not change, or a real example closes a step.
 
-    Returns the level of the approval; the engine reads it from the owner's messages, never from the agent.
+    Returns the level of the approval; the engine reads it from the owner's message, never from the agent.
     """
-    _, path, record = understanding(root, repo)
-    begun = record.get("anlatim" if step == "ornek" else step)
-    if begun is None:
-        raise ValueError("Bu adım başlatılmadı. Sıradaki: " + UNDERSTAND["anlatim" if step == "ornek" else step])
+    path, record = understanding(root, repo)
+    begun = record.get("anlatim" if files else step, {})
+    if "basla" not in begun:
+        raise ValueError("Bu adım başlatılmadı. Sıradaki: " + UNDERSTAND["anlatim" if files else step])
     if files:
         if step != "ornek":
             raise ValueError("--files yalnız ornek adımını kapatır. Bu adımı kullanıcının sözü kapatır: --answer")
-        life.save(path, {**record, step: {"dosyalar": [example_file(repo, entry) for entry in files]}})
+        known = [p for p in map(Path, begun["kararlar"]) if p.exists()]
+        decisions = sources(known) if known else []
+        life.save(path, {**record, step: {"dosyalar": [example_file(repo, entry, decisions) for entry in files]}})
         return None
-    if step == "anlatim" and "tahmin" in record:  # An answer to the exam is not an approval of the telling.
-        raise ValueError("Tahmin sınavı başladı; geri anlatımın onayı artık değişmez. Yeniden sormak için: " + UNDERSTAND[step])
-    said = owner_words.said_after(root, repo, begun["basla"], answer)
-    if not said:
-        raise ValueError("Bu söz, adım başladıktan sonra kullanıcının yazdıkları arasında yok. Önce ona sor, "
-                         "sonra cevabını aynen yaz.")
-    if step == "tahmin" and decisions_digest([Path(p) for p in begun["kararlar"]]) != begun["ozet"]:
-        raise ValueError("Kararlar tahmin sınavı sırasında değişti. Sınavı yeni kararlarla yeniden başlat: "
-                         + UNDERSTAND["tahmin"])
-    if step == "ornek":
-        life.save(path, {**record, step: {"cevap": said}})
-        return None
-    level = "kesin" if owner_words.fully_approved(root, repo, begun["basla"]) else "yarim"
+    if step != [key for key, row in record.items() if "basla" in row][-1]:
+        raise ValueError("Bu adımdan sonra başka bir adım başladı; kullanıcının son sözü ona ait. Yeniden sormak için: "
+                         + UNDERSTAND[step])
+    message = owner_words.last_message(Path(begun["sozler"]), begun["basla"])
+    elsewhere = (" Kullanıcı başka bir klasörde açılmış oturumdan yazıyorsa adımı `--conversation <o klasör>` ile yeniden "
+                 "başlatıp yeniden sor.")
+    if message is None:
+        raise ValueError("Adım başladıktan sonra kullanıcının yazdığı bir mesaj yok. Önce ona sor." + elsewhere)
+    said = owner_words.typed(message)
+    if not said or owner_words.plain(owner_words.without_secrets(answer)) != owner_words.plain(said):
+        raise ValueError("Bu söz, kullanıcının adım başladıktan sonra yazdığı son mesajın tamamı değil. Son mesajı: "
+                         + json.dumps((said or message)[:80], ensure_ascii=False) + "." + elsewhere)
+    if step != "ornek" and decisions_digest(map(Path, begun["kararlar"])) != begun["ozet"]:
+        raise ValueError("Kararlar bu adım sırasında değişti. Adımı yeni kararlarla yeniden başlat: " + UNDERSTAND[step])
+    level = None if step == "ornek" else "kesin" if owner_words.fully_approved(message) else "yarim"
     life.save(path, {**record, step: {**begun, "cevap": said, "duzey": level}})
     return level
 
 
-def half_approvals(root, repo):
-    """The steps the owner answered without a full approval, with their own words."""
-    _, _, record = understanding(root, repo)
-    return {step: record[step]["cevap"] for step in ("anlatim", "tahmin") if record[step].get("duzey") != "kesin"}
+def accepted_understanding(root, repo):
+    """What the project keeps from the owner's record; later changes to the record do not reach it."""
+    _, record = understanding(root, repo)
+    steps = [record["anlatim"], record["tahmin"]]
+    return {"yarim_onay": {step: record[step]["cevap"] for step in ("anlatim", "tahmin") if record[step]["duzey"] != "kesin"},
+            "soz_dosyalari": sorted({str(owner_words.words_path(root, "claude", {"cwd": str(repo)})),
+                                     *(row["sozler"] for row in steps)})}
 
 
-def understanding_gap(root, repo, digest=None):
+def use_understanding(root, repo):
+    """Worktrees share the record; the owner's answers start one project, not every worktree."""
+    path, record = understanding(root, repo)
+    life.save(path, {**record, "kullanildi": {"proje": str(repo)}})
+
+
+def understanding_gap(root, repo, state, decisions=None):
     """What still keeps a new project from being installed, in one line; empty when nothing does."""
     try:
-        _, _, record = understanding(root, repo)
+        _, record = understanding(root, repo)
     except ValueError as exc:
         return str(exc)
+    # An installation interrupted after passing here may start again in its own folder.
+    if "kullanildi" in record and not (record["kullanildi"]["proje"] == str(repo) and "yarim_onay" in state):
+        return ("Kullanıcının bu cevaplarıyla başka bir proje kuruldu. Yeni proje için adımları baştan al: "
+                + UNDERSTAND["anlatim"])
     guess = record.get("tahmin", {})
-    changed = bool(guess.get("cevap")) and digest not in (None, guess["ozet"])
+    changed = bool(guess.get("cevap")) and decisions is not None and decisions_digest(decisions) != guess["ozet"]
+    example = record.get("ornek", {})
     done = {"anlatim": record.get("anlatim", {}).get("cevap"), "tahmin": guess.get("cevap") and not changed,
-            "ornek": record.get("ornek")}
+            "ornek": example.get("cevap") or example.get("dosyalar")}
     missing = [step for step in UNDERSTAND if not done[step]]
     if not missing:
         return ""
     return ("Kullanıcıyı anlama adımları tamamlanmadan proje kurulmaz. "
             + ("Kararlar tahmin sınavından sonra değişti. " if changed else "")
             + "Eksik: " + ", ".join(missing) + ". Sıradaki: " + UNDERSTAND[missing[0]])
+
+
+def require_understanding(root, repo, state, decisions):
+    if gap := understanding_gap(root, repo, state, decisions):
+        raise ValueError(gap)
+    _, record = understanding(root, repo)
+    for name in record["ornek"].get("dosyalar", []):
+        example_file(repo, repo / name, sources(decisions))
 
 
 def portable_decision_name(name):
@@ -312,8 +350,8 @@ def setup_definition(action, feedback, *, mode=None, half=None):
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
         risk=RISK, review=REVIEW)
     asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
-    unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, plan yalnız ucuz ve "
-              "geri alınabilir bir prototiple başlasın ve Göster bölümü bu konuyu ona yeniden göstersin."
+    unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
+              "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."
               for step, said in (half or {}).items()]
     return goal.spec({"objective": mode, "constraints": [constraints, *unsure],
                       "acceptance_criteria": {

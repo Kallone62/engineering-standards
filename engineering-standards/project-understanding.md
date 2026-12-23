@@ -42,20 +42,20 @@ Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli ols
 
 ## Ne zaman anladın
 
-Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım kapanmadan motor yeni projeyi kurmaz. Tahmin sınavı geri anlatım kapanınca başlar; örnek, geri anlatım başladıktan sonra herhangi bir anda kapanır. Komutları proje klasöründe çalıştır; `begin` her zaman ona yazmadan önce gelir, çünkü motor cevabı ondan sonra yazdıkları arasında arar.
+Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım kapanmadan motor yeni projeyi kurmaz. Tahmin sınavı geri anlatım kapanınca başlar; örnek dosyası, geri anlatım başladıktan sonra herhangi bir anda verilebilir. Komutları proje klasöründe çalıştır. `begin` her zaman ona yazmadan önce gelir: motor yalnız ondan sonra yazdığı son mesaja bakar. `--answer` o mesajın tamamıdır, parçası değil; araya başka mesaj girdiyse yeniden sor. Konuşma başka bir klasörde açılmış oturumdaysa `begin` komutuna `--conversation <o klasör>` ekle.
 
-1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<onun sözü, aynen>"`.
-2. **Tahmin sınavı:** `project.py understand begin --step tahmin --decisions <karar belgeleri>`. Kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir: kararları düzelt ve sınavı yeniden başlat. Hepsi tutunca `project.py understand close --step tahmin --answer "<onun sözü, aynen>"`. Kararlar sonradan değişirse sınav yeniden yapılır.
-3. **Örnek:** beğendiği örneği proje içine koy ve `project.py understand close --step ornek --files <örnek dosyaları>` ile kaydet. Bu üründe örnek gerekmediğini kendisi söylediyse `--files` yerine `--answer "<onun sözü, aynen>"` yaz.
+1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<son mesajı, aynen>"`.
+2. **Tahmin sınavı:** `project.py understand begin --step tahmin --decisions <karar belgeleri>`. Kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir: kararları düzelt ve sınavı yeniden başlat. Hepsi tutunca `project.py understand close --step tahmin --answer "<son mesajı, aynen>"`.
+3. **Örnek:** beğendiği örneği proje içine koy ve `project.py understand close --step ornek --files <örnek dosyaları>` ile kaydet. Motor yalnız dosyanın projede dolu olarak durduğuna ve karar belgesi olmadığına bakar. Örnek gerekmeyebilirse `project.py understand begin --step ornek` çalıştır, ona sor; gerekmediğini söylerse `project.py understand close --step ornek --answer "<son mesajı, aynen>"`.
 
-İlk iki adımda onayın düzeyini motor belirler:
+Kararlar adım açıkken veya sınavdan sonra değişirse ilgili adım yeniden yapılır. İlk iki adımda onayın düzeyini motor belirler:
 
-- **Kesin onay:** mesajının tamamı "tam olarak bu" veya "onaylıyorum". Sorarken bunu ona söyle: kesin onaylıyorsa yalnız bunlardan birini yazsın; yoksa sabit sözü bilemez.
-- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama iş yalnız prototipe kadar ilerler; bu sözü karar sayma, konuyu prototipte yeniden göster.
+- **Kesin onay:** son mesajının tamamı yalnız "tam olarak bu" veya "onaylıyorum". Alıntı, yapıştırma veya başka söz varsa kesin değildir. Sorarken bunu ona söyle: kesin onaylıyorsa alıntı yapmadan yalnız bunlardan birini yazsın.
+- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama ilk ürün işi prototip olur ve o bakana kadar diğer işler başlamaz. Bu sözü karar sayma, konuyu prototipte yeniden göster.
 
-Bir düzeltme veya itiraz yarım onay değildir: adımı kapatma, kararı düzelt ve adımı yeniden başlat.
+Motor itirazı onaydan ayıramaz. Kullanıcı düzeltme istiyorsa adımı kapatma; kararı düzelt ve adımı yeniden başlat.
 
-Ardından kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`.
+Ardından kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`. Bu cevaplarla yalnız bir proje kurulur.
 
 Kullanıcı prototipe veya bitmiş ürüne bakarken iş kayıtlarını ve sistem kararlarını oku. Onun yerine yapılmış seçimlerden ürünü en çok etkileyen birkaçını sade dille, sonucuyla söyle ve böyle isteyip istemediğini sor; fark etmediği bir seçimi onaylamış sayma. Geri bildirim verdiğinde aynı yoldan anla ve `project.py revise` ile ilet. "Bunu istemezdim" dediği her seçim, "Kullanıcı böyle seçer" bölümüne yeni bir satırdır. Bütün projelerinde geçerli bir alışkanlık gördüğünde `kullanici-profili.md` için öner, onaylarsa yaz.
 

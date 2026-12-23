@@ -18,8 +18,8 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import (begin_understanding, close_understanding, decisions_digest, existing_files, prepare_inputs,
-                            half_approvals, save_feedback_text, understanding_gap, verify_existing)
+from project_inputs import (accepted_understanding, begin_understanding, close_understanding, existing_files, prepare_inputs,
+                            require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -52,12 +52,6 @@ def check_command(repo, lifecycle_check=False, state=None):
             return OWNER_QUESTION
     print("Proje sözleşmesi geçerli.")
     return 0
-
-
-def require_understanding(root, repo, state, decisions):
-    """A new installation waits for the owner's answers; one that already started does not."""
-    if not state["plan"] and not state["setup"] and (gap := understanding_gap(root, repo, decisions_digest(decisions))):
-        raise ValueError(gap)
 
 
 def start_time(text):
@@ -100,12 +94,14 @@ def parser():
                                                         "geri anlatım ve onay, tahmin sınavı, örnek")
     moves = understand.add_subparsers(dest="move", required=True)
     begin = moves.add_parser("begin", help="Kullanıcıya anlatmadan veya sormadan hemen önce")
-    begin.add_argument("--step", choices=("anlatim", "tahmin"), required=True)
-    begin.add_argument("--decisions", type=Path, nargs="+", required=True)
+    begin.add_argument("--step", choices=("anlatim", "tahmin", "ornek"), required=True)
+    begin.add_argument("--decisions", type=Path, nargs="+", help="Karar belgeleri; ornek dışında zorunlu")
+    begin.add_argument("--conversation", type=Path, metavar="KLASÖR",
+                       help="Kullanıcıyla konuşulan oturumun açıldığı klasör; verilmezse proje klasörü")
     close = moves.add_parser("close", help="Kullanıcı cevap verince")
     close.add_argument("--step", choices=("anlatim", "tahmin", "ornek"), required=True)
     proof = close.add_mutually_exclusive_group(required=True)
-    proof.add_argument("--answer", help="Kullanıcının adım başladıktan sonra yazdığı söz, aynen")
+    proof.add_argument("--answer", help="Kullanıcının adım başladıktan sonra yazdığı son mesajın tamamı, aynen")
     proof.add_argument("--files", type=Path, nargs="+", help="Proje içindeki örnek dosyaları; yalnız ornek adımı")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--lifecycle", action="store_true",
@@ -124,7 +120,7 @@ def execute(root, repo, args, started):
         print(json.dumps(snapshot(repo, state), ensure_ascii=True, indent=2))
         print(owner_words.round_note(root, repo), end="", file=sys.stderr)
         if not state["plan"] and not state["setup"]:
-            print(understanding_gap(root, repo), end="", file=sys.stderr)
+            print(understanding_gap(root, repo, state), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
     if args.action == "told":
@@ -133,21 +129,22 @@ def execute(root, repo, args, started):
         return 0
     if args.action == "understand":
         if args.move == "begin":
-            begin_understanding(root, repo, args.step, args.decisions)
+            begin_understanding(root, repo, args.step, args.decisions, args.conversation)
             print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
         else:
             level = close_understanding(root, repo, args.step, args.answer, args.files)
             print(f"{args.step} adımı " + {
                 None: "kapandı.", "kesin": "kesin onayla kapandı.",
                 "yarim": "yarım onayla kapandı: iş yalnız prototipe kadar ilerler, konu orada kullanıcıya yeniden gösterilir. "
-                         "Kesin onay için kullanıcının tek başına şunu yazması gerekir: "
+                         "Kesin onay için kullanıcının son mesajı, alıntısız ve tek başına şu olmalı: "
                          + " veya ".join(f'"{text}"' for text in owner_words.FULL_APPROVAL)}[level])
         return 0
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
-        if args.action == "init":  # Nobody is there to answer when the start time comes.
-            require_understanding(root, repo, load(root, repo), args.decisions)
+        waiting = load(root, repo)
+        if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
+            require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
             time.sleep(min(30, left))
@@ -182,9 +179,11 @@ def execute(root, repo, args, started):
         if args.action == "init":
             if state["plan"] or (pending and pending["action"] != "init"):
                 raise ValueError("Proje daha önce kurulmuş. Geri bildirim için revise kullan.")
-            require_understanding(root, repo, state, args.decisions)
-            if not pending:  # Fixed here; later changes to the owner's record do not reach this project.
-                state["yarim_onay"] = half_approvals(root, repo)
+            if not pending:
+                require_understanding(root, repo, state, args.decisions)
+                state.update(accepted_understanding(root, repo))
+                store(root, repo, state)
+                use_understanding(root, repo)
             if state["original_files"] is None:
                 baseline = existing_files(repo)
                 if any(name.casefold() == QUEUE.casefold() for name in baseline):

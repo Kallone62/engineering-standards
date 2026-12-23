@@ -1,11 +1,13 @@
 """Sequence Project Engine work around the existing single Goal Engine slot."""
 from functools import partial
 import os
+from pathlib import Path
 import secrets
 import time
 
 import goal
 import lifecycle as life
+import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
@@ -171,6 +173,8 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished and finished != SETUP:
         state["done"][finished] = {"contract": current[finished],
                                     "goal_id": state["jobs"][finished]["goal_id"]}
+        if state.get("yarim_onay") and rows[finished].get("gosterim"):  # The owner's look comes after this point.
+            state["done"][finished]["sozler"] = {name: owner_words.size(Path(name)) for name in state["soz_dosyalari"]}
     reviewed = independent(history, already_done)
     queued, findings, fresh = reconcile(repo, rows, final, found, intake, reviewed, already_done, locations)
     # A verified correction may close its finding; a newly discovered defect reopens the audit.

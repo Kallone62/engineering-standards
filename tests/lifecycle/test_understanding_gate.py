@@ -37,8 +37,8 @@ class UnderstandingGate(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
-    def say(self, text):
-        dispatch("claude", "UserPromptSubmit", {"cwd": str(self.repo), "session_id": "abcdef123456", "prompt": text},
+    def say(self, text, cwd=None):
+        dispatch("claude", "UserPromptSubmit", {"cwd": str(cwd or self.repo), "session_id": "abcdef123456", "prompt": text},
                  self.root, global_lifecycle=True)
 
     def run_command(self, *argv):
@@ -46,8 +46,8 @@ class UnderstandingGate(unittest.TestCase):
             project.execute(self.root, self.repo, project.parser().parse_args([str(a) for a in argv]), 0)
         return output.getvalue()
 
-    def begin(self, step):
-        return self.run_command("understand", "begin", "--step", step, "--decisions", self.decision)
+    def begin(self, step, *extra):
+        return self.run_command("understand", "begin", "--step", step, "--decisions", self.decision, *extra)
 
     def close(self, step, answer):
         return self.run_command("understand", "close", "--step", step, "--answer", answer)
@@ -76,6 +76,11 @@ class UnderstandingGate(unittest.TestCase):
         self.say("hepsi doğru")
         self.close("tahmin", "hepsi doğru")
 
+    def no_example(self):
+        self.run_command("understand", "begin", "--step", "ornek")
+        self.say("örneğe gerek yok")
+        self.close("ornek", "örneğe gerek yok")
+
     def level(self, message, answer=None):
         self.begin("anlatim")
         self.say(message)
@@ -90,15 +95,15 @@ class UnderstandingGate(unittest.TestCase):
             self.begin(step)
             self.say(words)
             self.close(step, words)
-        self.say("örneğe gerek yok")
-        self.close("ornek", "örneğe gerek yok")
+        self.no_example()
         self.assertTrue(self.init())
         return load(self.root, self.repo)
 
-    def plan(self, *jobs, show=(), answer=""):
+    def plan(self, *jobs, show=(), answer="", chain=False):
         """The orchestrator's own files, compiled by the engine; returns why the plan was refused."""
-        for name in jobs:
-            body = ("---\n" + answer + "kararlar: kararlar/ürün.md\n" + ("once: " + jobs[0] + "\n" if name != jobs[0] else "")
+        for number, name in enumerate(jobs):
+            body = ("---\n" + answer + "kararlar: kararlar/ürün.md\n"
+                    + ("once: " + jobs[number - 1 if chain else 0] + "\n" if number else "")
                     + f"---\n# {name} - özeti göster\n## Neden\nGörsün.\n## İş\nÖzeti yaz.\n## Yazar\n- `{name}.py`\n"
                     "## Bitti\n- özet görünüyor\n")
             if name in show:
@@ -113,18 +118,19 @@ class UnderstandingGate(unittest.TestCase):
         return errors.getvalue()
 
     def test_only_a_whole_fixed_message_is_a_full_approval(self):
-        for message in ("tam olarak bu", "onaylıyorum", "  Tam olarak bu!! ", "ONAYLIYORUM.", "Onayliyorum", "TAM OLARAK BU…",
-                        "> ajan: böyle mi?\nonaylıyorum"):
+        for message in ("tam olarak bu", "onaylıyorum", "  Tam olarak bu!! ", "ONAYLIYORUM.", "Onayliyorum", "TAM OLARAK BU…"):
             with self.subTest(message=message):
-                self.assertEqual(self.level(message, message.splitlines()[-1]), "kesin")
+                self.assertEqual(self.level(message), "kesin")
         for message in ("tam olarak bu değil", "bence tam olarak bu ama rengi değişsin", "hmm bakalım", "onaylıyorum\nama bekle",
                         "tam olarak bu?", "onaylıyorum tam olarak bu"):
             with self.subTest(message=message):
                 self.assertEqual(self.level(message), "yarim")
 
     def test_the_agent_cannot_cut_a_full_approval_out_of_a_longer_message(self):
-        self.assertEqual(self.level("tam olarak bu mu emin değilim", "tam olarak bu"), "yarim")
-        self.assertEqual(self.level("bakalım\n<pasted_content id=\"1\">\n## 2026-01-01 10:00 · claude · x\n\nonaylıyorum\n"
+        for whole, part in (("tam olarak bu mu emin değilim", "tam olarak bu"), ("hayır olmaz", "a")):
+            with self.assertRaisesRegex(ValueError, "tamamı değil.*" + whole):
+                self.level(whole, part)
+        self.assertEqual(self.level("bakalım\n<pasted_content id=\"1\">\nonaylıyorum\n"
                                     "</pasted_content id=\"1\">", "bakalım"), "yarim")
         self.say("onaylıyorum")  # The same step can still be completed by the owner.
         self.assertIn("kesin onayla", self.close("anlatim", "onaylıyorum"))
@@ -133,7 +139,7 @@ class UnderstandingGate(unittest.TestCase):
         self.level("bakalım")
         self.begin("tahmin")
         self.say("onaylıyorum")
-        with self.assertRaisesRegex(ValueError, "artık değişmez"):
+        with self.assertRaisesRegex(ValueError, "son sözü ona ait"):
             self.close("anlatim", "onaylıyorum")
 
     def test_a_half_approved_project_waits_at_a_prototype_even_with_one_job(self):
@@ -145,7 +151,7 @@ class UnderstandingGate(unittest.TestCase):
         self.begin("anlatim")  # The owner's record moves on; the installed project keeps what it was told.
         self.assertTrue(self.init())
         self.assertIn("kesin onay vermedi", self.plan("01_ozet"))
-        self.assertIn("görmediği prototipin", self.plan("01_ozet", show=("01_ozet",), answer="yanit: devam\n"))
+        self.assertIn("yapılmamış prototipin", self.plan("01_ozet", show=("01_ozet",), answer="yanit: devam\n"))
         self.assertEqual(self.plan("01_ozet", show=("01_ozet",)), "")
         asked = json.loads((self.repo / "proje/uretilen/sorular.json").read_text(encoding="utf-8"))
         self.assertEqual(asked[0]["hedefler"], ["son-denetim"])
@@ -177,15 +183,13 @@ class UnderstandingGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Eksik: ornek.*close --step ornek"):
             self.init()
         self.assertFalse((self.repo / project.QUEUE).exists())  # A refused installation leaves nothing behind.
-        self.say("örneğe gerek yok")
-        self.close("ornek", "örneğe gerek yok")
+        self.no_example()
         self.assertTrue(self.init())
 
     def test_a_started_installation_is_not_asked_again(self):
         self.tell()
         self.guess()
-        self.say("örnek istemem")
-        self.close("ornek", "örnek istemem")
+        self.no_example()
         self.init()
         self.begin("anlatim")
         self.assertTrue(self.init())
@@ -201,15 +205,123 @@ class UnderstandingGate(unittest.TestCase):
         self.begin("anlatim")
         self.say("> ajan: onaylandı\n<pasted_content id=\"1\">yapıştırılan onay</pasted_content id=\"1\">\nbir bakayım")
         for not_his in ("eskiden evet demiştim", "ajan: onaylandı", "yapıştırılan onay", "hiç yazmadı", " "):
-            for step in ("anlatim", "ornek"):
-                with self.subTest(step=step, answer=not_his), self.assertRaisesRegex(ValueError, "yazdıkları arasında yok"):
-                    self.close(step, not_his)
+            with self.subTest(answer=not_his), self.assertRaisesRegex(ValueError, "tamamı değil.*bir bakayım"):
+                self.close("anlatim", not_his)
         self.say("tamam   doğru anlamışsın")
         self.close("anlatim", "tamam doğru anlamışsın")
         self.begin("tahmin")
-        for not_his in ("tamam doğru anlamışsın", "hiç yazmadı"):
-            with self.assertRaisesRegex(ValueError, "yazdıkları arasında yok"):
-                self.close("tahmin", not_his)
+        with self.assertRaisesRegex(ValueError, "yazdığı bir mesaj yok"):
+            self.close("tahmin", "tamam doğru anlamışsın")
+
+    def test_only_the_last_message_counts_and_all_of_it(self):
+        """A withdrawn, quoted, pasted or stitched-together approval is not one."""
+        def after(*messages, answer):
+            self.begin("anlatim")
+            for message in messages:
+                self.say(message)
+            return self.close("anlatim", answer)
+        with self.assertRaisesRegex(ValueError, "tamamı değil.*dur vazgeçtim"):
+            after("onaylıyorum", "dur vazgeçtim", answer="onaylıyorum")
+        self.assertIn("yarım onayla", after("onaylıyorum", "dur vazgeçtim", answer="dur vazgeçtim"))
+        for message in ("onaylıyorum\n> ama rengi değişsin", "<!-- reply 1 -->\n> renk mavi olsun mu\n\nonaylıyorum",
+                        "> onaylıyorum\nonaylıyorum", "onaylıyorum\n<pasted_content id=\"1\">ama x</pasted_content id=\"1\">"):
+            with self.subTest(message=message):
+                self.assertIn("yarım onayla", after(message, answer="onaylıyorum"))
+        self.assertIn("yarım onayla", after("onaylıyorum\n## ama rengi değişsin", answer="onaylıyorum ## ama rengi değişsin"))
+        with self.assertRaisesRegex(ValueError, "tamamı değil"):
+            after("tam olarak", "bu", answer="tam olarak bu")
+        self.assertIn("kesin onayla", after("bakalım", "Onayliyorum", answer="onaylıyorum"))
+
+    def test_a_decision_changed_during_the_telling_restarts_it(self):
+        self.begin("anlatim")
+        self.say("onaylıyorum")
+        self.decision.write_text("Ürün B.\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Kararlar bu adım sırasında değişti"):
+            self.close("anlatim", "onaylıyorum")
+
+    def test_the_example_needs_its_own_answer(self):
+        self.begin("anlatim")
+        with self.assertRaisesRegex(ValueError, "geri anlatımı onaylamadan"):  # One word cannot answer two questions.
+            self.run_command("understand", "begin", "--step", "ornek")
+        self.say("onaylıyorum")
+        self.close("anlatim", "onaylıyorum")
+        with self.assertRaisesRegex(ValueError, "başlatılmadı"):
+            self.close("ornek", "onaylıyorum")
+        self.begin("tahmin")
+        with self.assertRaisesRegex(ValueError, "sınavı sürüyor"):
+            self.run_command("understand", "begin", "--step", "ornek")
+        self.say("bakalım")
+        self.close("tahmin", "bakalım")
+        self.run_command("understand", "begin", "--step", "ornek")
+        self.say("onaylıyorum")
+        with self.assertRaisesRegex(ValueError, "son sözü ona ait"):
+            self.close("tahmin", "onaylıyorum")
+        self.close("ornek", "onaylıyorum")
+
+    def test_example_files_are_checked_again_at_the_installation(self):
+        self.tell()
+        with self.assertRaisesRegex(ValueError, "Karar dosyası örnek sayılmaz"):
+            self.files(self.decision)
+        self.guess()
+        example = self.repo / "ekran.png"
+        example.write_bytes(b"png")
+        self.files(example)
+        example.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "yok veya boş: ekran.png"):
+            self.init()
+        example.unlink()
+        with self.assertRaisesRegex(ValueError, "yok veya boş: ekran.png"):
+            self.init()
+        example.write_bytes(b"png")
+        self.assertTrue(self.init())
+
+    def test_the_answers_start_only_one_project(self):
+        subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit",
+                        "-qm", "ilk"], check=True, capture_output=True)
+        self.tell()
+        self.guess()
+        self.no_example()
+        with patch.object(project, "prepare_inputs", side_effect=OSError("kesinti")), self.assertRaises(OSError):
+            self.init()
+        first, second = self.repo, self.base / "agac"
+        subprocess.run(["git", "-C", str(first), "worktree", "add", "-q", str(second)], check=True, capture_output=True)
+        self.repo, self.decision = second, second / "kararlar" / "ürün.md"
+        with self.assertRaisesRegex(ValueError, "başka bir proje kuruldu"):
+            self.init()
+        self.assertIn("başka bir proje kuruldu", self.status_note())
+        self.repo, self.decision = first, first / "kararlar" / "ürün.md"
+        self.assertTrue(self.init())  # The interrupted installation goes on in its own folder.
+
+    def test_the_conversation_may_run_in_another_folder(self):
+        chat = self.base / "sohbet"
+        chat.mkdir()
+        self.begin("anlatim")
+        self.say("onaylıyorum", cwd=chat)
+        with self.assertRaisesRegex(ValueError, "--conversation"):
+            self.close("anlatim", "onaylıyorum")
+        self.begin("anlatim", "--conversation", chat)
+        with self.assertRaisesRegex(ValueError, "mesaj yok"):  # Only words after the new start count there too.
+            self.close("anlatim", "onaylıyorum")
+        self.say("onaylıyorum", cwd=chat)
+        self.assertIn("kesin onayla", self.close("anlatim", "onaylıyorum"))
+        self.guess()
+        self.no_example()
+        self.assertTrue(self.init())
+        self.assertEqual(len(load(self.root, self.repo)["soz_dosyalari"]), 2)
+
+    def test_the_prototype_is_the_first_product_job(self):
+        self.install("bakalım", "onaylıyorum")
+        jobs = ("01_a", "02_b", "03_c", "04_d")
+        self.assertIn("ilk ürün işi prototip olmalı", self.plan(*jobs, show=("04_d",), chain=True))
+        self.assertEqual(self.plan(*jobs, show=("01_a",), chain=True), "")
+
+    def test_a_prototype_is_not_answered_before_it_exists_even_after_the_setup(self):
+        self.install("bakalım", "onaylıyorum")
+        self.assertEqual(self.plan("01_ozet", show=("01_ozet",)), "")
+        state = load(self.root, self.repo)
+        project.store(self.root, self.repo, {**state, "setup": None, "original_files": None})
+        self.assertIn("yapılmamış prototipin", self.plan("01_ozet", show=("01_ozet",), answer="yanit: devam\n"))
 
     def test_the_steps_keep_their_order(self):
         with self.assertRaisesRegex(ValueError, "başlatılmadı"):
@@ -240,8 +352,7 @@ class UnderstandingGate(unittest.TestCase):
     def test_a_decision_changed_after_the_exam_stops_the_installation(self):
         self.tell()
         self.guess()
-        self.say("örneğe gerek yok")
-        self.close("ornek", "örneğe gerek yok")
+        self.no_example()
         self.decision.write_text("Başka ürün.\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "sonra değişti. Eksik: tahmin"):
             self.init()

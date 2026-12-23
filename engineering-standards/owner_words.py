@@ -126,27 +126,37 @@ def owe_round(root, repo, version):
     _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None})
 
 
-def messages_after(root, repo, start):
-    """What the owner typed after this point, one line per message, without quotes and pasted text."""
-    words = words_path(root, "claude", {"cwd": str(repo)})
+def typed(text, skipped=(">", "<!--")):
+    """The owner's own part of a text on one line, without quotes and pasted text."""
+    text = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", text, flags=re.S)
+    return " ".join(" ".join(line for line in text.splitlines() if not line.startswith(skipped)).split())
+
+
+def size(words):
+    return words.stat().st_size if words.is_file() else 0
+
+
+def last_message(words, start):
+    """The owner's last message after this point, exactly as recorded; None when there is none."""
     said = words.read_bytes()[start:].decode("utf-8") if words.is_file() else ""
-    said = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", said, flags=re.S)
-    return [" ".join(" ".join(line for line in message.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
-            for message in re.split(r"^(?=## \d{4}-\d\d-\d\d \d\d:\d\d · )", said, flags=re.M)]
+    messages = re.split(r"^## \d{4}-\d\d-\d\d \d\d:\d\d · .*\n", said, flags=re.M)[1:]
+    return messages[-1].strip() if messages else None
 
 
-def said_after(root, repo, start, answer):
-    """The answer if the owner typed it after this point in their raw words; otherwise empty."""
-    answer = " ".join(without_secrets(answer).split())
-    return answer if answer in " ".join(" ".join(messages_after(root, repo, start)).split()) else ""
+def wrote_since(marks):
+    """Whether the owner wrote anything after these points, given as words file and size."""
+    return any(last_message(Path(words), start) is not None for words, start in marks.items())
 
 
-def fully_approved(root, repo, start):
-    """Whether one whole message after this point is a fixed approval. A question mark makes it a question."""
-    def plain(text):  # The four Turkish i letters count as one; many keyboards and phones mix them up.
-        text = re.sub("[İIı]", "i", unicodedata.normalize("NFC", text)).lower()
-        return text.strip(string.punctuation.replace("?", "") + "…“”‘’«»–— ")
-    return any(plain(message) in map(plain, FULL_APPROVAL) for message in messages_after(root, repo, start))
+def plain(text):
+    """For comparing: spacing, letter case and the four Turkish i letters, which many keyboards mix up, do not count."""
+    return " ".join(re.sub("[İIı]", "i", unicodedata.normalize("NFC", text)).lower().split())
+
+
+def fully_approved(message):
+    """The raw message is a fixed approval and nothing else. A question mark, a quote or a paste makes it something else."""
+    marks = "".join(set(string.punctuation) - set("?<>#")) + "…“”‘’«»–— "
+    return plain(message).strip(marks) in map(plain, FULL_APPROVAL)
 
 
 def close_round(root, repo, answer):
@@ -155,8 +165,10 @@ def close_round(root, repo, answer):
     if path is None or not path.is_file():
         raise ValueError("Anlatılmayı bekleyen biten ürün yok")
     row = json.loads(path.read_text(encoding="utf-8"))
-    answer = said_after(root, repo, row["basla"], answer)
-    if not answer:
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    said = typed(words.read_bytes()[row["basla"]:].decode("utf-8"), ("## ", ">", "<!--")) if words.is_file() else ""
+    answer = " ".join(without_secrets(answer).split())
+    if not answer or answer not in said:
         raise ValueError("Bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Önce ürünü ona anlat, "
                          "sonra cevabını aynen yaz.")
     _storage.save(path, {**row, "cevap": answer})

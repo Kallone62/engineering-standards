@@ -28,8 +28,7 @@ class ProjectTestSupport:
         # Real words are never kept for a project in the temporary directory, where this fixture lives.
         self.enterContext(patch.object(owner_words, "words_path", return_value=words))
         for step in ("anlatim", "tahmin", "ornek"):
-            if step != "ornek":
-                begin_understanding(self.root, self.repo, step, decisions)
+            begin_understanding(self.root, self.repo, step, decisions)
             with words.open("a", encoding="utf-8") as handle:
                 handle.write("\n## 2026-01-01 10:00 · claude · abcdef12\n\nonaylıyorum\n")
             close_understanding(self.root, self.repo, step, "onaylıyorum", None)

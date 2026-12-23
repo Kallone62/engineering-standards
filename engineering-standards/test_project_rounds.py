@@ -108,6 +108,39 @@ class Rounds(test_project.ProjectRun):
         self.assertNotIn(PRODUCT, [name for name, _ in self.calls])  # The approved prototype is not rebuilt.
         self.assertEqual([name for name, _ in self.calls][1:], [SECOND, MIDDLE, FINAL])
 
+    def half_approved(self):
+        self.rounds()
+        self.words = self.root / "sozler.md"
+        state = self.start()
+        state.update(yarim_onay={"anlatim": "bakalım"}, soz_dosyalari=[str(self.words)])
+        project_runtime.store(self.root, self.repo, state)
+        self.assertEqual(self.run_queue(state)["status"], "owner_question")
+        self.assertEqual([name for name, _ in self.calls], [PRODUCT])
+
+    def write_message(self, text):
+        with self.words.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n## 2026-01-01 10:00 · claude · abcdef12\n\n{text}\n")
+
+    def test_a_half_approved_prototype_is_answered_only_after_the_owner_writes(self):
+        self.half_approved()
+        self.rounds_answer("Devam")
+        result = self.run_queue(load(self.root, self.repo))
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("bittikten sonra bir şey yazmadı", result["reason"])
+        self.write_message("güzel olmuş devam et")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+
+    def test_a_prototype_made_anew_needs_a_new_look(self):
+        self.half_approved()
+        self.write_message("güzel")
+        self.rounds_answer("Devam")
+        project.check(self.repo, state=load(self.root, self.repo))
+        rows = registry(self.repo)["sira"]
+        write_json(self.repo, rows[0]["hedef"], {"objective": "Bambaşka ürün", "constraints": [],
+                                                 "acceptance_criteria": {"contract": "Yeni davranış"}})
+        with self.assertRaisesRegex(ValueError, "yapılmamış prototipin"):
+            project.check(self.repo, state=load(self.root, self.repo), setup=True)
+
 
 class ModelNotes(unittest.TestCase):
     def test_every_agent_that_does_jobs_has_a_short_sourced_note(self):
