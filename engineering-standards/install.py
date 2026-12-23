@@ -213,7 +213,7 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     modules = ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                "methods", "method_admission", "review_findings", "review_session", "owner_words", "hook_config", "clean_session", "session_watch", "usage_limits", "write_guard", "friction", "plan_files", "suite_paths", "project",
                "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "goal_roles", "goal_worker", "workers")
+               "project_workers", "project_escalation", "project_orchestrator", "project_review", "goal_roles", "goal_worker", "workers")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
               "project-questions.md", "project-repair.md", "project-understanding.md", "project-icm-license.txt", "worker_lanes.json",
               "model-astra.md", "model-opus.md", "model-sol.md", "model-sonnet.md", "model-ucretsiz.md")

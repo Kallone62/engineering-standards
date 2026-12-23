@@ -28,6 +28,7 @@ Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. K
 ```
 ---
 ekran: evet
+hassas: hayir
 zorluk: zor
 once: 
 kararlar: kararlar/urun.md
@@ -53,6 +54,8 @@ Ne istendiği ve özellikle neyin istenmediği.
 Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
 
 **Ekran.** Kullanıcının göreceği veya dokunacağı bir şey yapan her işe `ekran: evet`, diğerlerine `ekran: hayir` yaz; yazılmazsa plan derlenmez. Ekran işinde Kullanıcının sözleri bölümü, görünüş ve kullanım sözlerinin durduğu karar dosyasını ve bölüm başlığını gösterir; birden çok satır olabilir, başlık yazılmazsa dosyanın tamamı alınır. Kullanıcının örnek görsellerini de `yol` ile ekle. Motor bu sözleri işi yapana ve denetçiye aynen verir, playwright'ı açar ve şunu ölçüt yapar: ekran telefon ve bilgisayar genişliğinde, ürünün dillerinde açıldı, görüntüsüne bakıldı, bu sözlerle karşılaştırıldı. Bunları özetleme, Bitti'ye yeniden yazma. Bu bölüm yalnız ekran işinde bulunur.
+
+**Denetim.** Müşteri veya işletme verisini ayıran, para, kimlik veya güvenlik içeren işe `hassas: evet`, diğerlerine `hassas: hayir` yaz; yazılmazsa iş hassas sayılır. İşin bağımsız denetçiye gidip gitmeyeceğini bu etiketler ve kullanıcının seçtiği denetim modu belirler; `denetim: tam` yalnız doğrulamanın ağırlığını artırır, denetçiye gidip gitmeyeceğini değiştirmez. Etiketi işin gerçek içeriğine göre yaz: planı inceleyen denetçi yanlış etiketi kusur sayar. Modu sen değiştiremezsin.
 
 Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç: başta `isler: 01_prototip`, sonra Göster'deki gibi soru ve seçenekler.
 

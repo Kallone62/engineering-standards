@@ -109,6 +109,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             return quiet
         value.pop("local_verified_version", None)
         value.pop("independent_evidence", None)
+        value.pop("unreviewed", None)
         value.pop("observations", None)
         value.pop("mechanical_evidence", None)
         value.pop("rejected_review", None)
@@ -219,6 +220,10 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 required.append("learning")
         if any(assurance.knowledge(_storage.note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
+        if goal_request is not None and goal.load(root, repo).get("review") is False:
+            # The user's mode keeps this job from the reviewer. A note for the shared memory still needs one.
+            required = [name for name in required if name in ("learning", "knowledge")] if note_evidence or receipts else []
+            goal_request, value["unreviewed"] = None, True
         if not _state_machine.current_turn(p, value):
             return superseded()
         if not failures and required:

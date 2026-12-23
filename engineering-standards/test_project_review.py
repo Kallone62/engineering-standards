@@ -1,0 +1,93 @@
+"""The user's review mode decides which jobs reach the independent reviewer, and only the user sets it."""
+from contextlib import redirect_stdout
+from io import StringIO
+import os
+import time
+from unittest.mock import patch
+
+import goal
+import project
+from project_orchestrator import UNREVIEWED_SYSTEM
+from project_plan import queue_rows, registry
+from project_repairs import repair_row
+from project_review import MODES, needed
+from project_runtime import SETUP, contracts, load, ready_summary, snapshot, store
+import test_project
+from test_project import FINAL, LOCATIONS, MIDDLE, PRODUCT, SECOND
+from test_project_roles import only_own_tests
+
+PLAIN = {"ekran": False, "hassas": False}
+
+
+@only_own_tests
+class ReviewModes(test_project.ProjectRun):
+    def label(self, state, **labels):
+        """Write the labels as an approved plan would have carried them."""
+        rows = registry(self.repo)["sira"]
+        for row in rows:
+            row.update(labels.get(row["id"], {}))
+        self.set_rows(rows)
+        state["plan"] = contracts(self.repo, queue_rows(self.repo)[0])
+        store(self.root, self.repo, state)
+
+    def reviewed(self, state):
+        """Run the queue and say which jobs went to the reviewer."""
+        seen = {}
+
+        def attempt(root, repo, native, deadline):
+            seen[native["spec"]["objective"]] = native["review"]
+            return self.attempt(root, repo, native, deadline)
+        self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        return seen
+
+    def test_each_mode_sends_exactly_its_own_jobs(self):
+        drafted = {"worker_drafts": {"x": {"is": "serbest", "durum": "alindi"}, "y": {"is": "düz", "durum": "bos"}}}
+        rows = {"düz": PLAIN, "ekran": {**PLAIN, "ekran": True}, "hassas": {**PLAIN, "hassas": True}, "serbest": PLAIN,
+                "etiketsiz": {}, "tam": {**PLAIN, "denetim": "tam"}, "son": {"tur": "son-denetim", "denetim": "tam"}, SETUP: {}}
+        sent = {name: [key for key, row in rows.items() if needed({**drafted, "review_mode": name}, key, row)] for name in MODES}
+        self.assertEqual(sent, {"kapali": [SETUP], "orta": ["ekran", "hassas", "serbest", "etiketsiz", "son", SETUP],
+                                "max": list(rows)})
+        self.assertEqual([needed(drafted, key, row) for key, row in rows.items()], [key in sent["orta"] for key in rows])
+        repair = repair_row({"id": "b", "spec": "hassas"}, LOCATIONS, rows["hassas"])
+        self.assertTrue(needed({}, repair["id"], repair))
+        self.assertFalse(needed({}, "b", repair_row({"id": "b", "spec": "düz"}, LOCATIONS, PLAIN)))
+
+    def test_an_unreviewed_job_is_never_recorded_or_shown_as_reviewed(self):
+        state = self.install_plan(second=True)
+        self.label(state, **{PRODUCT: PLAIN, SECOND: {**PLAIN, "hassas": True}})
+        self.assertEqual(self.reviewed(state), {PRODUCT: False, SECOND: True, MIDDLE: True, FINAL: True})
+        state = load(self.root, self.repo)
+        shown = snapshot(self.repo, state)
+        self.assertEqual((shown["denetim_modu"], shown["denetlenmeyen_isler"]), ("orta", [PRODUCT]))
+        marked = [line for line in ready_summary(self.repo, state).splitlines() if "bağımsız denetimden geçmedi" in line]
+        self.assertEqual([line.split(" | ")[0] for line in marked], ["- " + PRODUCT])
+        # The orchestrator is not told that somebody approved this job.
+        told = [call.kwargs.get("system") for call in self.wake.call_args_list]
+        self.assertEqual(told, [UNREVIEWED_SYSTEM, None, None])
+        self.assertNotIn("inceledi ve onayladı", UNREVIEWED_SYSTEM)
+
+    def test_a_plan_without_labels_is_reviewed_as_before(self):
+        self.assertEqual(set(self.reviewed(self.install_plan()).values()), {True})
+
+    def command(self, *argv):
+        with redirect_stdout(StringIO()), patch.object(project, "drive", return_value={"status": "paused", "reason": ""}):
+            project.execute(self.root, self.repo, project.parser().parse_args(["run", "--minutes", "1", *argv]), time.monotonic())
+        return load(self.root, self.repo).get("review_mode")
+
+    def test_only_the_users_own_command_changes_the_mode_and_it_is_kept(self):
+        self.install_plan()
+        self.assertIsNone(self.command())
+        self.assertEqual(self.command("--review-mode", "max"), "max")
+        self.assertEqual(self.command(), "max")
+        with patch.dict(os.environ, {goal.ENV: "a" * 64}), self.assertRaisesRegex(ValueError, "managed goal"):
+            self.command("--review-mode", "kapali")
+        with goal.lock(self.root, self.repo), self.assertRaises(OSError):  # The engine holds it while an agent works.
+            self.command("--review-mode", "kapali")
+        self.set_rows(registry(self.repo)["sira"], review_mode="kapali", denetim_modu="kapali")
+        self.assertEqual(self.command(), "max")
+
+    def test_switched_off_no_job_is_reviewed(self):
+        state = self.install_plan()
+        state["review_mode"] = "kapali"
+        self.assertEqual(set(self.reviewed(state).values()), {False})
+        self.assertEqual(snapshot(self.repo, load(self.root, self.repo))["denetlenmeyen_isler"], [PRODUCT, MIDDLE, FINAL])

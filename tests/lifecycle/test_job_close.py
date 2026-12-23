@@ -54,6 +54,36 @@ class JobClose(LifecycleFixture):
         life.submit(self.root, self.path.stem.removeprefix("turn-") + "." + turn["nonce"], {
             "decision_review": "Karar korunuyor.", "experience": "app.txt yazıldı.", "none": "Yeni bilgi yok."}, self.repo)
 
+    def test_unreviewed_work_still_passes_the_checks_and_never_looks_reviewed(self):
+        self.prepare(review=False)
+        self.work(text="kirmizi")
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.assertEqual(self.closed()["status"], "unverified")
+        self.work()
+        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        row = self.closed()
+        self.assertFalse(self.asked.exists())
+        self.assertEqual((row["status"], row["results"], row["unreviewed"]), ("completed", {"whole": "denetlenmedi"}, True))
+        self.assertNotIn("review_sha256", row)
+        self.goal["review"] = True  # A receipt without a review cannot finish a job that needs one.
+        with self.assertRaisesRegex(ValueError, "no independent task evidence"):
+            self.closed()
+
+    def test_an_unreviewed_job_cannot_share_a_note_without_a_reviewer(self):
+        self.prepare(review=False)
+        turn = life.load(self.path)
+        turn["reflection"] = {"notes": {"knowledge/concepts/lesson.md": life.sha(self.note.read_bytes())}}
+        self.work()
+        with patch.object(life, "apply_submission", side_effect=lambda root, repo, p, value, vault, current: {
+                **value, **turn, "reflection_version": current, "decision_review_sha256": "a" * 64, "policy_sha256":
+                life.policy(self.root, self.repo)["checks_sha256"], "experience": "Not yazıldı.",
+                "decision_snapshot": life.assurance.decisions(self.repo, life.assurance.settings(
+                    self.repo, life.policy(self.root, self.repo)["checks_sha256"]))}), \
+                patch.object(life.assurance, "knowledge", return_value={"Status": "hypothesis"}):
+            self.assertEqual(self.event("Stop"), {})
+        self.assertEqual(self.asked.read_text().split(), ["learning"])
+        self.assertEqual(self.closed()["results"], {"whole": "denetlenmedi"})
+
     def closed(self):
         receipt = life.load(self.path)
         return goal.evaluate_receipt(self.goal, receipt, life.fingerprint(self.repo))

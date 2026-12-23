@@ -237,6 +237,12 @@ def evaluate_receipt(state, receipt, version):
             or receipt.get("local_verified_version") != version
             or receipt.get("sync", {}).get("status") != "synced"):
         raise ValueError("Lifecycle receipt is stale or sharing is not verified")
+    if receipt.get("unreviewed"):
+        if state.get("review") is not False:
+            raise ValueError("Goal has no independent task evidence")
+        # The user's mode kept this job from the reviewer; its criteria are never reported as passed.
+        return {**result, "status": "completed", "unreviewed": True,
+                "results": dict.fromkeys(state["spec"]["acceptance_criteria"], "denetlenmedi")}
     proof = receipt.get("independent_evidence") or {}
     for key in ("request_sha256", "response_sha256"):
         if not re.fullmatch(r"[0-9a-f]{64}", proof.get(key, "")):

@@ -160,6 +160,25 @@ Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymada
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
+### Bağımsız denetimin üç modu
+
+```powershell
+python "$engine/project.py" run --review-mode orta --minutes 180
+```
+
+| Mod | Bağımsız denetçiye giden |
+|---|---|
+| `kapali` | Hiçbir iş. Ürünün kendi testleri ve kontrolleri yine çalışır |
+| `orta` (varsayılan) | Ekran işleri, hassas işler, ücretsiz modelin yazdığı işler ve bitmiş ürünün son denetimi |
+| `max` | Her iş |
+
+- Seçim `init`, `run` ve `revise` ile yapılır, sonraki çağrılarda korunur ve projenin dışında saklanır. Yönetilen bir ajan oturumu bu komutu çalıştıramaz; plan dosyaları modu değiştirmez.
+- Orkestratör müşteri veya işletme verisini ayıran, para, kimlik veya güvenlik içeren işe `hassas: evet`, diğerlerine `hassas: hayir` yazar. Etiket yoksa iş denetlenir; etiketten önce kurulmuş planlar bu yüzden eskisi gibi her işi denetler.
+- `denetim: standart|tam` iş etiketi doğrulamanın ağırlığıdır; işin denetçiye gidip gitmeyeceğini mod belirler.
+- Düzeltme işi, düzelttiği işin etiketlerini taşır.
+- Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
+- Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
+
 ### Ekran işi kullanıcının kendi sözleriyle yapılır
 
 Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan derlenmez. Bu etiketten önce kurulmuş projelerin işleri olduğu gibi sürer. Ekran işinde:
@@ -206,7 +225,7 @@ Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tu
 
 Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
-`standart` işlerde mevcut onaylı kontroller ve bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
+`standart` işlerde mevcut onaylı kontroller ve [modun gerektirdiği](#bağımsız-denetimin-üç-modu) bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
 Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve kullanıcının ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
 

@@ -56,6 +56,7 @@ Yön doğru mu?
 """
 SECOND = """---
 ekran: hayir
+hassas: hayır
 zorluk: kolay
 once: 01_prototip
 ---
@@ -140,6 +141,7 @@ class PlainPlan(unittest.TestCase):
                 ("proje/isler/01_prototip.md", FIRST.replace("kararlar: kararlar/urun.md\n", ""), "Hiçbir işin göstermediği"),
                 ("proje/isler/02_rapor.md", SECOND.replace("ekran: hayir\n", ""), "02_rapor.md: .*'ekran: evet' veya 'ekran: hayir' yaz"),
                 ("proje/isler/02_rapor.md", SECOND.replace("ekran: hayir", "ekran: belki"), "'ekran: evet' veya"),
+                ("proje/isler/02_rapor.md", SECOND.replace("hassas: hayır", "hassas: az"), "'hassas: evet' veya"),
                 ("proje/isler/02_rapor.md", SECOND.replace("ekran: hayir", "ekran: evet"), "'## Kullanıcının sözleri' bölümüne"),
                 ("proje/isler/01_prototip.md", FIRST.replace(": Görünüş", ": Görünüm"), "bölümü bulunamadı: kararlar/urun.md — Görünüm"),
                 ("proje/isler/01_prototip.md", FIRST.replace("- `kararlar/urun.md`: Görünüş", "- `notlar.md`"), "kayıtlı karar dosyasını"),
@@ -182,6 +184,8 @@ class PlainPlan(unittest.TestCase):
         self.assertEqual(clean_session.tools_of(self.repo, rows["son-denetim"], rows), ["playwright"])
         self.assertNotIn("ekran_goruldu", plain["acceptance_criteria"])
         self.assertNotIn("sozler", rows["02_rapor"])
+        self.assertNotIn("hassas", rows["01_prototip"])
+        self.assertIs(rows["02_rapor"]["hassas"], False)
         repair = project_repairs.repair_row({"id": "x", "spec": "01_prototip"}, locations, rows["01_prototip"])
         self.assertEqual((repair["ekran"], repair["sozler"]), (True, [["kararlar/urun.md", "Görünüş"]]))
 

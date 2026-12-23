@@ -12,8 +12,8 @@ from project_plan import QUEUE, decision_rows, document, path_in, read, read_jso
 
 # These agents know only their own job. Audits compare the whole product with the decisions.
 JOB_KINDS = ("urun", "duzeltme")
-# A repair of a screen is held to the same words as the screen.
-SHARED = ("ekran", "sozler", "ornekler")
+# A repair is held to the same words and the same review as the job it repairs.
+SHARED = ("ekran", "hassas", "sozler", "ornekler")
 FULL_ASSURANCE = "Spec ve hedefte tarif edilen ağır doğrulamaların ayrı kanıtları geçerli."
 
 

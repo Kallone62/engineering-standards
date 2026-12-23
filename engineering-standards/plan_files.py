@@ -19,7 +19,7 @@ PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "
 FINAL = "son-denetim"
 TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
-FIELDS = {"ekran", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
+FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 AUDIT = """# Son denetim
 
@@ -151,6 +151,8 @@ def job(repo, name, old, decisions):
                 for field, target in LISTS.items() if field in labels})
     if "ekran" in labels or "ekran" in old.get(key, {"ekran": None}):  # Jobs planned before this label keep running.
         row["ekran"] = yes_or_no(name, labels, "ekran", "Kullanıcının göreceği veya dokunacağı bir şey yapan iş ekran işidir.")
+    if "hassas" in labels:
+        row["hassas"] = yes_or_no(name, labels, "hassas", "Yazılmazsa iş hassas sayılır ve denetlenir.")
     if row.get("ekran"):
         row.update(screen(repo, name, parts, row, decisions))
     done = bullets(need(name, parts, "Bitti"))
