@@ -60,6 +60,7 @@ class OwnerWords(unittest.TestCase):
     def test_messages_that_are_not_the_owners_are_left_out(self):
         self.say("<task-notification>bitti</task-notification>")
         self.say('<agent-message from="a1">rapor</agent-message>')
+        self.say('<cross-session-message from="local_1" from-name="öteki sohbet">aktarım</cross-session-message>')
         self.say("Below is a conversation log from a Claude Code coding session. Create a summary")
         self.say("This is an app-generated request for a suggested next user message", "codex")
         self.say("[SYSTEM NOTIFICATION - NOT USER INPUT]")
