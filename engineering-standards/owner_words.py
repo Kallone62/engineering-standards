@@ -24,8 +24,9 @@ HEADER = "# Kullanıcının sözleri\n\nKendi yazdığı gibi, yalnız bu bilgis
 # them; agents that looked at a list of the decisions valid today answered every question correctly.
 FIND_DECISION = ("Bir kararın ne olduğunu önce geçerli kararlar listesinde ara; konu orada varsa o geçerlidir, eski sözlere "
                  "dönme. Yoksa ham sözlerde ara: sonraki söz öncekini değiştirir, sözün hangi konu için söylendiğine bak.")
-KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince listeyi o an güncelle: tek satırda karar, kendi sözü ve tarih. "
-                  "Değişen kararın eski satırını sil; ham söz zaten durur. Kendi çıkarımını karar diye yazma.")
+KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince o an şu komutla yaz, dosyayı elle düzenleme: tek satırda karar, "
+                  "kendi sözü ve tarih. Yerine geçtiği eski kararı ayrı bir arşivci bulup arşive taşır; komutun sana "
+                  "söylediğini yap. Kendi çıkarımını karar diye yazma.")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
@@ -70,6 +71,10 @@ def words_path(root, harness, payload):
 
 def decisions_path(words):
     return words.with_name(words.stem + "-kararlar.md")
+
+
+def archive_path(words):
+    return words.with_name(words.stem + "-karar-arsivi.md")
 
 
 def is_automated(harness, payload):
@@ -173,5 +178,9 @@ def session_guidance(root, harness, payload):
         note += "Dosyanın tamamını okuma."
     listed = decisions_path(path)
     note += (f"\nGeçerli kararlar listesi: {listed.as_posix()}" + ("" if listed.is_file() else " (henüz yok, ilk kararda oluştur)")
-             + ". " + FIND_DECISION + " " + KEEP_DECISIONS)
+             + ". " + FIND_DECISION + " " + KEEP_DECISIONS + f'\npython "{(root / "engineering" / "decisions.py").as_posix()}" '
+             + f'--liste "{listed.as_posix()}" ekle "karar metni"')
+    if archive_path(path).is_file():
+        note += (f"\nGeçerliliği bitmiş kararlar ayrı arşivde: {archive_path(path).as_posix()}. Bugünkü iş için açma; yalnız "
+                 "kullanıcı geçmişi sorarsa veya bir kararın neden değiştiğini özellikle arıyorsan oku.")
     return guidance + "\n\n" + note

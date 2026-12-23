@@ -26,6 +26,8 @@ Goal Engine'in kesintisi ayrıca `interrupted` olarak kaydedilir. Bu şema tüm 
 
 Kullanıcının yazdığı her mesaj, projenin kayıtlı olup olmadığına bakılmadan `owner_words.py` ile kurulum klasöründeki `owner-words/<proje>-<özet>.md` dosyasına kendi yazımıyla eklenir. Ajan cevapları ve notları bu dosyaya girmez; oldukları yerde kalırlar. Çelişkide kullanıcının sözü önce gelir. Ana ajan dosyanın yerini oturum başında ve sohbet özetlendiğinde öğrenir. İş ajanları, denetçiler ve otomatik bildirimler kaydedilmez.
 
+**Geçerli kararlar ve arşiv.** `decisions.py ekle` yeni kararı `<proje>-kararlar.md` listesine yazar. Tek işi bu olan ayrı bir model oturumu (arşivci) kararın hangi eski satırların yerine geçtiğini söyler; taşımayı kod yapar. Eski karar, tarihi ve yerine geçen kararla birlikte `<proje>-karar-arsivi.md` dosyasına gider. Birlikte geçerli olup olmadığı belli olmayan satır listede kalır ve ajana kullanıcıya sorması söylenir. Elle silinen satır da bir sonraki kararda arşive alınır; arşivci çalışmazsa karar yine yazılır. Ajanlar yalnız listeyi okur; arşivin yolu, bugünkü iş için açılmaması kaydıyla verilir. İş ajanı bu komutu kullanamaz.
+
 Dosya bu bilgisayarda kalır, commit edilmez. Yaygın anahtar biçimleri maskelenir; bu, her gizli bilginin yakalandığı anlamına gelmez. Bilinen sınırlar: Antigravity'de kayıt tutulur ama oturum başında yeri söylenmez; başka bir ajanın gerçek proje klasöründe elle başlattığı oturumun mesajı kullanıcınınki sanılabilir.
 
 ## Göreve göre ilk okunacak dosyalar

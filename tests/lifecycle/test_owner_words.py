@@ -113,6 +113,12 @@ class OwnerWords(unittest.TestCase):
         start = owner_words.session_guidance(self.root, "claude", payload)
         self.assertIn(self.files()[0].as_posix(), start)
         self.assertNotIn("Örnek", start)  # Names chosen by a project never reach developer authority.
+        self.assertIn('decisions.py" --liste "' + owner_words.decisions_path(self.files()[0]).as_posix(), start)
+        self.assertNotIn("karar-arsivi", start)  # Named only once it exists, and never as something to read for today's work.
+        archive = owner_words.archive_path(self.files()[0])
+        archive.write_text("eski", encoding="utf-8")
+        self.assertIn("Bugünkü iş için açma", owner_words.session_guidance(self.root, "claude", payload))
+        archive.unlink()
         resumed = owner_words.session_guidance(self.root, "claude", {**payload, "source": "compact"})
         self.assertIn("Sürdürmeden önce", resumed)
         for text in (start, resumed):
