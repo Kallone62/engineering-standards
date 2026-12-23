@@ -1,47 +1,81 @@
 # $mode
 
-Bu oturumda yalnız planı ve kayıtları hazırla; ürünü iş ajanları yapar.
+Yalnız planı yaz; ürünü iş ajanları yapar. İşlem: $action. Kullanıcının kararları $registry içindeki kararlar alanında; bu dosyayı ve mevcut dosyaları değiştirme.
 
-İşlem: $action. Kullanıcının kararları $registry içindeki kararlar alanında. Kaydedilmiş yolları ve SHA-256 değerlerini koru. Ürün davranışını değiştiren ve kararlarda cevaplanmamış seçenekleri, yalnız etkilenen işlerle ilişkilendirerek kayda geçir. Her seçenekte kullanıcının göreceği sonucu açıkla. Teknik seçimleri mühendislik ilkelerine göre yap ve sistem_kararlari kaydında gerekçelendir. Devir belgesinden bu kayda atıf ver.
+Plan iki şeydir: **proje/PLAN.md** tek ekranlık haritadır, **proje/isler/** altında her işin tek dosyası vardır. Her bilgiyi bir kez, ait olduğu yere yaz; başka yerde gerekiyorsa yolunu göster. Sonra `python $runtime/project.py plan` çalıştır: sırayı, hedefleri, sahipliği, soruları ve son denetimi motor bu dosyalardan üretir. proje/uretilen altına ve $registry dosyasına elle yazma. Komut hata söylerse plan dosyasını düzelt ve yeniden çalıştır.
 
-ICM'nin mantığını projenin ihtiyacına uyarla. Bilginin tek evi olsun, okuyucuyu doğrudan ilgili işe yönlendir, sorumlulukları görünür kıl ve bir işe gereken bağlamı küçük tut. Kalıcı çalışma kuralları ile ürünün kaynaklarını ve çıktılarını ayırt et. Dosya ve klasör adlarına, belge biçimine, başlıklara ve kontrol yöntemine bu projenin ihtiyaçlarına göre karar ver. Küçük bir proje, farklı işlerin bölümlerine atıf veren tek bir ürün belgesiyle başlayabilir. $runtime altındaki project-context.md, project-spec.md, project-handoff.md ve project-questions.md isteğe bağlı örneklerdir.
+## proje/PLAN.md
 
-İlk kurulumda var olan dosyaları aynı yerde ve aynı içerikle bırak. Yeniden oluşturma, taşıma, silme, yeniden adlandırma veya üstüne yazma. Gereken bilgiyi mevcut dosyalara atıfla kullan. AGENTS.md varsa içeriğini aynen koru, yalnız eksikse kayıt veya işe yönlendiren kısa yeni satırları sona ekle. AGENTS.md yoksa işe yarayan kısa bir giriş oluşturabilirsin. Varsa harness girişlerini koru. İlk teknik kontrol için gerekecek yeni dosyalar ekleyebilirsin. Mevcut lifecycle politikasını değiştirme.
+```
+# Ürünün adı
+Ne olduğu, kimin için ve neden: iki üç cümle.
+## Aç
+Kullanıcı ürünü nasıl açar.
+## Düzen
+Kod nerede durur ve neden: bir iki cümle.
+## Bölme
+Neden bu işler ve bu sıra: bir iki cümle.
+## Kontroller
+- Sayfa açılıyor: `python kontrol/ac.py` (60 sn)
+## Kapsam dışı
+- `kararlar/x.md`: neden
+```
 
-$registry içindeki kararlar dizisini muhafaza et ve makinece yürütülecek ilişkileri ekle:
-- kayitlar nesnesinde sorular, bulgular, bulgu_girdileri ve devir için proje köküne göre tam dosya yollarını seç. Boş soru ve bulgu kayıtları JSON [] olabilir. İstersen otomatik düzeltme dosyalarının dizinini duzeltmeler, devir belgesinin bölümünü devir_bolumu ile seç.
-- kayitlar.sistem_kararlari için de bir yol seç. JSON listesine proje_duzeni ve is_bolumu konularındaki kararları ekle. Her kayıtta id, konu, karar, gerekce, etkilenen hedefler (sıra kimlikleri), karar_atiflari (kullanıcı dosyaları) ve/veya ilkeler listesi olsun. elenen_secenekler nesnesinde her seçeneğe ret gerekçesini yaz. Boşsa secenek_yok_gerekcesi ver. dayandigi_kararlar ve gecersiz_kildigi listeleri sistem kararı kimliklerine bağlanır. Değişiklikte eski satırları koruyup sona yeni karar ekle.
-- sira listesinde her iş için benzersiz id, spec yolu ve hedef yolu ver. Aynı spec dosyasının bir kısmını kullanıyorsan bolum alanına seçilen başlığın metnini yaz. Gerektiğinde depends_on, sahiplik ve karar_atiflari listeleri ekle. İşleri ICM mantığıyla böl: her iş tek bir sorumluluk taşısın, bir işin çıktısı ona bağlı işin girdisi olsun ve sonrakine geçmeden sınanabilsin. Gerçekte olmayan aşama için iş açma, tek başına sınanamayacak parçalara bölme. İşi, seçtiğin modelin baştan sona bitirip sınayabileceği büyüklükte tut; modeller sağlamdır, aşırı küçük bölme her parçada yeni başlangıç bedeli ödetir. Öncelik çalışan üründür: ürünü ilerletmeyen temizlik işi açma. Zor işi gerçekten zor olan çekirdeğe indir. Aynı düzeni izleyen sayfaları, çevirileri, metinleri ve küçük davranışları ona bağlı kolay veya orta işler yap. Bölme gerekçesini is_bolumu kararında göster. Her ürün işine zorluk alanında kolay, orta veya zor yaz. İşi yapacak modeli yapan alanında seç: zor iş için astra veya opus, kolay ve orta iş için sol veya sonnet. Kendi araç ailenle sınırlı değilsin. Yazmazsan zor işi astra, kolay ve orta işi sol yapar. Proje tek araçla başlatıldıysa bu alan kullanılmaz. Düşünme düzeyini motor seçer: sol ve sonnet medium çalışır, güçlü modeller kullanıcının ayarında. Yalnız işin gerçekten farklı bir derinlik istediği yerde dusunme alanına low, medium, high veya xhigh yaz. Kolay ve orta işi önce ücretsiz bir model yapar; işi kontrollerden veya bağımsız incelemeden geçmezse seçtiğin model düzeltir. Ücretsiz model komut çalıştıramaz; komut çalıştırmadan yapılamayacak işi zor say. Yalnız sınanması komut gerektiren iş bu yüzden zor sayılmaz: iş bitince ürün kontrollerini motor çalıştırır, bağımsız denetçi sonucu inceler. Bu işlerin sahiplik listesine yazılacak bütün dosyaları, testleri dahil, ekle. Belirsiz, güvenlik veya mimari kararı gerektiren işi zor say. Kapsam dışı kararları kapsam_disi nesnesinde karar yolu ve gerekçesiyle göster. Sıra durumlarını Project Engine yönetir.
-- İşleri ürünün parçalarına değil, ürünün hâllerine göre turlara ayır; her tur kullanıcının açıp bakabileceği bir ürünle bitsin. İlk tur prototiptir: kullanıcının yönün doğru olup olmadığını görebileceği en küçük bütün ürüne en kısa yoldan ulaş.
-  - Prototipte görünüş ve kapsam kaba kalabilir. Sonradan değiştirmesi pahalı olan temeli (ör. verinin nasıl tutulduğu) baştan doğru kur. Tasarım kararının verdiği genel görünüş tanınabilsin, metin ve içerik gerçekçi olsun.
-  - Motor uzun süre kimse yokken çalışır; baştan sorulan kısa bir soru, sonda yeniden yapmaktan ucuzdur. Cevabı kararlarda bulunmayan ve prototipin yönünü değiştirecek bir ürün tercihi varsa en önemlilerini, en çok üç tane, prototipi hedefleyen engelleyici soru yap. Kararlardan çıkan cevabı sorma; böyle bir boşluk yoksa soru açma.
-  - Ürün, çalışacağı bilinmeyen bir servise, veriye veya yönteme dayanıyorsa önce onu en küçük denemeyle sına; bu deneme prototipten önceki ayrı bir iş olabilir. Kullanıcının yalnız görünüşe veya akışa bakacağı yerde servisi bağlama: gerçeğe benzeyen örnek veri kullan ve gosterim sorusunda bunu söyle.
-  - Prototipin kabul ölçütleri açılması ve ana işini yapmasıdır. İnce kuralları, bütün ekran boylarını, ek dilleri ve ağır doğrulamayı sonraki turların işlerine yaz.
-  - Prototip işine gosterim alanıyla bir soru kimliği ver. Soru engelleyici olsun, prototipin öncesinde kalmayan bütün işleri hedeflesin; seçeneklerinden biri devam etmektir. soru alanına teknik olmayan birkaç cümleyle ürünü nasıl açacağını, neye bakacağını ve neyin bilerek kaba bırakıldığını yaz. Motor kullanıcının yanıtını bekler. Sonraki bir turda yön yeniden değişebilecekse onun son işine de aynı şekilde gosterim ver; gereksiz durak koyma.
-  - Revizyondan önce biten işlerin kayıtlarını oku. Sapmaları, önerileri ve işe yaramayan yolları yalnız ilgilendirdiği işin sözleşmesine bir cümleyle taşı; aynı hata ikinci turda yinelenmesin.
-  - Geri bildirimle açılan revizyonda kullanıcının baktığı turun sorusuna, geri bildirimine uyan seçeneği yanit olarak yaz ve kalan turları yeniden planla. Yön kökten değiştiyse yeni bir prototip turu aç.
-- İşi yapan ajan yalnız kendi hedefini ve sözleşme bölümünü görür. Projeyi, diğer işleri ve bu talimatı görmez. İkisini ona yazılmış kısa ve öz bir mesaj olarak hazırla:
-  - Sıradaki neden alanına kullanıcının bu işten ne beklediğini ve bunun ürün için neden gerektiğini bir iki cümleyle yaz. Dosyanın ne olduğunu değil, kime neyi sağladığını anlat.
-  - Ne istediğini ve neyi özellikle istemediğini sözleşmede açıkça yaz. Nasıl yapacağını ona bırak: adım, araç ve kod ayrıntısı dayatma.
-  - Her şeyi bir kez yaz. Amaç hedefin objective alanında tek cümledir; sınırlar yalnız sözleşmededir, hedefin constraints listesi boş kalır; ölçülebilir sonuçlar yalnız acceptance_criteria alanındadır. Karar belgesindeki değerleri kopyalama, yerini göster.
-  - Ölçüt yalnız iş başlarken var olan veya bu işin üreteceği şeye dayansın; "varsa" dediğini ölçüte koyma. Ölçümü işi yapan yazıyorsa sınanacak değerleri ölçütte say ve ölçümün bozuk bir örnekte kaldığını gösteren testi de iste.
-  - Göndermeden önce mesajı işi hiç bilmeyen biri gibi baştan oku. Tahmin etmek zorunda kaldığın yeri tamamla, ikinci kez söyleneni ve ölçütte olanı sözleşmeden sil, nedeni yazılmamış yasağa nedenini ekle, ölçütle çelişen sınırı düzelt.
-  - Bilebilir mi? Bilmesi gerekeni söyle. Bulabilir mi? Bakacağı dosyanın proje köküne göre tam yolunu ver, gerekirse bakacağı bir iki yeri ekle. Görebilir mi? Göreceği veriyi, örneği veya çıktıyı göster.
-  - Yazılacak dosyaları sahiplik listesine, kontrolü sözleşmeye yaz; dosya listesini ve kayda ne yazılacağını ajana motor söyler, sen yineleme. İşe özel bir mühendislik kuralı gerekiyorsa bir cümleyle ekle.
-  - Ürünün görünüşünü belirleyen işe tasarım kararının tamamını girdi olarak göster, özetleme.
-  - Niyeti göster: kullanıcının kararlarından ve tercihlerinden yalnız bu işi etkileyenleri, nedenleriyle birlikte kat. Ajan niyeti anlarsa işi daha iyi yapmanın bir yolunu bulabilir. İşi etkilemeyen kararı ekleme.
-  - İşi yapan ajan boş masayla başlar: dosya ve komut araçları, bir de rolünün varsayılan aracı. Kod yazana context7 kendiliğinden açılır, düzelten onardığı işin masasını kullanır, son denetim ekranlı üründe playwright alır. Varsayılan yeterse araclar alanını yazma. Yalnız istisnada sıradaki araclar listesini tam olarak yaz: görünüşü baştan kuran veya sonucu ekranda ölçülecek zor işe context7 ve playwright (hazır bir örneğe benzeyen kolay sayfaya değil); yazılacak kararı güncel dış bilgiye bağlı araştırma işine web ve context7, çıktısı kısa bir belge olsun; dosya yollarını veremediğin kod aramasına codebase-memory-mcp; hiçbir araca ihtiyacı olmayan işe boş liste. Uzmanlık isteyen işe skiller listesiyle raftan skill ver. $desk context7 dışında araç isteyen işi ücretsiz model yapamaz.
-  - Modele göre yaz: işi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından, önce ücretsiz modele giden işte model-ucretsiz.md dosyasından oku. Yalnız verdiğin işlerin notlarına bak. O işte gerçekten gereken bir iki noktayı kendi sözünle kat, notu kopyalama.
-- Goal Engine hedef dosyasını objective, constraints ve acceptance_criteria alanlarıyla hazırla. Doğrulanabilir sonuçları yaz; sınırları yalnız denetim hedeflerinde buraya koy. Varsayılan denetim standarttır. Hata kaldırmayan çekirdekte denetim tam seç ve gerekli ağır doğrulamayı kendi hedefinde tarif et. Gerekli ara denetimleri tur: ara-denetim, kapanış denetimini tur: son-denetim, denetim: tam ile kaydet. Son denetim tüm işlerin ve düzeltmelerin ardından ürünü tekrar gözler. Ürün veri saklıyor veya bir servise bağlanıyorsa ölçütünde bunun gerçek türünden bir deneme ortamında çalıştığını iste; yalnız örnek veya bellek içi veriyle geçen test yetmez. Yayındaki sistemi ve gerçek müşteri verisini kullandırma.
-- Denetçi komut çalıştıramaz; ona kanıt olan, motorun çalıştırdığı kontroldür. denetim tam olan bir işin ölçümü komutla yapılacaksa komutu baştan urun_kontrolleri listesine yaz ve betiğin yalnız kısa iskeletini kur: ölçeceği parça henüz yoksa bunu yazıp geçsin, ölçümü o iş tamamlasın.
-- Yazdıkların kısa olsun; her satırını sonraki ajanlar yeniden okur. Karar metnini sözleşmeye kopyalama, yolunu ver. Sistem kararının gerekçesini bir iki cümleyle yaz. Devir yalnız bugünkü durumu anlatsın: revizyonda eskiyen paragrafı devirden de sözleşmeden de kaldır, geçmişi sistem kararları zaten taşır.
-- Soru kaydı id, hedefler, engelleyici, secenekler ve varsa yanit alanlarıyla etkilenen işleri, ürün sonuçlarını ve yanıtı bağlar. Bir bulgu, bulgu_girdileri kaydında id, spec (sıra kimliği), kusur ve kanit taşır. Bulgular sicilini ve otomatik düzeltmeleri Project Engine yönetir.
-- Kurulumda üretilen plan ve kayıttır, ürün değildir. Ürün kontrolünü küçük tut: varsa projenin hazır test aracını kullan, yoksa yalnız prototipin açıldığını ve ana işini yaptığını sınayan kısa bir kontrol yaz. Ayrıntılı doğrulamayı işlerin kabul ölçütlerine ve son denetime bırak.
-- Ürün kontrolü önerilerini urun_kontrolleri listesine lifecycle kontrol alanlarıyla yaz: name, argv ve gerekiyorsa timeout_seconds. Proje kökünde çalışacak komutların ve çağırdıkları kodun kapsamını, mevcut izinler içinde çalıştıklarını ve doğruladıkları davranışı bağımsız incelemeye göster. Mevcut onaylı proje politikası varsa onu kullan. Project Engine'in hazırladığı politikada öneriler yalnız bu kurulum veya revizyonun doğrulanmış makbuzu ile onaylanabilir.
-- Devir kaydı, yeni bir ajanın sohbet olmadan çalışmasına, kullanıcının da ürünü nasıl açıp değerlendireceğini ve açık sınırları görmesine yeterli olsun. Revizyonda mümkünse iş kimliklerini koru, yalnız değişen sözleşmeleri güncelle ve doğrulanmış bulgu geçmişini sakla.
+Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. Küçük tut: hazır test aracı varsa onu kullan, yoksa prototipin açıldığını ve ana işini yaptığını sınayan tek kısa kontrol yaz; dosyasını bu oturumda oluştur. Ölçeceği parça henüz yoksa bunu yazıp geçsin. Kapsam dışı yalnız gerekirse yazılır. Durum bölümünü son denetim ekler.
+
+## proje/isler/01_prototip.md
+
+```
+---
+zorluk: zor
+once: 
+kararlar: kararlar/urun.md
+---
+# 01_prototip - açılıp kullanılabilen ilk sayfa
+## Neden
+Kullanıcı bu işten ne bekliyor, ürün için neden gerekli: bir iki cümle.
+## İş
+Oku: `kararlar/urun.md`. Okuma: gereksiz yere açacağı dosyalar.
+Ne istendiği ve özellikle neyin istenmediği.
+## Yazar
+- `public/index.html`
+## Bitti
+- ölçülebilir sonuç
+## Göster
+Ürünü nasıl açacağı, neye bakacağı, neyin bilerek kaba bırakıldığı; teknik olmayan birkaç cümle. Yön doğru mu?
+- devam: kullanıcının göreceği sonuç
+- duzelt: kullanıcının göreceği sonuç
+```
+
+Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekranlı üründe son denetime playwright kendiliğinden açılır; görünüşü baştan kuran işe context7, playwright yaz. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+
+Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç: başta `isler: 01_prototip`, sonra Göster'deki gibi soru ve seçenekler.
+
+## İşleri bölmek
+
+- Üç gerçek iş yedi hayalî işten iyidir. Bir model işi baştan sona bitirip sınayabiliyorsa bölme. Her iş tek sorumluluk taşısın, çıktısı sonrakinin girdisi olsun. Ürünü ilerletmeyen temizlik işi açma.
+- İlk iş prototiptir: kullanıcının yönü görebileceği en küçük bütün ürün. Görünüş ve kapsam kaba kalabilir; sonradan değiştirmesi pahalı temel (ör. verinin nasıl tutulduğu) baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki işlerdedir.
+- Çalışacağı bilinmeyen servis veya yönteme dayanan üründe onu önce en küçük denemeyle sına. Kullanıcının yalnız görünüşe bakacağı yerde gerçeğe benzeyen örnek veri kullan ve Göster'de bunu söyle.
+- Prototipin yönünü değiştirecek ve cevabı kararlarda olmayan ürün tercihi varsa en önemlilerini, en çok üç tane sor. Yoksa soru açma. Teknik seçimi kendin yap.
+- Kolay ve orta işi önce ücretsiz model yapar; komut çalıştıramaz, ürünün kontrollerini motor çalıştırır. Yalnız çekirdeği, belirsiz, güvenlik veya mimari kararı gerektiren işi zor say.
+- Ürün veri saklıyor veya servise bağlanıyorsa bir işin Bitti bölümünde bunun gerçek türünden bir deneme ortamında çalıştığını iste. Yayındaki sistemi ve gerçek müşteri verisini kullandırma.
+
+## İşi yapana yazmak
+
+İşi yapan yalnız kendi dosyasını görür; projeyi, diğer işleri ve bu yönergeyi görmez.
+
+- Bilebilir mi: bilmesi gerekeni söyle. Bulabilir mi: dosyanın tam yolunu ver. Görebilir mi: göreceği örneği veya veriyi göster.
+- Kullanıcının kararlarından yalnız bu işi etkileyenleri, nedenleriyle birlikte kat; ajan niyeti anlarsa daha iyi yolu bulabilir. Karar metnini kopyalama, yerini göster. Görünüşü belirleyen işe tasarım kararının tamamını okut.
+- Yöntemi ona bırak: adım, araç ve kod ayrıntısı dayatma.
+- Bitti maddesi yalnız iş başlarken var olan veya bu işin üreteceği şeye dayansın. Denetçi komut çalıştıramaz; ona kanıt olan, motorun çalıştırdığı kontroldür.
+- İşi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından oku, kolay ve orta işte model-ucretsiz.md dosyasından; gereken bir iki noktayı kendi sözünle kat.
+- Göndermeden önce dosyayı işi hiç bilmeyen biri gibi oku: tahmin etmek zorunda kaldığın yeri tamamla, tekrarı sil.
+
+## Revizyon
+
+Kullanıcının baktığı işin yanıtını yaz, yalnız etkilenen iş dosyalarını değiştir; biten ve etkilenmeyen dosyalara dokunma. Önce biten işlerin proje/is-kayitlari altındaki kayıtlarını oku; öğrenileni yalnız ilgilendirdiği işe bir cümleyle taşı. Yön kökten değiştiyse yeni bir prototip işi aç. Kayıtta sira olup plan_ozeti yoksa proje eski biçimdedir: kayıtlarını yerinde güncelle, bu biçime çevirme.
 
 $risk
 $review
-Kapanmış kusur tekrar gözlenirse yeni bulgu kimliği kullan. Düzeltmede aynı yeniden üretim testinin önce kırmızı, sonra yeşil olduğuna dair kanıt gerekli.
 
-Gerekiyorsa kod grafiği, lifecycle hafıza sorgusu, güncel kütüphane belgeleri ve kurulu skill'lerden yararlan. Araç, yöntem ve uygulama seçimini işin kanıt ihtiyacına göre yap. Kurulum kapanışında project.py check --lifecycle çalışmalı ve mevcut bağımsız inceleme, karar, öğrenim ve hafıza kapıları tamamlanmalı.
+Kapanışta project.py check --lifecycle geçmeli; bağımsız inceleme, öğrenim ve hafıza kapıları tamamlanmalı. Kod kökünde plan dışında belge üretme.

@@ -1,0 +1,239 @@
+"""Turn the orchestrator's plain plan into the records the engine checks.
+
+The plan follows ICM: one screen that points to the jobs, and one file per job that holds
+everything about it. Each fact is written once, by the orchestrator, for a reader. The queue,
+goals, ownership, questions and the final audit are derived from it and never written by hand.
+"""
+from pathlib import PurePosixPath
+import re
+import shlex
+import sys
+
+import goal
+from project_inputs import write_json
+from project_plan import (QUEUE, decision_rows, markdown_heading, markdown_lines, path_in, read,
+                          read_json, registry)
+
+PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
+RECORD_FOLDER, RECORD_CHARS = "proje/is-kayitlari", 2500
+FINAL = "son-denetim"
+TIME = re.compile(r"\((\d+) sn\)\s*$")
+FIELDS = {"zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
+LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
+AUDIT = """# Son denetim
+
+Bitmiş ürünü ilk kez gören biri gibi aç, kullan ve kullanıcının kararlarıyla karşılaştır. Ürünü değiştirme.
+Sonucu, açık sınırları ve ürünü açma yolunu proje/PLAN.md dosyasındaki Durum bölümüne en çok on satırla yaz.
+"""
+
+
+def split(repo, name):
+    """The labels above a file and the file itself."""
+    text = read(repo, name)
+    found = re.match(r"---\r?\n(.*?)\r?\n---\r?\n(.*)", text, re.S)
+    labels = {}
+    for line in (found[1] if found else "").splitlines():
+        key, colon, value = line.partition(":")
+        if line.strip() and not colon:
+            raise ValueError(f"{name}: baştaki satır 'alan: değer' olmalı: {line}")
+        if value.strip():
+            labels[key.strip()] = value.strip()
+    return labels, found[2] if found else text
+
+
+def sections(text):
+    result, title = {}, None
+    for line, outside in markdown_lines(text):
+        heading = markdown_heading(line) if outside else None
+        if heading and heading[0] <= 2:
+            title = heading[1]
+            result[title] = []
+        elif title is not None:
+            result[title].append(line)
+    return {key: "\n".join(lines).strip() for key, lines in result.items()}
+
+
+def bullets(text):
+    """List items; an indented line continues the item above it."""
+    items = []
+    for line in text.splitlines():
+        found = re.match(r"[-*] +(.*)", line)
+        if found:
+            items.append(found[1].strip())
+        elif items and line.strip():
+            items[-1] += " " + line.strip()
+    return items
+
+
+def need(name, parts, title):
+    if not parts.get(title):
+        raise ValueError(f"{name}: '## {title}' bölümü eksik veya boş.")
+    return parts[title]
+
+
+def paths(name, text):
+    found = [item for line in bullets(text) for item in re.findall(r"`([^`]+)`", line)[:1]]
+    if not found:
+        raise ValueError(f"{name}: Yazar bölümünde her dosyayı '- `yol`' biçiminde yaz.")
+    return found
+
+
+def files(repo, folder):
+    base = path_in(repo, folder)
+    return sorted(f"{folder}/{path.name}" for path in base.glob("*.md")) if base.is_dir() else []
+
+
+def question(name, key, labels, text, targets):
+    options = {}
+    for item in bullets(text):
+        choice, colon, result = item.partition(":")
+        if colon:
+            options[choice.strip()] = result.strip()
+    body = "\n".join(line for line in text.splitlines() if not re.match(r"[-*] ", line)).strip()
+    if len(options) < 2 or not body:
+        raise ValueError(f"{name}: soruyu yaz, ardından en az iki seçeneği '- ad: kullanıcının göreceği sonuç' biçiminde ver.")
+    return {"id": key, "hedefler": targets, "engelleyici": True, "soru": body, "secenekler": options,
+            "yanit": labels.get("yanit")}
+
+
+def job(repo, name):
+    labels, text = split(repo, name)
+    unknown = labels.keys() - FIELDS - {"yanit"}
+    if unknown:
+        raise ValueError(f"{name}: bilinmeyen alan: {', '.join(sorted(unknown))}")
+    key, parts = PurePosixPath(name).stem, sections(text)
+    title = next((heading[1] for line, outside in markdown_lines(text) if outside
+                  and (heading := markdown_heading(line)) and heading[0] == 1), "")
+    purpose = title.partition(" - ")[2].strip()
+    if not purpose:
+        raise ValueError(f"{name}: ilk başlık '# {key} - işin tek cümlelik amacı' olmalı.")
+    need(name, parts, "İş")
+    row = {"id": key, "spec": name, "bolum": "İş", "hedef": f"{MADE}/{key}.json", "zorluk": labels.get("zorluk", "zor"),
+           "neden": need(name, parts, "Neden"), "sahiplik": paths(name, need(name, parts, "Yazar"))}
+    row.update({field: labels[field] for field in ("yapan", "dusunme", "denetim") if field in labels})
+    row.update({target: [item.strip() for item in labels[field].split(",") if item.strip()]
+                for field, target in LISTS.items() if field in labels})
+    done = bullets(need(name, parts, "Bitti"))
+    target = goal.spec({"objective": purpose, "constraints": [],
+                        "acceptance_criteria": {f"bitti_{number}": item for number, item in enumerate(done, 1)}})
+    return row, target, (labels, parts.get("Göster"))
+
+
+def before(rows, key):
+    """The job and everything it waits for."""
+    seen, pending = set(), [key]
+    while pending:
+        name = pending.pop()
+        if name in rows and name not in seen:
+            seen.add(name)
+            pending.extend(rows[name].get("depends_on", []))
+    return seen
+
+
+def digest(repo):
+    """The plan without its status section, which the audit fills in at the end."""
+    plan = sections(read(repo, PLAN))
+    plan.pop("Durum", None)
+    return goal.json_hash([plan, {name: read(repo, name) for name in (*files(repo, JOBS), *files(repo, QUESTIONS))}])
+
+
+def choice(entries, topic, text, targets, decisions):
+    """Verified reasons are never rewritten; a changed one replaces the last by reference."""
+    last = next((entry for entry in reversed(entries) if entry["konu"] == topic), None)
+    if last and last["karar"] == text and not set(last["hedefler"]) - set(targets):
+        return entries
+    entry = {"id": f"{topic}-{sum(item['konu'] == topic for item in entries) + 1}", "konu": topic, "karar": text,
+             "gerekce": f"Nedeni {PLAN} içinde kararla birlikte yazıldı.", "hedefler": targets, "karar_atiflari": decisions,
+             "elenen_secenekler": {}, "secenek_yok_gerekcesi": "Sade planda yalnız seçilen yol ve nedeni yazılır."}
+    return [*entries, {**entry, **({"gecersiz_kildigi": [last["id"]]} if last else {})}]
+
+
+def build(repo):
+    """Everything the engine needs, worked out in memory first so a mistake writes nothing."""
+    record, plan = registry(repo), sections(read(repo, PLAN))
+    decisions = [row["path"] for row in decision_rows(repo, record=record)]
+    for title in ("Aç", "Düzen", "Bölme"):
+        need(PLAN, plan, title)
+    built = [job(repo, name) for name in files(repo, JOBS)]
+    if not built:
+        raise ValueError(f"{JOBS} altında iş dosyası yok.")
+    rows = {row["id"]: row for row, _, _ in built}
+    old = {row["id"]: row for row in record.get("sira", [])}
+    repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
+    for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
+        added = [name for name in old.get(key, {}).get("depends_on", []) if name in repairs]
+        if added:
+            row["depends_on"] = [*row.get("depends_on", []), *added]
+    outside = {}
+    for item in bullets(plan.get("Kapsam dışı", "")):
+        found = re.match(r"`([^`]+)`\s*:\s*(.+)", item)
+        if not found:
+            raise ValueError(f"{PLAN}: Kapsam dışı satırı '- `karar yolu`: neden' olmalı.")
+        outside[found[1]] = found[2]
+    missing = set(decisions) - set(outside) - {name for row in rows.values() for name in row.get("karar_atiflari", [])}
+    if missing:
+        raise ValueError("Hiçbir işin göstermediği karar dosyası: " + ", ".join(sorted(missing)))
+    asked = []
+    for row, _, (labels, text) in built:
+        if text:
+            row["gosterim"] = "bakis-" + row["id"]
+            later = [key for key in (*repairs, *rows, FINAL) if key not in before({**repairs, **rows}, row["id"])]
+            asked.append(question(row["spec"], row["gosterim"], labels, text, later))
+    for name in files(repo, QUESTIONS):
+        labels, text = split(repo, name)
+        targets = [item.strip() for item in labels.get("isler", "").split(",") if item.strip()]
+        asked.append(question(name, PurePosixPath(name).stem, labels, text, targets))
+    checks = []
+    for item in bullets(plan.get("Kontroller", "")):
+        found = re.match(r"([^`:]+):\s*`([^`]+)`\s*(\(\d+ sn\))?\s*$", item)
+        if not found:
+            raise ValueError(f"{PLAN}: Kontroller satırı '- ad: `komut` (60 sn)' olmalı: {item}")
+        argv = shlex.split(found[2])
+        checks.append({"name": found[1].strip(), "argv": [sys.executable if argv[0] in ("python", "python3", "py") else argv[0],
+                                                          *argv[1:]],
+                       **({"timeout_seconds": int(TIME.search(found[3])[1])} if found[3] else {})})
+    audit = {"id": FINAL, "spec": f"{MADE}/{FINAL}.md", "hedef": f"{MADE}/{FINAL}.json", "tur": "son-denetim", "denetim": "tam",
+             "karar_atiflari": [name for name in decisions if name not in outside]}
+    targets = {row["hedef"]: target for row, target, _ in built}
+    targets[audit["hedef"]] = goal.spec({
+        "objective": "Bitmiş ürünü aç, kullan ve kullanıcının kararlarıyla karşılaştır.", "constraints": [],
+        "acceptance_criteria": {"acilis": f"Ürün {PLAN} dosyasındaki Aç bölümünün yoluyla açıldı ve ana işi yapıldı."}})
+    ledger = f"{MADE}/sistem-kararlari.json"
+    entries = read_json(repo, ledger) if path_in(repo, ledger).exists() else []
+    everything = [*repairs, *rows, FINAL]
+    for topic, title in (("proje_duzeni", "Düzen"), ("is_bolumu", "Bölme")):
+        entries = choice(entries, topic, plan[title], everything, decisions)
+    status = lambda row: {**row, **({"durum": old[row["id"]]["durum"]} if "durum" in old.get(row["id"], {}) else {})}
+    record.update(
+        kayitlar={"sorular": f"{MADE}/sorular.json", "bulgular": f"{MADE}/bulgular.json",
+                  "bulgu_girdileri": "proje/bulgu-girdileri.json", "sistem_kararlari": ledger, "devir": PLAN,
+                  "duzeltmeler": f"{MADE}/duzeltmeler"},
+        sira=[*repairs.values(), *(status(row) for row in rows.values()), status(audit)],
+        kapsam_disi=outside, urun_kontrolleri=checks, plan_ozeti=digest(repo))
+    return record, targets, asked, entries, audit
+
+
+def compile_plan(repo):
+    record, targets, asked, entries, audit = build(repo)
+    path = path_in(repo, audit["spec"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(AUDIT, encoding="utf-8", newline="\n")
+    for name, value in (*targets.items(), (record["kayitlar"]["sorular"], asked), (record["kayitlar"]["sistem_kararlari"], entries)):
+        write_json(repo, name, value)
+    for name in ("bulgular", "bulgu_girdileri"):
+        if not path_in(repo, record["kayitlar"][name]).exists():
+            write_json(repo, record["kayitlar"][name], [])
+    write_json(repo, QUEUE, record)
+    return [row["id"] for row in record["sira"]]
+
+
+def verify(repo, record, done):
+    if record.get("plan_ozeti") is None:
+        return  # A project set up before this plan format keeps its own records.
+    if digest(repo) != record["plan_ozeti"]:
+        raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
+    for row in record["sira"]:
+        path = path_in(repo, f"{RECORD_FOLDER}/{row['id']}.md")
+        if row["id"] not in done and path.is_file() and len(path.read_text(encoding="utf-8-sig")) > RECORD_CHARS:
+            raise ValueError(f"{RECORD_FOLDER}/{row['id']}.md en çok {RECORD_CHARS} harf olmalı. Yalnız sonraki işin "
+                             "ve kullanıcının bilmesi gerekeni bırak.")
