@@ -194,6 +194,13 @@ class WorkerDrafts(Base):
                                   lambda *args: None)
             self.assertEqual((len(self.tasks), native["goal_id"] in state["worker_drafts"]), (tried, bool(tried)))
 
+    def test_a_job_given_open_source_is_not_drafted_where_it_cannot_be_opened(self):
+        state = self.plan()
+        row = {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "kaynaklar": ["github.com/a/b"]}
+        project_workers.draft(self.root, self.repo, state, row, {"goal_id": "a" * 64, "history": []}, time.monotonic() + 60,
+                              lambda *args: None)
+        self.assertEqual(self.tasks, [])
+
     def test_a_draft_that_broke_off_halfway_still_counts_as_free_work(self):
         state, row = self.plan(), {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "hassas": False}
         row["sahiplik"] = [OWNED]

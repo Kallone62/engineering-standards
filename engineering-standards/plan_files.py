@@ -23,9 +23,10 @@ FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 RESEARCH = "Araştırma"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
-ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[\w-]+)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
+ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[^\W\d][\w-]*)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
 RAW_FILES = "raw.githubusercontent.com"
 CODE_HOSTS = ("github.com", RAW_FILES, "gitlab.com", "bitbucket.org", "codeberg.org")
+NOT_OWNERS = ("topics", "orgs", "search", "explore", "marketplace", "trending", "collections", "sponsors", "features", "users")
 SOURCE_FORM = ("Her kaynak ayrı satırda: '- `https://...` | `okunan dosya veya bölüm` | alındı: ne' ya da "
                "'... | alınmadı: neden'.")
 AUDIT = """# Son denetim
@@ -198,18 +199,19 @@ def origin(address):
         return ""
     host, parts = found[1].casefold(), [part for part in found[2].casefold().split("/") if part]
     if host in CODE_HOSTS:
-        if len(parts) < 2:
+        if len(parts) < 2 or parts[0] in NOT_OWNERS:
             return ""
         host, parts = "github.com" if host == RAW_FILES else host, parts[:2]
     return "/".join([host, *parts]).removesuffix(".git")
 
 
 def research(plan):
-    """What was read before planning, as the alternatives of the decisions it led to. Only the trace can be checked here."""
+    """What was read before planning, as the alternatives of the decisions it led to, and the address of each source
+    something was taken from. Only the trace can be checked here."""
     if RESEARCH not in plan:
         raise ValueError(f"{PLAN}: planlamada araştırma açık ama '## {RESEARCH}' bölümü bulunamadı; başlık satırı tam olarak "
                          f"'## {RESEARCH}' olmalı. {SOURCE_FORM}")
-    taken, rejected, origins, nothing = [], {}, set(), False
+    taken, rejected, sources, nothing = [], {}, {}, False
 
     def reject(name, reason):
         rejected[name] = "; ".join(dict.fromkeys(filter(None, (rejected.get(name), reason))))
@@ -222,32 +224,47 @@ def research(plan):
         source = origin(found[1].strip()) if found else ""
         if not source:
             raise ValueError(f"{PLAN}: {RESEARCH} bölümünde okunamayan satır: {item}. {SOURCE_FORM}")
-        origins.add(source)
+        sources.setdefault(source, "")
         name = f"{found[1].strip()} ({found[2].strip()})"
         if "mad" in found[3].casefold():
             reject(name, found[4])
         else:
             taken.append(f"{name}: {found[4]}")
-    if len(origins) < 2:
-        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, {len(origins)} var. Aynı deponun "
+            sources[source] = found[1].strip()
+    if len(sources) < 2:
+        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, {len(sources)} var. Aynı deponun "
                          f"dosyaları tek kaynaktır. {SOURCE_FORM}")
     if bool(taken) == nothing:
         raise ValueError(f"{PLAN}: {RESEARCH} bölümünde ya en az bir kaynak 'alındı' olmalı ya da hiçbirinden bir şey "
                          "alınmadıysa '- hiçbiri: neden sıfırdan yazıldığı' satırı bulunmalı; ikisi birlikte olmaz.")
     if rejected:
-        return {"elenen_secenekler": rejected}
-    return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}
+        return {"elenen_secenekler": rejected}, sources
+    return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}, sources
+
+
+def handed_out(repo, sources):
+    """Which studied sources each job file points at; what was taken must reach the job that builds it."""
+    given = {}
+    for name in files(repo, JOBS):
+        found = {origin(address.rstrip(".,;:!?)]*\"")) for address in re.findall(r"https?://[^\s`<>|'’]+", read(repo, name))}
+        given[name] = [source for source in sources if source in found]
+    lost = [address for source, address in sources.items() if address and not any(source in row for row in given.values())]
+    if lost:
+        raise ValueError(f"{PLAN}: 'alındı' denen kaynak hiçbir işe verilmemiş: {', '.join(lost)}. Parçayı yazacak işin {JOBS} "
+                         "altındaki dosyasına kaynağın adresini, okunacak dosyayı ve lisansını yaz.")
+    return given
 
 
 def studied_sources(plan, state):
     """Only a planning turn that was asked for research is refused without it."""
     if researching(state):
-        return research(plan)
+        return research(plan)[0]
     if state.get("research") and not state.get("setup"):
         try:
-            return research(plan)
-        except ValueError:
-            pass  # The accepted decisions stay as they are.
+            return research(plan)[0]
+        except ValueError as exc:
+            if RESEARCH in plan:  # The accepted decisions stay as they are.
+                print(f"Uyarı: {RESEARCH} bölümü okunamadığı için kararlara işlenmedi. {exc}", file=sys.stderr)
     return None
 
 
@@ -283,6 +300,10 @@ def build(repo, state):
     if not built:
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
+    given = handed_out(repo, research(plan)[1]) if researching(state) else None
+    for key, row in rows.items():  # Outside such a turn every job keeps the sources it was given.
+        if kept := old.get(key, {}).get("kaynaklar") if given is None else given[row["spec"]]:
+            row["kaynaklar"] = kept
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
         added = [name for name in old.get(key, {}).get("depends_on", []) if name in repairs]
@@ -376,7 +397,7 @@ def verify(repo, record, state=None):
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
     if researched:
-        research(sections(read(repo, PLAN)))
+        handed_out(repo, research(sections(read(repo, PLAN)))[1])
     rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)

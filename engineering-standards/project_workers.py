@@ -113,6 +113,7 @@ def draft(root, repo, state, row, native, deadline, store):
     if entry is None:
         # The user rejected a free model's screen and liked the same words done by Opus.
         if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
+                or row.get("kaynaklar")  # A free lane cannot open them.
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
         reason = kept_private(root, repo, state)

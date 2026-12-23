@@ -40,15 +40,16 @@ Planı yazmadan önce aynı işi yapan açık kaynak çözümleri ara, ilgili ko
 - `https://<başka kaynak>` | `<okuduğun bölüm>` | alınmadı: <neden>
 ```
 
-Yalnız gerçekten okuduğunu yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan parçayı kullanacak işin dosyasında kaynağı ve lisansını göster.
+Yalnız gerçekten okuduğunu yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan her parça için, onu yazacak işin dosyasına kaynağın adresini, okunacak dosyayı ve lisansını yaz; hiçbir işe verilmeyen kaynak planı durdurur. O işe yalnız bu kaynağın sitesini okuma izni açılır: işi yapan verilen dosyayı ve bağlı olduklarını okuyup yararlanır, web'de arama yapmaz.
 
 """
 
 
 def researching(state):
-    """A planning turn ends with the choice it started with; only switching research off reaches a turn already open."""
-    definition = (state.get("setup") or {}).get("definition", {})
-    return bool(state.get("research")) and RESEARCH_CRITERION in definition.get("acceptance_criteria", {})
+    """A planning turn ends with the choice it started with; only switching research off reaches a turn already open, for good."""
+    setup = state.get("setup") or {}
+    return (bool(state.get("research")) and not setup.get("arastirma_kapandi")
+            and RESEARCH_CRITERION in setup.get("definition", {}).get("acceptance_criteria", {}))
 
 
 def template(name):
@@ -393,9 +394,9 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False):
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor.",
                           **({RESEARCH_CRITERION: (
                               "PLAN.md Araştırma bölümünde gösterilen dosya veya bölüm, o kaynaktan alındığı ya da alınmadığı "
-                              "söylenen şeyi gerçekten içeriyor. Her kaynağı web'de aç; iddia kaynakla veya planla çelişiyorsa "
-                              "reddet. Ağ hatası veya kapalı erişim yüzünden açamadığını findings alanına yaz, yalnız bu "
-                              "nedenle reddetme. "
+                              "söylenen şeyi gerçekten içeriyor. Web aracın varsa her kaynağı aç; iddia kaynakla veya planla "
+                              "çelişiyorsa reddet. Web aracın yoksa ya da kaynak açılamıyorsa bunu findings alanına yaz, yalnız "
+                              "bu nedenle reddetme. "
                               "project_setup.research_required false ise kullanıcı araştırmayı kapatmıştır, ölçüt geçer.")}
                              if research else {})}})
 

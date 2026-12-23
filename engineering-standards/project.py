@@ -190,6 +190,8 @@ def execute(root, repo, args, started):
             store(root, repo, state)  # A run that stops early must not lose the user's choice.
         if args.research is not None:
             state["research"] = args.research
+            if pending and not args.research:
+                pending["arastirma_kapandi"] = True  # Switching it on again reaches the next planning turn.
             store(root, repo, state)
         elif args.action == "init" and not state["plan"] and not pending:
             state.setdefault("research", True)

@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -11,7 +13,7 @@ import project_inputs
 import project_repairs
 import goal_roles
 from project_plan import QUEUE, check, queue_rows, registry, round_summary, sha_file
-from project_runtime import load
+from project_runtime import contracts, load
 import test_project
 from test_project_roles import only_own_tests
 
@@ -38,6 +40,7 @@ Dükkâncı günü bir bakışta görsün.
 ## İş
 Oku: `kararlar/urun.md`.
 Kayıt girme ve toplam. Giriş ekranı istenmiyor.
+Yararlan: `https://github.com/ornek/kasa/blob/main/src/toplam.js` (MIT).
 ## Kullanıcının sözleri
 - `kararlar/urun.md`: Görünüş
 - `kararlar/ornekler/kasa.PNG`
@@ -266,16 +269,56 @@ class PlainPlan(unittest.TestCase):
         self.assertEqual([len(group) for group in names], [1] * len(same))
         self.assertEqual(len(set.union(*names)), len(same))
         for address in ("ornek/kasa", "github.com/google/re2", "kararlar/urun.md", "n/a", "yok/yok", "../..", "https://github.com/ornek",
-                        "https://github.com/<sahip>/<depo>", "https://...", "https://localhost/a"):
+                        "https://github.com/<sahip>/<depo>", "https://github.com/topics/kasa", "https://192.168.1.1/a", "https://...", "https://localhost/a"):
             self.assertEqual(plan_files.origin(address), "", address)
 
     def test_no_reason_is_lost_from_the_record(self):
         line = "- `https://github.com/a/b` | `x` | alınmadı: "
-        found = plan_files.research({"Araştırma": line + "birinci\n" + line + "ikinci\n- `https://github.com/c/d` | `y` | alınmadı: üçüncü\n"
+        found, sources = plan_files.research({"Araştırma": line + "birinci\n" + line + "ikinci\n- `https://github.com/c/d` | `y` | alınmadı: üçüncü\n"
                                                   "- hiçbiri: ihtiyaç tek sayfa"})
         self.assertEqual(found, {"elenen_secenekler": {
             "https://github.com/a/b (x)": "birinci; ikinci", "https://github.com/c/d (y)": "üçüncü",
             "İncelenen kaynaklardan parça almak": "ihtiyaç tek sayfa"}})
+        self.assertEqual(sources, {"github.com/a/b": "", "github.com/c/d": ""})
+
+    def test_a_source_reaches_the_job_that_builds_it_and_only_its_site_is_opened_there(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        github = ["github.com", "raw.githubusercontent.com"]
+
+        def sites():
+            rows = queue_rows(self.repo)[0]
+            desks = [project_repairs.job_desk(self.repo, {**PLANNING, "paths": registry(self.repo)["kayitlar"]}, name, rows) for name in rows]
+            self.assertFalse([desk for desk in desks if "web" in desk["araclar"]])
+            return [desk["siteler"] for desk in desks]
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertEqual(sites(), [github, [], []])
+        rows = queue_rows(self.repo)[0]
+        told = clean_session.with_choices(self.repo, {"constraints": []}, rows["01_prototip"], rows)["constraints"][-1]
+        self.assertIn("(github.com, raw.githubusercontent.com)", told)
+        self.assertIn("Web'de arama yapma", told)
+        repair = project_repairs.repair_row({"id": "x", "spec": "01_prototip"}, registry(self.repo)["kayitlar"], rows["01_prototip"])
+        self.assertEqual(clean_session.sites_of(repair, rows), github)
+        before = contracts(self.repo, rows)
+        bare = {name: {key: value for key, value in row.items() if key != "kaynaklar"} for name, row in rows.items()}
+        self.assertEqual(contracts(self.repo, bare), before)  # Finished work is not redone because its sources changed.
+        for state in ({"research": False, "setup": None}, {"research": True, "setup": None}, {**PLANNING, "research": False}):
+            plan_files.compile_plan(self.repo, state)  # The owner's answer or a changed switch takes nothing back.
+            self.assertEqual((sites()[0], contracts(self.repo, queue_rows(self.repo)[0])), (github, before))
+        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: `kasa.js`.", "Oku: `kasa.js`, [defter](https://www.github.com/Baska/defter)."))
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertEqual(sites()[1], github)
+        for text in (FIRST.replace("ornek/kasa", "ornek/kasalar"), FIRST.replace("https://github.com/ornek", "ornek")):
+            self.write("proje/isler/01_prototip.md", text)
+            with self.assertRaisesRegex(ValueError, "hiçbir işe verilmemiş: https://github.com/ornek/kasa\\."):
+                plan_files.compile_plan(self.repo, PLANNING)
+
+    def test_without_research_an_address_in_a_job_changes_nothing(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        for state in (None, {**PLANNING, "research": False}, {"research": True, "setup": None}):
+            plan_files.compile_plan(self.repo, state)
+            rows = queue_rows(self.repo)[0]
+            self.assertFalse([row for row in rows.values() if "kaynaklar" in row])
+            self.assertEqual(clean_session.desk(self.repo, rows["01_prototip"], rows)["siteler"], [])
 
     def test_what_was_not_taken_becomes_the_rejected_options_of_the_decisions(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -288,6 +331,7 @@ class PlainPlan(unittest.TestCase):
         plan_files.compile_plan(self.repo, PLANNING)
         self.assertEqual(self.made("sistem-kararlari.json"), entries)
         self.write("proje/PLAN.md", PLAN + SOURCES.replace("alınmadı: sürekli açık sunucu istiyor", "alındı: gün sonu özeti"))
+        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: `kasa.js`.", "Oku: `kasa.js`, `https://github.com/baska/defter`."))
         plan_files.compile_plan(self.repo, PLANNING)
         check(self.repo, state=PLANNING, setup=True)
         last = self.made("sistem-kararlari.json")[-1]
@@ -316,7 +360,9 @@ class PlainPlan(unittest.TestCase):
         plan_files.compile_plan(self.repo, between)  # The owner's answer is no planning turn.
         entries = self.made("sistem-kararlari.json")
         self.write("proje/PLAN.md", PLAN + "## Araştırma\nKullanıcıyla konuşuldu.\n")
-        plan_files.compile_plan(self.repo, between)  # A note under that heading is no reason to stop a finished plan.
+        with redirect_stderr(StringIO()) as said:  # A note under that heading is no reason to stop a finished plan.
+            plan_files.compile_plan(self.repo, between)
+        self.assertIn("Uyarı: Araştırma bölümü okunamadığı için kararlara işlenmedi.", said.getvalue())
         check(self.repo, state=between)
         self.assertEqual(self.made("sistem-kararlari.json"), entries)
         with self.assertRaisesRegex(ValueError, "0 var"):
@@ -338,7 +384,7 @@ class PlainPlan(unittest.TestCase):
         self.assertEqual(asked["acceptance_criteria"].keys() - plain["acceptance_criteria"].keys(), {"arastirma"})
         example = asked["constraints"][0].split("```\n")[3]
         self.assertTrue(example.startswith("## Araştırma"))
-        for blank, filled in (("<sahip>/<depo>", "a/b"), ("<başka kaynak>", "site.org/belge")):
+        for blank, filled in (("<sahip>/<depo>", "ornek/kasa"), ("<başka kaynak>", "site.org/belge")):
             example = example.replace(blank, filled)
         self.write("proje/PLAN.md", PLAN + example)
         plan_files.compile_plan(self.repo, PLANNING)

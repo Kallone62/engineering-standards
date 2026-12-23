@@ -116,8 +116,20 @@ class CleanSession(unittest.TestCase):
         self.assertTrue(argv[argv.index("--tools") + 1].endswith(",WebSearch,WebFetch"))
         self.assertIn("WebFetch", settings["permissions"]["allow"])
         self.assertEqual(servers, {})
-        argv, _, _, _ = self.options({"id": "a"})
+        argv, _, settings, _ = self.options({"id": "a"})
         self.assertNotIn("Web", argv[argv.index("--tools") + 1])
+        self.assertNotIn("Web", json.dumps(settings["permissions"]))
+
+    def test_a_job_given_open_source_reads_only_its_sites_and_cannot_search(self):
+        rules = lambda settings: [rule for rule in settings["permissions"]["allow"] if rule.startswith("Web")]
+        given = {"id": "a", "kaynaklar": ["github.com/a/b", "github.com/c/d", "site.org/belge"]}
+        argv, _, settings, _ = self.options(given)
+        self.assertEqual(argv[argv.index("--tools") + 1], clean_session.TOOLS + ",WebFetch")
+        self.assertEqual(rules(settings), [f"WebFetch(domain:{site})" for site in
+                                           ("github.com", "raw.githubusercontent.com", "site.org", "www.site.org")])
+        argv, _, settings, _ = self.options({**given, "araclar": ["web"]})  # The orchestrator opened the whole web itself.
+        self.assertEqual((argv[argv.index("--tools") + 1], rules(settings)),
+                         (clean_session.TOOLS + ",WebSearch,WebFetch", ["WebSearch", "WebFetch"]))
 
 
 if __name__ == "__main__":

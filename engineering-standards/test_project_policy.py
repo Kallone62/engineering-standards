@@ -111,7 +111,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
             self.assertEqual(asked, "## Araştırma" in native["spec"]["constraints"][0])
             self.write("proje/PLAN.md", plain.PLAN.split("## Kontroller")[0] + "## Kontroller\n- Açılıyor: `python ac.py`\n"
                        + (plain.SOURCES if asked else ""))
-            self.write("proje/isler/01_ozet.md", plain.SECOND.replace("02_rapor", "01_ozet").replace("once: 01_prototip", "once:").replace(
+            self.write("proje/isler/01_ozet.md", (plain.SECOND + "- Kaynak: https://github.com/ornek/kasa, MIT.\n").replace("02_rapor", "01_ozet").replace("once: 01_prototip", "once:").replace(
                 "zorluk: kolay", "zorluk: zor\nkararlar: " + ", ".join(row["path"] for row in registry(repo)["kararlar"])))
             plain.plan_files.compile_plan(repo, project.load(root, repo))
         return self.receipt(native)
@@ -140,6 +140,22 @@ class ProjectApprovals(fixtures.ProjectFixture):
         feedback = self.write("geri.md", "Bir satır daha.\n")
         status, desks = self.command("revise", "--feedback", feedback)
         self.assertEqual((status, desks[0][0], "web" in desks[0][1]), ("ready", True, True))
+
+    def test_switched_off_during_a_turn_it_stays_off_until_the_next_one(self):
+        def broken(*args):
+            raise goal.BudgetExhausted("süre bitti")
+        self.assertEqual(self.init_command(attempt=broken)[0], "budget_exhausted")
+
+        def without(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+            return self.receipt(native)
+        with patch.object(project_runtime, "approve_product", side_effect=broken):
+            self.assertEqual(self.command("run", "--no-research", attempt=without)[0], "budget_exhausted")
+        self.assertIsNotNone(project.load(self.root, self.repo)["setup"])
+        status, desks = self.command("run", "--research", attempt=without)
+        self.assertEqual((status, [setup for setup, _ in desks if setup]), ("ready", []))
+        self.assertIs(project.load(self.root, self.repo)["research"], True)
 
     def test_the_reviewer_is_told_whether_research_is_still_asked(self):
         seen = []
