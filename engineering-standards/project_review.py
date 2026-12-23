@@ -24,7 +24,8 @@ def needed(state, key, row):
         return True
     if mode(state) == "kapali":
         return False
-    free = any(entry["is"] == key and entry["durum"] == "alindi" for entry in state.get("worker_drafts", {}).values())
+    free = any(entry["is"] == key and (entry["durum"] == "alindi" or entry["durum"] == "olmadi" and entry.get("dosyalar"))
+               for entry in state.get("worker_drafts", {}).values())
     screen = any(name.lower().endswith(SCREEN_FILES) for name in row.get("sahiplik", []))
     return bool(free or screen or row.get("tur") in ("son-denetim", "duzeltme") or row.get("ekran") or row.get("hassas", True))
 

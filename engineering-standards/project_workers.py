@@ -147,7 +147,9 @@ def draft(root, repo, state, row, native, deadline, store):
             else:
                 entry["durum"] = record["status"]
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-            entry.update(durum="olmadi", neden=str(exc)[:500])
+            # A copy that broke off halfway leaves the free model's files behind.
+            left = [name for name, old in entry["onceki"].items() if digest(path_in(repo, name)) != old]
+            entry.update(durum="olmadi", neden=str(exc)[:500], dosyalar=left)
         store(root, repo, state)
         print("Ücretsiz taslak:", row["id"], "-", entry["durum"], entry.get("model", entry.get("neden", "")), flush=True)
         try:
