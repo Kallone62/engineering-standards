@@ -7,7 +7,7 @@ import struct
 
 from project_escalation import SETUP
 from project_inputs import existing_files
-from project_modules import SCREEN_FILES
+from project_modules import SCREEN_FILES, belongs
 from project_plan import DIGEST, matches, path_in
 
 MODES = ("kapali", "orta", "max")
@@ -71,8 +71,7 @@ def strayed(repo, native):
     before, after = native["onceki"], existing_files(repo)
     own = {name.casefold() for name in native["desk"]["yazabilir"]}
     changed = [name for name in {**before, **after} if list(before.get(name, [])) != list(after.get(name, []))
-               and name.casefold() not in own and not name.startswith(".engineering")
-               and not any(name.casefold().startswith(item) for item in own if item.endswith("/"))]
+               and not belongs(name, own) and not name.startswith(".engineering")]
     return sorted({*earlier, *changed})
 
 

@@ -198,6 +198,20 @@ class JobClose(LifecycleFixture):
                 self.assertEqual(self.event("Stop", stop_hook_active=True), {})
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
+    def test_a_repaired_file_is_not_reported_again_by_a_closing_that_broke_off(self):
+        self.prepare()
+        self.goal.update(measure(self.repo))
+        goal.store(self.root, self.repo, self.goal)
+        path = self.repo / "yeni.py"
+        path.write_text("x\n" * (LIMIT + 1), encoding="utf-8")
+        self.work()
+        self.event("Stop")
+        self.assertEqual((self.closed()["dosya_asimi"], "yeni.py" in self.closed()["dosya_boyu"]), (1, True))
+        path.write_text("x\n", encoding="utf-8")
+        # Not handed in again, so this closing ends before the files are measured.
+        self.assertIn("Stale or invalid learning submission", str(self.event("Stop", stop_hook_active=True)))
+        self.assertEqual({"dosya_boyu", "dosya_asimi"} & {*life.load(self.path), *self.closed()}, set())
+
     def test_a_long_record_does_not_hide_a_failing_check(self):
         self.prepare()
         self.work(text="kirmizi", record="x" * (RECORD_CHARS + 1))

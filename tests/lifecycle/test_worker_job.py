@@ -109,9 +109,13 @@ class WorkerJob(LifecycleFixture):
         self.assertEqual((state["status"], turns), ("stalled", 3))
         self.assertIn("uzun.py 900 satır, sınırı 500", state["reason"])  # What the next planner reads.
 
+    def test_a_long_file_that_only_moves_by_a_line_is_a_stall(self):
+        state, turns = self.oversized([900, 901, 900, 901, 900])
+        self.assertEqual((state["status"], turns), ("stalled", 3))
+
     def test_a_long_file_that_keeps_shrinking_is_no_stall(self):
-        state, turns = self.oversized([900, 900, 800, 700, LIMIT])
-        self.assertEqual((state["status"], turns), ("completed", 5), state.get("reason"))
+        state, turns = self.oversized([900, 900, 800, 700, 701, 699, LIMIT])
+        self.assertEqual((state["status"], turns), ("completed", 7), state.get("reason"))
 
     def test_older_unreviewed_notes_do_not_hold_a_finished_job(self):
         """Another session's leftover note is preserved; one that appears during the turn still counts."""

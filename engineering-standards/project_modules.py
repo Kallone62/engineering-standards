@@ -21,7 +21,7 @@ SOURCE = (*CODE, *SCREEN_FILES, ".mjs", ".cjs", ".mts", ".cts", ".h", ".hpp", ".
 # The engine's own folders, other people's code, what a build wrote and what is long by nature.
 OUTSIDE = re.compile(r"^(proje|engineering-state)/|(^|/)(node_modules|vendor|third_party|dist|build|migrations)/|\.min\.[a-z]+$|\.d\.ts$", re.I)
 # A generator says so in a comment at the top; the same words on a screen are the product's own text.
-GENERATED = re.compile(rb"\s*(//|#|/?\*|<!--|--).*(@generated|do not edit)", re.I)
+GENERATED = re.compile(rb"\s*(//|#|/?\*|<!--|--).*((?i:@generated)|DO NOT EDIT)")
 NUMBERED = re.compile(r"(.+?)[._ -](?:part|par[cç]a)[._ -]?\d+", re.I)
 
 
@@ -54,30 +54,44 @@ def measure(repo, known=()):
     return result
 
 
+def belongs(name, own):
+    """Whether a file is one of a job's own, or lies in a folder of its own; the job's names come in casefolded."""
+    return name.casefold() in own or any(name.casefold().startswith(item) for item in own if item.endswith("/"))
+
+
+def allowed(sizes, before, began, lost, most):
+    """The limit of every file. A new file may be a lost one under another name, and each lost file is spent once."""
+    limits = {name: max(most, before[began[name.casefold()]]) if name.casefold() in began else most for name in sizes}
+    fresh = sorted((name for name in sizes if name.casefold() not in began), key=sizes.get, reverse=True)
+    for name, size in zip(fresh, sorted((before[gone] for gone in lost), reverse=True)):
+        limits[name] = max(most, size)
+    return limits
+
+
 def outgrown(repo, native):
-    """What keeps the job open: files past a limit, and long files continued under a part number."""
+    """What keeps the job open, and by how much in all: files past a limit, and long files continued under a part number."""
     if "satirlar" not in native:  # Not a product job, or a session that began before this rule.
-        return ""
+        return "", 0
     began = {name.casefold(): name for name in native["satirlar"]}
     lost = [name for name in began.values() if not (repo / name).exists()]
     planned = (native.get("desk") or {}).get("yazabilir")
     own = None if planned is None else {name.casefold() for name in planned}
-    after, gaps = measure(repo, began.values()), []
+    after, gaps, over = measure(repo, began.values()), [], 0
     # A session that began before characters were counted is held to its lines only.
-    measures = [(key, most, unit, native[key], after[key]) for key, most, unit in MEASURES if key in native]
+    measures = [(most, unit, native[key], after[key], allowed(after[key], native[key], began, lost, most))
+                for key, most, unit in MEASURES if key in native]
     for name in after["satirlar"]:
         old = began.get(name.casefold())
-        if old and own is not None and name.casefold() not in own:
+        if old and own is not None and not belongs(name, own):
             continue  # The job may not touch this file, so it cannot repair it either.
-        for _, most, unit, before, now in measures:
-            # A new file may be an old one under another name or in another folder.
-            limit = max(most, before[old]) if old else max(most, *(before[gone] for gone in lost), 0)
-            if now[name] > limit:
-                gaps.append(f"{name} {spoken(now[name])} {unit}, sınırı {spoken(limit)}")
+        for _, unit, _, now, limits in measures:
+            if now[name] > limits[name]:
+                gaps.append(f"{name} {spoken(now[name])} {unit}, sınırı {spoken(limits[name])}")
+                over += now[name] - limits[name]
         path = PurePosixPath(name)
         numbered = NUMBERED.fullmatch(path.stem)
         if numbered and not old and name.casefold() not in (own or ()) and path.name not in map(os.path.basename, lost):
             first = path.with_name(numbered[1] + path.suffix).as_posix()
-            if any(max(before.get(first, 0), now.get(first, 0)) >= most * 0.8 for _, most, _, before, now in measures):
+            if any(max(before.get(first, 0), now.get(first, 0)) >= most * 0.8 for most, _, before, now, _ in measures):
                 gaps.append(f"{name}, {first} dosyasının numaralı devamı; sorumluluğunu söyleyen bir ad ve içerik ver")
-    return "Dosya boyu: " + "; ".join(gaps) + ". Sınırı tutturmak için bölme, sorumluluğa göre ayır." if gaps else ""
+    return "Dosya boyu: " + "; ".join(gaps) + ". Sınırı tutturmak için bölme, sorumluluğa göre ayır." if gaps else "", over
