@@ -8,13 +8,16 @@ import subprocess
 
 import assurance
 import goal
+import goal_worker
 from project_inputs import portable_decision_name
 from project_plan import decision_rows, path_in, read, read_json
 
 WAKE_SECONDS = 300
 # The user reads no code: choices made in their place must be findable, not buried in a change list.
-RECORD = ("ne yaptın ve bunu seçerken ne düşündün; sözleşmeden nerede ve neden ayrıldın; kullanıcının yerine neyi seçtin; "
-          "neyi sınamadın; sonraki işleri etkileyen ne fark ettin. Seni üründen değil motorun kendisinden gelen bir şey "
+RECORD_CHARS = 2500
+RECORD = ("ne yaptın ve neden; sözleşmeden nerede ve neden ayrıldın; kullanıcının yerine neyi seçtin; neyi denemedin; "
+          f"sıradaki işin bilmesi gereken ne. En çok on beş satır ve {RECORD_CHARS} harf yaz; sığmıyorsa bunlardan birini "
+          "atma, ayrıntısını kısalt. Seni üründen değil motorun kendisinden gelen bir şey "
           "yavaşlattıysa (çelişen talimat, eksik izin, çalışmayan araç) onu 'Motor:' ile başlayan ayrı bir satıra yaz; yoksa yazma.")
 NOTE_CHARS = 600
 SYSTEM = (
@@ -45,6 +48,20 @@ def record_path(locations, key):
     if name != key:
         name += "-" + goal.json_hash(key)[:8]
     return (PurePosixPath(locations["devir"]).parent / "is-kayitlari" / (name + ".md")).as_posix()
+
+
+def long_note(repo, state):
+    """Ask the agent that is still open to shorten its own record, once per job. The length never stops the project."""
+    name = (state.get("desk") or {}).get("kayit")
+    if not name or goal_worker.first_turn(state) or any(row.get("long_note") for row in state["history"]):
+        return ""
+    path = path_in(repo, name)
+    size = len(path.read_text(encoding="utf-8-sig", errors="replace")) if path.is_file() else 0
+    if size <= RECORD_CHARS:
+        return ""
+    return (f"{name} {size} harf; en çok {RECORD_CHARS} harfe kendin kısalt. Ne yaptığın, nedeni, kullanıcının yerine seçtiğin, "
+            "denemediğin ve sıradaki işin bilmesi gereken kalsın. Sonra öğrenim teslimini güncel sürümle yeniden gönderip "
+            "bitir. Bu uyarı bir kez gelir")
 
 
 def reviewer_questions(history):

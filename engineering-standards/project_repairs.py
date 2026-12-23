@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 import re
 
 import goal
+from goal_roles import REVIEWER_ONLY
 from project_inputs import REVIEW, RISK, template, write_json, write_once
 from clean_session import desk
 from project_orchestrator import RECORD, record_path
@@ -43,6 +44,8 @@ def job_desk(repo, state, key, rows):
     """The chosen tools, and for a product job which files are its own and which belong to another job."""
     row = rows.get(key)
     result = desk(repo, row, rows if row else {})
+    if row and row.get("tur", "urun") in JOB_KINDS:
+        result["kayit"] = record_path(state["paths"], key)
     if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
         findings = state["paths"]["bulgu_girdileri"]
         result["dosyalar"] = {
@@ -62,8 +65,9 @@ def job_definition(repo, row, locations, spec, contract):
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
-            f"Kendi kaydını {record} dosyasına yaz: {RECORD} En çok on beş satır ve 2500 harf; ölçüm çıktısını, "
+            f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
+            REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.",
             f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
             "alanlarıyla ve benzersiz kimlikle ekle. İşinin geçmesi başka bir işin dosyasını gerektiriyorsa da böyle "
             "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "

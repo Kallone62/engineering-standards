@@ -215,6 +215,8 @@ def evaluate_receipt(state, receipt, version):
     previous = turn_history(receipt)
     if previous:
         result["stop_rejections"] = previous
+    if receipt.get("long_note"):
+        result["long_note"] = True
     if receipt["status"] != "verified":
         if receipt.get("failed_checks"):
             result["failed_checks"] = receipt["failed_checks"]

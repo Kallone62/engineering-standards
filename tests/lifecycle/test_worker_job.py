@@ -67,6 +67,13 @@ class WorkerJob(LifecycleFixture):
         self.assertEqual((state["status"], native), ("completed", []), state.get("reason"))
         self.assertEqual([row["worker"] for row in state["history"]], ["serbest"])
 
+    def test_a_long_record_does_not_open_a_paid_session(self):
+        state, native = self.prepare("v2"), []
+        state["desk"] = {"kayit": RECORD}
+        (self.repo / RECORD).write_text("Dosyayi v2 yaptim." + "x" * 9000, encoding="utf-8")
+        state = self.run_goal(state, native)
+        self.assertEqual((state["status"], native), ("completed", []), state.get("reason"))
+
     def test_older_unreviewed_notes_do_not_hold_a_finished_job(self):
         """Another session's leftover note is preserved; one that appears during the turn still counts."""
         for during, expected in ((False, "completed"), (True, "unverified")):

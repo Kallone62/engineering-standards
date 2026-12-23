@@ -15,7 +15,6 @@ from project_plan import (QUEUE, decision_rows, markdown_heading, markdown_lines
                           read_json, registry)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
-RECORD_FOLDER, RECORD_CHARS = "proje/is-kayitlari", 2500
 FINAL = "son-denetim"
 TIME = re.compile(r"\((\d+) sn\)\s*$")
 FIELDS = {"zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
@@ -227,13 +226,8 @@ def compile_plan(repo):
     return [row["id"] for row in record["sira"]]
 
 
-def verify(repo, record, done):
+def verify(repo, record):
     if record.get("plan_ozeti") is None:
         return  # A project set up before this plan format keeps its own records.
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
-    for row in record["sira"]:
-        path = path_in(repo, f"{RECORD_FOLDER}/{row['id']}.md")
-        if row["id"] not in done and path.is_file() and len(path.read_text(encoding="utf-8-sig")) > RECORD_CHARS:
-            raise ValueError(f"{RECORD_FOLDER}/{row['id']}.md en çok {RECORD_CHARS} harf olmalı. Yalnız sonraki işin "
-                             "ve kullanıcının bilmesi gerekeni bırak.")

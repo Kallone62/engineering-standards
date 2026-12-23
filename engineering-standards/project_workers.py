@@ -68,7 +68,7 @@ def task_text(repo, row, record):
     lines += ["", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
               "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: {RECORD} "
-              "En çok on beş satır. Testleri çalıştırmadığını açıkça belirt."]
+              "Testleri çalıştırmadığını açıkça belirt."]
     return "\n".join(lines)
 
 

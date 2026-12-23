@@ -16,6 +16,7 @@ import project
 import project_runtime
 import project_workers
 from project_escalation import SETUP, choose_agent
+from project_orchestrator import RECORD
 from project_plan import decision_rows, queue_rows, registry
 from project_runtime import load, snapshot
 from test_project import PRODUCT, ProjectRun as Base
@@ -117,6 +118,7 @@ class WorkerDrafts(Base):
         self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(turns, [(True, "gpt-6.2-sol"), (False, "gpt-6.2-sol")])
         self.assertIn(record, self.tasks[0])
+        self.assertIn(RECORD, self.tasks[0])
         self.assertIn("Boş özeti ayrı ele aldım.", self.wake.call_args_list[0].args[2])
 
     def test_the_free_model_works_while_the_subscription_is_full_and_only_once(self):

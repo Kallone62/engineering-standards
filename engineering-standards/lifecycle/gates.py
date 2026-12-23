@@ -130,6 +130,13 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             if current != value["before"]:
                 raise ValueError("Check-only task changed the project; report the unauthorized change without further edits")
         value = _state_machine.apply_submission(root, repo, p, value, vault, current)
+        if value.get("goal_binding") is not None and not continued:
+            import goal
+            from project_orchestrator import long_note
+            told = long_note(repo, goal.load(root, repo))
+            if told:
+                value["long_note"] = True
+                failures.append(told)
         if not value.get("reflection") or value.get("reflection_version") != current:
             failures.append("Learning reflection missing or belongs to an older version")
         else:

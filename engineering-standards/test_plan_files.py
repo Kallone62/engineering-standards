@@ -132,14 +132,12 @@ class PlainPlan(unittest.TestCase):
             self.write(name, before)
         self.assertFalse((self.repo / "proje/uretilen").exists())
 
-    def test_an_edited_plan_and_a_long_record_are_refused_but_the_status_section_is_free(self):
+    def test_an_edited_plan_is_refused_but_a_long_record_and_the_status_section_are_free(self):
         plan_files.compile_plan(self.repo)
         self.write("proje/PLAN.md", PLAN + "## Durum\nHazır.\n")
         check(self.repo, setup=True)
-        self.write("proje/is-kayitlari/01_prototip.md", "x" * 2501)
-        with self.assertRaisesRegex(ValueError, "en çok 2500 harf"):
-            check(self.repo, setup=True)
-        check(self.repo, state={"done": {"01_prototip": {}}, "setup": None, "sistem_kararlari": []})
+        self.write("proje/is-kayitlari/01_prototip.md", "x" * 9000)
+        check(self.repo, state={"done": {}, "setup": None, "sistem_kararlari": []})
         self.write("proje/isler/02_rapor.md", SECOND + "- Bir madde daha.\n")
         with self.assertRaisesRegex(ValueError, "project.py plan"):
             check(self.repo, state={"done": {"01_prototip": {}}, "setup": None, "sistem_kararlari": []})

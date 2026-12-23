@@ -1,0 +1,84 @@
+"""How the closing hook treats a product job: its own record, and work nobody reviews."""
+import json
+import os
+import sys
+from unittest.mock import patch
+
+import goal
+import lifecycle as life
+from project_orchestrator import RECORD_CHARS
+from tests.lifecycle.fixture import LifecycleFixture
+
+RECORD = "is-kayitlari/is.md"
+
+
+class JobClose(LifecycleFixture):
+    def prepare(self, **fields):
+        """A running job of a project whose reviewer leaves a mark every time it is asked."""
+        self.asked = self.root / "asked.txt"
+        reviewer = self.root / "reviewer.py"
+        reviewer.write_text(
+            "import sys,json,hashlib\n"
+            "raw=sys.stdin.buffer.read(); req=json.loads(raw)\n"
+            f"open({str(self.asked)!r},'a').write(','.join(req['required'])+'\\n')\n"
+            "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
+            "'evidence':{name:'fixture' for name in req['required']},"
+            "'goal_results':{'whole':{'status':'pass','evidence':'app.txt'}}}))\n", encoding="utf-8")
+        check = "import pathlib,sys; sys.exit(pathlib.Path('app.txt').read_text() == 'kirmizi')"
+        config = self.repo / "engineering" / "checks.json"
+        config.parent.mkdir()
+        (self.repo / "decisions.md").write_text("Karar", encoding="utf-8")
+        config.write_text(json.dumps({"checks": [{"name": "test", "argv": [sys.executable, "-c", check]}], "assurance": {
+            "decision_records": ["decisions.md"],
+            "reviewer": {"path": str(reviewer), "sha256": life.sha(reviewer.read_bytes())}}}), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "fixture")
+        life.enable(self.root, self.repo, approve=True)
+        self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
+                                "acceptance_criteria": {"whole": "app.txt v2"}}, 5, "claude", sys.executable)
+        self.goal.update(status="running", attempt="1" * 64, prompt_format=4, desk={"kayit": RECORD}, **fields)
+        goal.store(self.root, self.repo, self.goal)
+        self.enterContext(patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + self.goal["attempt"]}))
+        self.payload["prompt"] = goal.prompt_for(self.goal)
+        with patch.object(life, "memory", return_value={"records": []}):
+            self.event("UserPromptSubmit")
+        self.path, = (path for path in life.state_dir(self.root).glob("turn-*.json"))
+
+    def work(self, text="v2", record="Yaptım."):
+        """What the agent does before it stops: its files, its record and the learning hand-in."""
+        self.file.write_text(text, encoding="utf-8")
+        path = self.repo / RECORD
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(record, encoding="utf-8")
+        turn = life.load(self.path)
+        life.submit(self.root, self.path.stem.removeprefix("turn-") + "." + turn["nonce"], {
+            "decision_review": "Karar korunuyor.", "experience": "app.txt yazıldı.", "none": "Yeni bilgi yok."}, self.repo)
+
+    def closed(self):
+        receipt = life.load(self.path)
+        return goal.evaluate_receipt(self.goal, receipt, life.fingerprint(self.repo))
+
+    def test_a_long_record_is_returned_to_its_author_once_and_never_blocks(self):
+        self.prepare()
+        self.work(record="x" * (RECORD_CHARS + 1))
+        told = self.event("Stop")
+        self.assertEqual(told["decision"], "block")
+        self.assertIn(f"{RECORD} {RECORD_CHARS + 1} harf", told["reason"])
+        self.assertFalse(self.asked.exists())  # Nobody reviews work that is about to change.
+        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        row = self.closed()
+        self.assertEqual((row["status"], row["long_note"]), ("completed", True))
+        self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), RECORD_CHARS + 1)
+
+    def test_the_next_session_of_the_same_job_is_not_told_again(self):
+        self.prepare(history=[{"status": "unverified", "version": "v", "results": {}, "long_note": True}])
+        self.work(record="x" * (RECORD_CHARS + 1))
+        self.assertEqual(self.event("Stop"), {})
+
+    def test_a_record_within_the_limit_closes_at_once(self):
+        self.prepare()
+        self.work(record="x" * RECORD_CHARS)
+        self.assertEqual(self.event("Stop"), {})
+
+
+del LifecycleFixture
