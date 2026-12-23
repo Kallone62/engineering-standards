@@ -111,7 +111,8 @@ def draft(root, repo, state, row, native, deadline, store):
     entries = state.setdefault("worker_drafts", {})
     entry = entries.get(native["goal_id"])
     if entry is None:
-        if (row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
+        # The user rejected a free model's screen and liked the same words done by Opus.
+        if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
         reason = kept_private(root, repo, state)

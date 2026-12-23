@@ -184,6 +184,14 @@ class WorkerDrafts(Base):
                 if name == "remote":
                     self.git("remote", "remove", "origin")
 
+    def test_a_screen_is_never_drafted_by_a_free_model(self):
+        state, row = self.plan(), queue_rows(self.repo)[0][PRODUCT]
+        for screen, tried in ((True, 0), (False, 1)):
+            native = {"goal_id": str(tried) * 64, "history": []}
+            project_workers.draft(self.root, self.repo, state, {**row, "ekran": screen}, native, time.monotonic() + 60,
+                                  lambda *args: None)
+            self.assertEqual((len(self.tasks), native["goal_id"] in state["worker_drafts"]), (tried, bool(tried)))
+
     def test_no_lane_works_past_the_main_agents_half(self):
         state = self.plan()
         native = {"goal_id": "a" * 64, "history": []}

@@ -62,7 +62,7 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 - İlk iş prototiptir: kullanıcının yönü görebileceği en küçük bütün ürün. Görünüş ve kapsam kaba kalabilir; sonradan değiştirmesi pahalı temel (ör. verinin nasıl tutulduğu) baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki işlerdedir.
 - Çalışacağı bilinmeyen servis veya yönteme dayanan üründe onu önce en küçük denemeyle sına. Kullanıcının yalnız görünüşe bakacağı yerde gerçeğe benzeyen örnek veri kullan ve Göster'de bunu söyle.
 - Prototipin yönünü değiştirecek ve cevabı kararlarda olmayan ürün tercihi varsa en önemlilerini, en çok üç tane sor. Yoksa soru açma. Teknik seçimi kendin yap.
-- Kolay ve orta işi önce ücretsiz model yapar; komut çalıştıramaz, ürünün kontrollerini motor çalıştırır. Yalnız çekirdeği, belirsiz, güvenlik veya mimari kararı gerektiren işi zor say.
+- Ekran olmayan kolay ve orta işi önce ücretsiz model yapar; komut çalıştıramaz, ürünün kontrollerini motor çalıştırır. Yalnız çekirdeği, belirsiz, güvenlik veya mimari kararı gerektiren işi zor say.
 - Ürün veri saklıyor veya servise bağlanıyorsa bir işin Bitti bölümünde bunun gerçek türünden bir deneme ortamında çalıştığını iste. Yayındaki sistemi ve gerçek müşteri verisini kullandırma.
 
 ## İşi yapana yazmak
@@ -73,7 +73,7 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 - Kullanıcının kararlarından yalnız bu işi etkileyenleri, nedenleriyle birlikte kat; ajan niyeti anlarsa daha iyi yolu bulabilir. Karar metnini kopyalama, yerini göster. Görünüşü belirleyen işe tasarım kararının tamamını okut.
 - Yöntemi ona bırak: adım, araç ve kod ayrıntısı dayatma.
 - Bitti maddesi yalnız iş başlarken var olan veya bu işin üreteceği şeye dayansın. Denetçi komut çalıştıramaz; ona kanıt olan, motorun çalıştırdığı kontroldür.
-- İşi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından oku, kolay ve orta işte model-ucretsiz.md dosyasından; gereken bir iki noktayı kendi sözünle kat.
+- İşi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından oku, ekran olmayan kolay ve orta işte model-ucretsiz.md dosyasından; gereken bir iki noktayı kendi sözünle kat.
 - Göndermeden önce dosyayı işi hiç bilmeyen biri gibi oku: tahmin etmek zorunda kaldığın yeri tamamla, tekrarı sil.
 
 ## Revizyon

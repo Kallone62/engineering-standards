@@ -122,7 +122,7 @@ python "$engine/project.py" init --decisions ./kararlar --orchestrator opus --mi
 |---|---|---|
 | Orkestratör (`--orchestrator`) | `opus`; karmaşık projede `fable`; `astra` | `opus` |
 | Zor iş, düzeltme, denetim (`yapan`) | `astra`, `opus` | `astra` |
-| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; işi önce ücretsiz model yapar, reddedilirse bunlar devralır | `sol` |
+| Kolay ve orta iş (`yapan`) | `sol`, `sonnet`; ekran işi değilse önce ücretsiz model yapar, reddedilirse bunlar devralır | `sol` |
 
 Seçim sonraki `run` ve `revise` çağrılarında korunur. `--orchestrator` ile hem Claude hem Codex kurulu, girişi yapılmış ve hook'ları güvenilir olmalıdır; bağımsız inceleyici verilmezse kurulu Codex seçilir. `--harness` ise projeyi baştan sona tek araçla yürütür ve `yapan` alanını kullanmaz: Codex'te Astra ve Sol, Claude'da Opus ve Sonnet; Antigravity kendi varsayılan modeliyle.
 
@@ -179,7 +179,8 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 - Kurulum ajanı işleri ICM mantığıyla böler: tek sorumluluk, tam yollu girdiler, çıktısı sonraki işin girdisi, geçmeden önce kontrol. Böylece sohbeti görmeyen bir model yalnız sözleşmeyi ve girdilerini okuyarak işi yapabilir.
 - Kurulum ajanı zor işi çekirdeğe indirir. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
-- Kolay ve orta ürün işinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
+- Ekran işi ücretsiz modele verilmez; `zorluk` ne olursa olsun baştan ana ajan yapar.
+- Diğer kolay ve orta ürün işlerinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
 - Ücretsiz modelin işi doğrudan aynı kapıya gider: onaylı kontroller ve bağımsız inceleme. Geçerse iş biter, Sol veya Sonnet hiç açılmaz. Geçmezse onlar ret gerekçesini görerek işi düzeltir. Makbuz ve bağımsız inceleme kuralları değişmez.
 - Kaydını ücretsiz model kendisi yazar. Dosyayı yazmadıysa kapanış iletisi aynen kayıt olur.
