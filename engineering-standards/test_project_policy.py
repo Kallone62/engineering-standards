@@ -26,6 +26,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.calls = []
         self.decision = self.write(fixtures.DECISION, "Ürün özet göstersin.\n")
         self.decisions = [self.decision]
+        self.understood(self.decision)
         stack = self.enterContext(ExitStack())
         stack.enter_context(patch.object(goal, "native_path", return_value=self.native_executable))
         stack.enter_context(patch.object(goal, "goal_base", return_value="b" * 40))
@@ -291,6 +292,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
             self.write(extra, "Boş girdide de sonuç göster."),
             self.write(excluded, "Gelecek sürümde dışa aktar."),
         ])
+        self.understood(*self.decisions)
         first_key, extra_key, excluded_key = (
             "karar_" + goal.json_hash(path)[:58] for path in (fixtures.DECISION, extra, excluded)
         )

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import assurance
 from lifecycle import models as _models
 from lifecycle import storage as _storage
@@ -27,6 +28,8 @@ FIND_DECISION = ("Bir kararın ne olduğunu önce geçerli kararlar listesinde a
 KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince o an şu komutla yaz, dosyayı elle düzenleme: tek satırda karar, "
                   "kendi sözü ve tarih. Metni önce sistemin geçici klasöründe bir dosyaya yaz; kabuk $ ve tırnak işaretini bozar. Yerine geçtiği eski kararı ayrı bir arşivci bulup arşive taşır; komutun sana "
                   "söylediğini yap. Kendi çıkarımını karar diye yazma.")
+# Only a whole message that says exactly this is a full approval; the agent never judges what other words mean.
+FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
@@ -127,6 +130,38 @@ def owe_round(root, repo, version):
     _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None})
 
 
+def typed(text, skipped=(">", "<!--")):
+    """The owner's own part of a text on one line, without quotes and pasted text."""
+    text = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", text, flags=re.S)
+    return " ".join(" ".join(line for line in text.splitlines() if not line.startswith(skipped)).split())
+
+
+def size(words):
+    return words.stat().st_size if words.is_file() else 0
+
+
+def messages(words, start=0):
+    """The owner's messages after this point, exactly as recorded, each with the session it was written in."""
+    said = words.read_bytes()[start:].decode("utf-8") if words.is_file() else ""
+    parts = re.split(r"^## \d{4}-\d\d-\d\d \d\d:\d\d · ([^·\n]+ · [^·\n]*?)(?: · .*)?\n", said, flags=re.M)[1:]
+    return [(session.strip(), text.strip()) for session, text in zip(parts[::2], parts[1::2])]
+
+
+def wrote_since(marks):
+    """Whether the owner wrote anything after these points, given as words file and size."""
+    return any(messages(Path(words), start) for words, start in marks.items())
+
+
+def plain(text):
+    """For comparing: spacing, letter case and the four Turkish i letters, which many keyboards mix up, do not count."""
+    return " ".join(re.sub("[İIı]", "i", unicodedata.normalize("NFC", text)).lower().split())
+
+
+def fully_approved(message):
+    """The raw message is a fixed approval and nothing else but full stops, exclamation marks, commas or quotation marks."""
+    return plain(message).strip(" .…!,\"'“”„‘’«»") in map(plain, FULL_APPROVAL)
+
+
 def close_round(root, repo, answer):
     """Only the owner's own words, written after the product was finished, close the round."""
     path = round_path(root, repo)
@@ -134,9 +169,7 @@ def close_round(root, repo, answer):
         raise ValueError("Anlatılmayı bekleyen biten ürün yok")
     row = json.loads(path.read_text(encoding="utf-8"))
     words = words_path(root, "claude", {"cwd": str(repo)})
-    said = words.read_bytes()[row["basla"]:].decode("utf-8") if words.is_file() else ""
-    said = re.sub(r"<pasted_content.*?</pasted_content[^>]*>", "", said, flags=re.S)
-    said = " ".join(" ".join(line for line in said.splitlines() if not line.startswith(("## ", ">", "<!--"))).split())
+    said = typed(words.read_bytes()[row["basla"]:].decode("utf-8"), ("## ", ">", "<!--")) if words.is_file() else ""
     answer = " ".join(without_secrets(answer).split())
     if not answer or answer not in said:
         raise ValueError("Bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Önce ürünü ona anlat, "

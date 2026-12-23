@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 
 import goal
+import owner_words
 from clean_session import EFFORTS, chosen
 
 QUEUE = ".engineering-project.json"
@@ -350,19 +351,54 @@ def check_messages(repo, rows, done):
             raise ValueError(f"{name}: sınırları yalnız sözleşmede yaz, hedefin constraints listesini boş bırak.")
 
 
+def question_hash(question):
+    return goal.json_hash([question["soru"], question["secenekler"]])
+
+
+def check_half_approval(repo, rows, locations, state):
+    """The owner only half approved: the first product job is a prototype, and only their look opens the rest."""
+    from plan_files import before  # Both build on this module.
+    from project_runtime import contract_hash
+    done = {name: proof for name, proof in state["done"].items()
+            if name in rows and proof["contract"] == contract_hash(repo, rows[name])}
+    shown = showings(repo, rows, locations)
+    if not any(all(key in done or key == name or rows[key].get("tur", "urun") != "urun" for key in before(rows, name))
+               for name in shown):
+        raise ValueError("Kullanıcı kesin onay vermedi: tek iş de olsa ilk ürün işi prototip olmalı. O işe gosterim alanıyla "
+                         "(iş dosyasında Göster bölümüyle) kullanıcının onay sorusunu yaz; ondan önce başka ürün işi olmasın.")
+    for name, question in shown.items():
+        if question.get("yanit") is None:
+            continue
+        if name not in done:
+            raise ValueError("Kullanıcı kesin onay vermedi; yapılmamış prototipin sorusu cevaplanmış olamaz, yanıtı sil: " + name)
+        if done[name].get("soru") != question_hash(question):
+            raise ValueError(f"{name} sorusu iş bittikten sonra değişti; eski yanıt geçersiz. Yanıtı sil, run ile sürdür ve "
+                             "yeni soruyu kullanıcıya sor.")
+        if not owner_words.wrote_since(done[name]["sozler"]):
+            raise ValueError(f"{name} bittikten sonra kullanıcıdan mesaj gelmedi; sorusu cevaplanmış olamaz. Prototipi ona "
+                             "göster; şu klasörlerden birinde açılmış oturumdan yazmalı: "
+                             + ", ".join(dict.fromkeys(state["soz_dosyalari"].values())))
+    # Repairs of finished work are added later and do not wait for the look.
+    check_waiting(rows, shown, {name for name, row in rows.items() if row.get("tur") == "duzeltme"})
+
+
 def check_rounds(repo, rows, locations):
     """The first round ends with a prototype; nothing beyond a round starts before the owner has looked."""
     shown = showings(repo, rows, locations)
     if not shown and sum(row.get("tur", "urun") == "urun" for row in rows.values()) > 1:
         raise ValueError("Birden çok ürün işi olan planda ilk tur prototiple bitmeli: prototip işine gosterim "
                          "alanıyla kullanıcının onay sorusunun kimliğini yaz.")
+    check_waiting(rows, shown)
+
+
+def check_waiting(rows, shown, free=frozenset()):
     for name, question in shown.items():
         before, pending = set(), [name]
         while pending:
             key = pending.pop()
             before.add(key)
             pending.extend(set(rows[key].get("depends_on", [])) - before)
-        missing = rows.keys() - before - set(question.get("hedefler", []))
+        missing = rows.keys() - before - set(question.get("hedefler", [])) - free
         if question.get("yanit") is None and missing:
             raise ValueError(f"{question['id']} sorusu {name} sonrasındaki bütün işleri bekletmeli. Eksik hedefler: "
                              + ", ".join(sorted(missing)))
@@ -459,6 +495,8 @@ def check(repo, record=None, *, state=None, setup=False):
     document(repo, locations["devir"], locations.get("devir_bolumu"))
     check_specs(repo, rows, decisions, record)
     opened = questions(repo, rows, locations)
+    if (state or {}).get("yarim_onay"):
+        check_half_approval(repo, rows, locations, state)
     if setup or (state or {}).get("setup"):  # Plans accepted before this rule keep running.
         check_rounds(repo, rows, locations)
         check_messages(repo, rows, (state or {}).get("done", {}))

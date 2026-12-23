@@ -108,6 +108,69 @@ class Rounds(test_project.ProjectRun):
         self.assertNotIn(PRODUCT, [name for name, _ in self.calls])  # The approved prototype is not rebuilt.
         self.assertEqual([name for name, _ in self.calls][1:], [SECOND, MIDDLE, FINAL])
 
+    def half_approved(self):
+        self.rounds()
+        self.words = self.root / "sozler.md"
+        state = self.start()
+        state.update(yarim_onay={"anlatim": "bakalım"}, soz_dosyalari={str(self.words): "Sohbet klasörü"})
+        project_runtime.store(self.root, self.repo, state)
+        self.assertEqual(self.run_queue(state)["status"], "owner_question")
+        self.assertEqual([name for name, _ in self.calls], [PRODUCT])
+
+    def write_message(self, text):
+        with self.words.open("a", encoding="utf-8") as handle:
+            handle.write(f"\n## 2026-01-01 10:00 · claude · abcdef12\n\n{text}\n")
+
+    def test_a_half_approved_prototype_is_answered_only_after_the_owner_writes(self):
+        self.half_approved()
+        self.rounds_answer("Devam")
+        result = self.run_queue(load(self.root, self.repo))
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("kullanıcıdan mesaj gelmedi", result["reason"])
+        self.assertIn("Sohbet klasörü", result["reason"])
+        self.assertNotIn(".md", result["reason"])
+        self.write_message("güzel olmuş devam et")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+
+    def test_a_changed_question_needs_its_own_answer(self):
+        self.half_approved()
+        self.write_message("güzel")
+        rows = test_project.read_json(self.repo, QUESTIONS)
+        write_json(self.repo, QUESTIONS, [{**rows[0], "soru": "Kaydı sil ve bak.", "yanit": "Devam"}])
+        self.assertIn("eski yanıt geçersiz", self.run_queue(load(self.root, self.repo))["reason"])
+        self.rounds_answer(None)  # Asked again, the changed question waits for a message of its own.
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "owner_question")
+        self.rounds_answer("Devam")
+        self.assertIn("mesaj gelmedi", self.run_queue(load(self.root, self.repo))["reason"])
+        self.write_message("sildim, iyi")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+
+    def test_the_waiting_jobs_cannot_be_freed_after_the_setup(self):
+        self.half_approved()
+        rows = test_project.read_json(self.repo, QUESTIONS)
+        write_json(self.repo, QUESTIONS, [{**rows[0], "hedefler": [FINAL]}])
+        result = self.run_queue(load(self.root, self.repo))
+        self.assertEqual(result["status"], "blocked")
+        self.assertIn("Eksik hedefler", result["reason"])
+        self.assertEqual([name for name, _ in self.calls], [PRODUCT])
+
+    def test_a_repair_does_not_wait_for_the_look(self):
+        self.half_approved()
+        write_json(self.repo, test_project.INTAKE, [self.finding()])
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "owner_question")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_prototype_made_anew_needs_a_new_look(self):
+        self.half_approved()
+        self.write_message("güzel")
+        self.rounds_answer("Devam")
+        project.check(self.repo, state=load(self.root, self.repo))
+        rows = registry(self.repo)["sira"]
+        write_json(self.repo, rows[0]["hedef"], {"objective": "Bambaşka ürün", "constraints": [],
+                                                 "acceptance_criteria": {"contract": "Yeni davranış"}})
+        with self.assertRaisesRegex(ValueError, "yapılmamış prototipin"):
+            project.check(self.repo, state=load(self.root, self.repo), setup=True)
+
 
 class ModelNotes(unittest.TestCase):
     def test_every_agent_that_does_jobs_has_a_short_sourced_note(self):

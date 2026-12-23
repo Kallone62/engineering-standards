@@ -18,7 +18,8 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import existing_files, prepare_inputs, save_feedback_text, verify_existing
+from project_inputs import (accepted_understanding, begin_understanding, close_understanding, existing_files, prepare_inputs,
+                            require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -93,6 +94,19 @@ def parser():
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
+    understand = commands.add_parser("understand", help="Kurulumdan önce kullanıcıyı anlama adımları: "
+                                                        "geri anlatım ve onay, tahmin sınavı, örnek")
+    moves = understand.add_subparsers(dest="move", required=True)
+    begin = moves.add_parser("begin", help="Kullanıcıya anlatmadan veya sormadan hemen önce")
+    begin.add_argument("--step", choices=("anlatim", "tahmin", "ornek"), required=True)
+    begin.add_argument("--decisions", type=Path, nargs="+", help="Karar belgeleri; ornek dışında zorunlu")
+    begin.add_argument("--conversation", type=Path, metavar="KLASÖR",
+                       help="Kullanıcıyla konuşulan oturumun açıldığı klasör; verilmezse proje klasörü")
+    close = moves.add_parser("close", help="Kullanıcı cevap verince")
+    close.add_argument("--step", choices=("anlatim", "tahmin", "ornek"), required=True)
+    proof = close.add_mutually_exclusive_group(required=True)
+    proof.add_argument("--answer", help="Kullanıcının adım başladıktan sonra yazdığı son mesajın tamamı, aynen")
+    proof.add_argument("--files", type=Path, nargs="+", help="Proje içindeki örnek dosyaları; yalnız ornek adımı")
     check_parser = commands.add_parser("check")
     check_parser.add_argument("--lifecycle", action="store_true",
                               help="Sözleşmeyi kontrol et, bekleyen ürün sorularını ve bulgu alımını bildir")
@@ -106,17 +120,35 @@ def execute(root, repo, args, started):
         print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo)))
         return check_command(repo, True, load(root, repo))
     if args.action == "status":
-        print(json.dumps(snapshot(repo, load(root, repo)), ensure_ascii=True, indent=2))
+        state = load(root, repo)
+        print(json.dumps(snapshot(repo, state), ensure_ascii=True, indent=2))
         print(owner_words.round_note(root, repo), end="", file=sys.stderr)
+        if not state["plan"] and not state["setup"]:
+            print(understanding_gap(root, repo, state), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
     if args.action == "told":
         owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
         return 0
+    if args.action == "understand":
+        if args.move == "begin":
+            begin_understanding(root, repo, args.step, args.decisions, args.conversation)
+            print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
+        else:
+            level = close_understanding(root, repo, args.step, args.answer, args.files)
+            print(f"{args.step} adımı " + {
+                None: "kapandı.", "kesin": "kesin onayla kapandı.",
+                "yarim": "yarım onayla kapandı: iş yalnız prototipe kadar ilerler, konu orada kullanıcıya yeniden gösterilir. "
+                         "Kesin onay için kullanıcının son mesajı, alıntısız ve tek başına şu olmalı: "
+                         + " veya ".join(f'"{text}"' for text in owner_words.FULL_APPROVAL)}[level])
+        return 0
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
+        waiting = load(root, repo)
+        if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
+            require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
             time.sleep(min(30, left))
@@ -154,13 +186,18 @@ def execute(root, repo, args, started):
         if args.action == "init":
             if state["plan"] or (pending and pending["action"] != "init"):
                 raise ValueError("Proje daha önce kurulmuş. Geri bildirim için revise kullan.")
+            if not pending:
+                require_understanding(root, repo, state, args.decisions)
+                state.update(accepted_understanding(root, repo))
+                store(root, repo, state)
+                use_understanding(root, repo)
             if state["original_files"] is None:
                 baseline = existing_files(repo)
                 if any(name.casefold() == QUEUE.casefold() for name in baseline):
                     raise ValueError(f"Mevcut proje kayıt dosyası korunuyor: {QUEUE}")
                 state["original_files"] = baseline
                 store(root, repo, state)
-            definition = prepare_inputs(repo, "init", args.decisions)
+            definition = prepare_inputs(repo, "init", args.decisions, half=state.get("yarim_onay"))
         elif args.action == "revise":
             if not state["plan"]:
                 raise ValueError("Geri bildirimden önce kurulumu tamamla")
@@ -209,7 +246,12 @@ def main(argv=None):
     args = cli.parse_args(argv)
     started = time.monotonic()
     try:
-        return execute(life.ROOT, life.project(Path.cwd()), args, started)
+        try:
+            repo = life.project(Path.cwd())
+        except ValueError as exc:
+            raise ValueError(f"{Path.cwd()} git deposu olarak açılamadı. Komutu proje klasöründe çalıştır; yeni klasörde önce "
+                             f"`git init` gerekir. ({exc})") from exc
+        return execute(life.ROOT, repo, args, started)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         cli.exit(CHECK_ERROR, f"Hata: {exc}\n")
 

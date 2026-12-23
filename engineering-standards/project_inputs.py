@@ -10,6 +10,7 @@ from string import Template
 
 import goal
 import lifecycle as life
+import owner_words
 from clean_session import menu
 from hook_runtime import read_text
 from project_plan import QUEUE, decision_rows, path_in, registry, sha_file, windows_name_reserved
@@ -77,6 +78,153 @@ def sources(paths):
     if not files:
         raise ValueError("En az bir Markdown karar dosyası gerekli")
     return sorted(files, key=lambda p: p.as_posix())
+
+
+def decisions_digest(paths):
+    """Content only: the order, place and names of the files do not change it."""
+    return goal.json_hash(sorted(sha_file(item) for item in sources(paths)))
+
+
+UNDERSTAND = {
+    "anlatim": "ürünü kullanıcıya anlatmadan önce `project.py understand begin --step anlatim --decisions <karar belgeleri>`, "
+               "o onaylayınca `project.py understand close --step anlatim --answer \"<son mesajı, aynen>\"`",
+    "tahmin": "tahminlerini kullanıcıya sormadan önce `project.py understand begin --step tahmin --decisions <karar belgeleri>`, "
+              "o cevap verince `project.py understand close --step tahmin --answer \"<son mesajı, aynen>\"`",
+    "ornek": "`project.py understand close --step ornek --files <projedeki örnekler>` ya da örnek gerekip gerekmediğini sormadan "
+             "önce `project.py understand begin --step ornek`, kullanıcı gerekmediğini söyleyince "
+             "`project.py understand close --step ornek --answer \"<son mesajı, aynen>\"`",
+}
+NO_WORDS = "Geçici klasörde kullanıcının sözleri kaydedilmez. Projeyi ve konuşmayı kalıcı bir klasöre taşı."
+
+
+def understanding(root, repo):
+    """The record of the owner's answers, kept next to the project's raw words."""
+    words = owner_words.words_path(root, "claude", {"cwd": str(repo)})
+    if words is None:
+        raise ValueError(NO_WORDS)
+    path = words.with_suffix(".anlama.json")
+    return path, json.loads(read_text(path)) if path.is_file() else {}
+
+
+def begin_understanding(root, repo, step, paths, conversation=None):
+    path, record = understanding(root, repo)
+    if step != "anlatim" and not record.get("anlatim", {}).get("cevap"):
+        raise ValueError("Bu adım, kullanıcı geri anlatımı onaylamadan başlamaz. Sıradaki: " + UNDERSTAND["anlatim"])
+    if step == "ornek" and "tahmin" in record and not record["tahmin"]["cevap"]:
+        raise ValueError("Tahmin sınavı sürüyor; aynı söz iki adımı kapatamaz. Önce sınavı kapat.")
+    if step != "ornek" and not paths:
+        raise ValueError("Bu adım için --decisions gerekli")
+    conversation = (conversation or repo).resolve(strict=True)
+    words = owner_words.words_path(root, "claude", {"cwd": str(conversation)})
+    if words is None:
+        raise ValueError(NO_WORDS)
+    earlier = owner_words.messages(words)
+    if not earlier:
+        raise ValueError(f"Bu klasörde açılmış oturumdan kullanıcının yazdığı bir mesaj yok: {conversation}. Konuşma başka bir "
+                         "klasörde açılmış oturumdaysa `--conversation <o klasör>` ekle.")
+    # The message that brought the agent here is the newest one, so its session is the conversation.
+    row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
+           "cevap": None}
+    if step != "ornek":
+        row.update(kararlar=[str(p.absolute()) for p in paths], ozet=decisions_digest(paths))
+    path.parent.mkdir(exist_ok=True)
+    # A new telling reopens everything that was built on the previous one. The step begun last stays last.
+    life.save(path, {**({} if step == "anlatim" else {k: v for k, v in record.items() if k != step}), step: row})
+
+
+def example_file(repo, entry, decisions):
+    path = Path.cwd().resolve() / entry
+    if not path.is_relative_to(repo):
+        raise ValueError(f"Örnek proje içinde olmalı: {entry}")
+    name = path.relative_to(repo).as_posix()
+    path = path_in(repo, name)
+    if not path.is_file() or not path.read_bytes().strip():
+        raise ValueError(f"Örnek dosyası yok veya boş: {name}")
+    if path in decisions:
+        raise ValueError(f"Karar dosyası örnek sayılmaz: {name}")
+    return name
+
+
+def close_understanding(root, repo, step, answer, files):
+    """The owner's whole last message, for decisions that did not change, or a real example closes a step.
+
+    Returns the level of the approval; the engine reads it from the owner's message, never from the agent.
+    """
+    path, record = understanding(root, repo)
+    begun = record.get("anlatim" if files else step, {})
+    if "basla" not in begun:
+        raise ValueError("Bu adım başlatılmadı. Sıradaki: " + UNDERSTAND["anlatim" if files else step])
+    if files:
+        if step != "ornek":
+            raise ValueError("--files yalnız ornek adımını kapatır. Bu adımı kullanıcının sözü kapatır: --answer")
+        known = [p for p in map(Path, begun["kararlar"]) if p.exists()]
+        decisions = sources(known) if known else []
+        life.save(path, {**record, step: {"dosyalar": [example_file(repo, entry, decisions) for entry in files]}})
+        return None
+    if step != [key for key, row in record.items() if "basla" in row][-1]:
+        raise ValueError("Bu adımdan sonra başka bir adım başladı; kullanıcının son sözü ona ait. Yeniden sormak için: "
+                         + UNDERSTAND[step])
+    wrote = [text for session, text in owner_words.messages(Path(begun["sozler"]), begun["basla"]) if session == begun["oturum"]]
+    elsewhere = (" Yalnız adımın başladığı oturuma bakılır. Kullanıcı başka bir oturumdan yazıyorsa adımı orada yeniden başlat "
+                 "ve yeniden sor; o oturum başka bir klasörde açıldıysa `--conversation <o klasör>` ekle.")
+    if not wrote:
+        raise ValueError("Adım başladıktan sonra kullanıcının bu oturumda yazdığı bir mesaj yok. Önce ona sor." + elsewhere)
+    message = wrote[-1]
+    said = owner_words.typed(message)
+    if not said or owner_words.plain(owner_words.without_secrets(answer)) != owner_words.plain(said):
+        raise ValueError("Bu söz, kullanıcının adım başladıktan sonra yazdığı son mesajın tamamı değil. Son mesajı: "
+                         + json.dumps((said or message)[:80], ensure_ascii=False) + "." + elsewhere)
+    if step != "ornek" and decisions_digest(map(Path, begun["kararlar"])) != begun["ozet"]:
+        raise ValueError("Kararlar bu adım sırasında değişti. Adımı yeni kararlarla yeniden başlat: " + UNDERSTAND[step])
+    level = None if step == "ornek" else "kesin" if owner_words.fully_approved(message) else "yarim"
+    life.save(path, {**record, step: {**begun, "cevap": said, "duzey": level}})
+    return level
+
+
+def accepted_understanding(root, repo):
+    """What the project keeps from the owner's record; later changes to the record do not reach it."""
+    _, record = understanding(root, repo)
+    steps = [record["anlatim"], record["tahmin"]]
+    return {"yarim_onay": {step: record[step]["cevap"] for step in ("anlatim", "tahmin") if record[step]["duzey"] != "kesin"},
+            "soz_dosyalari": {str(owner_words.words_path(root, "claude", {"cwd": str(repo)})): str(repo),
+                              **{row["sozler"]: row["klasor"] for row in steps}}}
+
+
+def use_understanding(root, repo):
+    """Worktrees share the record; the owner's answers start one project, not every worktree."""
+    path, record = understanding(root, repo)
+    life.save(path, {**record, "kullanildi": {"proje": str(repo)}})
+
+
+def understanding_gap(root, repo, state, decisions=None):
+    """What still keeps a new project from being installed, in one line; empty when nothing does."""
+    try:
+        _, record = understanding(root, repo)
+    except ValueError as exc:
+        return str(exc)
+    # An installation interrupted after passing here may start again in its own folder.
+    if "kullanildi" in record and not (record["kullanildi"]["proje"] == str(repo) and "yarim_onay" in state):
+        return ("Kullanıcının bu cevaplarıyla başka bir proje kuruldu. Yeni proje için adımları baştan al: "
+                + UNDERSTAND["anlatim"])
+    guess = record.get("tahmin", {})
+    changed = bool(guess.get("cevap")) and decisions is not None and decisions_digest(decisions) != guess["ozet"]
+    example = record.get("ornek", {})
+    done = {"anlatim": record.get("anlatim", {}).get("cevap"), "tahmin": guess.get("cevap") and not changed,
+            "ornek": example.get("cevap") or example.get("dosyalar")}
+    missing = [step for step in UNDERSTAND if not done[step]]
+    if not missing:
+        return ""
+    return ("Kullanıcıyı anlama adımları tamamlanmadan proje kurulmaz. "
+            + ("Kararlar tahmin sınavından sonra değişti. " if changed else "")
+            + "Eksik: " + ", ".join(missing) + ". Sıradaki: " + UNDERSTAND[missing[0]])
+
+
+def require_understanding(root, repo, state, decisions):
+    if gap := understanding_gap(root, repo, state, decisions):
+        raise ValueError(gap)
+    _, record = understanding(root, repo)
+    for name in record["ornek"].get("dosyalar", []):
+        example_file(repo, repo / name, sources(decisions))
 
 
 def portable_decision_name(name):
@@ -202,13 +350,17 @@ def verify_existing(repo, baseline):
                              "Projenin kullanıcısı olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
-def setup_definition(action, feedback, *, mode=None):
+def setup_definition(action, feedback, *, mode=None, half=None):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
         risk=RISK, review=REVIEW)
-    return goal.spec({"objective": mode, "constraints": [constraints],
+    asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
+    unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
+              "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."
+              for step, said in (half or {}).items()]
+    return goal.spec({"objective": mode, "constraints": [constraints, *unsure],
                       "acceptance_criteria": {
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
                           "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu.",
@@ -220,7 +372,7 @@ def setup_definition(action, feedback, *, mode=None):
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor."}})
 
 
-def prepare_inputs(repo, action, paths):
+def prepare_inputs(repo, action, paths, *, half=None):
     record = registry(repo) if path_in(repo, QUEUE).exists() else {}
     existing = decision_rows(repo, verify=action == "init", record=record) if record else []
     if action == "init":
@@ -241,4 +393,4 @@ def prepare_inputs(repo, action, paths):
             write_once(repo, QUEUE, json.dumps(record, ensure_ascii=False) + "\n")
         else:
             write_json(repo, QUEUE, record)
-    return setup_definition(action, feedback)
+    return setup_definition(action, feedback, half=half)

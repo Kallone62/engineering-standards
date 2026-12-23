@@ -1,16 +1,18 @@
 """Sequence Project Engine work around the existing single Goal Engine slot."""
 from functools import partial
 import os
+from pathlib import Path
 import secrets
 import time
 
 import goal
 import lifecycle as life
+import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
 from project_inputs import existing_files, verify_existing, write_json
-from project_plan import (QUEUE, check, decision_rows, document, path_in, questions,
+from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
@@ -174,6 +176,11 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished and finished != SETUP:
         state["done"][finished] = {"contract": current[finished],
                                     "goal_id": state["jobs"][finished]["goal_id"], **mark(history)}
+    for name, proof in state["done"].items() if state.get("yarim_onay") else ():
+        asked = opened.get(rows[name].get("gosterim"))
+        if asked and proof.get("soru") != question_hash(asked):  # The owner's look at this question comes after this point.
+            proof.update(soru=question_hash(asked),
+                         sozler={words: owner_words.size(Path(words)) for words in state["soz_dosyalari"]})
     reviewed = independent(history, already_done)
     queued, findings, fresh = reconcile(repo, rows, final, found, intake, reviewed, already_done, locations)
     # A verified correction may close its finding; a newly discovered defect reopens the audit.
