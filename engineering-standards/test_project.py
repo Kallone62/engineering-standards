@@ -247,6 +247,17 @@ class ProjectChecks(ProjectFixture):
         self.set_rows(self.rows)
         self.reject("Geçersiz denetim alanı")
 
+    def test_a_hand_written_screen_needs_the_users_words(self):
+        for fields in ({}, {"sozler": []}, {"sozler": "Görünüş"}, {"sozler": [["yok.md", None]]}, {"sozler": [[["x"], None]]},
+                       {"ekran": "evet", "sozler": [[DECISION, None]]}):
+            with self.subTest(fields):
+                self.set_rows([{**self.rows[0], "ekran": True, **fields}, *self.rows[1:]])
+                self.reject(f"{PRODUCT}: ekran işinde (ekran: true) sozler alanına")
+        self.set_rows([{**self.rows[0], "ekran": True, "sozler": [[DECISION, "Yok"]]}, *self.rows[1:]])
+        self.reject("Belge bölümü bulunamadı")
+        self.set_rows([{**self.rows[0], "ekran": True, "sozler": [[DECISION, None]]}, *self.rows[1:]])
+        self.assertEqual(self.cli_check()[0], 0)
+
     def test_changed_decision_warns_with_distinct_exit(self):
         self.write(DECISION, "Başka davranış\n")
         self.reject(f"Kararlar değişti, revise gerekir: {DECISION}", 3)

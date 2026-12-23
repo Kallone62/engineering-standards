@@ -61,10 +61,11 @@ class ProjectTestSupport:
                            key, "pass" if completed else "fail"),
                                               "evidence": "fixture"}
                                         for key in native["spec"]["acceptance_criteria"] if key not in omitted}}
+        proof = {"independent_evidence": independent} if native.get("review") is not False else {"unreviewed": True}
         if finding:
             independent["finding_review"] = {"new": [finding], "prior": []}
         row = goal.evaluate_receipt(native, {"status": "verified", "verified_version": version,
                                            "local_verified_version": version, "sync": {"status": "synced"},
-                                           "goal_binding": binding, "independent_evidence": independent}, version)
+                                           "goal_binding": binding, **proof}, version)
         row["receipt_identity"] = {**binding, "nonce": "f" * 64}
         return row

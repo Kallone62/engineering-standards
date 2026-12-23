@@ -116,6 +116,22 @@ def with_choices(repo, spec, row, rows):
     return {**spec, "constraints": [*spec["constraints"], *lines]}
 
 
+def browser_args(root, server):
+    """A fresh profile, and no automatically named files in the product's folder."""
+    return [*server["args"], "--isolated", "--output-dir", str(root / STATE / "browser")]
+
+
+def codex_browser(root, desk):
+    """Codex reads its own connector list; it is lent the user's browser for this session only."""
+    server = connectors().get(BROWSER, {}) if BROWSER in desk.get("araclar", []) else {}
+    if "command" not in server or "args" not in server:
+        return []
+    options = {"command": server["command"], "args": browser_args(root, server), "startup_timeout_sec": 60,
+               "default_tools_approval_mode": "approve"}
+    return [part for key, value in options.items()
+            for part in ("-c", f"mcp_servers.{BROWSER}.{key}=" + json.dumps(value, ensure_ascii=False))]
+
+
 def claude_options(root, desk):
     """Fixed options and extra environment. The user's permission rules and preferences stay."""
     home = claude_home()
@@ -130,8 +146,8 @@ def claude_options(root, desk):
                                      home.as_posix() + "/rules/**"]}
     env, known = {}, connectors()
     servers = {name: without_secrets(name, known[name], env) for name in linked}
-    if "args" in servers.get(BROWSER, {}):  # A fresh profile, and no files left in the product's folder.
-        servers[BROWSER]["args"] += ["--isolated", "--output-dir", str(root / STATE / "browser")]
+    if "args" in servers.get(BROWSER, {}):
+        servers[BROWSER]["args"] = browser_args(root, servers[BROWSER])
     argv = ["--setting-sources", "project,local", "--strict-mcp-config", "--disable-slash-commands", "--tools",
             ",".join([TOOLS, *web])]
     for option, name, value in (("--settings", "clean-claude-settings.json", settings),
@@ -150,6 +166,6 @@ def session_options(root, state):
         return (), {}
     effort = state["desk"].get("dusunme") or USUAL_EFFORT.get(state.get("model"))
     if state["harness"] == "codex":
-        return (["-c", "model_reasoning_effort=" + effort] if effort else ()), {}
+        return (*(("-c", "model_reasoning_effort=" + effort) if effort else ()), *codex_browser(root, state["desk"])), {}
     argv, env = claude_options(root, state["desk"])
     return [*argv, *(["--effort", effort] if effort else [])], env
