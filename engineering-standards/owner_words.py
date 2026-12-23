@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import string
 import subprocess
 import sys
 import tempfile
@@ -136,16 +135,16 @@ def size(words):
     return words.stat().st_size if words.is_file() else 0
 
 
-def last_message(words, start):
-    """The owner's last message after this point, exactly as recorded; None when there is none."""
+def messages(words, start=0):
+    """The owner's messages after this point, exactly as recorded, each with the session it was written in."""
     said = words.read_bytes()[start:].decode("utf-8") if words.is_file() else ""
-    messages = re.split(r"^## \d{4}-\d\d-\d\d \d\d:\d\d · .*\n", said, flags=re.M)[1:]
-    return messages[-1].strip() if messages else None
+    parts = re.split(r"^## \d{4}-\d\d-\d\d \d\d:\d\d · ([^·\n]+ · [^·\n]*?)(?: · .*)?\n", said, flags=re.M)[1:]
+    return [(session.strip(), text.strip()) for session, text in zip(parts[::2], parts[1::2])]
 
 
 def wrote_since(marks):
     """Whether the owner wrote anything after these points, given as words file and size."""
-    return any(last_message(Path(words), start) is not None for words, start in marks.items())
+    return any(messages(Path(words), start) for words, start in marks.items())
 
 
 def plain(text):
@@ -154,9 +153,8 @@ def plain(text):
 
 
 def fully_approved(message):
-    """The raw message is a fixed approval and nothing else. A question mark, a quote or a paste makes it something else."""
-    marks = "".join(set(string.punctuation) - set("?<>#")) + "…“”‘’«»–— "
-    return plain(message).strip(marks) in map(plain, FULL_APPROVAL)
+    """The raw message is a fixed approval and nothing else but full stops, exclamation marks, commas or quotation marks."""
+    return plain(message).strip(" .…!,\"'“”„‘’«»") in map(plain, FULL_APPROVAL)
 
 
 def close_round(root, repo, answer):

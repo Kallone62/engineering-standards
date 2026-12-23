@@ -118,7 +118,13 @@ def begin_understanding(root, repo, step, paths, conversation=None):
     words = owner_words.words_path(root, "claude", {"cwd": str(conversation)})
     if words is None:
         raise ValueError(NO_WORDS)
-    row = {"sozler": str(words), "basla": owner_words.size(words), "cevap": None}
+    earlier = owner_words.messages(words)
+    if not earlier:
+        raise ValueError(f"Bu klasörde açılmış oturumdan kullanıcının yazdığı bir mesaj yok: {conversation}. Konuşma başka bir "
+                         "klasörde açılmış oturumdaysa `--conversation <o klasör>` ekle.")
+    # The message that brought the agent here is the newest one, so its session is the conversation.
+    row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
+           "cevap": None}
     if step != "ornek":
         row.update(kararlar=[str(p.absolute()) for p in paths], ozet=decisions_digest(paths))
     path.parent.mkdir(exist_ok=True)
@@ -158,11 +164,12 @@ def close_understanding(root, repo, step, answer, files):
     if step != [key for key, row in record.items() if "basla" in row][-1]:
         raise ValueError("Bu adımdan sonra başka bir adım başladı; kullanıcının son sözü ona ait. Yeniden sormak için: "
                          + UNDERSTAND[step])
-    message = owner_words.last_message(Path(begun["sozler"]), begun["basla"])
-    elsewhere = (" Kullanıcı başka bir klasörde açılmış oturumdan yazıyorsa adımı `--conversation <o klasör>` ile yeniden "
-                 "başlatıp yeniden sor.")
-    if message is None:
-        raise ValueError("Adım başladıktan sonra kullanıcının yazdığı bir mesaj yok. Önce ona sor." + elsewhere)
+    wrote = [text for session, text in owner_words.messages(Path(begun["sozler"]), begun["basla"]) if session == begun["oturum"]]
+    elsewhere = (" Yalnız adımın başladığı oturuma bakılır. Kullanıcı başka bir oturumdan yazıyorsa adımı orada yeniden başlat "
+                 "ve yeniden sor; o oturum başka bir klasörde açıldıysa `--conversation <o klasör>` ekle.")
+    if not wrote:
+        raise ValueError("Adım başladıktan sonra kullanıcının bu oturumda yazdığı bir mesaj yok. Önce ona sor." + elsewhere)
+    message = wrote[-1]
     said = owner_words.typed(message)
     if not said or owner_words.plain(owner_words.without_secrets(answer)) != owner_words.plain(said):
         raise ValueError("Bu söz, kullanıcının adım başladıktan sonra yazdığı son mesajın tamamı değil. Son mesajı: "
@@ -179,8 +186,8 @@ def accepted_understanding(root, repo):
     _, record = understanding(root, repo)
     steps = [record["anlatim"], record["tahmin"]]
     return {"yarim_onay": {step: record[step]["cevap"] for step in ("anlatim", "tahmin") if record[step]["duzey"] != "kesin"},
-            "soz_dosyalari": sorted({str(owner_words.words_path(root, "claude", {"cwd": str(repo)})),
-                                     *(row["sozler"] for row in steps)})}
+            "soz_dosyalari": {str(owner_words.words_path(root, "claude", {"cwd": str(repo)})): str(repo),
+                              **{row["sozler"]: row["klasor"] for row in steps}}}
 
 
 def use_understanding(root, repo):

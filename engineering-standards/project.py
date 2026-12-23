@@ -239,7 +239,12 @@ def main(argv=None):
     args = cli.parse_args(argv)
     started = time.monotonic()
     try:
-        return execute(life.ROOT, life.project(Path.cwd()), args, started)
+        try:
+            repo = life.project(Path.cwd())
+        except ValueError as exc:
+            raise ValueError(f"{Path.cwd()} git deposu olarak açılamadı. Komutu proje klasöründe çalıştır; yeni klasörde önce "
+                             f"`git init` gerekir. ({exc})") from exc
+        return execute(life.ROOT, repo, args, started)
     except (OSError, ValueError, TypeError, KeyError) as exc:
         cli.exit(CHECK_ERROR, f"Hata: {exc}\n")
 

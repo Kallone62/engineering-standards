@@ -351,6 +351,10 @@ def check_messages(repo, rows, done):
             raise ValueError(f"{name}: sınırları yalnız sözleşmede yaz, hedefin constraints listesini boş bırak.")
 
 
+def question_hash(question):
+    return goal.json_hash([question["soru"], question["secenekler"]])
+
+
 def check_half_approval(repo, rows, locations, state):
     """The owner only half approved: the first product job is a prototype, and only their look opens the rest."""
     from plan_files import before  # Both build on this module.
@@ -367,9 +371,15 @@ def check_half_approval(repo, rows, locations, state):
             continue
         if name not in done:
             raise ValueError("Kullanıcı kesin onay vermedi; yapılmamış prototipin sorusu cevaplanmış olamaz, yanıtı sil: " + name)
-        if not owner_words.wrote_since(done[name].get("sozler", {})):
-            raise ValueError(f"Kullanıcı {name} bittikten sonra bir şey yazmadı; sorusu cevaplanmış olamaz. Prototipi ona "
-                             "göster. Mesajının aranacağı dosyalar: " + ", ".join(done[name].get("sozler", {})))
+        if done[name].get("soru") != question_hash(question):
+            raise ValueError(f"{name} sorusu iş bittikten sonra değişti; eski yanıt geçersiz. Yanıtı sil, run ile sürdür ve "
+                             "yeni soruyu kullanıcıya sor.")
+        if not owner_words.wrote_since(done[name]["sozler"]):
+            raise ValueError(f"{name} bittikten sonra kullanıcıdan mesaj gelmedi; sorusu cevaplanmış olamaz. Prototipi ona "
+                             "göster; şu klasörlerden birinde açılmış oturumdan yazmalı: "
+                             + ", ".join(dict.fromkeys(state["soz_dosyalari"].values())))
+    # Repairs of finished work are added later and do not wait for the look.
+    check_waiting(rows, shown, {name for name, row in rows.items() if row.get("tur") == "duzeltme"})
 
 
 def check_rounds(repo, rows, locations):
@@ -378,13 +388,17 @@ def check_rounds(repo, rows, locations):
     if not shown and sum(row.get("tur", "urun") == "urun" for row in rows.values()) > 1:
         raise ValueError("Birden çok ürün işi olan planda ilk tur prototiple bitmeli: prototip işine gosterim "
                          "alanıyla kullanıcının onay sorusunun kimliğini yaz.")
+    check_waiting(rows, shown)
+
+
+def check_waiting(rows, shown, free=frozenset()):
     for name, question in shown.items():
         before, pending = set(), [name]
         while pending:
             key = pending.pop()
             before.add(key)
             pending.extend(set(rows[key].get("depends_on", [])) - before)
-        missing = rows.keys() - before - set(question.get("hedefler", []))
+        missing = rows.keys() - before - set(question.get("hedefler", [])) - free
         if question.get("yanit") is None and missing:
             raise ValueError(f"{question['id']} sorusu {name} sonrasındaki bütün işleri bekletmeli. Eksik hedefler: "
                              + ", ".join(sorted(missing)))

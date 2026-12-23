@@ -27,10 +27,12 @@ class ProjectTestSupport:
         words.parent.mkdir(exist_ok=True)
         # Real words are never kept for a project in the temporary directory, where this fixture lives.
         self.enterContext(patch.object(owner_words, "words_path", return_value=words))
+        message = "\n## 2026-01-01 10:00 · claude · abcdef12\n\nonaylıyorum\n"
+        words.write_text(message, encoding="utf-8")
         for step in ("anlatim", "tahmin", "ornek"):
             begin_understanding(self.root, self.repo, step, decisions)
             with words.open("a", encoding="utf-8") as handle:
-                handle.write("\n## 2026-01-01 10:00 · claude · abcdef12\n\nonaylıyorum\n")
+                handle.write(message)
             close_understanding(self.root, self.repo, step, "onaylıyorum", None)
 
     def seen_prototype(self, rows, questions):

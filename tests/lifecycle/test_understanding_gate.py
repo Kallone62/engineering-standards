@@ -36,9 +36,10 @@ class UnderstandingGate(unittest.TestCase):
                        patch.object(project.life, "vault_path")):
             change.start()
             self.addCleanup(change.stop)
+        self.say("özet gösteren bir şey yapalım")  # The message that brings the agent here.
 
-    def say(self, text, cwd=None):
-        dispatch("claude", "UserPromptSubmit", {"cwd": str(cwd or self.repo), "session_id": "abcdef123456", "prompt": text},
+    def say(self, text, cwd=None, session="abcdef123456"):
+        dispatch("claude", "UserPromptSubmit", {"cwd": str(cwd or self.repo), "session_id": session, "prompt": text},
                  self.root, global_lifecycle=True)
 
     def run_command(self, *argv):
@@ -122,7 +123,7 @@ class UnderstandingGate(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertEqual(self.level(message), "kesin")
         for message in ("tam olarak bu değil", "bence tam olarak bu ama rengi değişsin", "hmm bakalım", "onaylıyorum\nama bekle",
-                        "tam olarak bu?", "onaylıyorum tam olarak bu"):
+                        "tam olarak bu?", "onaylıyorum tam olarak bu", "onaylıyorum :(", "~~onaylıyorum~~", "onaylıyorum 👎", "(onaylıyorum)"):
             with self.subTest(message=message):
                 self.assertEqual(self.level(message), "yarim")
 
@@ -296,12 +297,14 @@ class UnderstandingGate(unittest.TestCase):
     def test_the_conversation_may_run_in_another_folder(self):
         chat = self.base / "sohbet"
         chat.mkdir()
+        self.say("yeni proje: özet", cwd=chat)
         self.begin("anlatim")
         self.say("onaylıyorum", cwd=chat)
         with self.assertRaisesRegex(ValueError, "--conversation"):
             self.close("anlatim", "onaylıyorum")
         self.begin("anlatim", "--conversation", chat)
-        with self.assertRaisesRegex(ValueError, "mesaj yok"):  # Only words after the new start count there too.
+        self.say("onaylıyorum")  # The project folder is not where this conversation runs.
+        with self.assertRaisesRegex(ValueError, "bir mesaj yok"):  # Only words after the new start count there too.
             self.close("anlatim", "onaylıyorum")
         self.say("onaylıyorum", cwd=chat)
         self.assertIn("kesin onayla", self.close("anlatim", "onaylıyorum"))
@@ -309,6 +312,32 @@ class UnderstandingGate(unittest.TestCase):
         self.no_example()
         self.assertTrue(self.init())
         self.assertEqual(len(load(self.root, self.repo)["soz_dosyalari"]), 2)
+
+    def test_only_the_session_that_began_the_step_answers_it(self):
+        self.begin("anlatim")
+        self.say("hayır, yanlış")
+        self.say("onaylıyorum", session="99999999")  # Another job, in another session of the same folder.
+        with self.assertRaisesRegex(ValueError, "tamamı değil.*hayır, yanlış"):
+            self.close("anlatim", "onaylıyorum")
+        self.say("şöyle olsun")
+        self.begin("anlatim")
+        self.say("onaylıyorum")
+        self.say("öbür işi bitir", session="99999999")
+        self.assertIn("kesin onayla", self.close("anlatim", "onaylıyorum"))
+
+    def test_an_unrelated_folder_does_not_answer(self):
+        other = self.base / "alakasiz"
+        other.mkdir()
+        with self.assertRaisesRegex(ValueError, "yazdığı bir mesaj yok.*alakasiz"):
+            self.begin("anlatim", "--conversation", other)
+
+    def test_a_folder_without_git_is_explained(self):
+        plain = self.base / "duz"
+        plain.mkdir()
+        with patch.object(project.Path, "cwd", return_value=plain), redirect_stderr(StringIO()) as errors, \
+                self.assertRaises(SystemExit):
+            project.main(["understand", "begin", "--step", "anlatim", "--decisions", str(self.decision)])
+        self.assertIn("git init", errors.getvalue())
 
     def test_the_prototype_is_the_first_product_job(self):
         self.install("bakalım", "onaylıyorum")
