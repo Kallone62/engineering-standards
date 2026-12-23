@@ -60,8 +60,10 @@ def feed(stream, data):
         pass  # The session closed its input; its exit code tells the rest.
 
 
-def run(argv, *, cwd, input, env, timeout, harness="", watch=True, finished=lambda: False):
-    """Like subprocess.run, but a silent session raises SessionSilent, unless its work was already finished."""
+def run(argv, *, cwd, input, env, timeout, harness="", watch=True, finished=lambda: None):
+    """Like subprocess.run, but a silent session raises SessionSilent, unless its work was already finished.
+
+    finished() gives the moment the work passed its end check, or None."""
     options = {} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, **options)
     started, deadline = time.time(), time.monotonic() + timeout
@@ -81,7 +83,8 @@ def run(argv, *, cwd, input, env, timeout, harness="", watch=True, finished=lamb
                     raise
             step = last_step(cwd, started) if watch else None
             silence = 0 if step is None else time.time() - max(step, started)
-            if silence >= FINISHED_SECONDS and finished():
+            # Only a session seen writing can be called silent this early; Antigravity keeps no transcript here.
+            if silence >= FINISHED_SECONDS and step > started and (passed := finished()) and time.time() - passed >= FINISHED_SECONDS:
                 return subprocess.CompletedProcess(argv, 0)
             if silence >= SILENT_SECONDS:
                 raise SessionSilent(argv, SILENT_SECONDS)

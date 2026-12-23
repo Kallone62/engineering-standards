@@ -396,11 +396,15 @@ def closed_receipt(root, repo, state):
         raise TurnInterrupted(str(exc)) from exc
 
 
-def turn_closed(root, repo, state):
+def verified_at(root, repo, state):
+    """When this attempt passed its end check; a rejected turn is still being repaired, so it is not finished."""
     try:
-        return bool(closed_receipt(root, repo, state))
-    except TurnInterrupted:
-        return False
+        if matching_receipt(root, repo, state)["status"] != "verified":
+            return None
+        locator = receipt_locator(root, repo, {key: state[key] for key in ("goal_id", "attempt", "spec_sha256")})
+        return locator.with_name(life.load(locator)["turn"]).stat().st_mtime
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def run_attempt(root, repo, state, deadline):
@@ -420,7 +424,7 @@ def run_attempt(root, repo, state, deadline):
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
     try:
         process = session_watch.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), harness=state["harness"], watch=not worker,
-                                    finished=lambda: turn_closed(root, repo, state))
+                                    finished=lambda: verified_at(root, repo, state))
     except (FileNotFoundError, PermissionError):
         raise  # The native process could not start.
     except OSError as exc:

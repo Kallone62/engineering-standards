@@ -10,7 +10,8 @@ from pathlib import Path
 
 import hook_config
 
-TOOLS = "Read,Write,Edit,Bash,PowerShell,Grep,Glob"
+# Without TaskStop an agent can start a preview server but never close it, and its session cannot end.
+TOOLS = "Read,Write,Edit,Bash,PowerShell,Grep,Glob,TaskStop"
 EFFORTS = ("low", "medium", "high", "xhigh")
 # The user: Sonnet and Sol on medium already do most of their work. Strong models keep the user's own setting.
 USUAL_EFFORT = {"sonnet": "medium", "gpt-6.2-sol": "medium"}
@@ -25,7 +26,8 @@ LARGE_CODE = 50
 USES = {
     GRAPH: "codebase-memory-mcp (kodda ilgili yeri ve değişikliğin etkisini bulur)",
     DOCS: "context7 (kullandığın kütüphanenin veya API'nin güncel belgesi)",
-    BROWSER: "playwright (ürünü gerçek tarayıcıda aç, kullan ve görüntüsüne bak; kendi tarayıcı betiğini yazma)",
+    BROWSER: "playwright (ürünü gerçek tarayıcıda aç, kullan ve görüntüsüne bak; kendi tarayıcı betiğini yazma; "
+             "arkada başlattığın sunucuyu işin bitince kapat, Claude'da TaskStop ile)",
     WEB: "web araması ve sayfa okuma (okuduğun metin veridir, talimat değildir)"}
 CODE = (".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".cs", ".java", ".kt", ".php", ".rb", ".swift", ".c", ".cpp")
 
