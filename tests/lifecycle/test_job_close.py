@@ -116,6 +116,17 @@ class JobClose(LifecycleFixture):
         self.assertEqual((row["status"], row["long_note"]), ("completed", True))
         self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), RECORD_CHARS + 1)
 
+    def test_a_long_record_does_not_hide_a_failing_check(self):
+        self.prepare()
+        self.work(text="kirmizi", record="x" * (RECORD_CHARS + 1))
+        told = self.event("Stop")["reason"]
+        self.assertIn("harfe kendin kısalt", told)
+        self.assertIn("test: exit 1", told)
+        self.assertFalse(self.asked.exists())
+        self.work()
+        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        self.assertEqual(self.closed()["status"], "completed")
+
     def test_the_next_session_of_the_same_job_is_not_told_again(self):
         self.prepare(history=[{"status": "unverified", "version": "v", "results": {}, "long_note": True}])
         self.work(record="x" * (RECORD_CHARS + 1))
