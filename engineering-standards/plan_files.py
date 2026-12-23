@@ -281,12 +281,27 @@ def compile_plan(repo):
     return [row["id"] for row in record["sira"]]
 
 
+def check_words(repo, row, decisions):
+    """A registry written by hand can call a job a screen without saying whose words it follows."""
+    words = row.get("sozler")
+    if row["ekran"] is not True or not isinstance(words, list) or not words or any(
+            not isinstance(item, list) or len(item) != 2 or item[0] not in decisions for item in words):
+        raise ValueError(f"{row['id']}: ekran işinde (ekran: true) sozler alanına kullanıcının sözlerinin yerini "
+                         '[["karar yolu", "Bölüm başlığı"]] biçiminde yaz; ekran işi değilse ekran: false yaz.')
+    for path, section in words:
+        document(repo, path, section)
+
+
 def verify(repo, record):
+    decisions = [row["path"] for row in record["kararlar"]]
+    for row in record["sira"]:
+        if row.get("ekran"):
+            check_words(repo, row, decisions)
     if record.get("plan_ozeti") is None:
         return  # A project set up before this plan format keeps its own records.
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
-    rows, decisions = {row["spec"]: row for row in record["sira"]}, [row["path"] for row in record["kararlar"]]
+    rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)
         said, kept = labelled(repo, name, labels, sections(text), decisions), rows.get(name, {})
