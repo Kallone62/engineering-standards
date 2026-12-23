@@ -188,13 +188,15 @@ Bir işin penceresini en çok dosya okumak doldurur. Küçük dosya, kullanıcı
 
 | İş başlarken dosya | Kapanıştaki sınırı |
 |---|---|
-| Yoktu veya en çok 500 satırdı | 500 satır |
-| 500 satırdan uzundu | İşin başındaki satır sayısı; küçülebilir, büyüyemez |
+| Yoktu veya sınırın altındaydı | 500 satır ve 30.000 karakter |
+| Bir ölçüde sınırdan büyüktü | O ölçüde işin başındaki boyu; küçülebilir, büyüyemez |
+| Yeni, ama bu işte başka bir dosya kayboldu (ad değiştirme, taşıma) | Kaybolan dosyaların en büyüğünün eski boyu, en az genel sınır |
 
 - Motor dosyaları her işin başında, ücretsiz model taslağını yazmadan önce ölçer. Aynı iş kaç oturum sürerse sürsün ölçü değişmez. Sonraki iş yeniden ölçer; küçülen dosyanın sınırı da böylece düşer.
-- Kapanış denetimi ürün, düzeltme, ara denetim ve son denetim işlerinde ve her denetim modunda aynıdır; ücretsiz modelin işi de aynı kapıdan geçer. Sınır aşılırsa iş kapanmaz; ajana dosya, satır sayısı ve sınırı söylenir. Düzeltme işi büyük dosyayı küçültmek zorunda değildir, yalnız büyütemez.
-- Sayılan: kod ve ekran dosyaları (`project_modules.py` içindeki `SOURCE`), testler dahil, boş satır ve yorumlarla birlikte. Sayılmayan: Git'in yok saydığı dosyalar, `proje/`, `engineering-state/`, `node_modules/`, `vendor/`, `third_party/`, `dist/`, `build/`, `.min.*`, başında `@generated` veya `DO NOT EDIT` yazan üretilmiş dosyalar, veri, kilit, görsel ve Markdown dosyaları.
-- Sınırı tutturmak için bölmek yasaktır. Denetçi `dosya_bolme` ölçütünde, bir özelliği değiştirmek için okunması gereken dosya ve satırın gerçekten azalıp azalmadığına bakar; yalnız satır taşıyan bölmeyi reddeder. Denetçiye gitmeyen işte bu soruyu kimse sormaz. Motor yalnız en kaba belirtiyi yakalar: 400 satır ve üstü bir dosyanın yanına, planda adı geçmeyen `panel2.js` veya `panel_part2.js` gibi numaralı devam dosyası açılması.
+- Kapanış denetimi ürün, düzeltme, ara denetim ve son denetim işlerinde ve her denetim modunda aynıdır; ücretsiz modelin işi de aynı kapıdan geçer. Yeni dosyalara ve işin yazabileceği dosyalara bakılır; iş sürerken başkasının büyüttüğü dosya işi açık tutmaz. Sınır aşılırsa iş kapanmaz; ajana dosya, aşılan ölçü ve sınırı söylenir. Düzeltme işi büyük dosyayı küçültmek zorunda değildir, yalnız büyütemez.
+- Aynı dosya boyu hatası üç tur üst üste gelirse iş takılmış sayılır ve [yükselir](#her-işin-modeli-ve-takılan-iş). Bilinen sınır: yeniden planlama yeni hedef açar, yeni hedef dosyaları o anki boyuyla ölçer. Takılan işte büyümüş dosya böylece kabul edilmiş olur; projenin sonsuza dek kilitlenmesini önleyen çıkış budur.
+- Sayılan: kod ve ekran dosyaları (`project_modules.py` içindeki `SOURCE`), testler dahil, boş satır ve yorumlarla birlikte. Sayılmayan: Git'in yok saydığı dosyalar, `proje/`, `engineering-state/`, `node_modules/`, `vendor/`, `third_party/`, `dist/`, `build/`, `migrations/`, `.min.*`, `.d.ts`, ilk beş satırında bir yorumda `@generated` veya `DO NOT EDIT` yazan üretilmiş dosyalar, veri, kilit, görsel ve Markdown dosyaları. İşin başında ölçülmüş dosya sonradan yok sayılsa veya bu işareti alsa da ölçülür.
+- Sınırı tutturmak için bölmek yasaktır. Denetçi `dosya_bolme` ölçütünde, bir özelliği değiştirmek için okunması gereken dosya ve satırın gerçekten azalıp azalmadığına bakar; yalnız satır taşıyan bölmeyi reddeder. Denetçiye gitmeyen işte bu soruyu kimse sormaz. Motor yalnız en kaba belirtiyi yakalar: sınırın beşte dördüne ulaşmış bir dosyanın yanına, planda adı geçmeyen `panel_part2.js` veya `panel-parça-2.js` gibi numaralı devam dosyası açılması.
 - Eski projeler kilitlenmez: var olan büyük dosya olduğu gibi kalabilir. Güncellemeden önce başlamış iş kayıtlı hedefiyle sürer; dosyaları güncellemeden sonraki ilk oturumunun başında ölçülür. Bitmiş işler yeniden açılmaz.
 
 ### Ekran işi kullanıcının kendi sözleriyle yapılır

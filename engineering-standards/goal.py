@@ -325,6 +325,9 @@ def record(state, row):
             if (obstacle and (repeated or obstacle == previous_obstacle)
                     and not any(item["status"] == "addressed" for item in addressed)):
                 return "stalled"
+    # The same oversized files again; a rewritten job record is no progress on them.
+    if row.get("dosya_boyu") and [h.get("dosya_boyu") for h in history[-STALL_LIMIT:]] == [row["dosya_boyu"]] * STALL_LIMIT:
+        return "stalled"
     if persistent(history, STALL_LIMIT) or sum(h["signature"] == row["signature"] for h in history[-HISTORY_LIMIT:]) >= STALL_LIMIT:
         return "stalled"
     return "running"
@@ -478,6 +481,8 @@ def run(root, repo, state, *, started=None, stop=None):
                     reason = ", ".join(item[2] for item in review_obstacle(row, state["history"][:-1]))
                 state["reason"] = (f"Bağımsız incelemede aynı engel yeni mekanik kanıt olmadan tekrarlandı: {reason}. "
                                    "Kullanıcı engeli incelemeli.")
+            if state["status"] == "stalled" and row.get("dosya_boyu"):
+                state["reason"] = row["dosya_boyu"] + " " + state["reason"]
             if state["status"] != "running":
                 break
             state.update(started_at=None, remaining_seconds=max(0, deadline - time.monotonic()))

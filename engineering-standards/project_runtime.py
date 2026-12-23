@@ -427,7 +427,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
                 if "satirlar" not in native:  # The job's own beginning, before a free model writes its draft.
-                    native["satirlar"] = measure(repo)
+                    native.update(measure(repo))
                     goal.store(root, repo, native)
                 draft(root, repo, state, rows[key], native, deadline, store)
             waited, reason = wait_for_limit(root, repo, state, tool, store)

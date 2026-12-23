@@ -180,7 +180,7 @@ class JobClose(LifecycleFixture):
                 self.setUp()
                 (self.repo / "eski.py").write_text("x\n" * (LIMIT + 200), encoding="utf-8")
                 self.prepare(review=review)
-                self.goal["satirlar"] = measure(self.repo)
+                self.goal.update(measure(self.repo))
                 self.goal["desk"]["yazabilir"] += ["yeni.py", "eski.py"]
                 goal.store(self.root, self.repo, self.goal)
                 for name, lines in (("yeni.py", LIMIT + 1), ("eski.py", LIMIT + 201)):

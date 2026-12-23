@@ -43,6 +43,8 @@ Ne istendiği ve özellikle neyin istenmediği.
 - `kararlar/urun.md`: Görünüş
 ## Yazar
 - `public/index.html`
+- `public/stil.css`
+- `public/uygulama.js`
 ## Bitti
 - ölçülebilir sonuç
 ## Göster
@@ -62,7 +64,7 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 ## İşleri bölmek
 
 - Üç gerçek iş yedi hayalî işten iyidir. Bir model işi baştan sona bitirip sınayabiliyorsa bölme. Her iş tek sorumluluk taşısın, çıktısı sonrakinin girdisi olsun. Ürünü ilerletmeyen temizlik işi açma.
-- Kaynak kod dosyası en çok $limit satır olur; daha uzun eski dosya büyüyemez, motor iş kapanırken sayar. İşleri, bir işin dosyaları bu sınırın içinde kalacak biçimde böl. Var olan büyük dosyaya ekleme yapan işte önce dosyayı sorumluluğa göre ayırt, çıkacak dosyaları Yazar listesine yaz.
+- Kaynak kod dosyası en çok $limit olur; daha uzun eski dosya büyüyemez, motor iş kapanırken sayar. İşleri, bir işin dosyaları bu sınırın içinde kalacak biçimde böl. Ekleme var olan dosyayı sınırın üstüne çıkaracaksa önce sorumluluğa göre ayırt, çıkacak dosyaları Yazar listesine yaz. Ekranlı prototipte HTML, CSS ve betiği baştan ayrı dosyalar olarak Yazar listesine yaz.
 - İlk iş prototiptir: kullanıcının yönü görebileceği en küçük bütün ürün. Görünüş ve kapsam kaba kalabilir; sonradan değiştirmesi pahalı temel (ör. verinin nasıl tutulduğu) baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki işlerdedir.
 - Çalışacağı bilinmeyen servis veya yönteme dayanan üründe onu önce en küçük denemeyle sına. Kullanıcının yalnız görünüşe bakacağı yerde gerçeğe benzeyen örnek veri kullan ve Göster'de bunu söyle.
 - Prototipin yönünü değiştirecek ve cevabı kararlarda olmayan ürün tercihi varsa en önemlilerini, en çok üç tane sor. Yoksa soru açma. Teknik seçimi kendin yap.

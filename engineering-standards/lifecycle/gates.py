@@ -180,8 +180,9 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             job = goal.load(root, repo)
             if unseen := missing_looks(repo, job):
                 failures.append(unseen)
-            if long := outgrown(repo, job):
-                failures.append(long)
+            value["dosya_boyu"] = outgrown(repo, job)
+            if value["dosya_boyu"]:
+                failures.append(value["dosya_boyu"])
             if not continued and (told := long_note(repo, job)):
                 value["long_note"] = True
                 failures.append(told)

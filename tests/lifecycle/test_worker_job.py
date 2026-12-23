@@ -77,11 +77,41 @@ class WorkerJob(LifecycleFixture):
 
     def test_a_free_models_long_file_brings_in_the_paid_agent(self):
         state, native = self.prepare("v2"), []
-        state["satirlar"] = measure(self.repo)
+        state.update(measure(self.repo))
         (self.repo / "uzun.py").write_text("x\n" * (LIMIT + 1), encoding="utf-8")
         state = self.run_goal(state, native)
         self.assertEqual((len(native), [row["status"] for row in state["history"]]), (1, ["unverified"]))
         self.assertIn(f"uzun.py {LIMIT + 1} satır", str(state["history"][0]["failures"]))
+
+    def oversized(self, sizes):
+        """The paid agent leaves the long file at these sizes, and rewrites its own record every time."""
+        state, turns, real = self.prepare("v2"), [], subprocess.run
+        job = state.pop("worker_job")
+        state.update(measure(self.repo), desk={"yazabilir": ["app.txt", "uzun.py", RECORD]})
+
+        def launch(argv, **kwargs):
+            if argv[:2] != [sys.executable, "exec"]:
+                return real(argv, **kwargs)
+            (self.repo / "uzun.py").write_text("x\n" * sizes[len(turns)], encoding="utf-8")
+            turns.append(argv)
+            (self.repo / RECORD).write_text(f"Dosyayi v2 yaptim. Tur {len(turns)}", encoding="utf-8")
+            with patch.dict(os.environ, kwargs["env"]), patch.object(life, "memory", return_value={"records": []}), \
+                    patch.object(life, "vault_path", return_value=self.vault):
+                goal_worker.close(self.root, "codex", job, kwargs["input"].decode("utf-8"), self.repo)
+            return subprocess.CompletedProcess(argv, 0)
+
+        with patch.object(goal.session_watch, "run", side_effect=launch), patch.object(goal.time, "sleep"), \
+                patch.object(goal, "native_path", return_value=sys.executable):
+            return goal.run(self.root, self.repo, state), len(turns)
+
+    def test_the_same_long_file_three_turns_in_a_row_is_a_stall(self):
+        state, turns = self.oversized([900] * 5)
+        self.assertEqual((state["status"], turns), ("stalled", 3))
+        self.assertIn("uzun.py 900 satır, sınırı 500", state["reason"])  # What the next planner reads.
+
+    def test_a_long_file_that_keeps_shrinking_is_no_stall(self):
+        state, turns = self.oversized([900, 900, 800, 700, LIMIT])
+        self.assertEqual((state["status"], turns), ("completed", 5), state.get("reason"))
 
     def test_older_unreviewed_notes_do_not_hold_a_finished_job(self):
         """Another session's leftover note is preserved; one that appears during the turn still counts."""
