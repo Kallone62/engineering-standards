@@ -25,7 +25,7 @@ HEADER = "# Kullanıcının sözleri\n\nKendi yazdığı gibi, yalnız bu bilgis
 FIND_DECISION = ("Bir kararın ne olduğunu önce geçerli kararlar listesinde ara; konu orada varsa o geçerlidir, eski sözlere "
                  "dönme. Yoksa ham sözlerde ara: sonraki söz öncekini değiştirir, sözün hangi konu için söylendiğine bak.")
 KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince o an şu komutla yaz, dosyayı elle düzenleme: tek satırda karar, "
-                  "kendi sözü ve tarih. Metni önce geçici bir dosyaya yaz; kabuk $ ve tırnak işaretini bozar. Yerine geçtiği eski kararı ayrı bir arşivci bulup arşive taşır; komutun sana "
+                  "kendi sözü ve tarih. Metni önce sistemin geçici klasöründe bir dosyaya yaz; kabuk $ ve tırnak işaretini bozar. Yerine geçtiği eski kararı ayrı bir arşivci bulup arşive taşır; komutun sana "
                   "söylediğini yap. Kendi çıkarımını karar diye yazma.")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
