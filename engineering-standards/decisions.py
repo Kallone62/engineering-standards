@@ -24,7 +24,7 @@ OLD_HEADER = "# Karar arşivi\n\nArtık geçerli olmayan kararlar. Bugünkü iş
 START = re.compile(r"(?:[-*+]|\d+[.)])\s+(?=\S)")
 MARK = re.compile(r"\s*<!-- (k[0-9a-f]{6}) -->\s*$")
 FENCE = re.compile(r"\s*(```|~~~)")
-SECONDS, MANY, LONGEST = 45, 5, 1500
+SECONDS, MANY, LONGEST, ROUNDS = 45, 5, 1500, 3
 SYSTEM = (
     "Bir kullanıcının geçerli kararlar listesinin arşivcisisin. Tek işin, yeni kararın listedeki hangi kararları geçersiz "
     "kıldığını bulmak. Kararları tek tek yeni kararla karşılaştır; kelimeler farklı olsa da aynı şeyi düzenleyeni ara. "
@@ -86,7 +86,8 @@ def parse(text):
             else:
                 items[-1] += "\n" + line
             continue
-        fence = opened[1] if opened else ""
+        closes = opened and any(found and found[1] == opened[1] for found in map(FENCE.match, lines[number + 1:]))
+        fence = opened[1] if closes else ""  # An open end must not hide every decision after it.
         following = next((item for item in lines[number:] if item), "")
         plain = line and not (opened or line.startswith("#") or START.match(line))
         if last and (following[:1] in (" ", "\t") or plain):
@@ -184,7 +185,7 @@ def clean(text):
     """The user's words without keys and line breaks. 'Token: spacing8' is a design word, a long token value is not."""
     for pattern in owner_words.SECRETS[:-1]:
         text = pattern.sub("[gizli]", text)
-    text = owner_words.SECRETS[-1].sub(lambda found: found[0] if found[1].lower().startswith("token") and len(found[2]) < 16
+    text = owner_words.SECRETS[-1].sub(lambda found: found[0] if found[1].lower().startswith("token") and len(re.findall(r"\d", found[2])) < 3
                                        else found[1] + "[gizli]", text)
     text = " ".join(MARK.sub("", text).split()).removeprefix("- ")
     if not text or len(text) > LONGEST:
@@ -222,25 +223,32 @@ def add(root, name, text, ask=archivist):
                 items.pop()
             items = marked([*items, *([""] if items and not isinstance(items[-1], Decision) else []), new])
             save(listed, last, items)
-    new = same or new
-    others = [item for item in items if item is not new]
-    if not any(isinstance(item, Decision) for item in others):
-        return told
-    try:
-        found, section = ask(others, new.text[2:])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        return [*told, f"Arşivci çalışmadı ({exc}). Karar yazıldı; neyin yerine geçtiğine listeden kendin bak."]
-    with assurance.file_lock(lock, wait=True):
-        items = current(listed, archive, last)  # The list may have changed while the archivist was reading.
-        named = {item.mark for item in found["yerine"]}
-        gone = [item for item in items if isinstance(item, Decision) and item.mark in named]
-        put_away(archive, gone, "yerine geçti: " + new.text[2:])
-        here = next((item for item in items if isinstance(item, Decision) and item.mark == new.mark), None)
-        if here:
-            items = moved(items, here, gone, "" if same else section)
-        else:  # Another decision has already replaced the new one; what it replaced stays replaced.
-            items = [item for item in items if item not in gone]
-        save(listed, last, items)
+    new, state = same or new, lambda items: [(item.mark, item.text) for item in items if isinstance(item, Decision)]
+    for _ in range(ROUNDS):
+        others = [item for item in items if not isinstance(item, Decision) or item.mark != new.mark]
+        if not any(isinstance(item, Decision) for item in others):
+            return told
+        try:
+            found, section = ask(others, new.text[2:])
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            return [*told, f"Arşivci çalışmadı ({exc}). Karar yazıldı; neyin yerine geçtiğine listeden kendin bak."]
+        with assurance.file_lock(lock, wait=True):
+            asked, items = state(items), current(listed, archive, last)
+            here = next((item for item in items if isinstance(item, Decision) and (item.mark, item.text) == (new.mark, new.text)), None)
+            if here is None:
+                return [*told, "Arşivci bakarken bu karar da değişti veya kalktı; başka bir şey taşınmadı. Listeyi yeniden oku, "
+                               "çelişen karar kaldıysa `degistir` veya `kaldir` ile düzelt."]
+            if state(items) != asked:
+                continue  # The answer is about a list that no longer exists.
+            if same:  # Repeating an old decision does not make it newer than what came after it.
+                found["belirsiz"], found["yerine"] = found["yerine"] + found["belirsiz"], []
+            named = {item.mark for item in found["yerine"]}
+            gone = [item for item in items if isinstance(item, Decision) and item.mark in named]
+            put_away(archive, gone, "yerine geçti: " + new.text[2:])
+            save(listed, last, moved(items, here, gone, "" if same else section))
+            break
+    else:
+        return [*told, "Liste arşivci bakarken sürekli değişti; neyin yerine geçtiğine listeden kendin bak."]
     label = lambda item: f"[{item.mark}] {item.text}"
     return [*told, *("Arşive taşındı: " + label(item) for item in gone),
             *("Bir kısmı artık geçersiz; kalanını `degistir` ile yeniden yaz: " + label(item) for item in found["kismen"]),

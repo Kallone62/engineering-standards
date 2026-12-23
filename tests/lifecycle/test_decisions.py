@@ -149,30 +149,51 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((len(marks), len(set(marks))), (6, 6))
         self.assertEqual(self.text(self.archive).count("\n  - 2"), 1)
 
-    def test_two_changes_at_once_leave_one_valid_decision(self):
+    def test_a_list_that_changed_meanwhile_is_judged_again(self):
         self.fill("## Ödeme\n- Kartla ödenir\n\n## Son\n- Başka\n")
+        asked = []
 
-        def second(items, text):  # While this one is judged, another decision replaces it.
-            self.add("Nakit ödenir", says(yerine=["- Havaleyle ödenir"]))
-            return says("Ödeme", yerine=["- Kartla ödenir"])(items, text)
-        self.add("Havaleyle ödenir", second)
-        self.assertEqual(re.findall(r"- (\w+) ödenir", self.text()), ["Nakit"])
-        self.assertEqual(re.findall(r"^- (\w+) ödenir", self.text(self.archive), re.M), ["Havaleyle", "Kartla"])
+        def rewritten(items, text):  # The old decision is rewritten while the archivist reads it.
+            asked.append(text)
+            if len(asked) == 1:
+                decisions.change(self.root, self.listed, self.key("- Kartla ödenir"), "Kartla ve nakit ödenir")
+            return says("Ödeme", yerine=["- Kartla ödenir", "- Kartla ve nakit ödenir"])(items, text)
+        self.add("Havaleyle ödenir", rewritten)
+        self.assertEqual((len(asked), self.text()), (2, "## Ödeme\n- Havaleyle ödenir\n\n## Son\n- Başka\n"))
 
-        def first(items, text):  # The other way round: this one has moved to its section before the other is judged.
-            found = says(yerine=["- Nakit ödenir"])(items, text)
-            self.fill(self.raw().replace("## Ödeme", "## Tahsilat"))
-            return found
-        self.add("Taksitle ödenir", first)
-        self.assertEqual(re.findall(r"- (\w+) ödenir", self.text()), ["Taksitle"])
+        def other(items, text):  # A line turned by hand into something else is not archived on the old answer.
+            asked.append(text)
+            if len(asked) == 3:
+                self.fill(self.raw().replace("Havaleyle ödenir", "İade 14 gün"))
+            return says(yerine=["- Havaleyle ödenir"])(items, text)
+        self.add("Nakit ödenir", other)
+        self.assertIn("- İade 14 gün", self.text())
+        self.assertIn("sürekli değişti", self.add("Hep değişen", lambda items, text: (
+            self.fill(self.raw() + f"- Elle {len(items)}\n"), says()(items, text))[1]))
+
+    def test_a_new_decision_that_was_itself_changed_moves_nothing_and_says_so(self):
+        for meanwhile in (lambda key: decisions.change(self.root, self.listed, key),
+                          lambda key: decisions.change(self.root, self.listed, key, "Bambaşka"),
+                          lambda key: self.add("Daha yeni", says(yerine=["- " + NEW]))):
+            self.fill(START)
+
+            def ask(items, text):
+                meanwhile(self.key("- " + NEW))
+                return says(yerine=[OLD])(items, text)
+            self.assertIn("bu karar da değişti veya kalktı", self.add(NEW, ask))
+            self.assertIn(OLD, self.text())
+
+    def test_repeating_an_old_decision_does_not_beat_a_newer_one(self):
+        told = self.add(OTHER, says(yerine=[OLD]))
+        self.assertIn("hangisini kastettiğini sor", told)
+        self.assertEqual(self.text(), START)
 
     def test_the_same_command_again_finishes_an_interrupted_one(self):
         def killed(items, text):
             raise KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
             self.add(NEW, killed)
-        self.add(NEW, says(yerine=[OLD]))
-        self.assertEqual(self.text(), START.replace(OLD, "- " + NEW))
+        self.assertIn(f"kullanıcıya hangisini kastettiğini sor: [{self.key(OLD)}]", self.add(NEW, says(yerine=[OLD])))
 
     def test_a_failed_write_reports_and_archives_nothing_false(self):
         with patch.object(decisions.os, "replace", side_effect=PermissionError("açık")), patch.object(decisions.time, "sleep"):
@@ -188,6 +209,9 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(self.text(), code + "- Ödeme havaleyle\n- Başka\n")
         self.add("Kurulum tek adım", says("Kurulum"))
         self.assertTrue(self.text().endswith("- Başka\n- Kurulum tek adım\n"))
+        self.fill("```\n- Kartla ödenir\n")  # Never closed: the decision after it still counts.
+        self.add("Nakit ödenir", says(yerine=["- Kartla ödenir"]))
+        self.assertEqual(self.text(), "```\n- Nakit ödenir\n")
 
     def test_the_agent_can_settle_a_decision_itself(self):
         with self.assertRaisesRegex(ValueError, "yeniden oku"):  # A list from before the marks gets them now.
@@ -210,7 +234,7 @@ class DecisionTests(unittest.TestCase):
     def test_words_are_kept_except_real_secrets(self):
         for said, kept in (("- Fiyat $50 `sabit`,\n  \"ayda $9\"", "Fiyat $50 `sabit`, \"ayda $9\""),
                            ("3. aşamaya geçmeden onay al", "3. aşamaya geçmeden onay al"),
-                           ("Design token: spacing8 olsun", "Design token: spacing8 olsun"),
+                           ("Design token: spacing8 olsun", "Design token: spacing8 olsun"), ("token: abc123XYZ99", "token: [gizli]"),
                            ("parola: gizliparola, anahtar sk-abcdefghijklmnop", "parola: [gizli], anahtar [gizli]")):
             self.assertEqual(decisions.clean(said).text, "- " + kept)
         for text in ("  \n", "x" * 2000):
