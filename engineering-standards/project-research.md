@@ -14,7 +14,7 @@ $fetch https://github.com/<sahip>/<depo>/archive/HEAD.zip <depo>
 $fetch https://raw.githubusercontent.com/<sahip>/<depo>/HEAD/<yol> <depo>/<yol>
 ```
 
-Harita tam bu biçimdedir, en az iki ayrı kaynak ve en çok $limit harf. Her madde tek satırdır, başka satır yazma:
+Harita tam bu biçimdedir, en az iki ayrı kaynak, bunlardan en az biri indirilmiş ve en çok $limit harf. Her madde tek satırdır, başka satır yazma:
 
 ```
 # Kaynak haritası
@@ -25,4 +25,4 @@ lisans: MIT
 - `https://github.com/<sahip>/<depo>`: <eksik olan, olgu olarak: şu özelliği yok>
 ```
 
-Lisans dosyasını aç; bulamadıysan `lisans: lisans bulunamadı` yaz. Bakıp ürüne uyan bir şey bulamadığın kaynak $unfit başlığına gider. Bitince not alanına en çok iki cümleyle neyi bulamadığını yaz.
+Depodan tek dosya indirdiysen lisans dosyasını da indir ve aç; bulamadıysan `lisans: lisans bulunamadı` yaz. Bakıp ürüne uyan bir şey bulamadığın kaynak $unfit başlığına gider. Bitince not alanına en çok iki cümleyle neyi bulamadığını yaz.

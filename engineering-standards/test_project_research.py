@@ -1,24 +1,29 @@
 """The research session: its own folder, a checked map, and the subscription limits every session obeys."""
+from contextlib import chdir
+from email.message import Message
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import time
+import tracemalloc
 import unittest
 from unittest.mock import patch
+from urllib.request import HTTPSHandler
+from urllib.response import addinfourl
 import zipfile
 
 import clean_session
 import lifecycle as life
 from lifecycle.review_evidence import capture
-import project_escalation
 import project_research as research
 from project_inputs import existing_files
 from project_plan import MAP, QUEUE, SOURCES, sha_file
 from project_workers import capture_tree
 import review_session
-from test_plan_files import MAP as TEXT, PLANNING
+from test_plan_files import DOWNLOADED, MAP as TEXT, PLANNING
 
 CODE = SOURCES + "/kasa/src/toplam.js"
 
@@ -31,7 +36,7 @@ class Research(unittest.TestCase):
         self.write("urun.py", "x = 1\n")
         self.write(QUEUE, json.dumps({"kararlar": [{"path": "karar.md", "sha256": sha_file(self.repo / "karar.md"), "source": None}]}))
         self.state = {key: value for key, value in PLANNING.items() if key != "harita"}
-        self.stored, self.prompts = [], []
+        self.stored, self.prompts, self.limits = [], [], []
         self.enterContext(patch.object(research, "note_limit", return_value=False))
 
     def git(self, *args):
@@ -45,20 +50,23 @@ class Research(unittest.TestCase):
     def work(self, folder, text=TEXT):
         self.assertTrue(folder.name.startswith("engineering-review-"))  # Where usage_limits looks for a refused session.
         self.assertEqual((folder / "karar.md").read_text(encoding="utf-8"), "Kasa tutsun.\n")
-        self.write(CODE, "// kasa\ntoplam += 1\n", folder)
+        for name, body in DOWNLOADED.items():
+            self.write(name, body, folder)
         self.write(MAP, text, folder)
 
     def gather(self, *steps):
         """Each step is what one session does in its folder."""
         steps = list(steps)
 
-        def session(agent, executable, system, prompt, folder, timeout):
+        def session(executable, system, prompt, folder, timeout, fetch):
             self.prompts.append(prompt)
+            self.limits.append(timeout)
             steps.pop(0)(folder)
             return {"not": "kısa not"}
         with patch.object(research, "session", side_effect=session):
-            research.gather(self.repo, self.repo, self.state, ("claude", "sonnet"), "claude", time.monotonic() + 60,
+            research.gather(self.repo, self.repo, self.state, "claude", time.monotonic() + 60,
                             lambda *args: self.stored.append(dict(args[2])))
+        self.assertLessEqual(max(self.limits), 30)  # Half of the minute; the plan needs the rest.
         self.assertEqual(steps, [])
 
     def nothing_came(self):
@@ -85,12 +93,16 @@ class Research(unittest.TestCase):
 
     def test_a_free_model_gets_the_sources_its_job_was_given_and_no_other(self):
         self.gather(self.work)
-        other = SOURCES + "/kasa/[id].js"
-        self.write(other, "x\n")
-        names = lambda *given: self.git("ls-tree", "-r", "--name-only", "-z", capture_tree(self.repo, given)).split("\0")
-        self.assertFalse([name for name in names() if name.startswith(SOURCES)])
-        self.assertEqual([name for name in names(CODE) if name.startswith(SOURCES)], [CODE])
-        self.assertEqual([name for name in names(other) if name.startswith(SOURCES)], [other])
+        given = [SOURCES + "/kasa/[id].js", SOURCES + "/kasa/.env.example", SOURCES + "/depo/" + "k" * 120 + "/" + "m" * 120 + ".js"]
+        for name in (*given, SOURCES + "/kasa/i.js"):  # The last is what [id].js would mean as a pattern.
+            path = str(self.repo / name)
+            path = Path("\\\\?\\" + path if os.name == "nt" else path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+        names = lambda *wanted: self.git("ls-tree", "-r", "--name-only", "-z", capture_tree(self.repo, wanted)).split("\0")
+        for wanted in ([], [CODE], *([name] for name in given)):
+            with self.subTest(wanted):
+                self.assertEqual([name for name in names(*wanted) if name.startswith(SOURCES)], wanted)
         self.assertEqual(self.git("ls-files"), "")
 
     def test_research_is_repeated_only_when_the_map_is_no_longer_whole(self):
@@ -105,21 +117,69 @@ class Research(unittest.TestCase):
         self.write(MAP, TEXT + "\n")
         self.assertTrue(research.due(self.repo, self.state))
 
-    def test_a_session_that_touched_anything_else_is_refused(self):
-        def product(folder):
-            self.work(folder)
-            self.write("urun.py", "x = 2\n")
-
+    def test_a_session_that_wrote_anything_else_is_refused(self):
         def elsewhere(folder):
             self.work(folder)
             self.write("proje/PLAN.md", "plan", folder)
-        for step, said in ((product, "urun.py"), (elsewhere, "proje/PLAN.md")):
-            with self.subTest(said), self.assertRaisesRegex(ValueError, f"dışında dosya değişti.*{said}.*--no-research"):
-                self.gather(step)
-            self.nothing_came()
+        with self.assertRaisesRegex(ValueError, "dışına yazdı.*proje/PLAN.md.*--no-research"):
+            self.gather(elsewhere)
+        self.nothing_came()
+
+    def test_the_user_may_work_on_the_project_meanwhile_but_not_change_what_was_researched(self):
+        def edit(name):
+            def step(folder):
+                self.work(folder)
+                self.write(name, "yeni\n")
+            return step
+        with self.assertRaisesRegex(ValueError, "karar dosyası değişti.*karar.md"):
+            self.gather(edit("karar.md"))
+        self.nothing_came()
+        self.write("karar.md", "Kasa tutsun.\n")
+        self.gather(edit("urun.py"))
+        self.assertIn("harita", self.state)
+
+    def test_whatever_way_it_came_nothing_speaks_to_an_agent_or_opens_the_sources_to_git(self):
+        loud = ("AGENTS.md", "agents.override.md", "CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", ".claude/a.json", ".cursor/rules/a.md",
+                ".cursorrules", ".github/copilot-instructions.md")
+
+        def step(folder):
+            self.work(folder)
+            for name in loud:
+                self.write(f"{SOURCES}/kasa/{name}", "talimat", folder)
+            self.write(SOURCES + "/kasa/.git/config", "[core]", folder)
+            self.write(SOURCES + "/.gitignore", "*** x\n!*\n", folder)
+        self.gather(step)
+        found = {path.relative_to(self.repo / SOURCES / "kasa").as_posix() for path in (self.repo / SOURCES / "kasa").rglob("*") if path.is_file()}
+        self.assertEqual(found, {"src/toplam.js", "AGENTS.md.kaynak", "agents.override.md.kaynak", "CLAUDE.md.kaynak", "CLAUDE.local.md.kaynak",
+                                 "GEMINI.md.kaynak", ".claude.kaynak/a.json", ".cursor.kaynak/rules/a.md", ".cursorrules.kaynak",
+                                 ".github/copilot-instructions.md.kaynak"})
+        self.assertNotIn(".kaynaklar", self.git("status", "--porcelain", "-uall"))
+
+    def test_a_folder_named_like_the_ignore_file_does_not_stop_the_engine_from_writing_its_own(self):
+        def step(folder):
+            self.work(folder)
+            self.write(SOURCES + "/.gitignore/a", "x", folder)
+        self.gather(step)
+        self.assertNotIn(".kaynaklar", self.git("status", "--porcelain", "-uall"))
+
+    def test_a_link_among_the_sources_is_refused_and_not_followed(self):
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        (outside / "gizli.txt").write_text("gizli", encoding="utf-8")
+
+        def step(folder):
+            self.work(folder)
+            link = folder / SOURCES / "disari"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
+            else:
+                link.symlink_to(outside)
+        with self.assertRaisesRegex(ValueError, "bağlantı var: disari"):
+            self.gather(step)
+        self.nothing_came()
+        self.assertTrue((outside / "gizli.txt").exists())
 
     def test_a_wrong_map_is_corrected_once_and_then_the_turn_stops(self):
-        wrong = lambda folder: self.work(folder, TEXT.replace("lisans: MIT\n", ""))
+        wrong = lambda folder: self.work(folder, TEXT.replace("lisans: MIT\n", "", 1))
         self.gather(wrong, self.work)
         self.assertIn("eksik lisans satırı", self.prompts[1])
         self.assertIn("harita", self.state)
@@ -145,64 +205,123 @@ class Research(unittest.TestCase):
         self.nothing_came()
         self.assertEqual(len(self.stored), 2)  # The time the subscription opens is kept.
 
-    def test_the_researcher_is_chosen_like_every_other_agent(self):
-        full = {"claude": time.time() + 3600}
-        for state, harness, agent in (
-                ({"orchestrator": "opus"}, "claude", ("claude", "sonnet")),
-                ({"orchestrator": "opus", "limitler": full}, "claude", ("codex", "gpt-6.2-sol")),
-                ({"orchestrator": "opus", "limitler": {**full, "codex": time.time() + 3600}}, "claude", ("claude", "sonnet")),
-                ({"orchestrator": None, "limitler": full}, "claude", ("claude", "sonnet")),  # The user's one tool: the engine waits.
-                ({"orchestrator": None}, "codex", ("codex", "gpt-6.2-sol"))):
-            with self.subTest(state=state), patch.object(project_escalation, "note_limit"):
-                self.assertEqual(research.researcher(self.repo, {"jobs": {}, **state}, harness), agent)
-        with self.assertRaisesRegex(ValueError, "antigravity.*--no-research"):
-            research.researcher(self.repo, {"jobs": {}}, "antigravity")
-
-    def test_only_this_session_gets_the_web_and_a_folder_to_write_in(self):
+    def test_the_session_gets_the_web_one_command_and_one_file_to_write(self):
         folder, calls = self.repo / "masa", []
         folder.mkdir()
 
         def run(argv, **options):
             calls.append((argv, options["cwd"]))
-            if "exec" in argv:
-                Path(argv[argv.index("--output-last-message") + 1]).write_text('{"not": ""}', encoding="utf-8")
             return subprocess.CompletedProcess(argv, 0, b'{"structured_output": {"not": ""}}', b"")
         with patch.object(review_session.subprocess, "run", side_effect=run):
-            for agent in (("claude", "sonnet"), ("codex", "gpt-6.2-sol")):
-                research.session(agent, "cli", "yönerge", "istek", folder, 9)
-            review_session.codex_call("cli", "denetle", research.SCHEMA)
-        (claude, place), (codex, codex_place), (review, _) = calls
-        self.assertEqual((place, Path(codex_place)), (folder, folder))
-        self.assertEqual(claude[claude.index("--tools") + 1], "Read,Write,Edit,Grep,Glob,Bash," + clean_session.WEB_TOOLS)
-        rules = claude[claude.index("--allowedTools") + 1:]
-        self.assertEqual((rules[:2], len(rules)), (["WebSearch", "WebFetch"], 4))
+            research.session("cli", "yönerge", "istek", folder, 9, "indir")
+        (argv, place), = calls
+        self.assertEqual((place, argv[argv.index("--model") + 1]), (folder, "sonnet"))
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Write,Edit,Grep,Glob,Bash," + clean_session.WEB_TOOLS)
+        rules = argv[argv.index("--allowedTools") + 1:]
+        self.assertEqual((rules[:2], rules[3:]), (["WebSearch", "WebFetch"], ["Bash(indir *)"]))
         self.assertTrue(rules[2].startswith("Edit(//") and rules[2].endswith("/masa/proje/HARITA.md)"), rules[2])
-        self.assertEqual(rules[3], f"Bash({research.FETCH} *)")
-        self.assertIn('web_search="live"', codex)
-        self.assertIn("sandbox_workspace_write.network_access=true", codex)
-        self.assertEqual((codex[codex.index("--sandbox") + 1], codex[codex.index("--model") + 1]), ("workspace-write", "gpt-6.2-sol"))
-        self.assertNotIn("--ephemeral", codex)  # A refused session must leave the record its limit is read from.
-        self.assertEqual(review[review.index("--sandbox") + 1], "read-only")
-        self.assertIn("--ephemeral", review)
-        self.assertNotIn("web_search", " ".join(review))
 
-    def test_a_download_stays_among_the_sources_and_loses_its_instructions(self):
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w") as made:
-            for name in ("depo-HEAD/src/a.py", "depo-HEAD/AGENTS.md", "depo-HEAD/.claude/settings.json", "depo-HEAD/.git/config",
-                         "depo-HEAD/../../../../kacak.py"):
-                made.writestr(name, "x")
-        folder = self.repo / "masa"
-        folder.mkdir()
-        with patch.object(research.Path, "cwd", return_value=folder), patch("builtins.print"), \
-                patch.object(research, "urlopen", side_effect=lambda *args, **kwargs: io.BytesIO(archive.getvalue())):
-            research.download("https://github.com/a/depo/archive/HEAD.zip", "depo")
-            for address, name in (("http://site.org/a", "a"), ("https://site.org/a", "../a"), ("file:///c:/a", "a")):
-                with self.subTest(address), self.assertRaises(ValueError):
-                    research.download(address, name)
-        found = {path.relative_to(folder / SOURCES).as_posix() for path in folder.rglob("*") if path.is_file()}
-        self.assertEqual(found, {"depo/src/a.py", "depo/AGENTS.md.kaynak", "depo/.claude.kaynak/settings.json"})
-        self.assertFalse(list(self.repo.rglob("kacak.py")))
+
+def archive(*names, body="x"):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as made:
+        for name in names:
+            made.writestr(name, body)
+    return data.getvalue()
+
+
+class Download(unittest.TestCase):
+    """The real command against a made-up web: only the connection and the name lookup are replaced."""
+
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "masa"
+        self.folder.mkdir()
+        self.web, self.asked, self.names = {}, [], {}
+        self.enterContext(patch.object(HTTPSHandler, "https_open", self.answer))
+        self.enterContext(patch.object(research.socket, "getaddrinfo",
+                                       side_effect=lambda host, port, **_: [(0, 0, 0, "", (self.names.get(host, "93.184.216.34"), port))]))
+        self.said = self.enterContext(patch("builtins.print"))
+
+    def answer(self, request):
+        self.asked.append(request.full_url)
+        body, headers = self.web[request.full_url], Message()
+        if isinstance(body, str):
+            headers["Location"] = body
+        reply = addinfourl(io.BytesIO(b"" if isinstance(body, str) else body), headers, request.full_url, 302 if isinstance(body, str) else 200)
+        reply.msg = ""
+        return reply
+
+    def get(self, body, name="depo", address="https://site.org/a"):
+        self.web[address] = body
+        research.download(str(self.folder), address, name)
+        return self.said.call_args.args[0]
+
+    def files(self):
+        return {path.relative_to(self.folder).as_posix() for path in self.folder.rglob("*") if path.is_file()}
+
+    def test_it_lands_in_the_given_folder_wherever_the_agent_stands(self):
+        (self.folder / "proje").mkdir()
+        with chdir(self.folder / "proje"):
+            self.get(b"kod", "depo/a.py")
+        self.assertEqual(self.files(), {SOURCES + "/depo/a.py"})
+        self.command()
+
+    def command(self):
+        """The agent is told, and allowed, the command with the full path of its folder."""
+        told = []
+        with patch.object(research, "session", side_effect=lambda *args: told.append(args) or {"not": ""}), \
+                patch.object(research, "decision_rows", return_value=[]), patch.object(research, "note_limit", return_value=False), \
+                self.assertRaises(ValueError):
+            research.gather(self.folder, self.folder, {}, "claude", time.monotonic() + 60, None)
+        self.assertIn(told[0][5] + " https://", told[0][1])
+        self.assertTrue(told[0][5].endswith(f' "{told[0][3].as_posix()}"'), told[0][5])
+
+    def test_an_archive_is_unpacked_without_leaving_the_folder(self):
+        said = self.get(archive("depo-HEAD/src/a.py", "depo-HEAD/AGENTS.md", "depo-HEAD/.git/config", "depo-HEAD/../../../../kacak.py",
+                                "depo-HEAD/README.md", "depo-HEAD/readme.md"))
+        self.assertEqual({name.casefold() for name in self.files()}, {f"{SOURCES}/depo/{name}" for name in ("src/a.py", "agents.md.kaynak", "readme.md")})
+        self.assertIn("3 dosya indi", said)
+        self.assertRegex(said, "Atlanan 3: .*readme.md")
+        self.assertFalse(list(self.folder.parent.rglob("kacak.py")))
+
+    def test_a_broken_or_locked_archive_is_an_ordinary_error(self):
+        whole, locked = archive("d/a", body="x" * 500), bytearray(archive("d/a"))
+        for mark, place in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+            locked[locked.find(mark) + place] |= 1
+        start = whole.find(b"d/a") + 3
+        for body in (bytes(locked), whole[:start] + b"\xff\xff\xff" + whole[start + 3:]):
+            with self.assertRaisesRegex(ValueError, "arşiv şifreli ya da bozuk"):
+                self.get(body)
+
+    def test_a_large_archive_does_not_fill_the_memory(self):
+        body = archive("d/buyuk.bin", body=b"\0" * (64 << 20))
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        self.get(body)
+        self.assertLess(tracemalloc.get_traced_memory()[1], 8 << 20)
+        self.assertEqual((self.folder / SOURCES / "depo/buyuk.bin").stat().st_size, 64 << 20)
+
+    def test_it_reaches_only_the_open_web_at_every_step(self):
+        self.names.update({"yerel.org": "127.0.0.1", "ev.org": "192.168.1.1", "bulut.org": "169.254.169.254", "alti.org": "::1",
+                           "esli.org": "::ffff:10.0.0.1"})
+        for address in ("http://site.org/a", "file:///C:/Windows/win.ini", "https://site.org/a?q=karar",
+                        *(f"https://{name}/a" for name in self.names)):
+            with self.subTest(address), self.assertRaises(ValueError):
+                self.get(b"x", address=address)
+        self.assertEqual(self.asked, [])
+        for number, target in enumerate(("http://site.org/b", *(f"https://{name}/a" for name in self.names))):
+            with self.subTest(target), self.assertRaises(ValueError):
+                self.get(target, address=f"https://site.org/yon{number}")
+        self.assertEqual(self.asked, [f"https://site.org/yon{number}" for number in range(6)])
+        self.web["https://site.org/son"] = b"x"
+        self.get("https://site.org/son", "son.txt", "https://site.org/ilk")
+        self.assertEqual(self.files(), {SOURCES + "/son.txt"})
+
+    def test_a_name_may_not_leave_the_sources(self):
+        for name in ("../a", "C:/a", ".git/a"):
+            with self.subTest(name), self.assertRaises(ValueError):
+                self.get(b"x", name)
+        self.assertEqual(self.files(), set())
 
 
 if __name__ == "__main__":

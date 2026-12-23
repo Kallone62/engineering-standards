@@ -96,10 +96,13 @@ MAP = """# Kaynak haritası
 ## https://github.com/ornek/kasa
 lisans: MIT
 - `proje/.kaynaklar/kasa/src/toplam.js:2` | kuruş toplama | Tutarı kuruşa çevirip tam sayı olarak toplar.
+## https://github.com/baska/defter
+lisans: MIT
+- `proje/.kaynaklar/defter/README.md:1` | gün sonu özeti | Günün kayıtlarını sunucuda toplayıp yazar.
 ## İşe yaramayanlar
-- `https://github.com/baska/defter`: sunucu olmadan açılmıyor
 - `https://site.org/belge`: yalnız ekran görüntüsü var
 """
+DOWNLOADED = {"proje/.kaynaklar/kasa/src/toplam.js": "// kasa\ntoplam += 1\n", "proje/.kaynaklar/defter/README.md": "Defter\n"}
 PLANNING = {"harita": sha256(MAP.encode()).hexdigest(), "research": True, "setup": {"action": "init", "definition": {"acceptance_criteria": {"arastirma": "x"}}}}
 BROWSER = {name: {"command": "npx", "args": []} for name in ("context7", "playwright")}
 
@@ -119,7 +122,8 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/PLAN.md", PLAN)
         self.write("proje/isler/01_prototip.md", FIRST)
         self.write("proje/isler/02_rapor.md", SECOND)
-        self.write("proje/.kaynaklar/kasa/src/toplam.js", "// kasa\ntoplam += 1\n")
+        for name, text in DOWNLOADED.items():
+            self.write(name, text)
         (self.repo / "proje/HARITA.md").write_bytes(MAP.encode())
 
     def write(self, name, text):
@@ -309,7 +313,8 @@ class PlainPlan(unittest.TestCase):
         self.assertEqual([name for name, row in rows.items() if "kaynak" in row], ["01_prototip"])
         for told in ("\n".join(project_repairs.definition(self.repo, rows["01_prototip"], locations)["constraints"]),
                      project_workers.task_text(self.repo, rows["01_prototip"], "kayit.md")):  # The free lane sees only this text.
-            for expected in ("toplam += Math.round(tutar * 100)", "neden: kuruş yuvarlaması kaymasın", "ornek/kasa", "Web'e çıkamazsın"):
+            for expected in ("toplam += Math.round(tutar * 100)", "neden: kuruş yuvarlaması kaymasın", "ornek/kasa", "Web'e çıkamazsın",
+                             "Kaynağın dosya düzenini taşıma: iş sözleşmesindeki dosyalar ve düzen geçerlidir"):
                 self.assertIn(expected, told)
         self.assertNotIn("açık kaynak kısmı", project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md"))
         before = contracts(self.repo, rows)
@@ -331,7 +336,12 @@ class PlainPlan(unittest.TestCase):
                  "bölümünde eksik: kaynağın adresi \\(https://github.com/ornek/kasa\\)\\.$"),
                 (FIRST.replace(code, ""), "bölümünde eksik: alınan kısım[^;]*$"), (FIRST.replace(code, "```js\n\n```\n"), "eksik: alınan kısım"),
                 (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "- neden:"), "bölümünde eksik: neden alındığı"),
-                (FIRST.replace(code, "dosya: `proje/kaynaklar/toplam.js`\n"), "dosya bulunamadı: proje/kaynaklar/toplam.js"),
+                (FIRST.replace(code, "dosya: `proje/.kaynaklar/yok.js`\n"), "altında bulunamadı: proje/.kaynaklar/yok.js"),
+                (FIRST.replace(code, "dosya: proje/kaynaklar/toplam.js\n"), "altında bulunamadı: proje/kaynaklar/toplam.js"),
+                (FIRST.replace(code, "dosya: kararlar/urun.md\n"), "altında bulunamadı: kararlar/urun.md"),
+                (FIRST.replace(code, "dosya: proje/.kaynaklar/\n"), "altında bulunamadı: proje/.kaynaklar\\."),
+                (FIRST.replace(code, "dosya: Proje/.Kaynaklar/kasa/src/toplam.js\n"), "altında bulunamadı: Proje/.Kaynaklar"),
+                (FIRST.replace(code, "dosya: proje/.kaynaklar/Kasa/src/toplam.js\n"), "altında bulunamadı: proje/.kaynaklar/Kasa"),
                 (FIRST.replace(code, "dosya: ../toplam.js\n"), "Geçersiz proje yolu: '../toplam.js'"),
                 (FIRST.replace(code, "dosya: C:/toplam.js\n"), "Geçersiz proje yolu: 'C:/toplam.js'")):
             self.write("proje/isler/01_prototip.md", text)
@@ -347,13 +357,16 @@ class PlainPlan(unittest.TestCase):
     def test_a_whole_file_may_be_taken_in_the_job_or_saved_in_the_project(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
         code = EXCERPT[EXCERPT.index("```js"):EXCERPT.index("- neden")]
-        self.write("proje/kaynaklar/kasa/toplam.js", "x")
-        for text in (FIRST.replace("toplam +=", "x\n" * 2000 + "toplam +="), FIRST.replace(code, "- dosya: `proje/kaynaklar/kasa/toplam.js`\n"),
-                     FIRST.replace(code, "dosya: proje/kaynaklar/kasa/\n"), FIRST.replace(code, "dosya: proje/.kaynaklar/kasa/src/toplam.js\n")):
+        self.write("proje/kaynaklar/kasa/toplam.js", "x")  # Where nothing the engine brought in is kept.
+        for text in (FIRST.replace("toplam +=", "x\n" * 2000 + "toplam +="), FIRST.replace(code, "- dosya: `proje/.kaynaklar/kasa/src/toplam.js`\n"),
+                     FIRST.replace(code, "dosya: proje/.kaynaklar/kasa/\n"), FIRST.replace(code, "dosya: proje/.kaynaklar/kasa/src/toplam.js\n")):
             self.write("proje/isler/01_prototip.md", text)
             plan_files.compile_plan(self.repo, PLANNING)
             row = check(self.repo, state=PLANNING, setup=True)[0]["01_prototip"]
             self.assertIn(row["kaynak"], project_workers.task_text(self.repo, row, "kayit.md"))
+            tree = project_workers.capture_tree(self.repo, project_workers.sources_of(row))
+            names = subprocess.run(["git", "-C", str(self.repo), "ls-tree", "-r", "--name-only", tree], capture_output=True, text=True).stdout
+            self.assertIn("proje/.kaynaklar/kasa/src/toplam.js", names)  # What is accepted is also what the free model gets.
 
     def test_only_what_was_taken_is_asked_for_however_its_address_is_written(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -397,24 +410,45 @@ class PlainPlan(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "içinde yok: github.com/baska/uydurma"):
             check(self.repo, state=PLANNING, setup=True)
 
+    def test_code_without_a_license_is_not_taken(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        for said in ("lisans bulunamadı", "Lisans bulunamadı (README de söylemiyor)", "bulunamadı"):
+            text = MAP.replace("lisans: MIT", "lisans: " + said, 1).encode()
+            (self.repo / "proje/HARITA.md").write_bytes(text)
+            state = {**PLANNING, "harita": sha256(text).hexdigest()}
+            with self.subTest(said), self.assertRaisesRegex(ValueError, "lisansını göstermiyor.*https://github.com/ornek/kasa.*alınmadı: lisans"):
+                plan_files.compile_plan(self.repo, state)
+        self.write("proje/PLAN.md", PLAN + SOURCES.replace("alındı: tutarı", "alınmadı: lisans, tutarı") + "- hiçbiri: lisans yok\n")
+        plan_files.compile_plan(self.repo, state)
+        (self.repo / "proje/HARITA.md").write_bytes(MAP.encode())
+        self.write("proje/PLAN.md", PLAN + SOURCES.replace("github.com/baska/defter", "site.org/belge").replace("alınmadı: sürekli", "alındı: sürekli"))
+        with self.assertRaisesRegex(ValueError, "lisansını göstermiyor.*site.org/belge"):  # Nothing of it was downloaded.
+            plan_files.compile_plan(self.repo, PLANNING)
+        asked = project_inputs.setup_definition("init", None, research=True)
+        for text in (asked["constraints"][0], asked["acceptance_criteria"]["arastirma"]):
+            self.assertIn("GPL, AGPL, LGPL", " ".join(text.split()))
+
     def test_a_map_shows_only_what_is_there_and_tells_every_mistake_at_once(self):
         path, entry = self.repo / "proje/HARITA.md", "`proje/.kaynaklar/kasa/src/toplam.js:2`"
         self.write("disarida.js", "x")
         for text, said in (
                 (MAP.replace("toplam.js:2", "yok.js:2"), "dosya yok: proje/.kaynaklar/kasa/src/yok.js"),
                 (MAP.replace("toplam.js:2", "toplam.js:9"), "böyle bir satır yok: .*toplam.js:9"),
+                (MAP.replace("toplam.js:2", "toplam.js:0"), "böyle bir satır yok: .*toplam.js:0"),
+                (MAP.replace("kasa/src", "Kasa/src"), "dosya yok: proje/.kaynaklar/Kasa/src/toplam.js"),
+                ("## İşe yaramayanlar\n- `https://github.com/a/bir`: yok\n- `https://github.com/a/iki`: yok\n", "indirilen hiçbir kaynak gösterilmiyor"),
                 (MAP.replace(entry, "`disarida.js:1`"), "proje/.kaynaklar/ dışında yol: disarida.js"),
                 (MAP.replace(entry, "`proje/.kaynaklar/../../disarida.js`"), "Geçersiz proje yolu"),
-                (MAP.replace("lisans: MIT\n", ""), "github.com/ornek/kasa: eksik lisans satırı"),
+                (MAP.replace("lisans: MIT\n", "", 1), "github.com/ornek/kasa: eksik lisans satırı"),
                 (MAP.replace("- " + entry, "Bunu al: " + entry), "okunamayan satır: Bunu al.*eksik yerel dosya gösteren madde"),
-                (MAP.split("- `https")[0], "en az iki ayrı kaynak gerekli, 1 var"),
+                (MAP.split("## https://github.com/baska")[0], "en az iki ayrı kaynak gerekli, 1 var"),
                 (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil"),
                 (MAP.replace("yalnız ekran", "x" * plan_files.MAP_CHARS), "harf, en çok 20000 olmalı")):
             path.write_text(text, encoding="utf-8")
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
                 plan_files.read_map(self.repo)
         path.write_text(MAP.replace("toplam.js:2", "toplam.js:1-2"), encoding="utf-8")
-        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa", "github.com/baska/defter", "site.org/belge"})
+        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": "MIT", "github.com/baska/defter": "MIT", "site.org/belge": ""})
 
     def test_a_finished_job_is_not_asked_for_what_it_was_built_without(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -426,11 +460,25 @@ class PlainPlan(unittest.TestCase):
         plan_files.compile_plan(self.repo, PLANNING)
         check(self.repo, state=PLANNING)
 
-    def test_without_research_a_source_section_changes_nothing(self):
+    def test_a_source_section_reaches_its_job_even_when_research_was_switched_off_meanwhile(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
-        for state in (None, {**PLANNING, "research": False}, {"research": True, "setup": None}):
-            plan_files.compile_plan(self.repo, state)
-            self.assertFalse([row for row in queue_rows(self.repo)[0].values() if "kaynak" in row])
+        self.write("proje/isler/01_prototip.md", FIRST.replace(EXCERPT, ""))
+        given = lambda: [name for name, row in queue_rows(self.repo)[0].items() if "kaynak" in row]
+        off = {**PLANNING, "research": False, "setup": {**PLANNING["setup"], "arastirma_kapandi": True}}
+        plan_files.compile_plan(self.repo, off)
+        self.assertEqual(given(), [])
+        self.write("proje/isler/01_prototip.md", FIRST)
+        plan_files.compile_plan(self.repo)  # An accepted contract does not change outside a planning turn.
+        self.assertEqual(given(), [])
+        record = registry(self.repo)
+        for status, expected in (("tamamlandi", []), ("bekliyor", ["01_prototip"])):  # A finished job is not opened again for it.
+            record["sira"][0]["durum"] = status
+            (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+            plan_files.compile_plan(self.repo, off)
+            self.assertEqual(given(), expected)
+        (self.repo / QUEUE).write_text(json.dumps({"kararlar": record["kararlar"]}), encoding="utf-8")
+        plan_files.compile_plan(self.repo)  # A new job has it from the start.
+        self.assertEqual(given(), ["01_prototip"])
 
     def test_a_new_plan_cannot_give_a_job_the_web_and_an_older_one_keeps_running_without_it(self):
         plan_files.compile_plan(self.repo)

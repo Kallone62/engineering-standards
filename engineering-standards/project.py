@@ -21,7 +21,7 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
 from project_inputs import (RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
                             prepare_inputs, require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
-from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
+from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 from project_review import MODES
@@ -209,6 +209,7 @@ def execute(root, repo, args, started):
                 baseline = existing_files(repo)
                 if any(name.casefold() == QUEUE.casefold() for name in baseline):
                     raise ValueError(f"Mevcut proje kayıt dosyası korunuyor: {QUEUE}")
+                baseline.pop(MAP, None)  # The engine's own file: Git may bring it here without the sources it shows.
                 state["original_files"] = baseline
                 store(root, repo, state)
             definition = prepare_inputs(repo, "init", args.decisions, half=state.get("yarim_onay"),

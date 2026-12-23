@@ -14,7 +14,7 @@ from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
 from project_inputs import researching, write_json
 from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
-                          read_json, registry, saved_paths, sha_file)
+                          read_json, registry, saved_paths, sha_file, source_path)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
 FINAL = "son-denetim"
@@ -250,8 +250,9 @@ def research(plan):
 
 
 def read_map(base):
-    """The sources of a research map. Everything wrong is told at once, because its author gets one correction."""
-    text, wrong, missing, section = read(base, MAP), [], {}, ""
+    """The sources of a research map with the license each one shows. Everything wrong is told at once, because its
+    author gets one correction."""
+    text, wrong, missing, licenses, section = read(base, MAP), [], {}, {}, ""
     if len(text) > MAP_CHARS:
         wrong.append(f"{len(text)} harf, en çok {MAP_CHARS} olmalı")
     for line in filter(str.strip, text.splitlines()):
@@ -263,13 +264,14 @@ def read_map(base):
                 missing.setdefault(section, {"lisans satırı", "yerel dosya gösteren madde"})
         elif section == UNFIT and (found := re.fullmatch(r"- `([^`]+)` *: *\S.*", line)) and origin(found[1]):
             missing.setdefault(origin(found[1]), set())
-        elif section in missing and re.match(r"lisans *: *\S", line, re.I):
+        elif section in missing and (found := re.match(r"lisans *: *(\S.*)", line, re.I)):
             missing[section].discard("lisans satırı")
+            licenses[section] = "" if re.match(r"(lisans )?bulunamad[ıi]", found[1], re.I) else licenses.get(section, found[1])
         elif section in missing and (found := MAP_ENTRY.fullmatch(line.rstrip())):
             missing[section].discard("yerel dosya gösteren madde")
             if not found[1].startswith(SOURCES + "/"):
                 wrong.append(f"{SOURCES}/ dışında yol: {found[1]}")
-            elif not (path := path_in(base, found[1])).is_file():
+            elif not (path := source_path(base, found[1])) or not path.is_file():
                 wrong.append(f"dosya yok: {found[1]}")
             elif found[2] and not 1 <= int(found[2]) <= len(path.read_bytes().splitlines()):
                 wrong.append(f"dosyada böyle bir satır yok: {found[1]}:{found[2]}")
@@ -278,9 +280,11 @@ def read_map(base):
     wrong += [f"{source}: eksik {', '.join(sorted(parts))}" for source, parts in missing.items() if parts]
     if len(missing) < 2:
         wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
+    if not licenses:
+        wrong.append("indirilen hiçbir kaynak gösterilmiyor")
     if wrong:
         raise ValueError(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
-    return set(missing)
+    return {source: licenses.get(source, "") for source in missing}
 
 
 def mapped(repo, state):
@@ -293,10 +297,15 @@ def mapped(repo, state):
 
 def from_map(repo, state, sources):
     """The planner has no web, so it cannot have read a source the map does not show."""
-    unknown = sources.keys() - mapped(repo, state)
+    known = mapped(repo, state)
+    unknown = sources.keys() - known.keys()
     if unknown:
         raise ValueError(f"{PLAN}: {RESEARCH} bölümündeki kaynak {MAP} içinde yok: {', '.join(sorted(unknown))}. "
                          "Yalnız haritadaki kaynakları yaz.")
+    unlicensed = [address for source, address in sources.items() if address and not known[source]]
+    if unlicensed:
+        raise ValueError(f"{PLAN}: {MAP} bu kaynağın lisansını göstermiyor, kodu alınamaz: {', '.join(unlicensed)}. "
+                         "Satırı 'alınmadı: lisans' diye yaz.")
 
 
 def addresses(text):
@@ -313,8 +322,9 @@ def check_excerpt(repo, name, text, wanted):
     prose = "\n".join(line for line, outside in lines if outside)
     saved = saved_paths(prose)
     for path in saved:
-        if not path_in(repo, path).exists():
-            raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya bulunamadı: {path}")
+        if not source_path(repo, path):
+            raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya {SOURCES}/ altında bulunamadı: {path}. "
+                             "Yolu haritadaki gibi, harfi harfine yaz.")
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
         missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
@@ -388,9 +398,11 @@ def build(repo, state):
         sources = research(plan)[1]
         from_map(repo, state, sources)
         handed_out(repo, sources, old.values())
-    for key, row in rows.items():  # Outside such a turn only a job that already had its excerpt keeps it.
-        text = sections(read(repo, row["spec"])).get(EXCERPT)
-        if text and (researching(state) or old.get(key, {}).get("kaynak")):
+    for key, row in rows.items():
+        text, before_now = sections(read(repo, row["spec"])).get(EXCERPT), old.get(key)
+        # A contract that is finished, or already accepted outside a planning turn, does not change by itself.
+        if text and (not before_now or before_now.get("kaynak")
+                     or state.get("setup") and before_now.get("durum") != "tamamlandi"):
             row["kaynak"] = text
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.

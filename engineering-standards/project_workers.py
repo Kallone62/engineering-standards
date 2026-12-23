@@ -38,6 +38,11 @@ def kept_private(root, repo, state):
     return "müşteri projesi" if any(name in text for name in names) else ""
 
 
+def sources_of(row):
+    """The downloaded files this job was given."""
+    return [name for name in saved_paths(row.get("kaynak", "")) if name.startswith(SOURCES + "/")]
+
+
 def capture_tree(repo, sources=()):
     """Commit the current files on no branch; the owner's index and history stay as they are.
 
@@ -46,16 +51,16 @@ def capture_tree(repo, sources=()):
         env = {**os.environ, **IDENTITY, "GIT_INDEX_FILE": str(Path(folder) / "index")}
 
         def git(*args, check=True):
-            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", *args], env=env, check=check,
+            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], env=env, check=check,
                                   capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
         head = git("rev-parse", "--verify", "--quiet", "HEAD", check=False)
         if head:
             git("read-tree", head)
         git("add", "-A")
+        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
         if sources:
             git("add", "-f", "--", *(":(literal)" + name for name in sources))
-        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
 
 
@@ -134,8 +139,7 @@ def draft(root, repo, state, row, native, deadline, store):
             # At least half of the remaining time stays for the review and a possible repair.
             limits = {**limits, "stop_at": time.time() + goal.time_left(deadline) / 2}
             record = workers.start(root, repo, task_text(repo, row, record_name), [], limits, lanes, step=workers.work,
-                                   base=capture_tree(repo, [name for name in saved_paths(row.get("kaynak", ""))
-                                                            if name.startswith(SOURCES + "/")]), run=run)
+                                   base=capture_tree(repo, sources_of(row)), run=run)
             entry["denemeler"] = [{key: item.get(key) for key in ("lane", "outcome", "seconds")}
                                   for item in record["attempts"]]
             if record["status"] == "review":

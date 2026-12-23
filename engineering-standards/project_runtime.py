@@ -18,7 +18,7 @@ from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, pr
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
-from project_research import due, gather, researcher
+from project_research import HARNESS, check_tool, due, gather
 from project_workers import draft
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -393,13 +393,13 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if setup["action"] == "init":
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
-                agent = researcher(repo, state, harness)
-                waited, reason = wait_for_limit(root, repo, state, agent[0], store)
+                check_tool(state, harness)
+                waited, reason = wait_for_limit(root, repo, state, HARNESS, store)
                 deadline += waited
                 if reason:
                     return stop_status(root, repo, state, deadline, "paused", reason)
-                gather(root, repo, state, agent, paths[agent[0]], deadline, store)
-                continue  # Without a map a subscription was full: choose and wait again.
+                gather(root, repo, state, paths[HARNESS], deadline, store)
+                continue  # Without a map the subscription was full: wait again.
         else:
             rows, final, opened = sync_plan(root, repo, state)
             if follow_wake(root, repo, state, rows, harness, paths, deadline, store):

@@ -1,61 +1,118 @@
 """Look at the web for the planner: one cheap session finds open source code and maps what is where.
 
 Pages and downloads are other people's words. The session therefore works in a folder of its own, and the engine
-carries nothing but the sources and a checked map into the project.
+carries nothing but the cleaned sources and a checked map into the project.
 """
-import io
+import ipaddress
+import os
 from pathlib import Path
 import shutil
+import socket
 from string import Template
 import sys
 import tempfile
 import time
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
+import zlib
 
 import assurance
 from clean_session import WEB_TOOLS
 import goal
+from lifecycle.review_evidence import linked
 import plan_files
-from project_escalation import note_limit, pick_agent
+from project_escalation import AGENTS, note_limit
 from project_inputs import existing_files, researching, template
-from project_plan import MAP, SOURCES, decision_rows, path_in, sha_file
+from project_plan import MAP, SOURCES, StaleDecisions, decision_rows, path_in, sha_file
 
-# It reads many pages and decides nothing hard. A project led by an orchestrator may use its equal in the other tool.
-RESEARCH, ROW = "@arastirma", {"zorluk": "kolay", "yapan": "sonnet"}
+# Only Claude can be held to one command; Codex would read the web with an open shell and network.
+HARNESS, MODEL = AGENTS["sonnet"]
 SCHEMA = assurance.string_schema(["not"])
-FETCH = f'"{Path(sys.executable).as_posix()}" -B "{Path(__file__).resolve().as_posix()}"'
-# Agents load files with these names as instructions as soon as they read something beside them.
-INSTRUCTIONS = ("agents.md", "agents.override.md", "claude.md", "claude.local.md", ".claude")
+# Agents load these as instructions as soon as they read something beside them.
+INSTRUCTIONS = ("agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", ".claude", ".cursor",
+                ".cursorrules", "copilot-instructions.md")
 WAY_OUT = "Aynı run komutu araştırmayı yeniden dener; araştırmasız sürdürmek için run --no-research."
 
 
-def download(address, name):
-    """Save a page, a file or an unpacked archive among the sources. Nothing in it is run."""
-    if not address.startswith("https://"):
-        raise ValueError("Yalnız https:// adresi indirilir")
-    base = Path.cwd().resolve()
+def public(address):
+    """Refuse an address that leads anywhere but the open web; the certificate then ties the name to its server."""
+    parts = urlsplit(address)
+    if parts.scheme != "https" or not parts.hostname:
+        raise ValueError("yalnız https:// adresi indirilir")
+    for *_, place in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM):
+        ip = ipaddress.ip_address(place[0])
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        if not ip.is_global or ip.is_multicast:
+            raise ValueError(f"yerel ağ adresi indirilmez: {parts.hostname}")
+
+
+class Redirects(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, address):
+        public(address)
+        return super().redirect_request(request, response, code, message, headers, address)
+
+
+def tidy(folder):
+    """No download may speak to an agent as its instructions, or point out of the folder."""
+    for place, folders, files in os.walk(folder):
+        for name in [*folders, *files]:
+            path = Path(place) / name
+            if linked(path.lstat()):
+                raise ValueError(f"indirilenler arasında bağlantı var: {path.relative_to(folder).as_posix()}")
+            # A .gitignore at the top would decide what Git sees of all the sources.
+            if name.casefold() in INSTRUCTIONS or (Path(place) == folder and name.casefold() == ".gitignore"):
+                target = path.with_name(name + ".kaynak")
+                if target.is_dir():
+                    shutil.rmtree(target)
+                os.replace(path, target)
+                if name in folders:
+                    folders[folders.index(name)] = target.name
+
+
+def download(folder, address, name):
+    """Save a page, a file or an unpacked archive among the sources of the given folder. Nothing in it is run."""
+    base = Path(folder)
+    if "?" in address:
+        raise ValueError("adreste ? bulunamaz")
+    public(address)
     path_in(base, f"{SOURCES}/{name}")
-    with urlopen(Request(address, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:
-        data = response.read()
-    files = {name: data}
-    if zipfile.is_zipfile(io.BytesIO(data)):
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            files = {item.filename: archive.read(item) for item in archive.infolist() if not item.is_dir()}
-        # A repository's archive holds everything in one folder named after its version.
-        nested = len({entry.partition("/")[0] for entry in files}) == 1 and all("/" in entry for entry in files)
-        files = {f"{name}/{entry.partition('/')[2] if nested else entry}": body for entry, body in files.items()}
-    saved, skipped = 0, []
-    for entry, body in files.items():
-        entry = "/".join(part + ".kaynak" if part.casefold() in INSTRUCTIONS else part for part in entry.split("/"))
+    saved, skipped, seen = 0, [], set()
+
+    def save(entry, source):
+        nonlocal saved
         try:
             path = path_in(base, f"{SOURCES}/{entry}")
+            if entry.casefold() in seen:  # Two names that are one file on Windows.
+                raise ValueError(entry)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(body)
+            with path.open("wb") as target:
+                shutil.copyfileobj(source, target)
+            seen.add(entry.casefold())
             saved += 1
         except (OSError, ValueError):  # A name this computer cannot hold, or one that points elsewhere.
             skipped.append(entry)
-    print(f"{saved} dosya indi: {SOURCES}/{name}" + (f". Atlanan: {', '.join(skipped[:20])}" if skipped else ""))
+    with tempfile.TemporaryFile() as data:
+        with build_opener(Redirects()).open(Request(address, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:
+            shutil.copyfileobj(response, data)
+        if zipfile.is_zipfile(data):
+            try:
+                with zipfile.ZipFile(data) as archive:
+                    items = [item for item in archive.infolist() if not item.is_dir()]
+                    # A repository's archive holds everything in one folder named after its version.
+                    nested = (len({item.filename.partition("/")[0] for item in items}) == 1
+                              and all("/" in item.filename for item in items))
+                    for item in items:
+                        with archive.open(item) as source:
+                            save(f"{name}/{item.filename.partition('/')[2] if nested else item.filename}", source)
+            except (RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as exc:
+                raise ValueError(f"arşiv şifreli ya da bozuk, {saved} dosyadan sonra durdu: {exc}") from exc
+        else:
+            data.seek(0)
+            save(name, data)
+    tidy(base / SOURCES)
+    print(f"{saved} dosya indi: {SOURCES}/{name}"
+          + (f". Atlanan {len(skipped)}: {', '.join(skipped[:20])}" if skipped else ""))
 
 
 def due(repo, state):
@@ -69,35 +126,27 @@ def due(repo, state):
     return False
 
 
-def researcher(repo, state, harness):
-    agent = pick_agent(repo, state, RESEARCH, ROW, harness)
-    if agent[1] is None:
-        raise ValueError(f"{harness} araştırma oturumu açamıyor. {WAY_OUT}")
-    return agent
+def check_tool(state, harness):
+    if not state.get("orchestrator") and harness != HARNESS:
+        raise ValueError(f"Araştırma oturumu yalnız Claude ile açılır, bu proje yalnız {harness} ile yürüyor. "
+                         "Araştırmasız sürdürmek için run --no-research.")
 
 
-def session(agent, executable, system, prompt, folder, timeout):
-    harness, model = agent
-    if harness == "codex":
-        return assurance.codex_call(executable, system + "\n\n" + prompt, SCHEMA, timeout=timeout, model=model, folder=folder)
+def session(executable, system, prompt, folder, timeout, fetch):
     # The rule names the map's full path (//c/... on Windows): a relative one stops matching after the agent's first cd.
     drive, _, rest = (folder / MAP).as_posix().rpartition(":")
-    return assurance.claude_call(executable, prompt, SCHEMA, timeout=timeout, model=model, system=system, folder=folder,
+    return assurance.claude_call(executable, prompt, SCHEMA, timeout=timeout, model=MODEL, system=system, folder=folder,
                                  tools="Read,Write,Edit,Grep,Glob,Bash," + WEB_TOOLS,
                                  allowed=[*WEB_TOOLS.split(","), f"Edit(/{'/' + drive.lower() if drive else ''}{rest})",
-                                          f"Bash({FETCH} *)"])
+                                          f"Bash({fetch} *)"])
 
 
-def changed(before, after):
-    return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
-
-
-def gather(root, repo, state, agent, executable, deadline, store):
+def gather(root, repo, state, executable, deadline, store):
     """Bring a checked map and its sources into the project, or say why there is none.
 
     A session cut off by a full subscription leaves nothing behind but the time it opens again."""
-    product, started = existing_files(repo), time.time()
-    # The limit reader finds refused Claude sessions by this folder name.
+    started = time.time()
+    # The limit reader finds refused sessions by this folder name.
     with tempfile.TemporaryDirectory(prefix="engineering-review-", ignore_cleanup_errors=True) as folder:
         base = Path(folder).resolve()
         names = [row["path"] for row in decision_rows(repo)]
@@ -106,37 +155,45 @@ def gather(root, repo, state, agent, executable, deadline, store):
             shutil.copyfile(path_in(repo, name), path_in(base, name))
         (base / SOURCES).mkdir(parents=True)
         given = existing_files(base)
+        fetch = " ".join([f'"{Path(sys.executable).as_posix()}" -B', *(f'"{path.as_posix()}"' for path in (Path(__file__).resolve(), base))])
         system = Template(template("project-research.md")).substitute(
-            fetch=FETCH, sources=SOURCES, map=MAP, unfit=plan_files.UNFIT, limit=plan_files.MAP_CHARS)
+            fetch=fetch, sources=SOURCES, map=MAP, unfit=plan_files.UNFIT, limit=plan_files.MAP_CHARS)
         prompt = "Ürünün karar dosyaları:\n" + "\n".join("- " + name for name in names)
         for last in (False, True):
             limit = goal.time_left(deadline) / 2  # The plan needs the rest.
             try:
-                answer = session(agent, executable, system, prompt, base, limit)
+                answer = session(executable, system, prompt, base, limit, fetch)
             except (OSError, ValueError) as exc:
-                if note_limit(state, agent[0], repo, started):
+                if note_limit(state, HARNESS, repo, started):
                     return store(root, repo, state)
                 raise ValueError(f"Araştırma oturumu tamamlanmadı: {exc}. {WAY_OUT}") from exc
-            strayed = changed(product, existing_files(repo)) + [
-                name for name in changed(given, existing_files(base)) if name != MAP and not name.startswith(SOURCES + "/")]
+            after = existing_files(base)
+            strayed = sorted(name for name in given.keys() | after.keys() if given.get(name) != after.get(name)
+                             and name != MAP and not name.startswith(SOURCES + "/"))
             if strayed:
-                raise ValueError("Araştırma sırasında kaynak klasörü ve harita dışında dosya değişti, sonuç alınmadı: "
+                raise ValueError("Araştırma oturumu kaynak klasörü ve harita dışına yazdı, sonuç alınmadı: "
                                  f"{', '.join(strayed[:20])}. {WAY_OUT}")
+            try:
+                decision_rows(repo)
+                tidy(base / SOURCES)
+            except StaleDecisions as exc:
+                raise ValueError(f"Araştırma sürerken karar dosyası değişti, sonuç alınmadı. {exc}") from exc
+            except ValueError as exc:
+                raise ValueError(f"Araştırmanın sonucu alınmadı, {exc}. {WAY_OUT}") from exc
             try:
                 found = plan_files.read_map(base)
                 break
             except ValueError as exc:
-                if note_limit(state, agent[0], repo, started):
+                if note_limit(state, HARNESS, repo, started):
                     return store(root, repo, state)
                 if last:
                     raise ValueError(f"Araştırma geçerli bir harita vermedi. {exc} Oturumun notu: {answer.get('not', '')[:500]} "
                                      f"{WAY_OUT}") from exc
                 prompt += f"\n\n{MAP} kabul edilmedi, indirilenler yerinde duruyor. Yalnız şunları düzelt: {exc}"
         shelf = path_in(repo, SOURCES)
-        shelf.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(base / SOURCES, shelf, ignore=shutil.ignore_patterns(".git"), dirs_exist_ok=True)
         # Git, the review package and the tools that follow Git leave the folder out without a change to the product's files.
         (shelf / ".gitignore").write_text("*\n", encoding="utf-8")
-        shutil.copytree(base / SOURCES, shelf, dirs_exist_ok=True)
         shutil.copyfile(base / MAP, path_in(repo, MAP))
     state["harita"] = sha_file(path_in(repo, MAP))
     store(root, repo, state)
@@ -147,5 +204,5 @@ if __name__ == "__main__":
     goal.configure_cli_output()
     try:
         download(*sys.argv[1:])
-    except (OSError, ValueError, TypeError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, TypeError) as error:
         sys.exit(f"İndirilemedi: {error}")

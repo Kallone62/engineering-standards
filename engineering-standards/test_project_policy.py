@@ -95,7 +95,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(product["receipt"]["review_sha256"], "e" * 64)
         self.assertEqual(product["policy_sha256"], config_hash(self.repo))
 
-    def command(self, *argv, attempt=None):
+    def command(self, *argv, attempt=None, harness="claude"):
         """The user's command with fake agents; says how it ended and with which tools each session was opened."""
         desks, output = [], StringIO()
 
@@ -104,14 +104,14 @@ class ProjectApprovals(fixtures.ProjectFixture):
             return (attempt or self.planned)(root, repo, native, deadline)
         with patch.object(goal, "run_attempt", side_effect=run), redirect_stdout(output):
             project.execute(self.root, self.repo, project.parser().parse_args(
-                [argv[0], "--harness", "codex", "--minutes", "2", *map(str, argv[1:])]), time.monotonic())
+                [argv[0], "--harness", harness, "--minutes", "2", *map(str, argv[1:])]), time.monotonic())
         return self.status_report(output.getvalue())["status"], desks
 
-    def researched(self, agent, executable, system, prompt, folder, timeout):
-        self.researches.append(agent)
-        path = folder / "proje/.kaynaklar/kasa/src/toplam.js"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("// kasa\ntoplam += 1\n", encoding="utf-8")
+    def researched(self, executable, system, prompt, folder, timeout, fetch):
+        self.researches.append(prompt)
+        for name, text in plain.DOWNLOADED.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
         (folder / "proje/HARITA.md").write_bytes(plain.MAP.encode())
         return {"not": ""}
 
@@ -133,7 +133,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
     def test_a_new_project_is_researched_planned_and_finished_by_default(self):
         status, desks = self.init_command()
         self.assertEqual((status, [(setup, "web" in tools) for setup, tools in desks]), ("ready", [(True, False), (False, False), (False, False)]))
-        self.assertEqual(self.researches, [("codex", "gpt-6.2-sol")])
+        self.assertEqual(len(self.researches), 1)
         for entry in json.loads((self.repo / "proje/uretilen/sistem-kararlari.json").read_text(encoding="utf-8")):
             self.assertEqual(entry["elenen_secenekler"], plain.REJECTED)
 
@@ -199,13 +199,33 @@ class ProjectApprovals(fixtures.ProjectFixture):
         real = project_runtime.gather
         with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
                 patch.object(project_runtime, "wait_for_limit", side_effect=wait), \
-                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[5]), real(*args))):
+                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[4]), real(*args))):
             self.assertEqual(self.init_command()[0], "ready")
-        self.assertEqual(waits[:2], [("codex", False), ("codex", True)])
+        self.assertEqual(waits[:2], [("claude", False), ("claude", True)])
         self.assertEqual((answers, len(self.researches), round(left[1] - left[0])), ([], 1, 1000))  # The wait is not the user's budget.
 
+    def test_a_project_led_by_an_orchestrator_waits_for_claude_and_codex_alone_is_told_the_way_out(self):
+        waits = []
+
+        def wait(root, repo, state, tool, store):
+            waits.append(tool)
+            return 0, "bekliyor"
+        with patch.object(project_runtime, "wait_for_limit", side_effect=wait):
+            self.assertEqual(self.init_command(harness="codex"), ("blocked", []))
+            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "yalnız Claude ile.*yalnız codex.*--no-research")
+            state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600}}
+            with redirect_stdout(StringIO()):
+                stopped = project.drive(self.root, self.repo, state, "claude", time.monotonic() + 60)
+        self.assertEqual((stopped["status"], waits, self.researches), ("paused", ["claude"], []))  # Never its equal, which has an open shell.
+
+    def test_a_map_that_came_with_git_is_replaced_once_and_locks_nothing(self):
+        self.write("proje/HARITA.md", plain.MAP + "- `https://site.org/eski`: eski\n")
+        self.assertEqual(self.init_command()[0], "ready")
+        self.assertEqual(len(self.researches), 1)
+        self.assertEqual((self.repo / "proje/HARITA.md").read_bytes(), plain.MAP.encode())
+
     def test_a_limit_that_opens_too_late_stops_the_turn_before_the_research(self):
-        with patch.object(project_runtime, "wait_for_limit", return_value=(0, "codex limiti cuma açılıyor")):
+        with patch.object(project_runtime, "wait_for_limit", return_value=(0, "claude limiti cuma açılıyor")):
             self.assertEqual(self.init_command(), ("paused", []))
         self.assertIn("cuma", project.load(self.root, self.repo)["last"]["reason"])
         self.assertEqual(self.researches, [])
