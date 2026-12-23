@@ -44,9 +44,10 @@ class ReviewModes(test_project.ProjectRun):
     def test_each_mode_sends_exactly_its_own_jobs(self):
         drafted = {"worker_drafts": {"x": {"is": "serbest", "durum": "alindi"}, "y": {"is": "düz", "durum": "bos"}}}
         rows = {"düz": PLAIN, "ekran": {**PLAIN, "ekran": True}, "hassas": {**PLAIN, "hassas": True}, "serbest": PLAIN,
-                "etiketsiz": {}, "tam": {**PLAIN, "denetim": "tam"}, "son": {"tur": "son-denetim", "denetim": "tam"}, SETUP: {}}
+                "etiketsiz": {}, "tam": {**PLAIN, "denetim": "tam", "sahiplik": ["sunucu.py"]},
+                "yanlış": {**PLAIN, "sahiplik": ["sunucu.py", "public/Sayfa.HTML"]}, "son": {"tur": "son-denetim", "denetim": "tam"}, SETUP: {}}
         sent = {name: [key for key, row in rows.items() if needed({**drafted, "review_mode": name}, key, row)] for name in MODES}
-        self.assertEqual(sent, {"kapali": [SETUP], "orta": ["ekran", "hassas", "serbest", "etiketsiz", "son", SETUP],
+        self.assertEqual(sent, {"kapali": [SETUP], "orta": ["ekran", "hassas", "serbest", "etiketsiz", "yanlış", "son", SETUP],
                                 "max": list(rows)})
         self.assertEqual([needed(drafted, key, row) for key, row in rows.items()], [key in sent["orta"] for key in rows])
         repair = repair_row({"id": "b", "spec": "hassas"}, LOCATIONS, rows["hassas"])

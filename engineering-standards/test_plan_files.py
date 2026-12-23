@@ -189,6 +189,17 @@ class PlainPlan(unittest.TestCase):
         repair = project_repairs.repair_row({"id": "x", "spec": "01_prototip"}, locations, rows["01_prototip"])
         self.assertEqual((repair["ekran"], repair["sozler"]), (True, [["kararlar/urun.md", "Görünüş"]]))
 
+    def test_a_label_changed_only_in_the_registry_stops_the_project(self):
+        self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "hassas: evet\nzorluk: zor"))
+        plan_files.compile_plan(self.repo)
+        check(self.repo, setup=True)
+        good = registry(self.repo)
+        for change in ({"hassas": False}, {"ekran": False}, {"sozler": [["kararlar/urun.md", "Sınırlar"]]}, {"ornekler": []}):
+            first, *others = good["sira"]
+            (self.repo / QUEUE).write_text(json.dumps({**good, "sira": [{**first, **change}, *others]}), encoding="utf-8")
+            with self.subTest(change), self.assertRaisesRegex(ValueError, "01_prototip.md dosyasındaki etiketlerden farklı.*project.py plan"):
+                check(self.repo, setup=True)
+
     def test_a_screen_is_not_planned_without_a_browser_to_open_it(self):
         with patch.object(plan_files, "connectors", return_value={}), self.assertRaisesRegex(ValueError, "playwright bağlantısı yok"):
             plan_files.compile_plan(self.repo)

@@ -104,7 +104,7 @@ def yes_or_no(name, labels, key, meaning):
     return value == "evet"
 
 
-def screen(repo, name, parts, row, decisions):
+def own_words(repo, name, parts, decisions):
     """A screen is made from the user's own words, so the job points at them instead of retelling them."""
     words, pictures = [], []
     for item in bullets(parts.get(WORDS, "")):
@@ -124,12 +124,26 @@ def screen(repo, name, parts, row, decisions):
     if not words:
         raise ValueError(f"{name}: ekran işinde '## {WORDS}' bölümüne görünüş ve kullanım sözlerinin yerini "
                          "'- `karar yolu`: Bölüm başlığı' biçiminde yaz.")
+    return {"sozler": words, "ornekler": pictures}
+
+
+def labelled(repo, name, labels, parts, decisions, required=False):
+    """What the job file says about the screen and the review; the registry may say nothing else."""
+    row = {}
+    if required or "ekran" in labels:
+        row["ekran"] = yes_or_no(name, labels, "ekran", "Kullanıcının göreceği veya dokunacağı bir şey yapan iş ekran işidir.")
+    if "hassas" in labels:
+        row["hassas"] = yes_or_no(name, labels, "hassas", "Yazılmazsa iş hassas sayılır ve denetlenir.")
+    return {**row, **(own_words(repo, name, parts, decisions) if row.get("ekran") else {})}
+
+
+def browser_tools(name, row):
     known = connectors()
     if BROWSER not in known:
         raise ValueError(f"{name}: ekran işini yapan ürünü tarayıcıda açmalı ama Claude Code'da kullanıcı düzeyinde "
                          f"{BROWSER} bağlantısı yok. Bağlantı eklenince yeniden çalıştır.")
     tools = row.get("araclar", [DOCS] if DOCS in known else [])
-    return {"sozler": words, "ornekler": pictures, "araclar": list(dict.fromkeys([*tools, BROWSER]))}
+    return list(dict.fromkeys([*tools, BROWSER]))
 
 
 def job(repo, name, old, decisions):
@@ -149,12 +163,10 @@ def job(repo, name, old, decisions):
     row.update({field: labels[field] for field in ("yapan", "dusunme", "denetim") if field in labels})
     row.update({target: [item.strip() for item in labels[field].split(",") if item.strip()]
                 for field, target in LISTS.items() if field in labels})
-    if "ekran" in labels or "ekran" in old.get(key, {"ekran": None}):  # Jobs planned before this label keep running.
-        row["ekran"] = yes_or_no(name, labels, "ekran", "Kullanıcının göreceği veya dokunacağı bir şey yapan iş ekran işidir.")
-    if "hassas" in labels:
-        row["hassas"] = yes_or_no(name, labels, "hassas", "Yazılmazsa iş hassas sayılır ve denetlenir.")
+    # Jobs planned before the screen label keep running without it.
+    row.update(labelled(repo, name, labels, parts, decisions, required="ekran" in old.get(key, {"ekran": None})))
     if row.get("ekran"):
-        row.update(screen(repo, name, parts, row, decisions))
+        row["araclar"] = browser_tools(name, row)
     done = bullets(need(name, parts, "Bitti"))
     target = goal.spec({"objective": purpose, "constraints": [],
                         "acceptance_criteria": {f"bitti_{number}": item for number, item in enumerate(done, 1)}})
@@ -274,3 +286,10 @@ def verify(repo, record):
         return  # A project set up before this plan format keeps its own records.
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
+    rows, decisions = {row["spec"]: row for row in record["sira"]}, [row["path"] for row in record["kararlar"]]
+    for name in files(repo, JOBS):
+        labels, text = split(repo, name)
+        said, kept = labelled(repo, name, labels, sections(text), decisions), rows.get(name, {})
+        if any(said.get(key) != kept.get(key) for key in ("ekran", "hassas", "sozler", "ornekler")):
+            raise ValueError(f"{QUEUE} içindeki kayıt {name} dosyasındaki etiketlerden farklı. Kaydı elle değiştirme; "
+                             "project.py plan çalıştır.")

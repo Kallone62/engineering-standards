@@ -9,6 +9,8 @@ from project_plan import DIGEST, matches
 
 MODES = ("kapali", "orta", "max")
 UNREVIEWED = "denetlenmedi"
+# What the user sees whatever the label says. A script may be either, so only the label speaks for it.
+SCREEN_FILES = (".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro")
 
 
 def mode(state):
@@ -23,7 +25,8 @@ def needed(state, key, row):
     if mode(state) == "kapali":
         return False
     free = any(entry["is"] == key and entry["durum"] == "alindi" for entry in state.get("worker_drafts", {}).values())
-    return bool(free or row.get("tur") in ("son-denetim", "duzeltme") or row.get("ekran") or row.get("hassas", True))
+    screen = any(name.lower().endswith(SCREEN_FILES) for name in row.get("sahiplik", []))
+    return bool(free or screen or row.get("tur") in ("son-denetim", "duzeltme") or row.get("ekran") or row.get("hassas", True))
 
 
 def strayed(repo, native):
