@@ -108,6 +108,7 @@ class DecisionTests(unittest.TestCase):
             raise ValueError("zaman aşımı")
         self.assertIn("Arşivci çalışmadı (zaman aşımı)", self.add("Başka karar", broken))
         self.assertIn("- Başka karar", self.text())
+        self.assertIn("Arşivci çalışmadı", self.add("Eksik cevap", lambda items, text: ({}, "")))
         self.assertIn(OLD, self.text())
 
     def test_the_list_may_change_while_the_archivist_reads(self):
@@ -279,10 +280,14 @@ class DecisionTests(unittest.TestCase):
         found, _ = self.answer(yerine=list(range(4, 17)))
         self.assertEqual((found["yerine"], len(found["belirsiz"])), ([], 10))
 
-    def test_only_a_decision_list_of_the_engine_is_written(self):
+    def test_only_the_engines_list_and_temporary_words_are_used(self):
         for name in (self.root / "baska-kararlar.md", self.listed.with_name("proje-12345678.md")):
-            with self.assertRaisesRegex(ValueError, "--liste"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "--liste"):
                 decisions.add(self.root, name, NEW, says())
+        with self.assertRaisesRegex(ValueError, "geçici klasörde"):
+            decisions.words_of(decisions.__file__)
+        with self.assertRaisesRegex(ValueError, "Metin dosyası yok"):
+            decisions.words_of(Path(tempfile.gettempdir()) / "olmayan-karar.txt")
 
     def test_a_job_agent_cannot_write_the_users_decisions(self):
         words = self.root / "karar.txt"
