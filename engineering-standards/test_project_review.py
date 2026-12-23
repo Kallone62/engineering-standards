@@ -10,8 +10,8 @@ import project
 from project_orchestrator import UNREVIEWED_SYSTEM
 from project_inputs import write_json
 from project_plan import queue_rows, read_json, registry, round_summary
-from project_repairs import repair_row
-from project_review import MODES, needed
+from project_repairs import repair_row, writable
+from project_review import MODES, needed, strayed
 from project_runtime import SETUP, contracts, load, ready_summary, snapshot, store
 import test_project
 from test_project import FINAL, LOCATIONS, MIDDLE, PRODUCT, QUESTIONS, SECOND
@@ -51,7 +51,29 @@ class ReviewModes(test_project.ProjectRun):
         self.assertEqual([needed(drafted, key, row) for key, row in rows.items()], [key in sent["orta"] for key in rows])
         repair = repair_row({"id": "b", "spec": "hassas"}, LOCATIONS, rows["hassas"])
         self.assertTrue(needed({}, repair["id"], repair))
-        self.assertFalse(needed({}, "b", repair_row({"id": "b", "spec": "düz"}, LOCATIONS, PLAIN)))
+        repair = repair_row({"id": "b", "spec": "düz"}, LOCATIONS, PLAIN)
+        self.assertEqual([needed({"review_mode": name}, "b", repair) for name in MODES], [False, True, True])
+
+    def test_a_job_starts_with_the_files_it_may_change_and_how_they_all_were(self):
+        state, seen = self.install_plan(), []
+        self.label(state, **{PRODUCT: PLAIN})
+        self.write("baskasi.py", "1")
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] == PRODUCT:
+                seen.append(strayed(repo, native))
+                for name in native["desk"]["yazabilir"]:
+                    if name != LOCATIONS["bulgu_girdileri"]:
+                        self.write(name, "yeni")
+                seen.append(strayed(repo, native))
+                self.write("baskasi.py", "2")
+                self.write("fazladan.py", "1")
+                seen.append(strayed(repo, native))
+            return self.attempt(root, repo, native, deadline)
+        self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
+        self.assertEqual(seen, [[], [], ["baskasi.py", "fazladan.py"]])
+        rows = {"a": {"id": "a", "sahiplik": ["a.py"]}, "d": {"id": "d", "tur": "duzeltme", "depends_on": ["a"], "sahiplik": ["k.md"]}}
+        self.assertIn("a.py", writable(LOCATIONS, rows["d"], rows))
 
     def test_an_unreviewed_job_is_never_recorded_or_shown_as_reviewed(self):
         state = self.install_plan(second=True)

@@ -42,12 +42,32 @@ def decision_audit(repo, locations):
     return criteria
 
 
+def shots_folder(record):
+    record = PurePosixPath(record)
+    return (record.parent.parent / "ekran-goruntuleri" / record.stem).as_posix() + "/"
+
+
+def writable(paths, row, rows):
+    """What a job may change without a reviewer. A repair also works on the files of the job it repairs."""
+    record = record_path(paths, row["id"])
+    names = [record, paths["bulgu_girdileri"], *([shots_folder(record)] if row.get("ekran") else [])]
+    if row.get("tur", "urun") not in JOB_KINDS:
+        names += [paths[key] for key in ("devir", "sistem_kararlari") if key in paths]
+    names += row.get("sahiplik", [])
+    while row.get("tur") == "duzeltme":
+        row = rows[row["depends_on"][0]]
+        names += row.get("sahiplik", [])
+    return names
+
+
 def job_desk(repo, state, key, rows):
     """The chosen tools, and for a product job which files are its own and which belong to another job."""
     row = rows.get(key)
     result = desk(repo, row, rows if row else {})
     if row and row.get("tur", "urun") in JOB_KINDS:
         result["kayit"] = record_path(state["paths"], key)
+    if row:
+        result["yazabilir"] = writable(state["paths"], row, rows)
     if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
         findings = state["paths"]["bulgu_girdileri"]
         result["dosyalar"] = {
@@ -61,8 +81,7 @@ def screen_terms(repo, row, record):
     """The user's own words for a screen, word for word, for its maker and its reviewer alike."""
     if not row.get("ekran"):
         return [], {}
-    record = PurePosixPath(record)
-    shots = (record.parent.parent / "ekran-goruntuleri" / record.stem).as_posix()
+    shots = shots_folder(record).rstrip("/")
     words = "\n\n".join(f"[{path}{' — ' + section if section else ''}]\n{document(repo, path, section).strip()}"
                         for path, section in row["sozler"])
     return [

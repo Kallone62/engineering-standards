@@ -217,6 +217,8 @@ def evaluate_receipt(state, receipt, version):
         result["stop_rejections"] = previous
     if receipt.get("long_note"):
         result["long_note"] = True
+    if receipt.get("strayed"):
+        result["strayed"] = receipt["strayed"]
     if receipt["status"] != "verified":
         if receipt.get("failed_checks"):
             result["failed_checks"] = receipt["failed_checks"]

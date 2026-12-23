@@ -9,7 +9,7 @@ import lifecycle as life
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import verify_existing, write_json
+from project_inputs import existing_files, verify_existing, write_json
 from project_plan import (QUEUE, check, decision_rows, document, path_in, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
@@ -428,6 +428,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, review=reviewed,
                           desk=job_desk(repo, state, key, {} if key == SETUP else rows),
                           role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
+            if key != SETUP and not native["history"]:  # Later turns are compared with the job's own beginning.
+                native.setdefault("onceki", existing_files(repo))
             goal.store(root, repo, native)
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
             if out_of_limit(root, repo, state, native, started, store):

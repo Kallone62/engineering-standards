@@ -6,7 +6,9 @@ from unittest.mock import patch
 
 import goal
 import lifecycle as life
+from project_inputs import existing_files
 from project_orchestrator import RECORD_CHARS
+from project_review import strayed
 from tests.lifecycle.fixture import LifecycleFixture
 
 RECORD = "is-kayitlari/is.md"
@@ -36,7 +38,8 @@ class JobClose(LifecycleFixture):
         life.enable(self.root, self.repo, approve=True)
         self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
                                 "acceptance_criteria": {"whole": "app.txt v2"}}, 5, "claude", sys.executable)
-        self.goal.update(status="running", attempt="1" * 64, prompt_format=4, desk={"kayit": RECORD}, **fields)
+        self.goal.update(status="running", attempt="1" * 64, prompt_format=4, onceki=existing_files(self.repo),
+                         desk={"kayit": RECORD, "yazabilir": ["app.txt", RECORD]}, **fields)
         goal.store(self.root, self.repo, self.goal)
         self.enterContext(patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + self.goal["attempt"]}))
         self.payload["prompt"] = goal.prompt_for(self.goal)
@@ -68,6 +71,19 @@ class JobClose(LifecycleFixture):
         self.goal["review"] = True  # A receipt without a review cannot finish a job that needs one.
         with self.assertRaisesRegex(ValueError, "no independent task evidence"):
             self.closed()
+
+    def test_an_unreviewed_job_that_changed_another_jobs_file_goes_to_the_reviewer(self):
+        self.prepare(review=False)
+        (self.repo / "decisions.md").write_text("Karar", encoding="utf-8")  # Written again, not changed.
+        (self.repo / "odeme.py").write_text("baska is", encoding="utf-8")
+        self.work()
+        self.assertEqual(self.event("Stop"), {})
+        self.assertTrue(self.asked.exists())
+        row = self.closed()
+        self.assertEqual((row["results"], row["strayed"]), ({"whole": "pass"}, ["odeme.py"]))
+        self.assertNotIn("unreviewed", row)
+        # Taking the change back later does not hide that it happened.
+        self.assertEqual(strayed(self.repo, {**self.goal, "onceki": existing_files(self.repo), "history": [row]}), ["odeme.py"])
 
     def test_an_unreviewed_job_cannot_share_a_note_without_a_reviewer(self):
         self.prepare(review=False)

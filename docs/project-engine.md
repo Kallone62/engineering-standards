@@ -175,7 +175,8 @@ python "$engine/project.py" run --review-mode orta --minutes 180
 - Seçim `init`, `run` ve `revise` ile yapılır, sonraki çağrılarda korunur ve projenin dışında saklanır. Yönetilen bir ajan oturumu bu komutu çalıştıramaz; plan dosyaları modu değiştirmez.
 - Orkestratör müşteri veya işletme verisini ayıran, para, kimlik veya güvenlik içeren işe `hassas: evet`, diğerlerine `hassas: hayir` yazar. Etiket yoksa iş denetlenir; etiketten önce kurulmuş planlar bu yüzden eskisi gibi her işi denetler.
 - `denetim: standart|tam` iş etiketi doğrulamanın ağırlığıdır; işin denetçiye gidip gitmeyeceğini mod belirler.
-- Düzeltme işi, düzelttiği işin etiketlerini taşır.
+- Düzeltme işi, düzelttiği işin etiketlerini taşır ve `orta` modda her zaman denetlenir.
+- Denetlenmeyecek iş, kendi dosyaları ve kaydı dışında bir proje dosyasını değiştirdiyse denetimsiz kapanmaz; `kapali` modda da denetçiye gider. Karşılaştırma işin başındaki dosya özetleriyledir; Git'in yok saydığı dosyalar görülmez.
 - Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
 - Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
 

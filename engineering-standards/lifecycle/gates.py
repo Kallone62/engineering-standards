@@ -220,15 +220,20 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 required.append("learning")
         if any(assurance.knowledge(_storage.note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
-        if goal_request is not None and goal.load(root, repo).get("review") is False:
-            # The user's mode keeps this job from the reviewer. A note for the shared memory still needs one.
-            required = [name for name in required if name in ("learning", "knowledge")] if note_evidence or receipts else []
-            goal_request, value["unreviewed"] = None, True
+        if not failures and goal_request is not None and (job := goal.load(root, repo)).get("review") is False:
+            from project_review import strayed
+            value["strayed"] = value.get("strayed") or strayed(repo, job)
+            if not value["strayed"]:
+                # The user's mode keeps this job from the reviewer. A note for the shared memory still needs one.
+                required = [name for name in required if name in ("learning", "knowledge")] if note_evidence or receipts else []
+                goal_request, value["unreviewed"] = None, True
         if not _state_machine.current_turn(p, value):
             return superseded()
         if not failures and required:
             value["mechanical_evidence"] = mechanical_review_evidence(
                 root,repo,active,cfg,value,current,checks,executed_checks)
+            if value.get("strayed"):
+                value["mechanical_evidence"]["changed_outside_ownership"] = value["strayed"]
             if goal_request is not None:
                 # The installed Project Engine verifies its runtime before reading its external journal.
                 import project

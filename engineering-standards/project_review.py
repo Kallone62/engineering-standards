@@ -4,6 +4,7 @@ The user chooses the mode with project.py; it is kept outside the project, where
 planning agent has no command to change it.
 """
 from project_escalation import SETUP
+from project_inputs import existing_files
 from project_plan import DIGEST, matches
 
 MODES = ("kapali", "orta", "max")
@@ -22,7 +23,20 @@ def needed(state, key, row):
     if mode(state) == "kapali":
         return False
     free = any(entry["is"] == key and entry["durum"] == "alindi" for entry in state.get("worker_drafts", {}).values())
-    return bool(free or row.get("tur") == "son-denetim" or row.get("ekran") or row.get("hassas", True))
+    return bool(free or row.get("tur") in ("son-denetim", "duzeltme") or row.get("ekran") or row.get("hassas", True))
+
+
+def strayed(repo, native):
+    """Files an unreviewed job changed although they are not its own; such a job goes to the reviewer after all."""
+    earlier = [name for row in native["history"] for name in row.get("strayed", [])]
+    if "onceki" not in native or "yazabilir" not in (native.get("desk") or {}):
+        return ["(işin başındaki dosya listesi yok)"]
+    before, after = native["onceki"], existing_files(repo)
+    own = {name.casefold() for name in native["desk"]["yazabilir"]}
+    changed = [name for name in {**before, **after} if list(before.get(name, [])) != list(after.get(name, []))
+               and name.casefold() not in own and not name.startswith(".engineering")
+               and not any(name.casefold().startswith(item) for item in own if item.endswith("/"))]
+    return sorted({*earlier, *changed})
 
 
 def verify_completion(native, job):
