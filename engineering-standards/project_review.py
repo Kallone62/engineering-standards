@@ -3,12 +3,15 @@
 The user chooses the mode with project.py; it is kept outside the project, where a job or
 planning agent has no command to change it.
 """
+import struct
+
 from project_escalation import SETUP
 from project_inputs import existing_files
-from project_plan import DIGEST, matches
+from project_plan import DIGEST, matches, path_in
 
 MODES = ("kapali", "orta", "max")
 UNREVIEWED = "denetlenmedi"
+WIDTHS = (("telefon (390)", 320, 480), ("bilgisayar (1440)", 1024, 3840))
 # What the user sees whatever the label says. A script may be either, so only the label speaks for it.
 SCREEN_FILES = (".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro")
 
@@ -28,6 +31,37 @@ def needed(state, key, row):
                for entry in state.get("worker_drafts", {}).values())
     screen = any(name.lower().endswith(SCREEN_FILES) for name in row.get("sahiplik", []))
     return bool(free or screen or row.get("tur") in ("son-denetim", "duzeltme") or row.get("ekran") or row.get("hassas", True))
+
+
+def png_size(path):
+    """Width and height from a complete PNG file; anything else is no picture of the screen."""
+    if path.is_symlink() or path.stat().st_size < 45:  # The smallest possible PNG is larger.
+        return 0, 0
+    with path.open("rb") as source:
+        head = source.read(24)
+        source.seek(-8, 2)
+        end = source.read(4)
+    return struct.unpack(">II", head[16:]) if head[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" and end == b"IEND" else (0, 0)
+
+
+def missing_looks(repo, native):
+    """What the engine can see for itself, in every mode: was the finished screen really pictured at both widths?"""
+    screen = (native.get("desk") or {}).get("ekran")
+    if not screen:
+        return ""
+    folder = path_in(repo, screen["klasor"].rstrip("/"))
+    changed = max((path.stat().st_mtime_ns for path in (path_in(repo, name) for name in screen["dosyalar"]) if path.is_file()),
+                  default=0)
+    pictures = [(path.stat().st_mtime_ns, *png_size(path)) for path in folder.glob("*.png")] if folder.is_dir() else []
+    gaps = []
+    for name, low, high in WIDTHS:
+        times = [taken for taken, width, height in pictures if low <= width <= high and height >= 300]
+        if not times:
+            gaps.append(f"{name} genişliğinde görüntü yok")
+        elif max(times) < changed:
+            gaps.append(f"{name} görüntüsü işin dosyalarındaki son değişiklikten eski")
+    return (f"Ekran görüntüsü eksik ({screen['klasor']}): {'; '.join(gaps)}. Ekranı playwright ile yeniden aç, PNG olarak "
+            "kaydet ve bak" if gaps else "")
 
 
 def strayed(repo, native):

@@ -187,6 +187,13 @@ class PlainPlan(unittest.TestCase):
         self.assertNotIn("hassas", rows["01_prototip"])
         self.assertIs(rows["02_rapor"]["hassas"], False)
         repair = project_repairs.repair_row({"id": "x", "spec": "01_prototip"}, locations, rows["01_prototip"])
+        rows[repair["id"]] = repair
+        rows["01_prototip"]["sahiplik"] += ["test/a.js", "a.test.js", "kontrol/ac.py", "notlar.md", "latest/b.js"]
+        looks = {name: project_repairs.job_desk(self.repo, {"paths": locations}, name, rows).get("ekran") for name in rows}
+        self.assertEqual(looks["01_prototip"], {"klasor": "proje/ekran-goruntuleri/01_prototip/",
+                                                "dosyalar": ["index.html", "kasa.js", "latest/b.js"]})
+        self.assertEqual(looks[repair["id"]]["dosyalar"], looks["01_prototip"]["dosyalar"])
+        self.assertEqual((looks["02_rapor"], looks["son-denetim"]), (None, None))
         self.assertEqual((repair["ekran"], repair["sozler"]), (True, [["kararlar/urun.md", "Görünüş"]]))
 
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):

@@ -47,17 +47,28 @@ def shots_folder(record):
     return (record.parent.parent / "ekran-goruntuleri" / record.stem).as_posix() + "/"
 
 
-def writable(paths, row, rows):
-    """What a job may change without a reviewer. A repair also works on the files of the job it repairs."""
-    record = record_path(paths, row["id"])
-    names = [record, paths["bulgu_girdileri"], *([shots_folder(record)] if row.get("ekran") else [])]
-    if row.get("tur", "urun") not in JOB_KINDS:
-        names += [paths[key] for key in ("devir", "sistem_kararlari") if key in paths]
-    names += row.get("sahiplik", [])
+def owned(row, rows):
+    """A repair also works on the files of the job it repairs."""
+    names = [*row.get("sahiplik", [])]
     while row.get("tur") == "duzeltme":
         row = rows[row["depends_on"][0]]
         names += row.get("sahiplik", [])
     return names
+
+
+def shown(name):
+    """Tests and notes may still be written after the last look at the screen; every other file can change it."""
+    path = PurePosixPath(name.lower())
+    return path.suffix != ".md" and not re.search(r"(^|/)(tests?|kontrol|__tests__)/|(^|/)test_|[._](test|spec)\.", path.as_posix())
+
+
+def writable(paths, row, rows):
+    """What a job may change without a reviewer."""
+    record = record_path(paths, row["id"])
+    names = [record, paths["bulgu_girdileri"], *([shots_folder(record)] if row.get("ekran") else [])]
+    if row.get("tur", "urun") not in JOB_KINDS:
+        names += [paths[key] for key in ("devir", "sistem_kararlari") if key in paths]
+    return names + owned(row, rows)
 
 
 def job_desk(repo, state, key, rows):
@@ -68,6 +79,8 @@ def job_desk(repo, state, key, rows):
         result["kayit"] = record_path(state["paths"], key)
     if row:
         result["yazabilir"] = writable(state["paths"], row, rows)
+    if row and row.get("ekran"):
+        result["ekran"] = {"klasor": shots_folder(result["kayit"]), "dosyalar": [name for name in owned(row, rows) if shown(name)]}
     if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
         findings = state["paths"]["bulgu_girdileri"]
         result["dosyalar"] = {
@@ -88,9 +101,10 @@ def screen_terms(repo, row, record):
         "Kullanıcının kendi sözleri, karar dosyasından aynen. Ekran bunlara göre yapılır; sözleşmedeki kısa tarif bunların "
         "yerine geçmez:\n" + words,
         *(["Kullanıcının örnek görselleri; başlamadan aç ve bak: " + ", ".join(row["ornekler"]) + "."] if row.get("ornekler") else []),
-        f"Ekranı playwright ile aç. Görüntüleri filename vererek {shots}/ altına kaydet (ör. {shots}/390-tr.png, "
+        f"Ekranı playwright ile aç. Görüntüleri filename vererek PNG olarak {shots}/ altına kaydet (ör. {shots}/390-tr.png, "
         f"{shots}/1440-tr.png), sonra her dosyayı açıp gözünle bak. Sözlere uymayan, sıkışık veya boş duran yeri düzelt; "
-        "uyana kadar tekrarla.",
+        "uyana kadar tekrarla. Dosyalarını son kez değiştirdikten sonra iki genişliği de yeniden çek: motor görüntülerin "
+        "genişliğini ve saatini kapanışta kendisi denetler.",
         REVIEWER_ONLY + " ekran_goruldu ölçütünde 'ekran kullanıcının istediği gibi mi' sorusunu yukarıdaki sözlere göre "
         f"yanıtla. {shots}/ altındaki görüntüleri ve örnek görselleri aç, kendi gözünle bak. Ürünü tarayıcıda açamazsın; neyi "
         "göremediğini findings alanına açıkça yaz. Görüntü dosyaları var ama araçların onları göstermiyorsa 'Görüntülere "

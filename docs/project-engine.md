@@ -189,6 +189,7 @@ Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan der
 - İş dosyasındaki `## Kullanıcının sözleri` bölümü, görünüş ve kullanım sözlerinin hangi karar dosyasının hangi bölümünde olduğunu ve varsa örnek görselleri gösterir. Motor bu metni özetlemeden işi yapana ve bağımsız denetçiye verir. Örnek görsel proje klasöründe olmalıdır.
 - İşi yapana playwright açılır; Claude Code'da kullanıcı düzeyinde playwright bağlantısı yoksa plan derlenmez. Codex'e aynı bağlantı yalnız o oturum için verilir.
 - Kabul ölçütü: ekran telefon ve bilgisayar genişliğinde, ürünün her dilinde açıldı, görüntüsüne bakıldı ve sözlerle karşılaştırıldı. Görüntüler iş kayıtlarının yanındaki `ekran-goruntuleri/<iş>/` klasöründe durur.
+- Motor görüntüleri kapanışta her denetim modunda kendisi de denetler: telefon (320-480) ve bilgisayar (1024 ve üstü) genişliğinde birer PNG bulunmalı, ikisi de işin dosyalarındaki son değişiklikten yeni olmalı (testler ve `.md` dosyaları sayılmaz). Genişlik dosyanın kendisinden okunur. Eksikse iş tamamlanmaz ve ajana neyin eksik olduğu söylenir. Motor görüntünün içeriğine ve ürünün bütün dillerinin çekilip çekilmediğine bakmaz.
 - Denetçi ürünü tarayıcıda açamaz. Kaydedilen görüntülere bakar, neyi göremediğini raporuna yazar. Görüntü dosyasını da açamıyorsa bunu söyler ve koddan değerlendirir.
 - Ekran işinde bulunan kusurun düzeltmesi aynı sözleri ve aynı ölçütü taşır.
 

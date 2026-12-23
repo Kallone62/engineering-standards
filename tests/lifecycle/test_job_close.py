@@ -1,8 +1,10 @@
 """How the closing hook treats a product job: its own record, and work nobody reviews."""
 import json
 import os
+import struct
 import sys
 from unittest.mock import patch
+import zlib
 
 import goal
 import lifecycle as life
@@ -12,6 +14,7 @@ from project_review import strayed
 from tests.lifecycle.fixture import LifecycleFixture
 
 RECORD = "is-kayitlari/is.md"
+SHOTS = "ekran-goruntuleri/is/"
 
 
 class JobClose(LifecycleFixture):
@@ -53,6 +56,9 @@ class JobClose(LifecycleFixture):
         path = self.repo / RECORD
         path.parent.mkdir(exist_ok=True)
         path.write_text(record, encoding="utf-8")
+        self.hand_in()
+
+    def hand_in(self):
         turn = life.load(self.path)
         life.submit(self.root, self.path.stem.removeprefix("turn-") + "." + turn["nonce"], {
             "decision_review": "Karar korunuyor.", "experience": "app.txt yazıldı.", "none": "Yeni bilgi yok."}, self.repo)
@@ -115,6 +121,45 @@ class JobClose(LifecycleFixture):
         row = self.closed()
         self.assertEqual((row["status"], row["long_note"]), ("completed", True))
         self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), RECORD_CHARS + 1)
+
+    def picture(self, name, width, height=844, whole=True, age=0):
+        """A plain but real PNG, as if taken this many seconds before the screen was last changed."""
+        chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff" * width) * height)) + chunk(b"IEND", b""))
+        path = self.repo / SHOTS / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if whole else data[:-20])
+        moment = self.file.stat().st_mtime_ns - age * 10**9
+        os.utime(path, ns=(moment, moment))
+
+    def test_a_screen_nobody_pictured_is_not_finished_in_any_mode(self):
+        for review in (True, False):
+            with self.subTest(review=review):
+                self.setUp()
+                self.prepare(review=review)
+                self.goal["desk"].update(yazabilir=["app.txt", RECORD, SHOTS], ekran={"klasor": SHOTS, "dosyalar": ["app.txt", "yok.js"]})
+                goal.store(self.root, self.repo, self.goal)
+                phone, computer = "telefon (390) genişliğinde görüntü yok", "bilgisayar (1440) genişliğinde görüntü yok"
+                stale = "bilgisayar (1440) görüntüsü işin dosyalarındaki son değişiklikten eski"
+                steps = ((lambda: None, [phone, computer], []),
+                         (lambda: (self.picture("390.png", 1440), self.picture("1440.png", 390, whole=False)), [phone], [computer]),
+                         (lambda: (self.picture("390.png", 390), self.picture("1440.png", 1440, age=5)), [stale], [phone]),
+                         (lambda: self.picture("1440.png", 1440), [], []))
+                self.work()
+                for take, said, unsaid in steps:
+                    take()
+                    self.hand_in()
+                    answer = self.event("Stop")
+                    if not said:
+                        self.assertEqual(answer, {})
+                        break
+                    for text in said:
+                        self.assertIn(text, answer["reason"])
+                    for text in unsaid:
+                        self.assertNotIn(text, answer["reason"])
+                    self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
+                self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
     def test_a_long_record_does_not_hide_a_failing_check(self):
         self.prepare()

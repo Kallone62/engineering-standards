@@ -172,11 +172,14 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
         # Said together with the checks: the agent has one correction in this session.
-        if value.get("goal_binding") is not None and not continued:
+        if value.get("goal_binding") is not None:
             import goal
             from project_orchestrator import long_note
-            told = long_note(repo, goal.load(root, repo))
-            if told:
+            from project_review import missing_looks
+            job = goal.load(root, repo)
+            if unseen := missing_looks(repo, job):
+                failures.append(unseen)
+            if not continued and (told := long_note(repo, job)):
                 value["long_note"] = True
                 failures.append(told)
         try:
@@ -221,7 +224,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 required.append("learning")
         if any(assurance.knowledge(_storage.note_path(vault, n))["Status"] == "verified" for n in note_evidence):
             required.append("knowledge")
-        if not failures and goal_request is not None and (job := goal.load(root, repo)).get("review") is False:
+        if not failures and goal_request is not None and job.get("review") is False:
             from project_review import strayed
             value["strayed"] = value.get("strayed") or strayed(repo, job)
             if not value["strayed"]:
