@@ -91,6 +91,15 @@ class JobClose(LifecycleFixture):
         # Taking the change back later does not hide that it happened.
         self.assertEqual(strayed(self.repo, {**self.goal, "onceki": existing_files(self.repo), "history": [row]}), ["odeme.py"])
 
+    def test_closed_review_stays_closed_but_records_the_other_files(self):
+        self.prepare(review=False, review_closed=True)
+        (self.repo / "odeme.py").write_text("baska is", encoding="utf-8")
+        self.work()
+        self.assertEqual(self.event("Stop"), {})
+        self.assertFalse(self.asked.exists())
+        row = self.closed()
+        self.assertEqual((row["unreviewed"], row["strayed"]), (True, ["odeme.py"]))
+
     def test_an_unreviewed_job_cannot_share_a_note_without_a_reviewer(self):
         self.prepare(review=False)
         turn = life.load(self.path)

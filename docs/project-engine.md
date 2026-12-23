@@ -178,7 +178,7 @@ python "$engine/project.py" run --review-mode orta --minutes 180
 - `.engineering-project.json` içindeki etiketler iş dosyasındakinden farklıysa proje durur ve `project.py plan` çalıştırılmasını söyler.
 - `denetim: standart|tam` iş etiketi doğrulamanın ağırlığıdır; işin denetçiye gidip gitmeyeceğini mod belirler.
 - Düzeltme işi, düzelttiği işin etiketlerini taşır ve `orta` modda her zaman denetlenir.
-- Denetlenmeyecek iş, kendi dosyaları ve kaydı dışında bir proje dosyasını değiştirdiyse denetimsiz kapanmaz; `kapali` modda da denetçiye gider. Karşılaştırma işin başındaki dosya özetleriyledir; Git'in yok saydığı dosyalar görülmez.
+- Denetlenmeyecek iş, kendi dosyaları ve kaydı dışında bir proje dosyasını değiştirdiyse denetimsiz kapanmaz, denetçiye gider. `kapali` modda gitmez; değişen dosyalar yalnız kayda yazılır. Karşılaştırma işin başındaki dosya özetleriyledir; Git'in yok saydığı dosyalar görülmez.
 - Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
 - Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
 

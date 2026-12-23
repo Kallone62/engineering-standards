@@ -428,6 +428,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if not reviewed:
                 print(f"Bağımsız denetim yok ({mode(state)}):", key, flush=True)
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, review=reviewed,
+                          review_closed=mode(state) == "kapali",
                           desk=job_desk(repo, state, key, {} if key == SETUP else rows),
                           role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
             if key != SETUP and not native["history"]:  # Later turns are compared with the job's own beginning.

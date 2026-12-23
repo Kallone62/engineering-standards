@@ -227,7 +227,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if not failures and goal_request is not None and job.get("review") is False:
             from project_review import strayed
             value["strayed"] = value.get("strayed") or strayed(repo, job)
-            if not value["strayed"]:
+            if not value["strayed"] or job.get("review_closed"):  # Closed stays closed; the record still names the files.
                 # The user's mode keeps this job from the reviewer. A note for the shared memory still needs one.
                 required = [name for name in required if name in ("learning", "knowledge")] if note_evidence or receipts else []
                 goal_request, value["unreviewed"] = None, True
