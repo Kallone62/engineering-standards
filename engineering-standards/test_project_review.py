@@ -74,7 +74,7 @@ class ReviewModes(test_project.ProjectRun):
         self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(seen, [[], [], ["baskasi.py", "fazladan.py"]])
         rows = {"a": {"id": "a", "sahiplik": ["a.py"]}, "d": {"id": "d", "tur": "duzeltme", "depends_on": ["a"], "sahiplik": ["k.md"]}}
-        self.assertIn("a.py", writable(LOCATIONS, rows["d"], rows))
+        self.assertIn("a.py", writable(LOCATIONS, "d", rows))
 
     def test_an_unreviewed_job_is_never_recorded_or_shown_as_reviewed(self):
         state = self.install_plan(second=True)

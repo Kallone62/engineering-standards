@@ -50,7 +50,7 @@ def shots_folder(record):
 def owned(row, rows):
     """A repair also works on the files of the job it repairs."""
     names = [*row.get("sahiplik", [])]
-    while row.get("tur") == "duzeltme":
+    while row.get("tur") == "duzeltme" and row.get("depends_on"):
         row = rows[row["depends_on"][0]]
         names += row.get("sahiplik", [])
     return names
@@ -62,9 +62,9 @@ def shown(name):
     return path.suffix != ".md" and not re.search(r"(^|/)(tests?|kontrol|__tests__)/|(^|/)test_|[._](test|spec)\.", path.as_posix())
 
 
-def writable(paths, row, rows):
+def writable(paths, key, rows):
     """What a job may change without a reviewer."""
-    record = record_path(paths, row["id"])
+    row, record = rows[key], record_path(paths, key)
     names = [record, paths["bulgu_girdileri"], *([shots_folder(record)] if row.get("ekran") else [])]
     if row.get("tur", "urun") not in JOB_KINDS:
         names += [paths[key] for key in ("devir", "sistem_kararlari") if key in paths]
@@ -78,7 +78,7 @@ def job_desk(repo, state, key, rows):
     if row and row.get("tur", "urun") in JOB_KINDS:
         result["kayit"] = record_path(state["paths"], key)
     if row:
-        result["yazabilir"] = writable(state["paths"], row, rows)
+        result["yazabilir"] = writable(state["paths"], key, rows)
     if "kayit" in result and row.get("ekran"):
         result["ekran"] = {"klasor": shots_folder(result["kayit"]), "dosyalar": [name for name in owned(row, rows) if shown(name)]}
     if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
