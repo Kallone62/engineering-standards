@@ -8,12 +8,13 @@ from unittest.mock import patch
 import goal
 import project
 from project_orchestrator import UNREVIEWED_SYSTEM
-from project_plan import queue_rows, registry
+from project_inputs import write_json
+from project_plan import queue_rows, read_json, registry, round_summary
 from project_repairs import repair_row
 from project_review import MODES, needed
 from project_runtime import SETUP, contracts, load, ready_summary, snapshot, store
 import test_project
-from test_project import FINAL, LOCATIONS, MIDDLE, PRODUCT, SECOND
+from test_project import FINAL, LOCATIONS, MIDDLE, PRODUCT, QUESTIONS, SECOND
 from test_project_roles import only_own_tests
 
 PLAIN = {"ekran": False, "hassas": False}
@@ -65,6 +66,15 @@ class ReviewModes(test_project.ProjectRun):
         told = [call.kwargs.get("system") for call in self.wake.call_args_list]
         self.assertEqual(told, [UNREVIEWED_SYSTEM, None, None])
         self.assertNotIn("inceledi ve onayladı", UNREVIEWED_SYSTEM)
+
+    def test_the_prototype_is_shown_with_the_same_warning(self):
+        state = self.install_plan(second=True)
+        self.label(state, **{PRODUCT: PLAIN})
+        write_json(self.repo, QUESTIONS, [{**read_json(self.repo, QUESTIONS)[0], "yanit": None}])
+        for mode, warned in (("orta", True), ("max", False)):
+            state = {**state, "done": {}, "review_mode": mode}
+            self.assertEqual(self.run_queue(state)["status"], "owner_question")
+            self.assertEqual("Bağımsız denetimden geçmedi: " + PRODUCT in round_summary(self.repo, load(self.root, self.repo)), warned)
 
     def test_a_plan_without_labels_is_reviewed_as_before(self):
         self.assertEqual(set(self.reviewed(self.install_plan()).values()), {True})
