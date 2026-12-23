@@ -12,6 +12,8 @@ from project_plan import QUEUE, decision_rows, document, path_in, read, read_jso
 
 # These agents know only their own job. Audits compare the whole product with the decisions.
 JOB_KINDS = ("urun", "duzeltme")
+# A repair of a screen is held to the same words as the screen.
+SHARED = ("ekran", "sozler", "ornekler")
 FULL_ASSURANCE = "Spec ve hedefte tarif edilen ağır doğrulamaların ayrı kanıtları geçerli."
 
 
@@ -55,15 +57,42 @@ def job_desk(repo, state, key, rows):
     return result
 
 
+def screen_terms(repo, row, record):
+    """The user's own words for a screen, word for word, for its maker and its reviewer alike."""
+    if not row.get("ekran"):
+        return [], {}
+    record = PurePosixPath(record)
+    shots = (record.parent.parent / "ekran-goruntuleri" / record.stem).as_posix()
+    words = "\n\n".join(f"[{path}{' — ' + section if section else ''}]\n{document(repo, path, section).strip()}"
+                        for path, section in row["sozler"])
+    return [
+        "Kullanıcının kendi sözleri, karar dosyasından aynen. Ekran bunlara göre yapılır; sözleşmedeki kısa tarif bunların "
+        "yerine geçmez:\n" + words,
+        *(["Kullanıcının örnek görselleri; başlamadan aç ve bak: " + ", ".join(row["ornekler"]) + "."] if row.get("ornekler") else []),
+        f"Ekranı playwright ile aç. Görüntüleri filename vererek {shots}/ altına kaydet (ör. {shots}/390-tr.png, "
+        f"{shots}/1440-tr.png), sonra her dosyayı açıp gözünle bak. Sözlere uymayan, sıkışık veya boş duran yeri düzelt; "
+        "uyana kadar tekrarla.",
+        REVIEWER_ONLY + " ekran_goruldu ölçütünde 'ekran kullanıcının istediği gibi mi' sorusunu yukarıdaki sözlere göre "
+        f"yanıtla. {shots}/ altındaki görüntüleri ve örnek görselleri aç, kendi gözünle bak. Ürünü tarayıcıda açamazsın; neyi "
+        "göremediğini findings alanına açıkça yaz. Görüntü dosyaları var ama araçların onları göstermiyorsa 'Görüntülere "
+        "bakamadım' diye yaz ve koddan değerlendir; bu tek başına ret veya insufficient nedeni değildir. Görüntü hiç yoksa "
+        "ölçüt karşılanmamıştır.",
+    ], {"ekran_goruldu": (
+        "Ekran telefon (390) ve bilgisayar (1440) genişliğinde, ürünün her dilinde tarayıcıda gerçekten açıldı, görüntüsüne "
+        f"bakıldı ve kullanıcının kendi sözleriyle karşılaştırıldı; ekran bu sözlere uyuyor. Görüntüler {shots}/ altında.")}
+
+
 def job_definition(repo, row, locations, spec, contract):
     """Everything one job agent needs, once: its contract in full and where its own record goes."""
     record = record_path(locations, row["id"])
+    words, seen = screen_terms(repo, row, record)
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
+            *words,
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
@@ -75,7 +104,7 @@ def job_definition(repo, row, locations, spec, contract):
             REVIEW,
         ],
         "acceptance_criteria": {
-            **spec["acceptance_criteria"],
+            **spec["acceptance_criteria"], **seen,
             "project_lifecycle": "İş sözleşmesi güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
@@ -150,7 +179,7 @@ def independent(history, completed):
     return records
 
 
-def repair_row(finding, locations):
+def repair_row(finding, locations, original):
     name = "duzeltme-" + goal.json_hash(finding["id"])
     folder = PurePosixPath(locations.get("duzeltmeler", PurePosixPath(locations["bulgular"]).parent))
     return {
@@ -158,6 +187,7 @@ def repair_row(finding, locations):
         "hedef": (folder / f"{name}.json").as_posix(), "depends_on": [finding["spec"]],
         "sahiplik": [(folder / f"{name}-kanit.md").as_posix()],
         "durum": "bekliyor", "denetim": "standart", "tur": "duzeltme",
+        **{key: original[key] for key in SHARED if key in original},
     }
 
 
@@ -203,7 +233,7 @@ def reconcile(repo, rows, final, found, intake, reviewed, completed, locations):
             continue
         if finding["spec"] not in completed:
             raise ValueError(f"Bulgu daha önce doğrulanmış bir spec'e bağlı olmalı: {key}")
-        row = repair_row(finding, locations)
+        row = repair_row(finding, locations, rows[finding["spec"]])
         if row["id"] in entries:
             raise ValueError(f"Düzeltme hedefi kimliği çakışıyor: {row['id']}")
         repair_files(repo, row, finding, rows[finding["spec"]], locations)

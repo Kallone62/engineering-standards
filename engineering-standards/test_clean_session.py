@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -97,6 +98,17 @@ class CleanSession(unittest.TestCase):
     def test_the_browser_starts_empty_and_leaves_nothing_in_the_project(self):
         servers = self.options({"id": "a", "araclar": ["playwright"]})[3]
         self.assertEqual(servers["playwright"]["args"],
+                         ["p", "--isolated", "--output-dir", str(self.root / "engineering-state" / "browser")])
+
+    def test_codex_is_lent_the_same_browser_for_its_session_only(self):
+        row = {"id": "a", "araclar": ["context7", "playwright"]}
+        argv, env = clean_session.session_options(
+            self.root, {"harness": "codex", "desk": clean_session.desk(self.base, row, {})})
+        self.assertEqual((env, argv[::2]), ({}, ("-c",) * 4))
+        given = tomllib.loads("\n".join(argv[1::2]))["mcp_servers"]
+        self.assertEqual(list(given), ["playwright"])
+        self.assertEqual((given["playwright"]["command"], given["playwright"]["default_tools_approval_mode"]), ("npx", "approve"))
+        self.assertEqual(given["playwright"]["args"],
                          ["p", "--isolated", "--output-dir", str(self.root / "engineering-state" / "browser")])
 
     def test_web_is_opened_only_for_the_job_that_asks(self):

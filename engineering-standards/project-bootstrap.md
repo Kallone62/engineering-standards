@@ -27,6 +27,7 @@ Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. K
 
 ```
 ---
+ekran: evet
 zorluk: zor
 once: 
 kararlar: kararlar/urun.md
@@ -37,6 +38,8 @@ Kullanıcı bu işten ne bekliyor, ürün için neden gerekli: bir iki cümle.
 ## İş
 Oku: `kararlar/urun.md`. Okuma: gereksiz yere açacağı dosyalar.
 Ne istendiği ve özellikle neyin istenmediği.
+## Kullanıcının sözleri
+- `kararlar/urun.md`: Görünüş
 ## Yazar
 - `public/index.html`
 ## Bitti
@@ -47,7 +50,9 @@ Ne istendiği ve özellikle neyin istenmediği.
 - duzelt: kullanıcının göreceği sonuç
 ```
 
-Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekranlı üründe son denetime playwright kendiliğinden açılır; görünüşü baştan kuran işe context7, playwright yaz. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+
+**Ekran.** Kullanıcının göreceği veya dokunacağı bir şey yapan her işe `ekran: evet`, diğerlerine `ekran: hayir` yaz; yazılmazsa plan derlenmez. Ekran işinde Kullanıcının sözleri bölümü, görünüş ve kullanım sözlerinin durduğu karar dosyasını ve bölüm başlığını gösterir; birden çok satır olabilir, başlık yazılmazsa dosyanın tamamı alınır. Kullanıcının örnek görsellerini de `yol` ile ekle. Motor bu sözleri işi yapana ve denetçiye aynen verir, playwright'ı açar ve şunu ölçüt yapar: ekran telefon ve bilgisayar genişliğinde, ürünün dillerinde açıldı, görüntüsüne bakıldı, bu sözlerle karşılaştırıldı. Bunları özetleme, Bitti'ye yeniden yazma. Bu bölüm yalnız ekran işinde bulunur.
 
 Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç: başta `isler: 01_prototip`, sonra Göster'deki gibi soru ve seçenekler.
 

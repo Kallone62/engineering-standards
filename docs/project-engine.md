@@ -160,6 +160,16 @@ Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymada
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
+### Ekran işi kullanıcının kendi sözleriyle yapılır
+
+Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan derlenmez. Bu etiketten önce kurulmuş projelerin işleri olduğu gibi sürer. Ekran işinde:
+
+- İş dosyasındaki `## Kullanıcının sözleri` bölümü, görünüş ve kullanım sözlerinin hangi karar dosyasının hangi bölümünde olduğunu ve varsa örnek görselleri gösterir. Motor bu metni özetlemeden işi yapana ve bağımsız denetçiye verir. Örnek görsel proje klasöründe olmalıdır.
+- İşi yapana playwright açılır; Claude Code'da kullanıcı düzeyinde playwright bağlantısı yoksa plan derlenmez. Codex'e aynı bağlantı yalnız o oturum için verilir.
+- Kabul ölçütü: ekran telefon ve bilgisayar genişliğinde, ürünün her dilinde açıldı, görüntüsüne bakıldı ve sözlerle karşılaştırıldı. Görüntüler iş kayıtlarının yanındaki `ekran-goruntuleri/<iş>/` klasöründe durur.
+- Denetçi ürünü tarayıcıda açamaz. Kaydedilen görüntülere bakar, neyi göremediğini raporuna yazar. Görüntü dosyasını da açamıyorsa bunu söyler ve koddan değerlendirir.
+- Ekran işinde bulunan kusurun düzeltmesi aynı sözleri ve aynı ölçütü taşır.
+
 ### Kolay ve orta işleri ücretsiz modeller yapar
 
 Ayrıca izin gerekmez; varsayılan açıktır. Projenin dosyaları dış sağlayıcılara gittiği için müşteri projeleri ayrılır. Müşteri adlarını `~/.engineering-standards/customer-projects.txt` dosyasına, her satıra bir ad gelecek şekilde yaz (`#` ile başlayan satır açıklamadır). Bu adlardan biri proje klasörünün yolunda, git uzak adresinde veya karar belgelerinde geçiyorsa ücretsiz modeller kullanılmaz. Liste dosyası yoksa müşteri projesi ayırt edilemez ve hiçbir projede kullanılmaz; müşterin yoksa boş dosya yeterlidir. Güncelleme bu dosyaya dokunmaz.
