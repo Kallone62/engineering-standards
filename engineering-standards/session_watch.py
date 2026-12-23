@@ -3,6 +3,7 @@
 A dropped connection leaves a Claude or Codex process alive and silent, and would
 otherwise use up the whole night's budget. In 14,594 steps of real engine sessions the
 longest silence was 3.4 minutes. Without a transcript nothing is judged or stopped.
+A finished session can also stay open, because a server it started still runs behind it.
 """
 from datetime import datetime
 import json
@@ -17,7 +18,7 @@ import time
 import hook_config
 import usage_limits
 
-SILENT_SECONDS, LOOK_SECONDS, TRIES = 1800, 60, 3
+SILENT_SECONDS, FINISHED_SECONDS, LOOK_SECONDS, TRIES = 1800, 300, 60, 3
 
 
 class ReviewRefused(subprocess.TimeoutExpired):
@@ -59,8 +60,8 @@ def feed(stream, data):
         pass  # The session closed its input; its exit code tells the rest.
 
 
-def run(argv, *, cwd, input, env, timeout, harness="", watch=True):
-    """Like subprocess.run, but a silent session raises SessionSilent."""
+def run(argv, *, cwd, input, env, timeout, harness="", watch=True, finished=lambda: False):
+    """Like subprocess.run, but a silent session raises SessionSilent, unless its work was already finished."""
     options = {} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, **options)
     started, deadline = time.time(), time.monotonic() + timeout
@@ -79,7 +80,10 @@ def run(argv, *, cwd, input, env, timeout, harness="", watch=True):
                 if left <= LOOK_SECONDS:
                     raise
             step = last_step(cwd, started) if watch else None
-            if step is not None and time.time() - max(step, started) >= SILENT_SECONDS:
+            silence = 0 if step is None else time.time() - max(step, started)
+            if silence >= FINISHED_SECONDS and finished():
+                return subprocess.CompletedProcess(argv, 0)
+            if silence >= SILENT_SECONDS:
                 raise SessionSilent(argv, SILENT_SECONDS)
     finally:
         stop_tree(process)
