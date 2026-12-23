@@ -22,7 +22,7 @@ import owner_words
 HEADER = "# Geçerli kararlar\n\nKullanıcının bugün geçerli kararları. Eskiler arşivdedir; ham sözler ayrı dosyada durur.\n"
 OLD_HEADER = "# Karar arşivi\n\nArtık geçerli olmayan kararlar. Bugünkü iş için kullanma; yalnız geçmişi özellikle arayan okur.\n"
 START = re.compile(r"(?:[-*+]|\d+[.)])\s+(?=\S)")
-MARK = re.compile(r"\s*<!-- (k[0-9a-f]{6}) -->\s*$")
+MARK = re.compile(r"<!-- (k[0-9a-f]{6}) -->$")
 FENCE = re.compile(r"\s*(```|~~~)")
 SECONDS, MANY, LONGEST, ROUNDS = 45, 5, 1500, 3
 SYSTEM = (
@@ -36,6 +36,10 @@ SYSTEM = (
 KEYS = ("yerine", "kismen", "belirsiz")
 SCHEMA = {"type": "object", "properties": {**{key: {"type": "array", "items": {"type": "integer"}} for key in KEYS}, "bolum": {"type": "string"}},
           "required": [*KEYS, "bolum"], "additionalProperties": False}
+
+
+class Overtaken(Exception):
+    """The new decision was itself changed before the archivist answered."""
 
 
 class Decision:
@@ -72,31 +76,41 @@ def text_of(path):
     return "\n".join(lines)
 
 
+def joined_code(lines):
+    """A closed code block is one item that nobody reads; an open end must not hide every decision after it."""
+    items, number = [], 0
+    while number < len(lines):
+        opened, end = FENCE.match(lines[number]), None
+        if opened:
+            end = next((later for later in range(number + 1, len(lines))
+                        if (found := FENCE.match(lines[later])) and found[1] == opened[1]), None)
+        end = number if end is None else end
+        items.append("\n".join(lines[number:end + 1]))
+        number = end + 1
+    return items
+
+
+def belongs(line, following):
+    """Whether Markdown counts this line as part of the decision above it."""
+    return following[:1] in (" ", "\t") or bool(line) and not (line.startswith("#") or START.match(line) or FENCE.match(line))
+
+
+def unmarked(line):
+    found = MARK.search(line)
+    return (line[:found.start()].rstrip(), found[1]) if found else (line, "")
+
+
 def parse(text):
-    """Headings, prose and code stay as they are; a decision keeps the lines that Markdown counts as its own."""
-    items, section, fence, seen = [], "", "", set()
-    lines = [line.rstrip() for line in text.splitlines()]
+    """Headings, prose and code stay as they are; a decision keeps the lines that belong to it."""
+    items, section, seen = [], "", set()
+    lines = joined_code([line.rstrip() for line in text.splitlines()])
     for number, line in enumerate(lines):
-        last = items[-1] if items and isinstance(items[-1], Decision) else None
-        opened = FENCE.match(line)
-        if fence:  # Code is not read; it belongs to whatever it stands in.
-            fence = "" if opened and opened[1] == fence else fence
-            if last:
-                last.text += "\n" + line
-            else:
-                items[-1] += "\n" + line
-            continue
-        closes = opened and any(found and found[1] == opened[1] for found in map(FENCE.match, lines[number + 1:]))
-        fence = opened[1] if closes else ""  # An open end must not hide every decision after it.
-        following = next((item for item in lines[number:] if item), "")
-        plain = line and not (opened or line.startswith("#") or START.match(line))
-        if last and (following[:1] in (" ", "\t") or plain):
-            last.text += "\n" + line
+        if items and isinstance(items[-1], Decision) and belongs(line, next(filter(None, lines[number:]), "")):
+            items[-1].text += "\n" + line
         elif START.match(line):
-            found = MARK.search(line)
-            mark = found[1] if found and found[1] not in seen else ""  # A copied line is a decision of its own.
+            first, mark = unmarked(line)
+            items.append(Decision(first, "" if mark in seen else mark, section))  # A copied line is a decision of its own.
             seen.add(mark)
-            items.append(Decision(MARK.sub("", line), mark, section))
         else:
             section = line.lstrip("# ") if line.startswith("#") else section
             items.append(line)
@@ -187,7 +201,7 @@ def clean(text):
         text = pattern.sub("[gizli]", text)
     text = owner_words.SECRETS[-1].sub(lambda found: found[0] if found[1].lower().startswith("token") and len(re.findall(r"\d", found[2])) < 3
                                        else found[1] + "[gizli]", text)
-    text = " ".join(MARK.sub("", text).split()).removeprefix("- ")
+    text = " ".join(unmarked(text.rstrip())[0].split()).removeprefix("- ")
     if not text or len(text) > LONGEST:
         raise ValueError("Karar boş" if not text else f"Karar {len(text)} harf; en çok {LONGEST} harfle, tek karar olarak yaz")
     return Decision("- " + text)
@@ -210,49 +224,71 @@ def moved(items, new, gone, section):
     return [*filter(keep, items[:spot]), new, *filter(keep, items[spot:])]
 
 
-def add(root, name, text, ask=archivist):
-    new = clean(text)
-    listed, archive, last = paths(root, name)
-    lock = listed.with_suffix(".lock")
-    with assurance.file_lock(lock, wait=True):
-        items = current(listed, archive, last)
-        same = next((item for item in items if isinstance(item, Decision) and item.text == new.text), None)
-        told = ["Bu karar listede zaten var; yerine geçtikleri yeniden arandı."] if same else ["Yazıldı: " + new.text[2:]]
-        if same is None:  # Written before anyone is asked: a slow or killed archivist cannot lose it.
-            while items and items[-1] == "":
-                items.pop()
-            items = marked([*items, *([""] if items and not isinstance(items[-1], Decision) else []), new])
-            save(listed, last, items)
-    new, state = same or new, lambda items: [(item.mark, item.text) for item in items if isinstance(item, Decision)]
+def only(items):
+    return [item for item in items if isinstance(item, Decision)]
+
+
+def state(items):
+    return [(item.mark, item.text) for item in only(items)]
+
+
+def write_first(files, new):
+    """The new decision, or the same one already in the list, written before anyone is asked."""
+    items = current(*files)
+    same = next((item for item in only(items) if item.text == new.text), None)
+    if same is None:
+        while items and items[-1] == "":
+            items.pop()
+        items = marked([*items, *([""] if items and not isinstance(items[-1], Decision) else []), new])
+        save(files[0], files[2], items)
+    return items, same
+
+
+def apply(files, items, new, found, section):
+    """Move what the archivist named, but only in the very list it was asked about."""
+    now = current(*files)
+    if (new.mark, new.text) not in state(now):
+        raise Overtaken("Arşivci bakarken bu karar da değişti veya kalktı; başka bir şey taşınmadı. Listeyi yeniden oku, "
+                        "çelişen karar kaldıysa `degistir` veya `kaldir` ile düzelt.")
+    if state(now) != state(items):
+        return now, None
+    named = {item.mark for item in found["yerine"]}
+    gone = [item for item in only(now) if item.mark in named]
+    put_away(files[1], gone, "yerine geçti: " + new.text[2:])
+    save(files[0], files[2], moved(now, next(item for item in only(now) if item.mark == new.mark), gone, section))
+    return now, gone
+
+
+def replace_old(files, lock, items, new, repeated, ask):
+    """Ask until the answer fits the list as it is; returns what to tell the agent."""
     for _ in range(ROUNDS):
         others = [item for item in items if not isinstance(item, Decision) or item.mark != new.mark]
-        if not any(isinstance(item, Decision) for item in others):
-            return told
-        try:
-            found, section = ask(others, new.text[2:])
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            return [*told, f"Arşivci çalışmadı ({exc}). Karar yazıldı; neyin yerine geçtiğine listeden kendin bak."]
+        if not only(others):
+            return []
+        found, section = ask(others, new.text[2:])
+        if repeated:  # Repeating an old decision does not make it newer than what came after it.
+            found, section = {**found, "yerine": [], "belirsiz": found["yerine"] + found["belirsiz"]}, ""
         with assurance.file_lock(lock, wait=True):
-            asked, items = state(items), current(listed, archive, last)
-            here = next((item for item in items if isinstance(item, Decision) and (item.mark, item.text) == (new.mark, new.text)), None)
-            if here is None:
-                return [*told, "Arşivci bakarken bu karar da değişti veya kalktı; başka bir şey taşınmadı. Listeyi yeniden oku, "
-                               "çelişen karar kaldıysa `degistir` veya `kaldir` ile düzelt."]
-            if state(items) != asked:
-                continue  # The answer is about a list that no longer exists.
-            if same:  # Repeating an old decision does not make it newer than what came after it.
-                found["belirsiz"], found["yerine"] = found["yerine"] + found["belirsiz"], []
-            named = {item.mark for item in found["yerine"]}
-            gone = [item for item in items if isinstance(item, Decision) and item.mark in named]
-            put_away(archive, gone, "yerine geçti: " + new.text[2:])
-            save(listed, last, moved(items, here, gone, "" if same else section))
-            break
-    else:
-        return [*told, "Liste arşivci bakarken sürekli değişti; neyin yerine geçtiğine listeden kendin bak."]
-    label = lambda item: f"[{item.mark}] {item.text}"
-    return [*told, *("Arşive taşındı: " + label(item) for item in gone),
-            *("Bir kısmı artık geçersiz; kalanını `degistir` ile yeniden yaz: " + label(item) for item in found["kismen"]),
-            *("Birlikte geçerli mi belli değil; kullanıcıya hangisini kastettiğini sor: " + label(item) for item in found["belirsiz"])]
+            items, gone = apply(files, items, new, found, section)
+        if gone is not None:
+            return [text + f"[{item.mark}] {item.text}" for text, named in (
+                ("Arşive taşındı: ", gone), ("Bir kısmı artık geçersiz; kalanını `degistir` ile yeniden yaz: ", found["kismen"]),
+                ("Birlikte geçerli mi belli değil; kullanıcıya hangisini kastettiğini sor: ", found["belirsiz"])) for item in named]
+    return ["Liste arşivci bakarken sürekli değişti; neyin yerine geçtiğine listeden kendin bak."]
+
+
+def add(root, name, text, ask=archivist):
+    new, files = clean(text), paths(root, name)
+    lock = files[0].with_suffix(".lock")
+    with assurance.file_lock(lock, wait=True):
+        items, same = write_first(files, new)
+    told = "Bu karar listede zaten var; yerine geçtikleri yeniden arandı." if same else "Yazıldı: " + new.text[2:]
+    try:
+        return [told, *replace_old(files, lock, items, same or new, bool(same), ask)]
+    except Overtaken as exc:
+        return [told, str(exc)]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return [told, f"Arşivci çalışmadı ({exc}). Karar yazıldı; neyin yerine geçtiğine listeden kendin bak."]
 
 
 def change(root, name, mark, text=None):
@@ -272,11 +308,21 @@ def change(root, name, mark, text=None):
     return ["Arşive taşındı: " + old.text, *(["Yazıldı: " + new.text[2:]] if new else [])]
 
 
+def words_of(name):
+    """The agent writes the words to a temporary file; no other file can end up in the list by a wrong path."""
+    path = Path(name).resolve()
+    if not path.is_relative_to(Path(tempfile.gettempdir()).resolve()):
+        raise ValueError(f"Metin dosyası geçici klasörde olmalı ({tempfile.gettempdir()})")
+    if not path.is_file():
+        raise ValueError(f"Metin dosyası yok: {path}")
+    return text_of(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--liste", required=True, help="Geçerli kararlar listesinin yolu")
     commands = parser.add_subparsers(dest="action", required=True)
-    text = {"type": Path, "metavar": "METIN_DOSYASI", "help": "Karar metninin durduğu dosya; kabuk $, ` ve tırnağı bozduğu için metin komuta yazılmaz"}
+    text = {"metavar": "METIN_DOSYASI", "help": "Karar metninin durduğu dosya; kabuk $, ` ve tırnağı bozduğu için metin komuta yazılmaz"}
     commands.add_parser("ekle", help="Yeni kararı yaz; arşivci yerine geçtiklerini bulur").add_argument("dosya", **text)
     one = commands.add_parser("degistir", help="Bir kararı arşivle, yerine yenisini yaz")
     one.add_argument("kimlik")
@@ -290,9 +336,7 @@ def main():
     try:
         if os.environ.get(goal.GOAL_ATTEMPT_ENV):
             raise ValueError("Kararları yalnız kullanıcıyla konuşan ajan yazar; işinde seçtiğini iş kaydına yaz.")
-        if "dosya" in args and not args.dosya.is_file():
-            raise ValueError(f"Metin dosyası yok: {args.dosya}")
-        words = text_of(args.dosya) if "dosya" in args else None
+        words = words_of(args.dosya) if "dosya" in args else None
         told = {"ekle": lambda: add(root, args.liste, words), "degistir": lambda: change(root, args.liste, args.kimlik, words),
                 "kaldir": lambda: change(root, args.liste, args.kimlik)}[args.action]()
     except (OSError, ValueError) as exc:
