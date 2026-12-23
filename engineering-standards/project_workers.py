@@ -9,7 +9,7 @@ import time
 import goal
 from clean_session import DOCS, chosen
 from project_orchestrator import RECORD, record_path
-from project_plan import decision_rows, document, given_source, path_in, read_json, sha_file
+from project_plan import SOURCES, decision_rows, document, given_source, path_in, read_json, saved_paths, sha_file
 import workers
 
 ORDINARY = ("kolay", "orta")
@@ -38,8 +38,10 @@ def kept_private(root, repo, state):
     return "müşteri projesi" if any(name in text for name in names) else ""
 
 
-def capture_tree(repo):
-    """Commit the current files on no branch; the owner's index and history stay as they are."""
+def capture_tree(repo, sources=()):
+    """Commit the current files on no branch; the owner's index and history stay as they are.
+
+    Git ignores downloaded sources, so the ones this job was given are named."""
     with tempfile.TemporaryDirectory() as folder:
         env = {**os.environ, **IDENTITY, "GIT_INDEX_FILE": str(Path(folder) / "index")}
 
@@ -51,6 +53,8 @@ def capture_tree(repo):
         if head:
             git("read-tree", head)
         git("add", "-A")
+        if sources:
+            git("add", "-f", "--", *(":(literal)" + name for name in sources))
         git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
 
@@ -130,7 +134,8 @@ def draft(root, repo, state, row, native, deadline, store):
             # At least half of the remaining time stays for the review and a possible repair.
             limits = {**limits, "stop_at": time.time() + goal.time_left(deadline) / 2}
             record = workers.start(root, repo, task_text(repo, row, record_name), [], limits, lanes, step=workers.work,
-                                   base=capture_tree(repo), run=run)
+                                   base=capture_tree(repo, [name for name in saved_paths(row.get("kaynak", ""))
+                                                            if name.startswith(SOURCES + "/")]), run=run)
             entry["denemeler"] = [{key: item.get(key) for key in ("lane", "outcome", "seconds")}
                                   for item in record["attempts"]]
             if record["status"] == "review":

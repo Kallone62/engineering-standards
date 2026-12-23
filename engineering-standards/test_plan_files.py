@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from hashlib import sha256
 import unittest
 from unittest.mock import patch
 
@@ -91,7 +92,15 @@ Kasa tutan iki proje okundu.
 - `https://github.com/baska/defter` | `README, Kurulum` | alınmadı: sürekli açık sunucu istiyor
 """
 REJECTED = {"https://github.com/baska/defter (README, Kurulum)": "sürekli açık sunucu istiyor"}
-PLANNING = {"research": True, "setup": {"action": "init", "definition": {"acceptance_criteria": {"arastirma": "x"}}}}
+MAP = """# Kaynak haritası
+## https://github.com/ornek/kasa
+lisans: MIT
+- `proje/.kaynaklar/kasa/src/toplam.js:2` | kuruş toplama | Tutarı kuruşa çevirip tam sayı olarak toplar.
+## İşe yaramayanlar
+- `https://github.com/baska/defter`: sunucu olmadan açılmıyor
+- `https://site.org/belge`: yalnız ekran görüntüsü var
+"""
+PLANNING = {"harita": sha256(MAP.encode()).hexdigest(), "research": True, "setup": {"action": "init", "definition": {"acceptance_criteria": {"arastirma": "x"}}}}
 BROWSER = {name: {"command": "npx", "args": []} for name in ("context7", "playwright")}
 
 
@@ -110,6 +119,8 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/PLAN.md", PLAN)
         self.write("proje/isler/01_prototip.md", FIRST)
         self.write("proje/isler/02_rapor.md", SECOND)
+        self.write("proje/.kaynaklar/kasa/src/toplam.js", "// kasa\ntoplam += 1\n")
+        (self.repo / "proje/HARITA.md").write_bytes(MAP.encode())
 
     def write(self, name, text):
         path = self.repo / name
@@ -338,7 +349,7 @@ class PlainPlan(unittest.TestCase):
         code = EXCERPT[EXCERPT.index("```js"):EXCERPT.index("- neden")]
         self.write("proje/kaynaklar/kasa/toplam.js", "x")
         for text in (FIRST.replace("toplam +=", "x\n" * 2000 + "toplam +="), FIRST.replace(code, "- dosya: `proje/kaynaklar/kasa/toplam.js`\n"),
-                     FIRST.replace(code, "dosya: proje/kaynaklar/kasa/\n")):
+                     FIRST.replace(code, "dosya: proje/kaynaklar/kasa/\n"), FIRST.replace(code, "dosya: proje/.kaynaklar/kasa/src/toplam.js\n")):
             self.write("proje/isler/01_prototip.md", text)
             plan_files.compile_plan(self.repo, PLANNING)
             row = check(self.repo, state=PLANNING, setup=True)[0]["01_prototip"]
@@ -363,6 +374,47 @@ class PlainPlan(unittest.TestCase):
         plan_files.compile_plan(self.repo)
         with self.assertRaisesRegex(ValueError, "hiçbir işe verilmemiş"):
             check(self.repo, state=PLANNING)
+
+    def test_a_planning_turn_needs_the_map_as_its_research_left_it(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        plan_files.compile_plan(self.repo, PLANNING)
+        path = self.repo / "proje/HARITA.md"
+        for spoil in (path.unlink, lambda: path.write_text(MAP + "- `https://github.com/yeni/kasa`: ek\n", encoding="utf-8")):
+            spoil()
+            for refused in (lambda: plan_files.compile_plan(self.repo, PLANNING), lambda: check(self.repo, state=PLANNING, setup=True)):
+                with self.assertRaisesRegex(ValueError, "proje/HARITA.md yok ya da sonradan değişti"):
+                    refused()
+            plan_files.compile_plan(self.repo, {**PLANNING, "research": False})
+        path.write_bytes(MAP.encode())
+        with self.assertRaisesRegex(ValueError, "sonradan değişti"):  # A map no research session wrote.
+            plan_files.compile_plan(self.repo, {key: value for key, value in PLANNING.items() if key != "harita"})
+
+    def test_the_planner_cannot_name_a_source_the_map_does_not_show(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES.replace("baska/defter", "baska/uydurma"))
+        with self.assertRaisesRegex(ValueError, "HARITA.md içinde yok: github.com/baska/uydurma"):
+            plan_files.compile_plan(self.repo, PLANNING)
+        plan_files.compile_plan(self.repo)
+        with self.assertRaisesRegex(ValueError, "içinde yok: github.com/baska/uydurma"):
+            check(self.repo, state=PLANNING, setup=True)
+
+    def test_a_map_shows_only_what_is_there_and_tells_every_mistake_at_once(self):
+        path, entry = self.repo / "proje/HARITA.md", "`proje/.kaynaklar/kasa/src/toplam.js:2`"
+        self.write("disarida.js", "x")
+        for text, said in (
+                (MAP.replace("toplam.js:2", "yok.js:2"), "dosya yok: proje/.kaynaklar/kasa/src/yok.js"),
+                (MAP.replace("toplam.js:2", "toplam.js:9"), "böyle bir satır yok: .*toplam.js:9"),
+                (MAP.replace(entry, "`disarida.js:1`"), "proje/.kaynaklar/ dışında yol: disarida.js"),
+                (MAP.replace(entry, "`proje/.kaynaklar/../../disarida.js`"), "Geçersiz proje yolu"),
+                (MAP.replace("lisans: MIT\n", ""), "github.com/ornek/kasa: eksik lisans satırı"),
+                (MAP.replace("- " + entry, "Bunu al: " + entry), "okunamayan satır: Bunu al.*eksik yerel dosya gösteren madde"),
+                (MAP.split("- `https")[0], "en az iki ayrı kaynak gerekli, 1 var"),
+                (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil"),
+                (MAP.replace("yalnız ekran", "x" * plan_files.MAP_CHARS), "harf, en çok 20000 olmalı")):
+            path.write_text(text, encoding="utf-8")
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                plan_files.read_map(self.repo)
+        path.write_text(MAP.replace("toplam.js:2", "toplam.js:1-2"), encoding="utf-8")
+        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa", "github.com/baska/defter", "site.org/belge"})
 
     def test_a_finished_job_is_not_asked_for_what_it_was_built_without(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -463,8 +515,8 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/PLAN.md", PLAN + example)
         plan_files.compile_plan(self.repo, PLANNING)
         with patch.object(clean_session, "large_code", return_value=False):
-            self.assertEqual([project_repairs.job_desk(self.repo, state, "@kurulum", {})["araclar"] for state in (PLANNING, {}, {**PLANNING, "research": False})],
-                             [["web"], [], []])
+            desks = [project_repairs.job_desk(self.repo, state, "@kurulum", {}) for state in (PLANNING, {}, {**PLANNING, "research": False})]
+            self.assertEqual([(desk["araclar"], desk.get("websiz", False)) for desk in desks], [([], True), ([], False), ([], False)])
             plan_files.compile_plan(self.repo, PLANNING)
             rows, state = queue_rows(self.repo)[0], {**PLANNING, "paths": registry(self.repo)["kayitlar"]}
             for name in rows:  # Those who do the jobs and the audit get no web from this choice.

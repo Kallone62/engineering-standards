@@ -113,19 +113,17 @@ class CleanSession(unittest.TestCase):
         self.assertEqual(given["playwright"]["args"],
                          ["p", "--isolated", "--output-dir", str(self.root / "engineering-state" / "browser")])
 
-    def test_web_is_opened_for_the_planner_who_does_research_and_never_for_a_job(self):
+    def test_neither_the_planner_nor_a_job_gets_the_web_when_research_was_done_for_them(self):
         with patch.object(clean_session, "large_code", return_value=False):
             planner = project_repairs.job_desk(self.base, {"research": True, "setup": {
                 "definition": {"acceptance_criteria": {"arastirma": "x"}}}}, "@kurulum", {})
         argv, _ = clean_session.session_options(self.root, {"harness": "claude", "desk": planner})
-        settings, servers = (json.loads(Path(argv[argv.index(name) + 1]).read_text(encoding="utf-8")) for name in ("--settings", "--mcp-config"))
-        self.assertTrue(argv[argv.index("--tools") + 1].endswith(",WebSearch,WebFetch"))
-        self.assertIn("WebFetch", settings["permissions"]["allow"])
-        self.assertEqual(servers, {"mcpServers": {}})
+        settings = json.loads(Path(argv[argv.index("--settings") + 1]).read_text(encoding="utf-8"))
+        self.assertNotIn("Web", argv[argv.index("--tools") + 1] + json.dumps(settings["permissions"]))
         argv, _, settings, _ = self.options({"id": "a", "araclar": ["web"]})  # A job from an older plan.
         self.assertNotIn("Web", argv[argv.index("--tools") + 1])
         self.assertNotIn("Web", json.dumps(settings["permissions"]))
-        for desk, closed in ((planner, False), ({"araclar": [], "kayit": "x.md"}, True), ({"araclar": []}, False)):
+        for desk, closed in ((planner, True), ({"araclar": [], "kayit": "x.md"}, True), ({"araclar": []}, False)):
             argv, _ = clean_session.session_options(self.root, {"harness": "codex", "desk": desk})
             self.assertEqual('web_search="disabled"' in argv, closed)
 

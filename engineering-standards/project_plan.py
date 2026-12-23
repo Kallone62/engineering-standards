@@ -11,6 +11,8 @@ import owner_words
 from clean_session import EFFORTS, chosen
 
 QUEUE = ".engineering-project.json"
+# What research brought in. Test and lint tools commonly pass over a folder whose name starts with a dot.
+SOURCES, MAP = "proje/.kaynaklar", "proje/HARITA.md"
 DIGEST = r"[0-9a-f]{64}"
 KINDS = ("urun", "ara-denetim", "son-denetim", "duzeltme")
 STRONG_AGENTS, LIGHT_AGENTS = ("astra", "opus"), ("sol", "sonnet")
@@ -209,6 +211,12 @@ def document(repo, name, section=None):
     if re.search(r"\{\{[^{}]+\}\}|<doldur[^>]*>|^\s*(?:[-*]\s*)?(?:TODO|TBD)\s*$", prose, re.I | re.M):
         raise ValueError(f"Şablon yer tutucusu: {name}")
     return body
+
+
+def saved_paths(text):
+    """The files a job's source section points at, outside its code."""
+    prose = "\n".join(line for line, outside in markdown_lines(text) if outside)
+    return [path.rstrip("/") for path in re.findall(r"^(?:[-*] +)?dosya *: *`?([^`\n]*[^`\s])", prose, re.I | re.M)]
 
 
 def given_source(row):

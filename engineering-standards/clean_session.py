@@ -170,7 +170,7 @@ def session_options(root, state):
     effort = state["desk"].get("dusunme") or USUAL_EFFORT.get(state.get("model"))
     if state["harness"] == "codex":
         # Codex searches the web unless told otherwise; only jobs carry a record of their own.
-        web = ("-c", 'web_search="disabled"') if "kayit" in state["desk"] else ()
+        web = ("-c", 'web_search="disabled"') if "kayit" in state["desk"] or state["desk"].get("websiz") else ()
         return (*(("-c", "model_reasoning_effort=" + effort) if effort else ()), *web, *codex_browser(root, state["desk"])), {}
     argv, env = claude_options(root, state["desk"])
     return [*argv, *(["--effort", effort] if effort else [])], env

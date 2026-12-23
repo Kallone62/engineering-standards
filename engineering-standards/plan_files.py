@@ -13,8 +13,8 @@ import sys
 from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
 from project_inputs import researching, write_json
-from project_plan import (QUEUE, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
-                          read_json, registry)
+from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
+                          read_json, registry, saved_paths, sha_file)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
 FINAL = "son-denetim"
@@ -30,6 +30,9 @@ CODE_HOSTS = ("github.com", RAW_FILES, "gitlab.com", "bitbucket.org", "codeberg.
 NOT_OWNERS = ("topics", "orgs", "search", "explore", "marketplace", "trending", "collections", "sponsors", "features", "users")
 SOURCE_FORM = ("Her kaynak ayrı satırda: '- `https://...` | `okunan dosya veya bölüm` | alındı: ne' ya da "
                "'... | alınmadı: neden'.")
+UNFIT = "İşe yaramayanlar"
+MAP_CHARS = 20_000  # About 200 lines: the planner reads the whole map, and only the map.
+MAP_ENTRY = re.compile(r"- `([^`]+?)(?::(\d+)(?:-\d+)?)?` *\| *[^|]*[^|\s] *\| *\S.*")
 AUDIT = """# Son denetim
 
 Bitmiş ürünü ilk kez gören biri gibi aç, kullan ve kullanıcının kararlarıyla karşılaştır. Ürünü değiştirme.
@@ -246,6 +249,56 @@ def research(plan):
     return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}, sources
 
 
+def read_map(base):
+    """The sources of a research map. Everything wrong is told at once, because its author gets one correction."""
+    text, wrong, missing, section = read(base, MAP), [], {}, ""
+    if len(text) > MAP_CHARS:
+        wrong.append(f"{len(text)} harf, en çok {MAP_CHARS} olmalı")
+    for line in filter(str.strip, text.splitlines()):
+        if heading := re.fullmatch(r"## +(.*\S)\s*", line):
+            section = heading[1] if heading[1] == UNFIT else origin(heading[1].strip("`<>"))
+            if not section:
+                wrong.append(f"başlık bir kaynak adresi değil: {line}")
+            elif section != UNFIT:
+                missing.setdefault(section, {"lisans satırı", "yerel dosya gösteren madde"})
+        elif section == UNFIT and (found := re.fullmatch(r"- `([^`]+)` *: *\S.*", line)) and origin(found[1]):
+            missing.setdefault(origin(found[1]), set())
+        elif section in missing and re.match(r"lisans *: *\S", line, re.I):
+            missing[section].discard("lisans satırı")
+        elif section in missing and (found := MAP_ENTRY.fullmatch(line.rstrip())):
+            missing[section].discard("yerel dosya gösteren madde")
+            if not found[1].startswith(SOURCES + "/"):
+                wrong.append(f"{SOURCES}/ dışında yol: {found[1]}")
+            elif not (path := path_in(base, found[1])).is_file():
+                wrong.append(f"dosya yok: {found[1]}")
+            elif found[2] and not 1 <= int(found[2]) <= len(path.read_bytes().splitlines()):
+                wrong.append(f"dosyada böyle bir satır yok: {found[1]}:{found[2]}")
+        elif not line.startswith("# "):
+            wrong.append(f"okunamayan satır: {line[:200]}")
+    wrong += [f"{source}: eksik {', '.join(sorted(parts))}" for source, parts in missing.items() if parts]
+    if len(missing) < 2:
+        wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
+    if wrong:
+        raise ValueError(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
+    return set(missing)
+
+
+def mapped(repo, state):
+    """The sources of the map as the research session left it; nobody else may write one."""
+    path = path_in(repo, MAP)
+    if not path.is_file() or sha_file(path) != state.get("harita"):
+        raise ValueError(f"Planlamada araştırma açık ama araştırma oturumunun yazdığı {MAP} yok ya da sonradan değişti.")
+    return read_map(repo)
+
+
+def from_map(repo, state, sources):
+    """The planner has no web, so it cannot have read a source the map does not show."""
+    unknown = sources.keys() - mapped(repo, state)
+    if unknown:
+        raise ValueError(f"{PLAN}: {RESEARCH} bölümündeki kaynak {MAP} içinde yok: {', '.join(sorted(unknown))}. "
+                         "Yalnız haritadaki kaynakları yaz.")
+
+
 def addresses(text):
     """Every address in a text, bare, quoted, emphasised or in a Markdown link."""
     found = [*re.findall(r"https?://[^\s`<>|'’\"“”\[\]()]+", text), *re.findall(r"https?://[^\s`<>|'’\"“”\[\]]+", text)]
@@ -258,9 +311,9 @@ def check_excerpt(repo, name, text, wanted):
     parts = [kind for kind, run in groupby(lines, lambda item: "kod" if not item[1] else ">" if item[0].startswith(">") else "")
              if kind and any(line.strip(" >") and not line.lstrip().startswith(("```", "~~~")) for line, _ in run)]
     prose = "\n".join(line for line, outside in lines if outside)
-    saved = re.findall(r"^(?:[-*] +)?dosya *: *`?([^`\n]*[^`\s])", prose, re.I | re.M)
+    saved = saved_paths(prose)
     for path in saved:
-        if not path_in(repo, path.rstrip("/")).exists():
+        if not path_in(repo, path).exists():
             raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya bulunamadı: {path}")
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
@@ -332,7 +385,9 @@ def build(repo, state):
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
     if researching(state):
-        handed_out(repo, research(plan)[1], old.values())
+        sources = research(plan)[1]
+        from_map(repo, state, sources)
+        handed_out(repo, sources, old.values())
     for key, row in rows.items():  # Outside such a turn only a job that already had its excerpt keeps it.
         text = sections(read(repo, row["spec"])).get(EXCERPT)
         if text and (researching(state) or old.get(key, {}).get("kaynak")):
@@ -430,7 +485,9 @@ def verify(repo, record, state=None):
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
     if researched:
-        handed_out(repo, research(sections(read(repo, PLAN)))[1], record["sira"])
+        sources = research(sections(read(repo, PLAN)))[1]
+        from_map(repo, state, sources)
+        handed_out(repo, sources, record["sira"])
     rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)

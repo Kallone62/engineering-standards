@@ -18,7 +18,7 @@ import project_runtime
 import project_workers
 from project_escalation import SETUP, choose_agent
 from project_orchestrator import RECORD
-from project_plan import decision_rows, queue_rows, registry
+from project_plan import SOURCES, decision_rows, queue_rows, registry
 from project_review import needed
 from project_runtime import load, snapshot
 from test_project import PRODUCT, ProjectRun as Base
@@ -197,8 +197,14 @@ class WorkerDrafts(Base):
     def test_a_job_with_an_open_source_part_goes_to_a_free_model_that_sees_the_part(self):
         state = self.plan()
         row = {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "sahiplik": [OWNED], "kaynak": "https://github.com/a/b\n> toplam\nneden: x"}
-        project_workers.draft(self.root, self.repo, state, row, {"goal_id": "a" * 64, "history": []}, time.monotonic() + 60,
-                              lambda *args: None)
+        downloaded = SOURCES + "/b/toplam.js"
+        (self.repo / downloaded).parent.mkdir(parents=True)
+        (self.repo / downloaded).write_text("x", encoding="utf-8")
+        row["kaynak"] += f"\ndosya: {downloaded}\ndosya: gizli.txt"  # Only what research brought in passes Git's ignore list.
+        with patch.object(project_workers, "capture_tree", wraps=project_workers.capture_tree) as captured:
+            project_workers.draft(self.root, self.repo, state, row, {"goal_id": "a" * 64, "history": []}, time.monotonic() + 60,
+                                  lambda *args: None)
+        self.assertEqual(captured.call_args.args[1], [downloaded])
         self.assertEqual(len(self.tasks), 1)
         self.assertIn("https://github.com/a/b\n> toplam\nneden: x", self.tasks[0])
 

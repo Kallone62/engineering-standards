@@ -13,6 +13,7 @@ from hook_runtime import configured_checks
 import lifecycle as life
 import project
 import project_escalation
+import project_research
 import project_runtime
 from project_inputs import write_json
 from project_plan import QUEUE, document, registry, sha_file
@@ -38,6 +39,8 @@ class ProjectApprovals(fixtures.ProjectFixture):
         stack.enter_context(patch.object(life, "git", return_value=QUEUE.encode() + b"\0"))
         stack.enter_context(patch.object(life, "prepare_submissions"))
         stack.enter_context(patch.object(life, "fingerprint", side_effect=self.version))
+        self.researches = []
+        stack.enter_context(patch.object(project_research, "session", side_effect=self.researched))
 
     def approved_policy(self, root, repo):
         approved = life.policy(root, repo)["checks_sha256"]
@@ -104,6 +107,14 @@ class ProjectApprovals(fixtures.ProjectFixture):
                 [argv[0], "--harness", "codex", "--minutes", "2", *map(str, argv[1:])]), time.monotonic())
         return self.status_report(output.getvalue())["status"], desks
 
+    def researched(self, agent, executable, system, prompt, folder, timeout):
+        self.researches.append(agent)
+        path = folder / "proje/.kaynaklar/kasa/src/toplam.js"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("// kasa\ntoplam += 1\n", encoding="utf-8")
+        (folder / "proje/HARITA.md").write_bytes(plain.MAP.encode())
+        return {"not": ""}
+
     def planned(self, root, repo, native, deadline):
         """An orchestrator that studies two sources and lets the engine compile its plan, as its instructions say."""
         if self.is_setup_attempt(native):
@@ -121,7 +132,8 @@ class ProjectApprovals(fixtures.ProjectFixture):
 
     def test_a_new_project_is_researched_planned_and_finished_by_default(self):
         status, desks = self.init_command()
-        self.assertEqual((status, [(setup, "web" in tools) for setup, tools in desks]), ("ready", [(True, True), (False, False), (False, False)]))
+        self.assertEqual((status, [(setup, "web" in tools) for setup, tools in desks]), ("ready", [(True, False), (False, False), (False, False)]))
+        self.assertEqual(self.researches, [("codex", "gpt-6.2-sol")])
         for entry in json.loads((self.repo / "proje/uretilen/sistem-kararlari.json").read_text(encoding="utf-8")):
             self.assertEqual(entry["elenen_secenekler"], plain.REJECTED)
 
@@ -139,7 +151,65 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual((status, [setup for setup, _ in desks]), ("ready", [False, False]))
         feedback = self.write("geri.md", "Bir satır daha.\n")
         status, desks = self.command("revise", "--feedback", feedback)
-        self.assertEqual((status, desks[0][0], "web" in desks[0][1]), ("ready", True, True))
+        self.assertEqual((status, desks[0][0], "web" in desks[0][1], len(self.researches)), ("ready", True, False, 1))
+
+    def test_a_revision_uses_the_map_it_has_and_researches_again_only_without_one(self):
+        self.assertEqual(self.init_command()[0], "ready")
+        for number, count in ((1, 1), (2, 2)):
+            if number == 2:
+                (self.repo / "proje/HARITA.md").unlink()  # How the user asks for a new look.
+            feedback = self.write(f"geri{number}.md", f"{number}. satır daha.\n")
+            self.assertEqual(self.command("revise", "--feedback", feedback)[0], "ready")
+            self.assertEqual(len(self.researches), count)
+
+    def test_without_a_usable_map_nobody_plans_until_the_user_switches_research_off(self):
+        for broken in (ValueError("oturum kapandı"), lambda *args: {"not": "bir şey bulamadım"}):
+            with patch.object(project_research, "session", side_effect=broken), \
+                    patch.object(project_research, "note_limit", return_value=False):
+                status, desks = self.init_command() if isinstance(broken, ValueError) else self.command("run")
+            self.assertEqual((status, desks), ("blocked", []))
+            self.assertIn("--no-research", project.load(self.root, self.repo)["last"]["reason"])
+        self.assertFalse((self.repo / "proje/HARITA.md").exists())
+
+        def without(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+            return self.receipt(native)
+        self.assertEqual(self.command("run", "--no-research", attempt=without)[0], "ready")
+        self.assertEqual(self.researches, [])
+
+    def test_a_research_session_cut_off_by_its_limit_waits_and_is_opened_again(self):
+        waits, answers = [], [ValueError("limit"), None]
+
+        def session(*args):
+            answer = answers.pop(0)
+            if answer:
+                raise answer
+            return self.researched(*args)
+
+        def note(state, harness, repo, since):
+            state.setdefault("limitler", {})[harness] = time.time() + 600
+            return True
+
+        def wait(root, repo, state, tool, store):
+            full = state.get("limitler", {}).pop(tool, 0) > time.time()
+            waits.append((tool, full))
+            return (1000 if full else 0), ""
+        left = []
+        real = project_runtime.gather
+        with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
+                patch.object(project_runtime, "wait_for_limit", side_effect=wait), \
+                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[5]), real(*args))):
+            self.assertEqual(self.init_command()[0], "ready")
+        self.assertEqual(waits[:2], [("codex", False), ("codex", True)])
+        self.assertEqual((answers, len(self.researches), round(left[1] - left[0])), ([], 1, 1000))  # The wait is not the user's budget.
+
+    def test_a_limit_that_opens_too_late_stops_the_turn_before_the_research(self):
+        with patch.object(project_runtime, "wait_for_limit", return_value=(0, "codex limiti cuma açılıyor")):
+            self.assertEqual(self.init_command(), ("paused", []))
+        self.assertIn("cuma", project.load(self.root, self.repo)["last"]["reason"])
+        self.assertEqual(self.researches, [])
+        self.assertEqual(self.command("run")[0], "ready")
 
     def test_switched_off_during_a_turn_it_stays_off_until_the_next_one(self):
         def broken(*args):
