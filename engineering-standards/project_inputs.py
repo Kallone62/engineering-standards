@@ -29,6 +29,21 @@ REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kus
           "bozan kusur içindir. Normal çalışmada nasıl oluşacağını gösteremediğin varsayımsal durumu findings alanına not et, "
           "ret nedeni yapma.")
 
+RESEARCH_CRITERION = "arastirma"
+RESEARCH = """## Araştırma
+
+Planı yazmadan önce aynı işi yapan açık kaynak çözümleri ara, ilgili kodunu veya belgesini aç, işlev düzeyinde karşılaştır ve en iyi parçaları birleştir. proje/PLAN.md dosyasına ekle; en az iki ayrı kaynak yoksa plan derlenmez:
+
+```
+## Araştırma
+- `https://github.com/sahip/depo` | `src/kuyruk.py` | alındı: yeniden deneme yöntemi
+- `sahip/baska-depo` | `README, Kurulum` | alınmadı: sürekli açık sunucu istiyor
+```
+
+Yalnız gerçekten okuduğunu yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan parçayı kullanacak işin dosyasında kaynağı ve lisansını göster.
+
+"""
+
 
 def template(name):
     path = RUNTIME / name
@@ -350,12 +365,12 @@ def verify_existing(repo, baseline):
                              "Projenin kullanıcısı olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
-def setup_definition(action, feedback, *, mode=None, half=None):
+def setup_definition(action, feedback, *, mode=None, half=None, research=False):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
-        risk=RISK, review=REVIEW)
+        risk=RISK, review=REVIEW, research=RESEARCH if research else "")
     asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
     unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
               "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."
@@ -369,10 +384,16 @@ def setup_definition(action, feedback, *, mode=None, half=None):
                                             "davranış kararlardan geliyor. Ürün henüz yokken kontrolün yakalamadığı "
                                             "durumlar ret nedeni değildir. Kararlara uygunluk, işler ve son denetim "
                                             "kapanırken ürünün kendisinde aranır.",
-                          "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor."}})
+                          "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor.",
+                          **({RESEARCH_CRITERION: (
+                              "PLAN.md Araştırma bölümünde gösterilen dosya veya bölüm, o kaynaktan alındığı ya da alınmadığı "
+                              "söylenen şeyi gerçekten içeriyor. Açabildiğin kaynağı aç; iddia kaynakla veya planla çelişiyorsa "
+                              "reddet. Açamadığın kaynağı findings alanına yaz, yalnız bu nedenle reddetme. "
+                              "project_setup.research_required false ise kullanıcı araştırmayı kapatmıştır, ölçüt geçer.")}
+                             if research else {})}})
 
 
-def prepare_inputs(repo, action, paths, *, half=None):
+def prepare_inputs(repo, action, paths, *, half=None, research=False):
     record = registry(repo) if path_in(repo, QUEUE).exists() else {}
     existing = decision_rows(repo, verify=action == "init", record=record) if record else []
     if action == "init":
@@ -393,4 +414,4 @@ def prepare_inputs(repo, action, paths, *, half=None):
             write_once(repo, QUEUE, json.dumps(record, ensure_ascii=False) + "\n")
         else:
             write_json(repo, QUEUE, record)
-    return setup_definition(action, feedback, half=half)
+    return setup_definition(action, feedback, half=half, research=research)

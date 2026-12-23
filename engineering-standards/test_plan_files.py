@@ -72,6 +72,14 @@ Oku: `kasa.js`.
 """
 WORDS = "- [K] Koyu ve sakin dursun: \"benim yargılama biçimim...\"\n- Emoji yok."
 DECISIONS = f"# Kasa\n## Kapsam\nTek dükkân.\n## Görünüş\n{WORDS}\n## Sınırlar\nHesap açılmaz.\n"
+SOURCES = """## Araştırma
+Kasa tutan iki proje okundu.
+- `https://github.com/ornek/kasa` | `src/toplam.js` | alındı: tutarı kuruş olarak
+  tam sayı tutma
+- `baska/defter` | `README, Kurulum` | alınmadı: sürekli açık sunucu istiyor
+"""
+REJECTED = {"baska/defter (README, Kurulum)": "sürekli açık sunucu istiyor"}
+PLANNING = {"research": True, "setup": {"action": "init"}}
 BROWSER = {name: {"command": "npx", "args": []} for name in ("context7", "playwright")}
 
 
@@ -225,6 +233,83 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/isler/03_yeni.md", SECOND.replace("ekran: hayir\n", "").replace("02_rapor", "03_yeni").replace("rapor.js", "yeni.js"))
         with self.assertRaisesRegex(ValueError, "03_yeni.md: .*'ekran: evet'"):
             plan_files.compile_plan(self.repo)
+
+    def test_planning_without_real_sources_is_refused_and_writes_nothing(self):
+        repo, other = "- `ornek/kasa` | `src/a.js` | alındı: x\n", "- `baska/defter` | `README` | alınmadı: y\n"
+        for text, said in (
+                ("", "en az iki ayrı kaynak gerekli, 0 var"),
+                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", "en az iki ayrı kaynak gerekli, 0 var"),
+                ("## Araştırma\n- Araştırdım, uygun bir şey yok.\n", "Araştırma satırı"),
+                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", "en az iki ayrı kaynak gerekli, 0 var"),
+                ("## Araştırma\n" + repo, "en az iki ayrı kaynak gerekli, 1 var"),
+                ("## Araştırma\n" + repo + "- `https://github.com/Ornek/kasa/blob/main/b.js` | `b.js` | alınmadı: y\n", "1 var"),
+                ("## Araştırma\n" + repo + "- `internet` | `README` | alınmadı: y\n", "Araştırma satırı.*internet"),
+                ("## Araştırma\n" + repo + other.replace("`README`", "` `"), "Araştırma satırı"),
+                ("## Araştırma\n" + repo + other.replace(": y", ":"), "Araştırma satırı"),
+                ("## Araştırma\n" + repo.replace("alındı", "alınmadı") + other, "'- hiçbiri: neden"),
+                ("## Araştırma\n" + repo + other + "- hiçbiri: z\n", "ikisi birlikte olmaz")):
+            self.write("proje/PLAN.md", PLAN + text)
+            with self.subTest(text), self.assertRaisesRegex(ValueError, said):
+                plan_files.compile_plan(self.repo, PLANNING)
+        self.assertFalse((self.repo / "proje/uretilen").exists())
+
+    def test_what_was_not_taken_becomes_the_rejected_options_of_the_decisions(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        plan_files.compile_plan(self.repo, PLANNING)
+        check(self.repo, state=PLANNING, setup=True)
+        entries = self.made("sistem-kararlari.json")
+        for entry in entries:
+            self.assertEqual(entry["elenen_secenekler"], REJECTED)
+            self.assertNotIn("secenek_yok_gerekcesi", entry)
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertEqual(self.made("sistem-kararlari.json"), entries)
+        self.write("proje/PLAN.md", PLAN + SOURCES.replace("alınmadı: sürekli açık sunucu istiyor", "alındı: gün sonu özeti"))
+        plan_files.compile_plan(self.repo, PLANNING)
+        check(self.repo, state=PLANNING, setup=True)
+        last = self.made("sistem-kararlari.json")[-1]
+        self.assertEqual((last["elenen_secenekler"], last["gecersiz_kildigi"]), ({}, ["is_bolumu-1"]))
+        self.assertIn("tutarı kuruş olarak tam sayı tutma", last["secenek_yok_gerekcesi"])
+        self.write("proje/PLAN.md", PLAN + SOURCES.replace("alındı:", "alınmadı:") + "- hiçbiri: ihtiyaç tek sayfa\n")
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertEqual(len(self.made("sistem-kararlari.json")[-1]["elenen_secenekler"]), 2)
+
+    def test_switched_off_or_never_chosen_the_plan_is_what_it_was(self):
+        plan_files.compile_plan(self.repo)
+        before = registry(self.repo), self.made("sistem-kararlari.json")
+        self.assertEqual({entry["secenek_yok_gerekcesi"] for entry in before[1]},
+                         {"Sade planda yalnız seçilen yol ve nedeni yazılır."})
+        for state in ({"setup": {"action": "revise"}}, {**PLANNING, "research": False}):
+            plan_files.compile_plan(self.repo, state)
+            check(self.repo, state=state, setup=True)
+            self.assertEqual((registry(self.repo), self.made("sistem-kararlari.json")), before)
+
+    def test_switched_on_later_it_waits_for_the_next_planning(self):
+        plan_files.compile_plan(self.repo)
+        between = {"research": True, "setup": None, "done": {}}
+        check(self.repo, state=between)
+        self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "zorluk: zor\nyanit: devam"))
+        plan_files.compile_plan(self.repo, between)  # The owner's answer is no planning turn.
+        with self.assertRaisesRegex(ValueError, "Araştırma"):
+            check(self.repo, state=PLANNING)
+        record = registry(self.repo)
+        del record["plan_ozeti"]  # Records written by hand do not go around it.
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "--no-research"):
+            check(self.repo, state=PLANNING)
+        check(self.repo, state={**PLANNING, "research": False})
+
+    def test_the_orchestrator_and_the_reviewer_hear_of_research_only_when_it_is_on(self):
+        plain, asked = (project_inputs.setup_definition("init", None, research=on) for on in (False, True))
+        self.assertNotIn("Araştırma", json.dumps(plain, ensure_ascii=False))
+        self.assertNotIn("$research", plain["constraints"][0])
+        self.assertEqual(asked["acceptance_criteria"].keys() - plain["acceptance_criteria"].keys(), {"arastirma"})
+        example = asked["constraints"][0].split("```\n")[3]
+        self.assertTrue(example.startswith("## Araştırma"))
+        self.write("proje/PLAN.md", PLAN + example)
+        plan_files.compile_plan(self.repo, PLANNING)
+        with patch.object(clean_session, "large_code", return_value=False):
+            self.assertEqual([project_repairs.job_desk(self.repo, state, "@kurulum", {})["araclar"] for state in (PLANNING, {})],
+                             [["web"], []])
 
     def test_the_setup_text_shows_exactly_the_accepted_form(self):
         text = project_inputs.setup_definition("init", None)["constraints"][0]

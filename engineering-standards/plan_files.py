@@ -21,6 +21,9 @@ TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
 FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
+RESEARCH = "Araştırma"
+SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
+REPOSITORY = re.compile(r"(?:https?://(?:www\.)?github\.com/)?([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/#?].*)?", re.I)
 AUDIT = """# Son denetim
 
 Bitmiş ürünü ilk kez gören biri gibi aç, kullan ve kullanıcının kararlarıyla karşılaştır. Ürünü değiştirme.
@@ -184,6 +187,38 @@ def before(rows, key):
     return seen
 
 
+def research(plan):
+    """What was read before planning, as the alternatives of the decisions it led to. Only the trace can be checked here."""
+    taken, rejected, origins, nothing = [], {}, set(), False
+    for item in bullets(plan.get(RESEARCH, "")):
+        if re.match(r"hiçbiri *: *\S", item, re.I):
+            nothing = True
+            continue
+        found = SOURCE.fullmatch(item)
+        address = found[1].strip() if found else ""
+        repository = REPOSITORY.fullmatch(address)
+        if not repository and not re.fullmatch(r"https?://[^\s/]+\.[^\s/]+(/\S*)?", address, re.I):
+            raise ValueError(f"{PLAN}: {RESEARCH} satırı '- `URL veya sahip/depo` | `okunan dosya veya bölüm` | alındı: ne' ya da "
+                             f"'... | alınmadı: neden' olmalı: {item}")
+        # Two files of one repository are still one source.
+        origins.add((repository[1] if repository else address.rstrip("/")).casefold())
+        source = f"{address} ({found[2].strip()})"
+        if "mad" in found[3].casefold():
+            rejected[source] = found[4]
+        else:
+            taken.append(f"{source}: {found[4]}")
+    if len(origins) < 2:
+        raise ValueError(f"{PLAN}: planlamada araştırma açık; '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, "
+                         f"{len(origins)} var. Her satır: '- `URL veya sahip/depo` | `okunan dosya veya bölüm` | alındı: ne' ya da "
+                         "'... | alınmadı: neden'.")
+    if bool(taken) == nothing:
+        raise ValueError(f"{PLAN}: {RESEARCH} bölümünde ya en az bir kaynak 'alındı' olmalı ya da hiçbirinden bir şey "
+                         "alınmadıysa '- hiçbiri: neden sıfırdan yazıldığı' satırı bulunmalı; ikisi birlikte olmaz.")
+    if rejected:
+        return {"elenen_secenekler": rejected}
+    return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}
+
+
 def digest(repo):
     """The plan without its status section, which the audit fills in at the end."""
     plan = sections(read(repo, PLAN))
@@ -191,23 +226,27 @@ def digest(repo):
     return goal.json_hash([plan, {name: read(repo, name) for name in (*files(repo, JOBS), *files(repo, QUESTIONS))}])
 
 
-def choice(entries, topic, text, targets, decisions):
+def choice(entries, topic, text, targets, decisions, studied=None):
     """Verified reasons are never rewritten; a changed one replaces the last by reference."""
     last = next((entry for entry in reversed(entries) if entry["konu"] == topic), None)
-    if last and last["karar"] == text and not set(last["hedefler"]) - set(targets):
+    if (last and last["karar"] == text and not set(last["hedefler"]) - set(targets)
+            and all(last.get(key) == value for key, value in (studied or {}).items())):
         return entries
     entry = {"id": f"{topic}-{sum(item['konu'] == topic for item in entries) + 1}", "konu": topic, "karar": text,
              "gerekce": f"Nedeni {PLAN} içinde kararla birlikte yazıldı.", "hedefler": targets, "karar_atiflari": decisions,
-             "elenen_secenekler": {}, "secenek_yok_gerekcesi": "Sade planda yalnız seçilen yol ve nedeni yazılır."}
+             **(studied or {"elenen_secenekler": {},
+                            "secenek_yok_gerekcesi": "Sade planda yalnız seçilen yol ve nedeni yazılır."})}
     return [*entries, {**entry, **({"gecersiz_kildigi": [last["id"]]} if last else {})}]
 
 
-def build(repo):
+def build(repo, state):
     """Everything the engine needs, worked out in memory first so a mistake writes nothing."""
     record, plan = registry(repo), sections(read(repo, PLAN))
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
+    # A plan accepted before the user switched research on is not refused outside a planning turn.
+    studied = research(plan) if state.get("research") and (state.get("setup") or RESEARCH in plan) else None
     old = {row["id"]: row for row in record.get("sira", [])}
     built = [job(repo, name, old, decisions) for name in files(repo, JOBS)]
     if not built:
@@ -256,7 +295,7 @@ def build(repo):
     entries = read_json(repo, ledger) if path_in(repo, ledger).exists() else []
     everything = [*repairs, *rows, FINAL]
     for topic, title in (("proje_duzeni", "Düzen"), ("is_bolumu", "Bölme")):
-        entries = choice(entries, topic, plan[title], everything, decisions)
+        entries = choice(entries, topic, plan[title], everything, decisions, studied)
     status = lambda row: {**row, **({"durum": old[row["id"]]["durum"]} if "durum" in old.get(row["id"], {}) else {})}
     record.update(
         kayitlar={"sorular": f"{MADE}/sorular.json", "bulgular": f"{MADE}/bulgular.json",
@@ -267,8 +306,8 @@ def build(repo):
     return record, targets, asked, entries, audit
 
 
-def compile_plan(repo):
-    record, targets, asked, entries, audit = build(repo)
+def compile_plan(repo, state=None):
+    record, targets, asked, entries, audit = build(repo, state or {})
     path = path_in(repo, audit["spec"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(AUDIT, encoding="utf-8", newline="\n")
@@ -292,15 +331,21 @@ def check_words(repo, row, decisions):
         document(repo, path, section)
 
 
-def verify(repo, record):
+def verify(repo, record, state=None):
     decisions = [row["path"] for row in record["kararlar"]]
     for row in record["sira"]:
         if row.get("ekran"):
             check_words(repo, row, decisions)
+    researched = (state or {}).get("research") and state.get("setup")
     if record.get("plan_ozeti") is None:
+        if researched:
+            raise ValueError(f"Planlamada araştırma açık; araştırma yalnız {PLAN} dosyasından project.py plan ile üretilen "
+                             "planda denetlenir. Eski biçimdeki projede kullanıcı run --no-research ile kapatabilir.")
         return  # A project set up before this plan format keeps its own records.
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
+    if researched:
+        research(sections(read(repo, PLAN)))
     rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)

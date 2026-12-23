@@ -182,6 +182,18 @@ python "$engine/project.py" run --review-mode orta --minutes 180
 - Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
 - Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
 
+### Planlamada açık kaynak araştırması
+
+```powershell
+python "$engine/project.py" init --decisions ./kararlar --no-research --minutes 120
+```
+
+`--research` açıkken orkestratör planı yazmadan önce var olan açık kaynak çözümleri inceler ve `proje/PLAN.md` içindeki `## Araştırma` bölümüne yazar. En az iki ayrı kaynak, her birinde okunan dosya veya bölüm ve ne alındığı ya da neden alınmadığı yoksa kurulum veya revizyon planı reddedilir. Alınmayan kaynaklar sistem kararlarının `elenen_secenekler` alanına geçer.
+
+- Yeni projede açıktır; bu seçenekten önce kurulmuş projede kapalıdır. Seçim `init`, `run` ve `revise` ile yapılır, korunur ve `status` çıktısında `arastirma` olarak görünür.
+- Bitmiş plan, seçenek sonradan açıldı diye durmaz; araştırma sıradaki planlamada istenir. Süren kurulumda kapatmak hemen geçerlidir.
+- Motor yalnız yazılanın biçimine bakar, adresi açmaz. Kaynağın söyleneni içerip içermediğine plan denetçisi, açabildiği kadarıyla bakar.
+
 ### Ekran işi kullanıcının kendi sözleriyle yapılır
 
 Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan derlenmez. Bu etiketten önce kurulmuş projelerin işleri olduğu gibi sürer. Ekran işinde:

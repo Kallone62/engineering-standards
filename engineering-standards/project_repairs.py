@@ -6,7 +6,7 @@ import re
 import goal
 from goal_roles import REVIEWER_ONLY
 from project_inputs import REVIEW, RISK, template, write_json, write_once
-from clean_session import desk
+from clean_session import WEB, desk
 from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, document, path_in, read, read_json, registry
 
@@ -75,6 +75,8 @@ def job_desk(repo, state, key, rows):
     """The chosen tools, and for a product job which files are its own and which belong to another job."""
     row = rows.get(key)
     result = desk(repo, row, rows if row else {})
+    if row is None and state.get("research"):  # The planner cannot study other people's code without the web.
+        result["araclar"].append(WEB)
     if row and row.get("tur", "urun") in JOB_KINDS:
         result["kayit"] = record_path(state["paths"], key)
     if row:

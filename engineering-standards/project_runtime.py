@@ -66,6 +66,8 @@ def setup_review_evidence(root, repo, binding):
     evidence["system_decisions_verified"] = {
         "entries": system_decisions(repo, paths, rows, decisions, state),
         "path": paths["sistem_kararlari"]}
+    if "research" in state:
+        evidence["research_required"] = state["research"]
     if action == "init":
         baseline = state["original_files"]
         if not isinstance(baseline, dict):
@@ -230,6 +232,7 @@ def snapshot(repo, state):
             "acik_sorular": opened,
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
+            "arastirma": "acik" if state.get("research") else "kapali",
             "denetim_modu": mode(state), "denetlenmeyen_isler": unreviewed_jobs(state),
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),

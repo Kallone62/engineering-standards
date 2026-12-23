@@ -23,7 +23,7 @@ Neden bu işler ve bu sıra: bir iki cümle.
 
 Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. Küçük tut: hazır test aracı varsa onu kullan, yoksa prototipin açıldığını ve ana işini yaptığını sınayan tek kısa kontrol yaz; dosyasını bu oturumda oluştur. Ölçeceği parça henüz yoksa bunu yazıp geçsin. Kapsam dışı yalnız gerekirse yazılır. Durum bölümünü son denetim ekler.
 
-## proje/isler/01_prototip.md
+$research## proje/isler/01_prototip.md
 
 ```
 ---

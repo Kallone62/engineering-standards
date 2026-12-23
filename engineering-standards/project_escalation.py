@@ -164,7 +164,7 @@ def escalate(root, repo, state, key, native, harness, store):
 def replan(root, repo, state, harness, action, mode, store):
     """Open one full planning turn for the orchestrator."""
     retire_parked_jobs(root, repo, state)
-    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode),
+    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode, research=state.get("research")),
                       "owner_call": {"id": secrets.token_hex(16), "action": action, "harness": harness, "minutes": None,
                                      "inputs_sha256": state["inputs"]}}
     store(root, repo, state)

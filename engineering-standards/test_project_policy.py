@@ -44,7 +44,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
     def args(self, action="init", harness="codex"):
         argv = [action, "--harness", harness, "--minutes", "2"]
         if action == "init":
-            argv.extend(["--decisions", *map(str, self.decisions)])
+            argv.extend(["--no-research", "--decisions", *map(str, self.decisions)])
             if harness == "codex":
                 argv.extend(["--reviewer", str(self.reviewer)])
         elif action == "revise":
@@ -221,7 +221,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(self.calls, [])
 
     def test_explicit_executable_reaches_worker(self):
-        args = project.parser().parse_args(["init", "--decisions", str(self.decision), "--minutes", "2",
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(self.decision), "--minutes", "2",
                                             "--harness", "codex", "--executable", str(self.native_executable),
                                             "--reviewer", str(self.reviewer)])
         self.native_executable.chmod(0o755)
@@ -271,7 +271,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(len(self.calls), 1)
 
     def test_missing_native_codex_for_default_reviewer_explains_the_option(self):
-        args = project.parser().parse_args(["init", "--decisions", str(self.decision),
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(self.decision),
                                            "--harness", "codex", "--minutes", "2"])
         output = StringIO()
         with patch.object(goal, "native_path", side_effect=ValueError("Native CLI not found: codex")), \
