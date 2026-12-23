@@ -8,7 +8,7 @@ from goal_roles import REVIEWER_ONLY
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import WEB, desk
 from project_orchestrator import RECORD, record_path
-from project_plan import QUEUE, decision_rows, document, path_in, read, read_json, registry
+from project_plan import QUEUE, decision_rows, document, given_source, path_in, read, read_json, registry
 
 # These agents know only their own job. Audits compare the whole product with the decisions.
 JOB_KINDS = ("urun", "duzeltme")
@@ -127,6 +127,7 @@ def job_definition(repo, row, locations, spec, contract):
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
+            *given_source(row),
             *words,
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "

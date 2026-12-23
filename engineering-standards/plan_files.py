@@ -4,12 +4,13 @@ The plan follows ICM: one screen that points to the jobs, and one file per job t
 everything about it. Each fact is written once, by the orchestrator, for a reader. The queue,
 goals, ownership, questions and the final audit are derived from it and never written by hand.
 """
+from itertools import groupby
 from pathlib import PurePosixPath
 import re
 import shlex
 import sys
 
-from clean_session import BROWSER, DOCS, connectors
+from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
 from project_inputs import researching, write_json
 from project_plan import (QUEUE, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
@@ -21,7 +22,7 @@ TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
 FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
-RESEARCH = "Araştırma"
+RESEARCH, EXCERPT = "Araştırma", "Kaynak"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
 ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[^\W\d][\w-]*)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
 RAW_FILES = "raw.githubusercontent.com"
@@ -171,6 +172,9 @@ def job(repo, name, old, decisions):
     row.update({field: labels[field] for field in ("yapan", "dusunme", "denetim") if field in labels})
     row.update({target: [item.strip() for item in labels[field].split(",") if item.strip()]
                 for field, target in LISTS.items() if field in labels})
+    if WEB in row.get("araclar", []) and WEB not in old.get(key, {}).get("araclar", []):
+        raise ValueError(f"{name}: işi yapana web verilmez; araclar alanından web'i çıkar, işin gerektirdiği dış bilgiyi iş "
+                         "dosyasına yaz.")
     # Jobs planned before the screen label keep running without it.
     row.update(labelled(repo, name, labels, parts, decisions, required="ekran" in old.get(key, {"ekran": None})))
     if row.get("ekran"):
@@ -242,17 +246,44 @@ def research(plan):
     return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}, sources
 
 
-def handed_out(repo, sources):
-    """Which studied sources each job file points at; what was taken must reach the job that builds it."""
-    given = {}
-    for name in files(repo, JOBS):
-        found = {origin(address.rstrip(".,;:!?)]*\"")) for address in re.findall(r"https?://[^\s`<>|'’]+", read(repo, name))}
-        given[name] = [source for source in sources if source in found]
+def addresses(text):
+    """Every address in a text, bare, quoted, emphasised or in a Markdown link."""
+    found = [*re.findall(r"https?://[^\s`<>|'’\"“”\[\]()]+", text), *re.findall(r"https?://[^\s`<>|'’\"“”\[\]]+", text)]
+    return {origin(address.rstrip(".,;:!?*_)")) for address in found} | {origin(address) for address in found}
+
+
+def check_excerpt(repo, name, text, wanted):
+    """A job that builds on someone's code holds what it needs of it, or says where in the project it was saved."""
+    lines = list(markdown_lines(need(name, sections(text), EXCERPT)))
+    parts = [kind for kind, run in groupby(lines, lambda item: "kod" if not item[1] else ">" if item[0].startswith(">") else "")
+             if kind and any(line.strip(" >") and not line.lstrip().startswith(("```", "~~~")) for line, _ in run)]
+    prose = "\n".join(line for line, outside in lines if outside)
+    saved = re.findall(r"^(?:[-*] +)?dosya *: *`?([^`\n]*[^`\s])", prose, re.I | re.M)
+    for path in saved:
+        if not path_in(repo, path.rstrip("/")).exists():
+            raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya bulunamadı: {path}")
+    missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
+    if len(parts) + len(saved) < len(wanted):
+        missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
+    if len(re.findall(r"^(?:[-*] +)?neden *: *\S", prose, re.I | re.M)) < len(wanted):
+        missing.append("neden alındığı (her kaynak için 'neden: ...' satırı)")
+    if missing:
+        raise ValueError(f"{name}: '## {EXCERPT}' bölümünde eksik: {'; '.join(missing)}.")
+
+
+def handed_out(repo, sources, rows):
+    """What was taken reaches the job that builds it, as text in its own file. Finished jobs are left as they are."""
+    texts = {name: read(repo, name) for name in files(repo, JOBS)}
+    given = {name: {source: address for source, address in sources.items() if address and source in addresses(text)}
+             for name, text in texts.items()}
     lost = [address for source, address in sources.items() if address and not any(source in row for row in given.values())]
     if lost:
         raise ValueError(f"{PLAN}: 'alındı' denen kaynak hiçbir işe verilmemiş: {', '.join(lost)}. Parçayı yazacak işin {JOBS} "
-                         "altındaki dosyasına kaynağın adresini, okunacak dosyayı ve lisansını yaz.")
-    return given
+                         f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini, alınacak kısmı ve nedenini yaz.")
+    finished = {row["spec"] for row in rows if row.get("durum") == "tamamlandi"}
+    for name, wanted in given.items():
+        if wanted and name not in finished:
+            check_excerpt(repo, name, texts[name], wanted)
 
 
 def studied_sources(plan, state):
@@ -300,10 +331,12 @@ def build(repo, state):
     if not built:
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
-    given = handed_out(repo, research(plan)[1]) if researching(state) else None
-    for key, row in rows.items():  # Outside such a turn every job keeps the sources it was given.
-        if kept := old.get(key, {}).get("kaynaklar") if given is None else given[row["spec"]]:
-            row["kaynaklar"] = kept
+    if researching(state):
+        handed_out(repo, research(plan)[1], old.values())
+    for key, row in rows.items():  # Outside such a turn only a job that already had its excerpt keeps it.
+        text = sections(read(repo, row["spec"])).get(EXCERPT)
+        if text and (researching(state) or old.get(key, {}).get("kaynak")):
+            row["kaynak"] = text
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
         added = [name for name in old.get(key, {}).get("depends_on", []) if name in repairs]
@@ -397,7 +430,7 @@ def verify(repo, record, state=None):
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
     if researched:
-        handed_out(repo, research(sections(read(repo, PLAN)))[1])
+        handed_out(repo, research(sections(read(repo, PLAN)))[1], record["sira"])
     rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)

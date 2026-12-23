@@ -192,7 +192,9 @@ python "$engine/project.py" init --decisions ./kararlar --no-research --minutes 
 
 - Yeni projede açıktır; bu seçenekten önce kurulmuş projede kapalıdır. Seçim `init`, `run` ve `revise` ile yapılır, korunur ve `status` çıktısında `arastirma` olarak görünür.
 - Bir planlama turu başladığı andaki seçimle biter; açmak bir sonraki planlamadan geçerlidir. Kapatmak süren turda da hemen geçerlidir ve o tur için kalıcıdır.
-- 'Alındı' denen her kaynağın adresi en az bir iş dosyasında geçmelidir; hiçbir işe verilmeyen kaynak varsa plan reddedilir. Dosyasında araştırma kaynağının adresi geçen Claude işi yalnız o kaynağın sitesini okuyabilir, arama yapamaz; Codex işine aynı sınır yalnız talimat olarak verilir. Bu iş ücretsiz modele gitmez, çünkü kaynağı orada açamaz.
+- 'Alındı' denen her kaynak, onu kullanacak işin dosyasında `## Kaynak` bölümüyle gider: adres, alınan kod (kod bloğu, alıntı ya da planlayanın `proje/kaynaklar/` altına kaydettiği dosyayı gösteren `dosya:` satırı) ve `neden:` satırı. Uzunluk sınırı yoktur. Bunlardan biri eksikse, gösterilen dosya yoksa veya kaynak hiçbir işe verilmemişse plan reddedilir. Motor bu bölümü işi yapana, ücretsiz modele de, aynen verir.
+- Web'i araştırma istenen planlama turu ve Claude denetçisi alır; işi yapan, araştırma kapalıyken de almaz. İş dosyasında `araclar: web` yazan yeni plan reddedilir; önceden kurulmuş projedeki böyle bir iş web'siz sürer. Claude ve Codex işlerinde web araçları kapatılır; işçi komut çalıştırabildiği için bu bir ağ engeli değildir.
+- Güncellemeden önce yarım kalmış kurulum `init` ile değil `run` ile sürdürülür; yönerge metni değiştiyse `init` girdilerin değiştiğini söyleyip durur.
 - Revizyonda PLAN.md'de duran eski Araştırma bölümü yeterli sayılır; motor yeni araştırma istemez.
 - Eski biçimli projede (`plan_ozeti` olmayan kayıt) araştırma denetlenemez; `revise` bunu tur açmadan söyler.
 - Motor yalnız yazılanın biçimine bakar, adresi açmaz. Kaynağın söyleneni içerip içermediğine plan denetçisi web'den bakar; açamadığını bulgu olarak yazar.

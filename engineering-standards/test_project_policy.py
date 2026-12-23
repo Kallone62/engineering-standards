@@ -111,7 +111,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
             self.assertEqual(asked, "## Araştırma" in native["spec"]["constraints"][0])
             self.write("proje/PLAN.md", plain.PLAN.split("## Kontroller")[0] + "## Kontroller\n- Açılıyor: `python ac.py`\n"
                        + (plain.SOURCES if asked else ""))
-            self.write("proje/isler/01_ozet.md", (plain.SECOND + "- Kaynak: https://github.com/ornek/kasa, MIT.\n").replace("02_rapor", "01_ozet").replace("once: 01_prototip", "once:").replace(
+            self.write("proje/isler/01_ozet.md", (plain.SECOND + plain.EXCERPT).replace("02_rapor", "01_ozet").replace("once: 01_prototip", "once:").replace(
                 "zorluk: kolay", "zorluk: zor\nkararlar: " + ", ".join(row["path"] for row in registry(repo)["kararlar"])))
             plain.plan_files.compile_plan(repo, project.load(root, repo))
         return self.receipt(native)

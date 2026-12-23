@@ -194,12 +194,13 @@ class WorkerDrafts(Base):
                                   lambda *args: None)
             self.assertEqual((len(self.tasks), native["goal_id"] in state["worker_drafts"]), (tried, bool(tried)))
 
-    def test_a_job_given_open_source_is_not_drafted_where_it_cannot_be_opened(self):
+    def test_a_job_with_an_open_source_part_goes_to_a_free_model_that_sees_the_part(self):
         state = self.plan()
-        row = {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "kaynaklar": ["github.com/a/b"]}
+        row = {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "sahiplik": [OWNED], "kaynak": "https://github.com/a/b\n> toplam\nneden: x"}
         project_workers.draft(self.root, self.repo, state, row, {"goal_id": "a" * 64, "history": []}, time.monotonic() + 60,
                               lambda *args: None)
-        self.assertEqual(self.tasks, [])
+        self.assertEqual(len(self.tasks), 1)
+        self.assertIn("https://github.com/a/b\n> toplam\nneden: x", self.tasks[0])
 
     def test_a_draft_that_broke_off_halfway_still_counts_as_free_work(self):
         state, row = self.plan(), {**queue_rows(self.repo)[0][PRODUCT], "ekran": False, "hassas": False}

@@ -112,8 +112,7 @@ def restore_publish(root, repo, state):
 
 def contract_hash(repo, row):
     """Only what the project owns. The engine's own wording may change in an update."""
-    # The sources only open a tool; the job file that names them is what the job is held to.
-    return goal.json_hash([{k: v for k, v in row.items() if k not in ("durum", "kaynaklar")},
+    return goal.json_hash([{k: v for k, v in row.items() if k != "durum"},
                            document(repo, row["spec"], row.get("bolum")),
                            goal.spec(read_json(repo, row["hedef"]))])
 

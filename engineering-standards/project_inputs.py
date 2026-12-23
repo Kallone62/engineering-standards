@@ -40,7 +40,7 @@ Planı yazmadan önce aynı işi yapan açık kaynak çözümleri ara, ilgili ko
 - `https://<başka kaynak>` | `<okuduğun bölüm>` | alınmadı: <neden>
 ```
 
-Yalnız gerçekten okuduğunu yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan her parça için, onu yazacak işin dosyasına kaynağın adresini, okunacak dosyayı ve lisansını yaz; hiçbir işe verilmeyen kaynak planı durdurur. O işe yalnız bu kaynağın sitesini okuma izni açılır: işi yapan verilen dosyayı ve bağlı olduklarını okuyup yararlanır, web'de arama yapmaz.
+Yalnız gerçekten okuduğunu yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan her parça için, onu yazacak işin dosyasına `## Kaynak` bölümü aç: kaynağın adresi ve lisansı, çitli kod bloğu içinde alınan kod (işe yarayan kadarı; tamamı işe yarıyorsa tamamı) ve neden alındığını söyleyen, `neden:` ile başlayan bir satır. Alınan kod uzunsa dosyayı `proje/kaynaklar/` altına kaydet ve kod bloğu yerine `dosya: proje/kaynaklar/<ad>` satırıyla göster. Bir işte iki kaynak varsa ikisi için de yaz. İşi yapan web'e çıkamaz, elindeki yalnız bu bölüm ve gösterdiği dosyadır; hiçbir işe verilmeyen kaynak planı durdurur.
 
 """
 
@@ -396,7 +396,8 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False):
                               "PLAN.md Araştırma bölümünde gösterilen dosya veya bölüm, o kaynaktan alındığı ya da alınmadığı "
                               "söylenen şeyi gerçekten içeriyor. Web aracın varsa her kaynağı aç; iddia kaynakla veya planla "
                               "çelişiyorsa reddet. Web aracın yoksa ya da kaynak açılamıyorsa bunu findings alanına yaz, yalnız "
-                              "bu nedenle reddetme. "
+                              "bu nedenle reddetme. İş dosyalarındaki Kaynak bölümünde alıntılanan kısım gösterilen kaynakta "
+                              "gerçekten var; web aracın varsa açıp bak. "
                               "project_setup.research_required false ise kullanıcı araştırmayı kapatmıştır, ölçüt geçer.")}
                              if research else {})}})
 

@@ -11,6 +11,7 @@ import clean_session
 import plan_files
 import project_inputs
 import project_repairs
+import project_workers
 import goal_roles
 from project_plan import QUEUE, check, queue_rows, registry, round_summary, sha_file
 from project_runtime import contracts, load
@@ -28,6 +29,15 @@ Tek sayfa, çünkü sunucu gerekmiyor.
 ## Kontroller
 - Sayfa açılıyor: `python kontrol/ac.py --hizli` (60 sn)
 """
+EXCERPT = """## Kaynak
+`https://github.com/ornek/kasa/blob/main/src/toplam.js` (MIT)
+```js
+# Yazar notu
+toplam += Math.round(tutar * 100)
+```
+- neden: kuruş yuvarlaması kaymasın
+"""
+SECOND_EXCERPT = "## Kaynak\n- `https://www.github.com/Baska/defter` (MIT)\n> Gün sonunda toplam yazılır.\nneden: aynı özet isteniyor\n"
 FIRST = """---
 ekran: evet
 zorluk: zor
@@ -40,14 +50,13 @@ Dükkâncı günü bir bakışta görsün.
 ## İş
 Oku: `kararlar/urun.md`.
 Kayıt girme ve toplam. Giriş ekranı istenmiyor.
-Yararlan: `https://github.com/ornek/kasa/blob/main/src/toplam.js` (MIT).
 ## Kullanıcının sözleri
 - `kararlar/urun.md`: Görünüş
 - `kararlar/ornekler/kasa.PNG`
 ## Yazar
 - `index.html`
 - `kasa.js` ve hesap
-## Bitti
+""" + EXCERPT + """## Bitti
 - Girilen tutar toplama
   hemen eklenir.
 - Sayfa yenilenince kayıt durur.
@@ -281,44 +290,109 @@ class PlainPlan(unittest.TestCase):
             "İncelenen kaynaklardan parça almak": "ihtiyaç tek sayfa"}})
         self.assertEqual(sources, {"github.com/a/b": "", "github.com/c/d": ""})
 
-    def test_a_source_reaches_the_job_that_builds_it_and_only_its_site_is_opened_there(self):
+    def test_the_part_that_was_taken_travels_inside_the_job_to_whoever_builds_it(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
-        github = ["github.com", "raw.githubusercontent.com"]
-
-        def sites():
-            rows = queue_rows(self.repo)[0]
-            desks = [project_repairs.job_desk(self.repo, {**PLANNING, "paths": registry(self.repo)["kayitlar"]}, name, rows) for name in rows]
-            self.assertFalse([desk for desk in desks if "web" in desk["araclar"]])
-            return [desk["siteler"] for desk in desks]
         plan_files.compile_plan(self.repo, PLANNING)
-        self.assertEqual(sites(), [github, [], []])
-        rows = queue_rows(self.repo)[0]
-        told = clean_session.with_choices(self.repo, {"constraints": []}, rows["01_prototip"], rows)["constraints"][-1]
-        self.assertIn("(github.com, raw.githubusercontent.com)", told)
-        self.assertIn("Web'de arama yapma", told)
-        repair = project_repairs.repair_row({"id": "x", "spec": "01_prototip"}, registry(self.repo)["kayitlar"], rows["01_prototip"])
-        self.assertEqual(clean_session.sites_of(repair, rows), github)
+        check(self.repo, state=PLANNING, setup=True)
+        rows, locations = queue_rows(self.repo)[0], registry(self.repo)["kayitlar"]
+        self.assertEqual([name for name, row in rows.items() if "kaynak" in row], ["01_prototip"])
+        for told in ("\n".join(project_repairs.definition(self.repo, rows["01_prototip"], locations)["constraints"]),
+                     project_workers.task_text(self.repo, rows["01_prototip"], "kayit.md")):  # The free lane sees only this text.
+            for expected in ("toplam += Math.round(tutar * 100)", "neden: kuruş yuvarlaması kaymasın", "ornek/kasa", "Web'e çıkamazsın"):
+                self.assertIn(expected, told)
+        self.assertNotIn("açık kaynak kısmı", project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md"))
         before = contracts(self.repo, rows)
-        bare = {name: {key: value for key, value in row.items() if key != "kaynaklar"} for name, row in rows.items()}
-        self.assertEqual(contracts(self.repo, bare), before)  # Finished work is not redone because its sources changed.
         for state in ({"research": False, "setup": None}, {"research": True, "setup": None}, {**PLANNING, "research": False}):
             plan_files.compile_plan(self.repo, state)  # The owner's answer or a changed switch takes nothing back.
-            self.assertEqual((sites()[0], contracts(self.repo, queue_rows(self.repo)[0])), (github, before))
-        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: `kasa.js`.", "Oku: `kasa.js`, [defter](https://www.github.com/Baska/defter)."))
-        plan_files.compile_plan(self.repo, PLANNING)
-        self.assertEqual(sites()[1], github)
-        for text in (FIRST.replace("ornek/kasa", "ornek/kasalar"), FIRST.replace("https://github.com/ornek", "ornek")):
-            self.write("proje/isler/01_prototip.md", text)
-            with self.assertRaisesRegex(ValueError, "hiçbir işe verilmemiş: https://github.com/ornek/kasa\\."):
-                plan_files.compile_plan(self.repo, PLANNING)
+            self.assertEqual(contracts(self.repo, queue_rows(self.repo)[0]), before)
+        self.write("proje/isler/01_prototip.md", FIRST.replace("tutar * 100", "tutar * 10"))
+        plan_files.compile_plan(self.repo, {"research": True, "setup": None})
+        self.assertNotEqual(contracts(self.repo, queue_rows(self.repo)[0]), before)  # It is part of what the job is held to.
 
-    def test_without_research_an_address_in_a_job_changes_nothing(self):
+    def test_a_job_that_names_a_source_without_the_part_itself_is_refused(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        code = EXCERPT[EXCERPT.index("```js"):EXCERPT.index("- neden")]
+        for text, said in (
+                (FIRST.replace(EXCERPT, ""), "hiçbir işe verilmemiş: https://github.com/ornek/kasa\\."),
+                (FIRST.replace("ornek/kasa", "ornek/kasalar"), "hiçbir işe verilmemiş"),
+                (FIRST.replace(EXCERPT, "").replace("Oku: ", "Oku: https://github.com/ornek/kasa, "), "01_prototip.md: '## Kaynak' bölümü eksik"),
+                (FIRST.replace("`https://github.com/ornek/kasa/blob/main/src/toplam.js`", "kasa").replace("Oku: ", "Oku: https://github.com/ornek/kasa, "),
+                 "bölümünde eksik: kaynağın adresi \\(https://github.com/ornek/kasa\\)\\.$"),
+                (FIRST.replace(code, ""), "bölümünde eksik: alınan kısım[^;]*$"), (FIRST.replace(code, "```js\n\n```\n"), "eksik: alınan kısım"),
+                (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "- neden:"), "bölümünde eksik: neden alındığı"),
+                (FIRST.replace(code, "dosya: `proje/kaynaklar/toplam.js`\n"), "dosya bulunamadı: proje/kaynaklar/toplam.js"),
+                (FIRST.replace(code, "dosya: ../toplam.js\n"), "Geçersiz proje yolu: '../toplam.js'"),
+                (FIRST.replace(code, "dosya: C:/toplam.js\n"), "Geçersiz proje yolu: 'C:/toplam.js'")):
+            self.write("proje/isler/01_prototip.md", text)
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                plan_files.compile_plan(self.repo, PLANNING)
+        self.assertFalse((self.repo / "proje/uretilen").exists())
+        self.write("proje/isler/01_prototip.md", FIRST)
+        self.write("proje/PLAN.md", PLAN + SOURCES.replace("alınmadı: sürekli açık sunucu istiyor", "alındı: gün sonu özeti"))
+        self.write("proje/isler/01_prototip.md", FIRST.replace("(MIT)", "(MIT), https://github.com/baska/defter"))
+        with self.assertRaisesRegex(ValueError, "alınan kısım.*neden alındığı"):  # Two sources, one excerpt.
+            plan_files.compile_plan(self.repo, PLANNING)
+
+    def test_a_whole_file_may_be_taken_in_the_job_or_saved_in_the_project(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        code = EXCERPT[EXCERPT.index("```js"):EXCERPT.index("- neden")]
+        self.write("proje/kaynaklar/kasa/toplam.js", "x")
+        for text in (FIRST.replace("toplam +=", "x\n" * 2000 + "toplam +="), FIRST.replace(code, "- dosya: `proje/kaynaklar/kasa/toplam.js`\n"),
+                     FIRST.replace(code, "dosya: proje/kaynaklar/kasa/\n")):
+            self.write("proje/isler/01_prototip.md", text)
+            plan_files.compile_plan(self.repo, PLANNING)
+            row = check(self.repo, state=PLANNING, setup=True)[0]["01_prototip"]
+            self.assertIn(row["kaynak"], project_workers.task_text(self.repo, row, "kayit.md"))
+
+    def test_only_what_was_taken_is_asked_for_however_its_address_is_written(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: ", "Kullanma: https://github.com/baska/defter. Oku: "))
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertNotIn("kaynak", queue_rows(self.repo)[0]["02_rapor"])
+        address = "https://github.com/ornek/kasa"
+        for written in (f"[{address}]({address})", f"[kasa]({address}).", f'"{address}"', f"“{address}”", f"*{address}*", f"_{address}_", f"**{address}**"):
+            self.write("proje/isler/01_prototip.md", FIRST.replace("`https://github.com/ornek/kasa/blob/main/src/toplam.js`", written))
+            with self.subTest(written):
+                plan_files.compile_plan(self.repo, PLANNING)
+        page = "https://site.org/Kasa_(program)"
+        self.assertIn(plan_files.origin(page), plan_files.addresses(f"`{page}`"))
+
+    def test_records_made_without_the_check_are_still_refused_in_a_planning_turn(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        self.write("proje/isler/01_prototip.md", FIRST.replace(EXCERPT, ""))
+        plan_files.compile_plan(self.repo)
+        with self.assertRaisesRegex(ValueError, "hiçbir işe verilmemiş"):
+            check(self.repo, state=PLANNING)
+
+    def test_a_finished_job_is_not_asked_for_what_it_was_built_without(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        self.write("proje/isler/01_prototip.md", FIRST.replace(EXCERPT, "").replace("Oku: ", "Oku: https://github.com/ornek/kasa, "))
+        plan_files.compile_plan(self.repo)
+        record = registry(self.repo)
+        record["sira"][0]["durum"] = "tamamlandi"
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        plan_files.compile_plan(self.repo, PLANNING)
+        check(self.repo, state=PLANNING)
+
+    def test_without_research_a_source_section_changes_nothing(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
         for state in (None, {**PLANNING, "research": False}, {"research": True, "setup": None}):
             plan_files.compile_plan(self.repo, state)
-            rows = queue_rows(self.repo)[0]
-            self.assertFalse([row for row in rows.values() if "kaynaklar" in row])
-            self.assertEqual(clean_session.desk(self.repo, rows["01_prototip"], rows)["siteler"], [])
+            self.assertFalse([row for row in queue_rows(self.repo)[0].values() if "kaynak" in row])
+
+    def test_a_new_plan_cannot_give_a_job_the_web_and_an_older_one_keeps_running_without_it(self):
+        plan_files.compile_plan(self.repo)
+        web = SECOND.replace("zorluk: kolay", "zorluk: kolay\naraclar: context7, web")
+        self.write("proje/isler/02_rapor.md", web)
+        with self.assertRaisesRegex(ValueError, "02_rapor.md: işi yapana web verilmez.*iş dosyasına yaz"):
+            plan_files.compile_plan(self.repo)
+        record = registry(self.repo)
+        record["sira"][1]["araclar"] = ["context7", "web"]
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        plan_files.compile_plan(self.repo)
+        rows = check(self.repo, setup=True)[0]
+        self.assertEqual(rows["02_rapor"]["araclar"], ["context7", "web"])
+        self.assertEqual(clean_session.tools_of(self.repo, rows["02_rapor"], rows), ["context7"])
 
     def test_what_was_not_taken_becomes_the_rejected_options_of_the_decisions(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -331,7 +405,7 @@ class PlainPlan(unittest.TestCase):
         plan_files.compile_plan(self.repo, PLANNING)
         self.assertEqual(self.made("sistem-kararlari.json"), entries)
         self.write("proje/PLAN.md", PLAN + SOURCES.replace("alınmadı: sürekli açık sunucu istiyor", "alındı: gün sonu özeti"))
-        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: `kasa.js`.", "Oku: `kasa.js`, `https://github.com/baska/defter`."))
+        self.write("proje/isler/02_rapor.md", SECOND + SECOND_EXCERPT)
         plan_files.compile_plan(self.repo, PLANNING)
         check(self.repo, state=PLANNING, setup=True)
         last = self.made("sistem-kararlari.json")[-1]

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import clean_session
 from project_inputs import setup_definition
+import project_repairs
 
 
 class CleanSession(unittest.TestCase):
@@ -73,20 +74,21 @@ class CleanSession(unittest.TestCase):
 
     def test_the_orchestrator_knows_what_it_can_choose(self):
         text = setup_definition("init", None)["constraints"][0]
-        for expected in ("yazim", "context7, playwright, web", "Varsayılan yeterse araclar alanını yazma"):
+        for expected in ("yazim", "Verilebilecek araçlar: context7, playwright.", "web'e çıkamaz", "Varsayılan yeterse araclar alanını yazma"):
             self.assertIn(expected, text)
 
     def test_every_role_has_its_own_usual_desk(self):
         servers = {name: {"command": name} for name in ("context7", "playwright", "codebase-memory-mcp")}
         rows = {"metin": {"id": "metin"}, "ekran": {"id": "ekran", "araclar": ["context7", "playwright"]},
                 "onarim": {"id": "onarim", "tur": "duzeltme", "depends_on": ["ekran"]},
-                "arastirma": {"id": "arastirma", "araclar": ["web"]}, "bos": {"id": "bos", "araclar": []},
+                "eski": {"id": "eski", "araclar": ["context7", "web"]},
+                "denetim": {"id": "denetim", "tur": "ara-denetim", "araclar": ["web"]}, "bos": {"id": "bos", "araclar": []},
                 "son": {"id": "son", "tur": "son-denetim"}}
         with patch.object(clean_session, "connectors", return_value=servers), \
                 patch.object(clean_session, "large_code", return_value=False) as large:
             tools = {name: clean_session.tools_of(self.base, row, rows) for name, row in rows.items()}
             self.assertEqual(tools, {"metin": ["context7"], "ekran": ["context7", "playwright"], "bos": [],
-                                     "onarim": ["context7", "playwright"], "arastirma": ["web"], "son": ["playwright"]})
+                                     "onarim": ["context7", "playwright"], "eski": ["context7"], "denetim": ["web"], "son": ["playwright"]})
             del rows["ekran"], rows["onarim"]
             self.assertEqual(clean_session.tools_of(self.base, rows["son"], rows), [])
             self.assertEqual(clean_session.tools_of(self.base, None, {}), [])
@@ -111,25 +113,21 @@ class CleanSession(unittest.TestCase):
         self.assertEqual(given["playwright"]["args"],
                          ["p", "--isolated", "--output-dir", str(self.root / "engineering-state" / "browser")])
 
-    def test_web_is_opened_only_for_the_job_that_asks(self):
-        argv, _, settings, servers = self.options({"id": "a", "araclar": ["web"]})
+    def test_web_is_opened_for_the_planner_who_does_research_and_never_for_a_job(self):
+        with patch.object(clean_session, "large_code", return_value=False):
+            planner = project_repairs.job_desk(self.base, {"research": True, "setup": {
+                "definition": {"acceptance_criteria": {"arastirma": "x"}}}}, "@kurulum", {})
+        argv, _ = clean_session.session_options(self.root, {"harness": "claude", "desk": planner})
+        settings, servers = (json.loads(Path(argv[argv.index(name) + 1]).read_text(encoding="utf-8")) for name in ("--settings", "--mcp-config"))
         self.assertTrue(argv[argv.index("--tools") + 1].endswith(",WebSearch,WebFetch"))
         self.assertIn("WebFetch", settings["permissions"]["allow"])
-        self.assertEqual(servers, {})
-        argv, _, settings, _ = self.options({"id": "a"})
+        self.assertEqual(servers, {"mcpServers": {}})
+        argv, _, settings, _ = self.options({"id": "a", "araclar": ["web"]})  # A job from an older plan.
         self.assertNotIn("Web", argv[argv.index("--tools") + 1])
         self.assertNotIn("Web", json.dumps(settings["permissions"]))
-
-    def test_a_job_given_open_source_reads_only_its_sites_and_cannot_search(self):
-        rules = lambda settings: [rule for rule in settings["permissions"]["allow"] if rule.startswith("Web")]
-        given = {"id": "a", "kaynaklar": ["github.com/a/b", "github.com/c/d", "site.org/belge"]}
-        argv, _, settings, _ = self.options(given)
-        self.assertEqual(argv[argv.index("--tools") + 1], clean_session.TOOLS + ",WebFetch")
-        self.assertEqual(rules(settings), [f"WebFetch(domain:{site})" for site in
-                                           ("github.com", "raw.githubusercontent.com", "site.org", "www.site.org")])
-        argv, _, settings, _ = self.options({**given, "araclar": ["web"]})  # The orchestrator opened the whole web itself.
-        self.assertEqual((argv[argv.index("--tools") + 1], rules(settings)),
-                         (clean_session.TOOLS + ",WebSearch,WebFetch", ["WebSearch", "WebFetch"]))
+        for desk, closed in ((planner, False), ({"araclar": [], "kayit": "x.md"}, True), ({"araclar": []}, False)):
+            argv, _ = clean_session.session_options(self.root, {"harness": "codex", "desk": desk})
+            self.assertEqual('web_search="disabled"' in argv, closed)
 
 
 if __name__ == "__main__":

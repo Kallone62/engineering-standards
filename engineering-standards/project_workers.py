@@ -9,7 +9,7 @@ import time
 import goal
 from clean_session import DOCS, chosen
 from project_orchestrator import RECORD, record_path
-from project_plan import decision_rows, document, path_in, read_json, sha_file
+from project_plan import decision_rows, document, given_source, path_in, read_json, sha_file
 import workers
 
 ORDINARY = ("kolay", "orta")
@@ -57,7 +57,7 @@ def capture_tree(repo):
 
 def task_text(repo, row, record):
     target = read_json(repo, row["hedef"])
-    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip()]
+    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip(), *given_source(row)]
     if row.get("karar_atiflari"):
         lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
     if target["constraints"]:
@@ -113,7 +113,6 @@ def draft(root, repo, state, row, native, deadline, store):
     if entry is None:
         # The user rejected a free model's screen and liked the same words done by Opus.
         if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
-                or row.get("kaynaklar")  # A free lane cannot open them.
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
         reason = kept_private(root, repo, state)
