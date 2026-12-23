@@ -158,8 +158,10 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if list(found.values()) != state["findings"]:
         raise ValueError("Bulgu sicili Project Engine dışında değiştirilmiş")
     if setup:
-        state["done"] = {key: proof for key, proof in state["done"].items()
-                         if key != final and proof["contract"] == current.get(key)}
+        # Only adding the sensitivity label to a finished job changes nothing that was built.
+        bare = contracts(repo, {key: {k: v for k, v in row.items() if k != "hassas"} for key, row in rows.items()})
+        state["done"] = {key: {**proof, "contract": current[key]} for key, proof in state["done"].items()
+                         if key != final and proof["contract"] in (current.get(key), bare.get(key))}
         while True:
             invalid = {key for key in state["done"] if set(rows[key].get("depends_on", [])) - state["done"].keys()}
             if not invalid:

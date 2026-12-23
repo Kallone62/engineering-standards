@@ -12,7 +12,7 @@ from project_inputs import write_json
 from project_plan import queue_rows, read_json, registry, round_summary
 from project_repairs import repair_row, writable
 from project_review import MODES, needed, strayed
-from project_runtime import SETUP, contracts, load, ready_summary, snapshot, store
+from project_runtime import SETUP, contracts, load, ready_summary, snapshot, store, sync_plan
 import test_project
 from test_project import FINAL, LOCATIONS, MIDDLE, PRODUCT, QUESTIONS, SECOND
 from test_project_roles import only_own_tests
@@ -98,6 +98,24 @@ class ReviewModes(test_project.ProjectRun):
             state = {**state, "done": {}, "review_mode": mode}
             self.assertEqual(self.run_queue(state)["status"], "owner_question")
             self.assertEqual("Bağımsız denetimden geçmedi: " + PRODUCT in round_summary(self.repo, load(self.root, self.repo)), warned)
+
+    def test_only_adding_the_sensitivity_label_leaves_a_finished_job_finished(self):
+        state = self.install_plan()
+        contract = state["plan"][PRODUCT]
+
+        def replan(before, after):
+            rows = registry(self.repo)["sira"]
+            rows[0] = {**{k: v for k, v in rows[0].items() if k not in PLAIN}, **before}
+            self.set_rows(rows)
+            finished = contracts(self.repo, queue_rows(self.repo)[0])[PRODUCT]
+            self.set_rows([{**rows[0], **after}, *rows[1:]])
+            state.update(done={PRODUCT: {"contract": finished, "goal_id": "a"}}, jobs={SETUP: {"goal_id": "c" * 64}})
+            sync_plan(self.root, self.repo, state, finished=SETUP, setup=True)
+            return PRODUCT in state["done"] and state["done"][PRODUCT]["contract"] == state["plan"][PRODUCT] != contract
+        self.assertTrue(replan({}, {"hassas": True}))
+        self.assertTrue(replan({}, {"hassas": False}))
+        for before, after in (({"hassas": True}, {"hassas": False}), ({}, {"ekran": False}), ({}, {"hassas": True, "zorluk": "orta"})):
+            self.assertFalse(replan(before, after), after)
 
     def test_a_plan_without_labels_is_reviewed_as_before(self):
         self.assertEqual(set(self.reviewed(self.install_plan()).values()), {True})
