@@ -79,7 +79,7 @@ def job_desk(repo, state, key, rows):
         result["kayit"] = record_path(state["paths"], key)
     if row:
         result["yazabilir"] = writable(state["paths"], row, rows)
-    if row and row.get("ekran"):
+    if "kayit" in result and row.get("ekran"):
         result["ekran"] = {"klasor": shots_folder(result["kayit"]), "dosyalar": [name for name in owned(row, rows) if shown(name)]}
     if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
         findings = state["paths"]["bulgu_girdileri"]

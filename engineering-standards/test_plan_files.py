@@ -194,6 +194,8 @@ class PlainPlan(unittest.TestCase):
                                                 "dosyalar": ["index.html", "kasa.js", "latest/b.js"]})
         self.assertEqual(looks[repair["id"]]["dosyalar"], looks["01_prototip"]["dosyalar"])
         self.assertEqual((looks["02_rapor"], looks["son-denetim"]), (None, None))
+        rows["son-denetim"]["ekran"] = True  # An older registry may say so; an audit still makes no screen of its own.
+        self.assertNotIn("ekran", project_repairs.job_desk(self.repo, {"paths": locations}, "son-denetim", rows))
         self.assertEqual((repair["ekran"], repair["sozler"]), (True, [["kararlar/urun.md", "Görünüş"]]))
 
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):
