@@ -13,6 +13,7 @@ import lifecycle as life
 import owner_words
 from clean_session import menu
 from hook_runtime import read_text
+from project_modules import LIMIT
 from project_plan import QUEUE, decision_rows, path_in, registry, sha_file, windows_name_reserved
 
 RUNTIME = Path(__file__).resolve().parent
@@ -355,7 +356,7 @@ def setup_definition(action, feedback, *, mode=None, half=None):
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
-        risk=RISK, review=REVIEW)
+        risk=RISK, review=REVIEW, limit=LIMIT)
     asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
     unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
               "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."

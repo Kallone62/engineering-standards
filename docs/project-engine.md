@@ -182,6 +182,21 @@ python "$engine/project.py" run --review-mode orta --minutes 180
 - Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
 - Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
 
+### Ürünün kaynak dosyaları küçük kalır
+
+Bir işin penceresini en çok dosya okumak doldurur. Küçük dosya, kullanıcının sözlerine yer bırakır. Kural motorun kendi deposuna değil, ürettiği ürünlere uygulanır.
+
+| İş başlarken dosya | Kapanıştaki sınırı |
+|---|---|
+| Yoktu veya en çok 500 satırdı | 500 satır |
+| 500 satırdan uzundu | İşin başındaki satır sayısı; küçülebilir, büyüyemez |
+
+- Motor dosyaları her işin başında, ücretsiz model taslağını yazmadan önce ölçer. Aynı iş kaç oturum sürerse sürsün ölçü değişmez. Sonraki iş yeniden ölçer; küçülen dosyanın sınırı da böylece düşer.
+- Kapanış denetimi ürün, düzeltme, ara denetim ve son denetim işlerinde ve her denetim modunda aynıdır; ücretsiz modelin işi de aynı kapıdan geçer. Sınır aşılırsa iş kapanmaz; ajana dosya, satır sayısı ve sınırı söylenir. Düzeltme işi büyük dosyayı küçültmek zorunda değildir, yalnız büyütemez.
+- Sayılan: kod ve ekran dosyaları (`project_modules.py` içindeki `SOURCE`), testler dahil, boş satır ve yorumlarla birlikte. Sayılmayan: Git'in yok saydığı dosyalar, `proje/`, `engineering-state/`, `node_modules/`, `vendor/`, `third_party/`, `dist/`, `build/`, `.min.*`, başında `@generated` veya `DO NOT EDIT` yazan üretilmiş dosyalar, veri, kilit, görsel ve Markdown dosyaları.
+- Sınırı tutturmak için bölmek yasaktır. Denetçi `dosya_bolme` ölçütünde, bir özelliği değiştirmek için okunması gereken dosya ve satırın gerçekten azalıp azalmadığına bakar; yalnız satır taşıyan bölmeyi reddeder. Denetçiye gitmeyen işte bu soruyu kimse sormaz. Motor yalnız en kaba belirtiyi yakalar: 400 satır ve üstü bir dosyanın yanına, planda adı geçmeyen `panel2.js` veya `panel_part2.js` gibi numaralı devam dosyası açılması.
+- Eski projeler kilitlenmez: var olan büyük dosya olduğu gibi kalabilir. Güncellemeden önce başlamış iş kayıtlı hedefiyle sürer; dosyaları güncellemeden sonraki ilk oturumunun başında ölçülür. Bitmiş işler yeniden açılmaz.
+
 ### Ekran işi kullanıcının kendi sözleriyle yapılır
 
 Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan derlenmez. Bu etiketten önce kurulmuş projelerin işleri olduğu gibi sürer. Ekran işinde:

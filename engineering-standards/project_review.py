@@ -7,13 +7,12 @@ import struct
 
 from project_escalation import SETUP
 from project_inputs import existing_files
+from project_modules import SCREEN_FILES
 from project_plan import DIGEST, matches, path_in
 
 MODES = ("kapali", "orta", "max")
 UNREVIEWED = "denetlenmedi"
 WIDTHS = (("telefon (390)", 320, 480), ("bilgisayar (1440)", 1024, 3840))
-# What the user sees whatever the label says. A script may be either, so only the label speaks for it.
-SCREEN_FILES = (".html", ".htm", ".css", ".scss", ".sass", ".less", ".jsx", ".tsx", ".vue", ".svelte", ".astro")
 
 
 def mode(state):

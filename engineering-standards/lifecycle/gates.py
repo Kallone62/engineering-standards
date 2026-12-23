@@ -175,10 +175,13 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if value.get("goal_binding") is not None:
             import goal
             from project_orchestrator import long_note
+            from project_modules import outgrown
             from project_review import missing_looks
             job = goal.load(root, repo)
             if unseen := missing_looks(repo, job):
                 failures.append(unseen)
+            if long := outgrown(repo, job):
+                failures.append(long)
             if not continued and (told := long_note(repo, job)):
                 value["long_note"] = True
                 failures.append(told)

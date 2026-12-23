@@ -9,6 +9,7 @@ import zlib
 import goal
 import lifecycle as life
 from project_inputs import existing_files
+from project_modules import LIMIT, measure
 from project_orchestrator import RECORD_CHARS
 from project_review import strayed
 from tests.lifecycle.fixture import LifecycleFixture
@@ -171,6 +172,30 @@ class JobClose(LifecycleFixture):
                     for text in unsaid:
                         self.assertNotIn(text, answer["reason"])
                     self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
+                self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
+
+    def test_a_job_that_outgrew_its_files_stays_open_in_any_mode(self):
+        for review in (True, False):
+            with self.subTest(review=review):
+                self.setUp()
+                (self.repo / "eski.py").write_text("x\n" * (LIMIT + 200), encoding="utf-8")
+                self.prepare(review=review)
+                self.goal["satirlar"] = measure(self.repo)
+                self.goal["desk"]["yazabilir"] += ["yeni.py", "eski.py"]
+                goal.store(self.root, self.repo, self.goal)
+                for name, lines in (("yeni.py", LIMIT + 1), ("eski.py", LIMIT + 201)):
+                    (self.repo / name).write_text("x\n" * lines, encoding="utf-8")
+                self.work()
+                told = self.event("Stop")["reason"]
+                self.assertIn(f"yeni.py {LIMIT + 1} satır, sınırı {LIMIT}", told)
+                self.assertIn(f"eski.py {LIMIT + 201} satır, sınırı {LIMIT + 200}", told)
+                self.assertIn("Sınırı tutturmak için bölme, sorumluluğa göre ayır", told)
+                self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
+                self.assertIn("yeni.py", str(self.closed()["failures"]))  # The next session hears it too.
+                for name, lines in (("yeni.py", LIMIT), ("eski.py", LIMIT + 199)):
+                    (self.repo / name).write_text("x\n" * lines, encoding="utf-8")
+                self.hand_in()
+                self.assertEqual(self.event("Stop", stop_hook_active=True), {})
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
     def test_a_long_record_does_not_hide_a_failing_check(self):

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import goal
 import goal_worker
 import lifecycle as life
+from project_modules import LIMIT, measure
 from tests.lifecycle.fixture import LifecycleFixture
 
 RECORD = "is-kayitlari/is.md"
@@ -73,6 +74,14 @@ class WorkerJob(LifecycleFixture):
         (self.repo / RECORD).write_text("Dosyayi v2 yaptim." + "x" * 9000, encoding="utf-8")
         state = self.run_goal(state, native)
         self.assertEqual((state["status"], native), ("completed", []), state.get("reason"))
+
+    def test_a_free_models_long_file_brings_in_the_paid_agent(self):
+        state, native = self.prepare("v2"), []
+        state["satirlar"] = measure(self.repo)
+        (self.repo / "uzun.py").write_text("x\n" * (LIMIT + 1), encoding="utf-8")
+        state = self.run_goal(state, native)
+        self.assertEqual((len(native), [row["status"] for row in state["history"]]), (1, ["unverified"]))
+        self.assertIn(f"uzun.py {LIMIT + 1} satır", str(state["history"][0]["failures"]))
 
     def test_older_unreviewed_notes_do_not_hold_a_finished_job(self):
         """Another session's leftover note is preserved; one that appears during the turn still counts."""
