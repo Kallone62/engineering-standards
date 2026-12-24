@@ -15,6 +15,7 @@ import project_repairs
 from project_runtime import load
 import project_words_review as review
 import project_workers
+from review_session import TimedOut
 import test_plan_files as plain
 import test_project_policy as policy
 from test_project_roles import only_own_tests
@@ -64,12 +65,12 @@ class Reading(plain.PlainPlan):
         self.assertEqual(row["required"], ["soz", "belge", "dayanak", "tasiyan"])
 
     def test_the_reader_sees_the_whole_decisions_the_plan_the_jobs_and_the_questions(self):
-        self.write("proje/PLAN.md", plain.PLAN + "## Durum\nHazır.\n")
+        self.write("proje/PLAN.md", "İlk söz.\n" + plain.PLAN + "## Durum\nHazır.\n## Bölme\nİkinci neden.\n### Durum\nalt başlık\n")
         self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\n---\nHangi renk?\n- mavi: sakin\n- kara: koyu\n")
         self.lost()
         sent = self.sent()
         self.assertEqual(sent["karar_belgeleri"], [{"belge": "kararlar/urun.md", "metin": plain.DECISIONS}])
-        self.assertEqual((sent["PLAN.md"]["Bölme"], "Durum" in sent["PLAN.md"]), ("Önce yön görülür, sonra rapor eklenir.", False))
+        self.assertEqual(sent["PLAN.md"], "İlk söz.\n" + plain.PLAN + "## Bölme\nİkinci neden.\n### Durum\nalt başlık")
         self.assertEqual([row["dosya"] for row in sent["isler"]], ["proje/isler/01_prototip.md", "proje/isler/02_rapor.md"])
         self.assertIn("Giriş ekranı istenmiyor.", sent["isler"][0]["metin"])
         self.assertEqual(sent["isler"][0]["alanlar"]["kararlar"], "kararlar/urun.md")
@@ -78,11 +79,11 @@ class Reading(plain.PlainPlan):
     def test_no_raw_key_reaches_the_reader_from_any_paper(self):
         self.decide(plain.DECISIONS + "Panel şifre: Gizli1 olsun.\n")
         self.write("proje/PLAN.md", plain.PLAN.replace("Tek sayfa", "şifre: Gizli2 Tek sayfa") + "## şifre: Gizli3\nx\n")
-        self.write("proje/isler/02_rapor.md", plain.SECOND.replace("zorluk: kolay", "zorluk: kolay\nnot: token=Gizli4") + "- şifre: Gizli5\n")
-        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\nnot: token=Gizli6\n---\nşifre: Gizli7\n- mavi: sakin\n- kara: koyu\n")
+        self.write("proje/isler/02_rapor.md", plain.SECOND.replace("zorluk: kolay", "zorluk: kolay\nşifre: Gizli4") + "- şifre: Gizli5\n")
+        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\nnot: token=Gizli6\ntoken: Gizli8\n---\nşifre: Gizli7\n- mavi: sakin\n- kara: koyu\n")
         self.lost()
         self.assertNotIn("Gizli", self.reader.call_args.args[1])
-        self.assertEqual(self.reader.call_args.args[1].count("[gizli]"), 7)
+        self.assertEqual(self.reader.call_args.args[1].count("[gizli]"), 8)
 
     def test_a_lost_word_is_told_with_its_document_and_the_reason(self):
         self.reading(answer(LOST, {**LOST, "soz": "Tek\ndükkân", "belge": "yanlış.md"}))
@@ -117,6 +118,34 @@ class Reading(plain.PlainPlan):
                 self.assertIn(f'karar belgelerinde birebir bulunamadı: "{said}"', str(caught.exception))
                 self.assertEqual((self.state, self.reader.call_count), ({}, 2))
 
+    def two_papers(self):
+        self.write("kararlar/ek.md", "# Ek\nEmoji yok.\n")
+        record = registry(self.repo)
+        record["kararlar"].append({"path": "kararlar/ek.md", "sha256": sha_file(self.repo / "kararlar/ek.md"), "source": None})
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+
+    def test_what_takes_too_long_together_is_read_one_document_at_a_time(self):
+        self.two_papers()
+        self.reading(TimedOut("timed out"), {"sozler": [LOST]}, {"sozler": []})  # A document alone may hold no word of the owner.
+        self.assertEqual([row["soz"] for row in self.lost()], ["Hesap açılmaz."])
+        whole, *parts = [json.loads(call.args[1]) for call in self.reader.call_args_list]
+        self.assertEqual([[paper["belge"] for paper in part["karar_belgeleri"]] for part in parts], [["kararlar/urun.md"], ["kararlar/ek.md"]])
+        for part in parts:
+            self.assertEqual({**part, "karar_belgeleri": 0}, {**whole, "karar_belgeleri": 0})
+        self.lost()
+        self.assertEqual(self.reader.call_count, 3)
+        self.state.clear()
+        self.reading(TimedOut("timed out"), {"sozler": []}, {"sozler": []})
+        with self.assertRaisesRegex(ValueError, "tek bir sözünü göstermiyor"):
+            self.lost()
+
+    def test_a_document_that_takes_too_long_alone_is_named(self):
+        self.two_papers()
+        self.reading(TimedOut("timed out"), answer(LOST), TimedOut("timed out"))
+        with self.assertRaisesRegex(ValueError, "kararlar/ek.md tek başına da 300 saniyede okunamadı"):
+            self.lost()
+        self.assertEqual(self.state, {})
+
     def test_a_bad_answer_is_no_verdict(self):
         for bad in ({}, {"sozler": "x"}, {"sozler": []}, {"sozler": ["x"]}, {"sozler": [{"soz": "Hesap açılmaz."}]},
                     answer({**LOST, "dayanak": " "}), answer({**LOST, "tasiyan": "proje/isler/99.md"})):
@@ -144,6 +173,8 @@ class Reading(plain.PlainPlan):
         self.assertEqual(self.reader.call_count, 4)
 
     def test_records_written_by_hand_are_not_read(self):
+        for name in ("01_prototip", "02_rapor"):
+            (self.repo / f"proje/isler/{name}.md").unlink()
         self.assertEqual(review.words_reached(self.repo, self.repo, self.state, {}, None), (True, 0))
         self.reader.assert_not_called()
 
@@ -215,6 +246,9 @@ class PlanningTurn(policy.ProjectApprovals):
         self.assertEqual(self.start(), "blocked")
         self.assertEqual(self.turns, ["plan"] * 3)
         self.assertRegex(self.reason(), "Plan 3 turda düzelmedi.*(?s:.*)Ürün özet göstersin")
+        job = load(self.root, self.repo)["jobs"]["@kurulum"]
+        self.assertEqual(job["status"], "stalled")
+        self.assertIn("Ürün özet göstersin", job["reason"])
         self.answers(self.words.return_value)
         self.assertEqual(self.start("run"), "ready")
         self.assertEqual(self.turns[3:], ["plan", "iş", "iş"])
@@ -228,6 +262,54 @@ class PlanningTurn(policy.ProjectApprovals):
         self.answers(self.words.return_value)
         self.assertEqual(self.start("run"), "ready")
         self.assertEqual(self.turns, ["plan", "iş", "iş"])
+
+    def unread(self, *command):
+        """A reader that never comes back; the owner speaks up instead of waiting for it."""
+        self.answers(*[TimedOut("timed out")] * 2)
+        self.assertEqual(self.start(*command), "blocked")
+        self.assertRegex(self.reason(), "tek başına da.*project.py revise --feedback-text")
+
+    def test_the_owner_changes_a_first_plan_that_nobody_could_read(self):
+        self.unread()
+        self.assertEqual(self.start("run"), "blocked")  # The answers ran out: only the reading was tried again.
+        self.assertEqual(self.turns, ["plan"])
+        self.answers(self.words.return_value)
+        self.assertEqual(self.start("revise", "--feedback-text", "Kısa olsun."), "ready")
+        self.assertEqual(self.turns, ["plan", "plan", "iş", "iş"])
+        feedback = registry(self.repo)["kararlar"][-1]["path"]
+        self.assertIn(f"kullanıcı yeni söz ekledi: {feedback} dosyasını oku", self.told)
+        self.assertIn("Kısa olsun.", str(self.words.call_args.args[1]["karar_belgeleri"]))  # The changed plan is read all the same.
+
+    def test_the_owner_changes_a_revision_that_nobody_could_read_and_a_plan_that_keeps_losing_words(self):
+        self.assertEqual(self.start(), "ready")
+        self.unread("revise", "--feedback-text", "Kısa olsun.")
+        self.turns.clear()
+        self.words.side_effect = lambda *args: self.lost()
+        self.assertEqual(self.start("revise", "--feedback", self.write("geri.md", "Uzun olsun.\n")), "blocked")
+        self.assertEqual(self.turns, ["plan"] * 3)
+        self.answers(self.words.return_value)
+        self.assertEqual(self.start("revise", "--feedback", self.write("geri.md", "Tek satır olsun.\n")), "ready")
+        self.assertIn("kullanıcı yeni söz ekledi: geri.md dosyasını oku", self.told)
+
+    def test_a_planning_turn_that_is_not_finished_takes_no_new_feedback(self):
+        def cut(root, repo, native, deadline):
+            raise goal.BudgetExhausted("süre bitti")
+        self.assertEqual(self.init_command(attempt=cut)[0], "budget_exhausted")
+        with self.assertRaisesRegex(ValueError, "önce kurulumu tamamla"):
+            self.start("revise", "--feedback-text", "Kısa olsun.")
+
+    def test_the_planner_cannot_switch_the_reading_off_in_the_registry(self):
+        def silent(root, repo, native, deadline):
+            receipt = self.attempt(root, repo, native, deadline)
+            if self.is_setup_attempt(native):
+                record = registry(repo)
+                record.pop("plan_ozeti")
+                (repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+                receipt = self.receipt(native)
+            return receipt
+        self.answers(self.lost(), self.words.return_value)
+        self.assertEqual(self.init_command("--no-research", attempt=silent)[0], "ready")
+        self.assertEqual(self.words.call_count, 2)
 
     def test_a_verdict_survives_a_stop_right_after_it(self):
         with patch("project_runtime.approve_product", side_effect=ValueError("kesildi")):

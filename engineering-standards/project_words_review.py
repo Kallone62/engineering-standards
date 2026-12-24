@@ -6,14 +6,16 @@ session does not open it: its sandbox may have no network. Code checks only the 
 word really is in the decisions.
 """
 import json
+from pathlib import Path
 import re
 
 import goal
 import owner_words
 import project_angle_review
-from plan_files import JOBS, PLAN, QUESTIONS, files, sections, split
+from plan_files import JOBS, PLAN, QUESTIONS, files, split
 from project_escalation import SETUP, wait_for_limit
-from project_plan import decision_rows, nonempty, read, registry
+from project_plan import decision_rows, markdown_heading, markdown_lines, nonempty, path_in, read
+from review_session import TimedOut
 
 NONE = "hicbiri"
 SYSTEM = (
@@ -72,14 +74,22 @@ def schema(sent):
 def request(repo):
     """The decisions and the plan. The owner's answer to a question and the final status change nothing that is read here."""
     clean = owner_words.without_secrets
-    plan = {clean(title): clean(text) for title, text in sections(read(repo, PLAN)).items() if title != "Durum"}
+    plan, kept = [], True
+    for line, outside in markdown_lines(read(repo, PLAN)):
+        heading = markdown_heading(line) if outside else None
+        if heading and heading[0] <= 2:
+            kept = heading[1] != "Durum"
+        if kept:
+            plan.append(line)
 
     def papers(folder):
         for name in files(repo, folder):
             labels, text = split(repo, name)
-            yield {"dosya": name, "alanlar": {key: clean(value) for key, value in labels.items() if key != "yanit"}, "metin": clean(text)}
+            # A label may be what tells that its value is a secret.
+            fields = {key: clean(f"{key}: {value}").partition(": ")[2] for key, value in labels.items() if key != "yanit"}
+            yield {"dosya": name, "alanlar": fields, "metin": clean(text)}
     return {"karar_belgeleri": [{"belge": row["path"], "metin": clean(read(repo, row["path"]))} for row in decision_rows(repo)],
-            "PLAN.md": plan, "isler": [*papers(JOBS)], "sorular": [*papers(QUESTIONS)]}
+            "PLAN.md": clean("\n".join(plan)), "isler": [*papers(JOBS)], "sorular": [*papers(QUESTIONS)]}
 
 
 def bare(text):
@@ -98,16 +108,32 @@ def place(sent, row):
     return row["belge"] if row["belge"] in names else next(iter(names), None)
 
 
+def places(repo, sent):
+    """Where the reader says every word went. What takes too long together is read one document at a time."""
+    papers = sent["karar_belgeleri"]
+    try:
+        rows = ask(repo, sent, schema(sent), SYSTEM)["sozler"]
+    except TimedOut as exc:
+        if len(papers) == 1:
+            raise TimedOut(f"{papers[0]['belge']} tek başına da {project_angle_review.SECONDS} saniyede okunamadı; belgeyi "
+                           "konularına göre ayrı dosyalara böl") from exc
+        print("Okuma süreye sığmadı; karar belgeleri tek tek okunuyor.", flush=True)
+        return [row for paper in papers for row in places(repo, {**sent, "karar_belgeleri": [paper]})]
+    if not isinstance(rows, list) or any(
+            not nonempty(row[part]) for row in rows for part in ("soz", "belge", "dayanak", "tasiyan")) or any(
+            row["tasiyan"] not in carriers(sent) for row in rows):
+        raise ValueError("cevap kullanıcının sözlerini alıntısı, belgesi, dayanağı ve taşıyanıyla göstermiyor")
+    return rows
+
+
 def findings(repo, sent):
     """The words that reached no job, each as it stands in its document.
 
     The reader shows where every word went, so that none is passed over; a list without a single word is no verdict.
     A lost word that was not quoted exactly is asked for once more, and never dropped in silence."""
-    rows = ask(repo, sent, schema(sent), SYSTEM).get("sozler")
-    if not isinstance(rows, list) or not rows or any(
-            not nonempty(row[part]) for row in rows for part in ("soz", "belge", "dayanak", "tasiyan")) or any(
-            row["tasiyan"] not in carriers(sent) for row in rows):
-        raise ValueError("cevap kullanıcının sözlerini alıntısı, belgesi, dayanağı ve taşıyanıyla göstermiyor")
+    rows = places(repo, sent)
+    if not rows:
+        raise ValueError("cevap kullanıcının tek bir sözünü göstermiyor")
     lost = [row for row in rows if row["tasiyan"] == NONE]
     loose = [row for row in lost if not place(sent, row)]
     if loose:
@@ -133,13 +159,48 @@ def lost_words(repo, state):
     return state["soz_denetimi"]["ulasmayan"]
 
 
+def send_back(root, repo, state, native, said, status, store):
+    """The finished turn becomes an unfinished one of the same goal; the planner's next turn reads why."""
+    row = native["history"].pop()
+    row.update(status="unverified", failures=[*row.get("failures", []), said],
+               results={**row["results"], "traceability": "fail"}, goal_evidence={**row.get("goal_evidence", {}), "traceability": said})
+    goal.record(native, row)
+    native.update(status=status, reason="" if status == "paused" else said)
+    goal.store(root, repo, native)
+    state["jobs"][SETUP].update(status=native["status"], reason=native["reason"])
+    store(root, repo, state)
+
+
+def unread_plan(root, repo, state):
+    """The planning goal whose plan is finished but not accepted yet: it waits for the reader, or the reader refused it."""
+    job = state["jobs"].get(SETUP)
+    if not state["setup"] or not job or not goal.state_path(root, repo).exists():
+        return None
+    native = goal.load(root, repo)
+    waits = native["goal_id"] == job["goal_id"] and native["history"] and (
+        native["status"] == "completed" or native["status"] in ("paused", "stalled") and "kayip_soz" in native["history"][-1])
+    return native if waits else None
+
+
+def replan_unread(root, repo, state, native, feedback, store):
+    """The owner changes a plan nobody could read, or one that keeps losing words, instead of waiting for a verdict."""
+    for turn in native["history"]:
+        turn.pop("kayip_soz", None)  # The owner's new words earn the planner its full number of turns.
+    decisions = decision_rows(repo)
+    state["inputs"] = goal.json_hash(decisions)
+    name = next(row["path"] for row in decisions if feedback in (repo / row["path"], Path(row.get("source") or "")))
+    send_back(root, repo, state, native, f"Plan kabul edilmeden kullanıcı yeni söz ekledi: {name} dosyasını oku, planı ona "
+              "göre güncelle ve project.py plan çalıştır.", "paused", store)
+
+
 def words_reached(root, repo, state, native, store):
     """Whether the finished planning turn stands, and the seconds spent waiting for a subscription.
 
     A plan that lost a word goes back to the planner as an unfinished turn of the same goal, with the words as evidence.
     When no reading comes about, the finished turn is kept and the next run only reads."""
-    if registry(repo).get("plan_ozeti") is None:
-        return True, 0  # Records written by hand have no job files to read.
+    # Records written by hand have no job files to read. The planner can write the registry, so nothing in it is asked.
+    if not state.get("soz_denetimi") and not (path_in(repo, PLAN).is_file() and files(repo, JOBS)):
+        return True, 0
     try:
         lost = lost_words(repo, state)
     except project_angle_review.AllClosed as exc:
@@ -153,7 +214,7 @@ def words_reached(root, repo, state, native, store):
         return False, waited
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ValueError(f"Planı okuyacak bağımsız denetçi sonuç vermedi: {exc}. Plan duruyor ama denetçisiz kabul edilmez; "
-                         "`project.py run` ile sürdür, yalnız okuma yinelenir.") from exc
+                         "`project.py run` yalnız okumayı yineler; planı değiştirmek için `project.py revise --feedback-text \"...\"` yaz.") from exc
     store(root, repo, state)
     if not lost:
         return True, 0
@@ -163,15 +224,10 @@ def words_reached(root, repo, state, native, store):
               "'Kapsam dışı' bölümünde söyle. Biten işin dosyasını değiştirme, iş baştan yapılır: söz üründe zaten varsa bunu orada "
               "söyle, yoksa yeni iş aç. Sonra project.py plan çalıştır.")
     print(said, flush=True)
-    row = native["history"].pop()
-    row.update(status="unverified", failures=[*row.get("failures", []), said], kayip_soz=len(lost),
-               results={**row["results"], "traceability": "fail"}, goal_evidence={**row.get("goal_evidence", {}), "traceability": said})
-    # Every correction makes a new version, so the same limit also counts the refusals themselves.
-    stalled = goal.record(native, row) == "stalled" or sum("kayip_soz" in turn for turn in native["history"]) >= goal.STALL_LIMIT
-    native.update(status="stalled" if stalled else "paused", reason=said if stalled else "")
-    goal.store(root, repo, native)
-    state["jobs"][SETUP].update(status=native["status"], reason=native["reason"])
-    store(root, repo, state)
+    native["history"][-1]["kayip_soz"] = len(lost)
+    # Every correction makes a new version, so the refusals themselves are counted against the limit of repeated evidence.
+    stalled = sum("kayip_soz" in turn for turn in native["history"]) >= goal.STALL_LIMIT
+    send_back(root, repo, state, native, said, "stalled" if stalled else "paused", store)
     if stalled:
         raise ValueError(f"Plan {goal.STALL_LIMIT} turda düzelmedi. " + said)
     return False, 0

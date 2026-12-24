@@ -25,6 +25,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
+from project_words_review import replan_unread, unread_plan
 from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
                              setup_review_evidence, stop_status, store)
@@ -221,9 +222,10 @@ def execute(root, repo, args, started):
                                         research=RESEARCH_CRITERION in pending["definition"]["acceptance_criteria"]
                                         if pending else state["research"])
         elif args.action == "revise":
-            if not state["plan"]:
+            unread = unread_plan(root, repo, state)
+            if not state["plan"] and not unread:
                 raise ValueError("Geri bildirimden önce kurulumu tamamla")
-            if pending:
+            if pending and not unread:
                 raise ValueError("Bekleyen revizyon var. run ile sürdür.")
             if state.get("research") and registry(repo).get("plan_ozeti") is None:
                 raise ValueError("Bu proje eski plan biçiminde; planlamada araştırma onda denetlenemez. Aynı revise komutunu "
@@ -232,6 +234,9 @@ def execute(root, repo, args, started):
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
             definition = prepare_inputs(repo, "revise", [source], research=state.get("research"))
+            if unread:  # The same planning goal goes on with the owner's new words.
+                replan_unread(root, repo, state, unread, source.resolve(), store)
+                definition = pending["definition"]
         else:
             if not pending and not state["plan"]:
                 raise ValueError("Önce init ile bir proje başlat")

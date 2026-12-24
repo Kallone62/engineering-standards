@@ -170,8 +170,10 @@ Karar belgesi ürünün kullanıcının zihnindeki şeklini onun sözleriyle anl
 - Kod yalnız denetçinin kanıtına bakar. Kayıp denen söz karar belgelerinde birebir geçmiyorsa denetçiden bir kez daha birebir kopyası istenir; yine geçmiyorsa plan kabul edilmez ve hüküm saklanmaz. Satır sonu, boşluk, harf büyüklüğü ve noktalama fark sayılmaz.
 - Hüküm, sorunun ve denetçiye gösterilenlerin özetiyle motorun proje dışındaki kaydında durur. Bunlar değişmedikçe yeniden sorulmaz; bir sorunun `yanit` alanı ve PLAN.md'nin Durum bölümü değişiklik sayılmaz.
 - Oturum açı denetçisinin yoluyla açılır: önce Claude, limiti doluysa veya kurulu değilse Codex. İkisi de doluysa motor ilk açılanı bekler; açılması on iki saatten uzaksa durur. Denetçi başka bir nedenle sonuç vermezse plan kabul edilmez ama biten planlama turu korunur: `run` yalnız okumayı yineler.
+- Okuma süreye sığmazsa karar belgeleri planın tamamıyla birlikte tek tek okunur ve sonuçlar birleşir. Bu okumalarda denetçi öteki karar belgelerini görmez; sözü sonradan başka bir belgede değişmişse eskisini de kayıp sayabilir. Tek başına da sığmayan belgenin adı iletide yazar.
+- Plan okunmayı beklerken ya da kayıp söz yüzünden dönmüşken kullanıcı `revise` ile söz ekleyebilir. Aynı planlama turu onun sözüyle yeniden açılır ve yeni plan yine okunur.
 - `project.py plan` hiçbir yerde denetçi açmaz; elle çalıştırıldığında da yalnız derler ve denetler. Bir sorunun cevabını işlemek bu yüzden okumaya takılmaz. İş sözleşmesini değiştiren plan zaten planlama turu ister ve orada okunur.
-- Önceden kurulmuş proje bu okumadan bir sonraki planlama turunda geçer. Bitmiş işler yeniden yapılmaz. Eski biçimdeki, elle yazılmış kayıtlar okunmaz. Bu okuma denetim modundan bağımsızdır.
+- Önceden kurulmuş proje bu okumadan bir sonraki planlama turunda geçer. Bitmiş işler yeniden yapılmaz. PLAN.md ve iş dosyası olmayan, elle yazılmış eski kayıtlar okunmaz; motorun bir kez okuduğu proje hep okunur. Bu okuma denetim modundan bağımsızdır.
 
 ### Bağımsız denetimin üç modu
 
