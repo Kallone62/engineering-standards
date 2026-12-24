@@ -26,7 +26,7 @@ from session_watch import stop_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 LANES = Path(__file__).resolve().with_name("worker_lanes.json")
-LIMITS = ("first_step_seconds", "silent_seconds", "total_seconds", "rest_seconds", "longest_rest_seconds")
+LIMITS = ("first_step_seconds", "silent_seconds", "rest_seconds", "longest_rest_seconds")
 UNFINISHED = ("new", "running", "waiting")
 # Windows passes the task on a command line of at most 32767 characters.
 TASK_LIMIT = 24000
@@ -188,8 +188,10 @@ def read_event(line):
     return None, ""
 
 
-def attempt(argv, env, cwd, log, limits):
-    """Run one lane. Return (outcome, message); only 'done' means it finished."""
+def attempt(argv, env, cwd, log, limits, left=float("inf")):
+    """Run one lane. Return (outcome, message); only 'done' means it finished.
+
+    A lane that keeps working is never cut, except when the caller's own time, `left` seconds, is over."""
     options = {} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, **options)
@@ -208,12 +210,12 @@ def attempt(argv, env, cwd, log, limits):
             while True:
                 now = time.monotonic()
                 due = min(latest + limits["silent_seconds" if working else "first_step_seconds"],
-                          started + limits["total_seconds"])
+                          started + left)
                 try:
                     raw = lines.get(timeout=max(0.01, due - now))
                 except queue.Empty:
-                    if time.monotonic() - started >= limits["total_seconds"]:
-                        return "too_long", "Toplam süre doldu"
+                    if time.monotonic() - started >= left:
+                        return "too_long", "Görevi verenin süresi doldu"
                     return "closed", "Hat ilerlemedi" if working else "Hat ilk adımı atmadı"
                 if raw is None:
                     break
@@ -294,8 +296,8 @@ def work(folder, record, limits, lanes):
         if lane["id"] in stuck | set(record["skip"]) or lane_state(folder).get(lane["id"], {}).get("until", 0) > time.time():
             continue
         # A caller with its own deadline gives the time after which no lane may work.
-        total = min(limits["total_seconds"], limits.get("stop_at", float("inf")) - time.time())
-        if total <= 0:
+        left = limits.get("stop_at", float("inf")) - time.time()
+        if left <= 0:
             break
         number = len(record["attempts"]) + 1
         branch = "worker/%s-%d" % (record["id"], number)
@@ -310,8 +312,7 @@ def work(folder, record, limits, lanes):
             note = "\n\n" + lane["not"] if lane.get("not") else ""
             argv, env = launch(lane, RULES + record["task"] + note, run)
             git(repo, "-c", "core.autocrlf=false", "worktree", "add", "--quiet", "-b", branch, str(tree), record["base"])
-            outcome, message = attempt(argv, env, tree, run / (str(number) + ".log"),
-                                       {**limits, "total_seconds": total})
+            outcome, message = attempt(argv, env, tree, run / (str(number) + ".log"), limits, left)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             outcome, message = "closed", str(exc)
         changed = [item[3:] for item in git(tree, "status", "--porcelain", "-z", "-uall", "--no-renames").split("\0")
