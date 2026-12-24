@@ -419,10 +419,9 @@ def build(repo, state):
             row["depends_on"] = [*row.get("depends_on", []), *added]
     outside = {}
     for item in bullets(plan.get("Kapsam dışı", "")):
-        found = re.match(r"`([^`]+)`\s*:\s*(.+)", item)
-        if not found:
-            raise ValueError(f"{PLAN}: Kapsam dışı satırı '- `karar yolu`: neden' olmalı.")
-        outside[found[1]] = found[2]
+        # Anything else said here is for the reader: which of the owner's words no job carries, and why.
+        if (found := re.match(r"`([^`]+)`\s*:\s*(.+)", item)) and found[1] in decisions:
+            outside[found[1]] = found[2]
     missing = set(decisions) - set(outside) - {name for row in rows.values() for name in row.get("karar_atiflari", [])}
     if missing:
         raise ValueError("Hiçbir işin göstermediği karar dosyası: " + ", ".join(sorted(missing)))
@@ -466,8 +465,9 @@ def build(repo, state):
     return record, targets, asked, entries, audit
 
 
-def compile_plan(repo, state=None):
+def compile_plan(repo, state=None, accept=lambda: None):
     record, targets, asked, entries, audit = build(repo, state or {})
+    accept()  # It raises when the plan is refused, before anything is written.
     path = path_in(repo, audit["spec"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(AUDIT, encoding="utf-8", newline="\n")

@@ -160,6 +160,17 @@ Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymada
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
+### Kullanıcının hiçbir sözü yolda kaybolmaz
+
+Karar belgesi ürünün kullanıcının zihnindeki şeklini onun sözleriyle anlatır. Orkestratör her işe bunun o işe düşen parçasını onun sözleriyle verir, ajanın çıkarımını öyle olduğunu belirterek verir, hiçbir işe vermediği sözü PLAN.md'de nedeniyle söyler. Bunun için bir işaret, etiket veya söz sayısı kuralı yoktur.
+
+- `project.py plan`, planı derledikten sonra ve kayıtları yazmadan önce ayrı, araçsız bir oturum açar (`project_words_review.py`). Oturum karar belgelerinin tamamını, PLAN.md'yi, iş dosyalarını ve soruları anlamı için okur ve tek soruya bakar: kullanıcının hangi sözü hiçbir işe ulaşmamış ve planda nedeni de söylenmemiş? Ajanın çıkarımının ulaşmaması bulgu değildir.
+- Bulgu varsa plan reddedilir ve kayıtlar eski hâliyle kalır. İleti her sözü alıntısı, belgesi ve nedeniyle gösterir. Söz ilgili işe yazılır ya da neden dışarıda kaldığı PLAN.md'de söylenir.
+- Kod yalnız denetçinin kanıtına bakar: alıntı karar belgelerinde geçmiyorsa o bulgu sayılmaz ve ekrana yazılır. Satır sonu, boşluk, harf büyüklüğü ve noktalama fark sayılmaz.
+- Hüküm, denetçiye gösterilenlerin özetiyle projenin dışında saklanır. Bunlar değişmedikçe yeniden sorulmaz; bir sorunun `yanit` alanı ve PLAN.md'nin Durum bölümü değişiklik sayılmaz.
+- Oturum açı denetçisinin yoluyla açılır: önce Claude, limiti doluysa veya kurulu değilse Codex. Hiçbiri sonuç vermezse plan kabul edilmez, aynı komut sonra yeniden çalıştırılır.
+- Önceden kurulmuş proje bu denetimden bir sonraki `plan` çağrısında geçer; o zamana kadar ve plan reddedilirse eski kayıtlarıyla yürür. Bitmiş işler yeniden yapılmaz. Bu okuma denetim modundan bağımsızdır.
+
 ### Bağımsız denetimin üç modu
 
 ```powershell

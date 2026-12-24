@@ -99,7 +99,7 @@ def schema(names):
             "properties": {"hukumler": {"type": "array", "items": row}}}
 
 
-def ask(repo, prompt, answer_schema):
+def ask(repo, prompt, answer_schema, system=SYSTEM):
     """One fresh session without commands or web: Claude, or Codex while Claude's subscription is full or it is not installed."""
     closed = []
     for harness in HARNESSES:
@@ -113,8 +113,8 @@ def ask(repo, prompt, answer_schema):
         if not reset:
             try:
                 if harness == "claude":
-                    return assurance.claude_call(executable, prompt, answer_schema, timeout=SECONDS, system=SYSTEM)
-                return assurance.codex_call(executable, SYSTEM + "\n\n" + prompt, answer_schema, timeout=SECONDS, tools=False)
+                    return assurance.claude_call(executable, prompt, answer_schema, timeout=SECONDS, system=system)
+                return assurance.codex_call(executable, system + "\n\n" + prompt, answer_schema, timeout=SECONDS, tools=False)
             except (OSError, ValueError):
                 reset = usage_limits.full_until(harness, repo, started)
                 if not reset:
