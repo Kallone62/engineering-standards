@@ -150,6 +150,7 @@ Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
 | Ara ve son denetimi yapan | Orkestratörle aynı geniş görünüm; bütün kararlar |
 
 - Orkestratör iş sözleşmesini kısa yazar: neyi ve neden, ne isteniyor, ne istenmiyor. Yöntemi işi yapan seçer. Ürünün görünüşünü belirleyen iş tasarım kararının tamamını okur.
+- İşi yapana karar belgelerinin tamamı gitmez: kendi iş dosyasındaki sözleri, ekran işinde gösterilen bölümleri ve belgelerin yolunu "gerekirse oku" diye görür. Karşılayamadığı sözü kaydına yazıp yazmadığı ona sorulur; denetçi işin dosyasındaki sözlerle çıktıyı sözleşme ölçütünde karşılaştırır. Önceki planlarda iş dosyası sözleri taşımıyorsa davranış aynı kalır: başlıksız gösterilen belge ekran işine bütün olarak gider, diğer iş sözleşmesinin okuttuğu belgeyi okur.
 - İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur. Uzunluğuna sınır yoktur, olduğu gibi sonrakine geçer; işi yapana, sonrakinin ondan neyi görebileceği [sorulur](#her-rol-işine-sorularla-bakar).
 - Her tamamlanan işten sonra orkestratör araçsız, kısa bir çağrıyla uyanır. Planı ve o işin kaydını okur, denetim yapmaz. Sıradaki işi seçer veya planı düzeltmeye karar verir. Kararları `status` çıktısında `orkestrator_kararlari` altında görünür.
 - Çağrı yanıtsız kalırsa yazılı plan sürer. Cevap bekleyen bir denetçi sorusu varsa tam planlama turu açılır.

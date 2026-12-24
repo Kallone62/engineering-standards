@@ -229,6 +229,12 @@ def source_path(base, name):
     return path if exact else None
 
 
+def decisions_at(repo, row):
+    """Where the owner's decisions stand; the job's own part of them is in its file, so nobody has to read them whole."""
+    names = row.get("karar_atiflari") or [item["path"] for item in decision_rows(repo, verify=False)]
+    return "Kullanıcının kararları: " + ", ".join(names) + ". Bu işe düşen kısmı bu mesajda; gerekirse oku."
+
+
 def given_source(row):
     """The part of an open source project the planner picked for this job, as its maker reads it."""
     return ["Bu iş için seçilen açık kaynak kısmı. Web'e çıkamazsın; elindeki bu bölüm ve gösterdiği proje dosyalarıdır, "
