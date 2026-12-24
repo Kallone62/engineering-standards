@@ -243,7 +243,8 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
         scope += ("\nThe runtime has supplied the exact integrity-checked shared engineering "
                   "standards below. Apply the requirements relevant to this task. They are supplied "
                   "directly; do not seek the user's unrelated global startup files or parent directories "
-                  "to rediscover them. Additional user-specific rules not supplied or observable "
+                  "to rediscover them, and do not open further shared principle documents that a startup "
+                  "file names. Additional user-specific rules not supplied or observable "
                   "remain unknown; never claim full compliance with unseen instructions. "
                   "An unavailable unrelated file is not itself a binding rule violation.\n"
                   "Shared engineering standards: " + json.dumps(standards, ensure_ascii=False))

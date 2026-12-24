@@ -6,7 +6,7 @@ keeps the full standards. A role only selects text; it never changes a gate.
 import json
 import os
 
-from hook_runtime import NAMES, antigravity_goal_context, render_context, selected_rules
+from hook_runtime import NAMES, antigravity_goal_context, render_context
 from review_findings import open_findings
 from write_guard import FILES_ENV
 
@@ -67,11 +67,12 @@ def antigravity_context(root):
     return "" if current_role() == JOB else antigravity_goal_context(root)
 
 
-def review_standards(root, standards):
-    """A job's reviewer gets the task and testing rules; setup and audits are judged by all of them."""
-    if current_role() != JOB:
+def review_standards(standards, native):
+    """A Project Engine reviewer gets the short task rules, never the long principles: it judges by the goal, the
+    decisions and its own instructions. Only that engine's sessions carry a desk; every other review keeps them all."""
+    if (native or {}).get("desk") is None:
         return standards
-    return {NAMES[-1]: standards[NAMES[-1]], "@testing": selected_rules(root, ["@testing"])}
+    return {NAMES[-1]: standards[NAMES[-1]]}
 
 
 def without_questions(feedback):

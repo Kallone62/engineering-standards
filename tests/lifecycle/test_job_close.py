@@ -7,11 +7,13 @@ from unittest.mock import patch
 import zlib
 
 import goal
+from install import NAMES
 import lifecycle as life
 from project_inputs import existing_files
 from project_modules import LIMIT, measure
 from project_orchestrator import RECORD_CHARS
 from project_review import strayed
+from review_findings import PRIOR_RULES
 from tests.lifecycle.fixture import LifecycleFixture
 
 RECORD = "is-kayitlari/is.md"
@@ -43,7 +45,7 @@ class JobClose(LifecycleFixture):
         self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
                                 "acceptance_criteria": {"whole": "app.txt v2"}}, 5, "claude", sys.executable)
         self.goal.update(status="running", attempt="1" * 64, prompt_format=4, onceki=existing_files(self.repo),
-                         desk={"kayit": RECORD, "yazabilir": ["app.txt", RECORD]}, **fields)
+                         **{"desk": {"kayit": RECORD, "yazabilir": ["app.txt", RECORD]}, **fields})
         goal.store(self.root, self.repo, self.goal)
         self.enterContext(patch.dict(os.environ, {goal.ENV: goal.GOAL_SESSION_SCOPE + self.goal["attempt"]}))
         self.payload["prompt"] = goal.prompt_for(self.goal)
@@ -63,6 +65,37 @@ class JobClose(LifecycleFixture):
         turn = life.load(self.path)
         life.submit(self.root, self.path.stem.removeprefix("turn-") + "." + turn["nonce"], {
             "decision_review": "Karar korunuyor.", "experience": "app.txt yazıldı.", "none": "Yeni bilgi yok."}, self.repo)
+
+    def reviewer_prompt(self, **fields):
+        """What a native reviewer would read for the request that the closing hook really built."""
+        self.prepare(**fields)
+        self.work()
+        with patch.object(life.assurance, "review", wraps=life.assurance.review) as review:
+            self.assertEqual(self.event("Stop"), {})
+        request = review.call_args.args[2]
+        with patch.object(life.assurance, "claude_call", side_effect=KeyboardInterrupt) as call, \
+                self.assertRaises(KeyboardInterrupt):
+            life.assurance.codex_review("claude", request, "key", kind="claude")
+        return call.call_args.args[1]
+
+    def assert_short(self, prompt):
+        self.assertIn("# " + NAMES[-1], prompt)
+        for text in (*NAMES[:2], "@testing", "<!-- excerpt:"):
+            self.assertNotIn(text, prompt)
+        # Its own instructions, the contract and the decisions are still its measure.
+        for text in ("Independent verifier, not author", "Managed goal:", PRIOR_RULES, "v2 yaz", "app.txt v2", "decisions.md"):
+            self.assertIn(text, prompt)
+        self.assertIn("Alan\\u0131 koru", prompt)
+
+    def test_the_reviewer_of_a_job_reads_no_long_principles(self):
+        self.assert_short(self.reviewer_prompt(role="is"))
+
+    def test_the_reviewer_of_an_audit_or_the_setup_reads_no_long_principles(self):
+        self.assert_short(self.reviewer_prompt(role=None))
+
+    def test_the_reviewer_of_a_goal_outside_the_project_engine_keeps_them_all(self):
+        prompt = self.reviewer_prompt(desk=None)
+        self.assertTrue(all("# " + name in prompt for name in NAMES))
 
     def test_unreviewed_work_still_passes_the_checks_and_never_looks_reviewed(self):
         self.prepare(review=False)

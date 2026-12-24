@@ -173,6 +173,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                         "message": f"{failure} ({details})" if details else failure})
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")
+        job = None
         # Said together with the checks: the agent has one correction in this session.
         if value.get("goal_binding") is not None:
             import goal
@@ -262,7 +263,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                        "task_scope": value.get("task_scope"),
                        "engineering_standards": {name: {"sha256": _storage.sha(text.encode("utf-8")),
                                                           "text": text}
-                                                 for name, text in review_standards(root, standards).items()}}
+                                                 for name, text in review_standards(standards, job).items()}}
             if existing_note is not None:
                 request["existing_note"] = _storage.existing_note_evidence(vault, existing_note, value["notes_before"])
             if goal_request is not None:

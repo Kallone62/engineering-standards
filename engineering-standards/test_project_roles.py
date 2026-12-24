@@ -47,16 +47,20 @@ class RoleContext(test_hooks.HookTests):
                     elif harness != "antigravity":
                         self.assertTrue(all("# " + name in text for name in NAMES))
 
-    def test_reviewer_and_antigravity_follow_the_role(self):
+    def test_antigravity_follows_the_role(self):
         self.install()
-        standards = dict.fromkeys(NAMES, "tam metin")
         with patch.dict(os.environ, {ROLE_ENV: ""}):
-            self.assertEqual(goal_roles.review_standards(self.root, standards), standards)
             self.assertIn("# " + NAMES[0], goal_roles.antigravity_context(self.root))
-        with patch.dict(os.environ, {ROLE_ENV: JOB}), patch.object(goal_roles, "selected_rules", return_value="test"):
-            self.assertEqual(goal_roles.review_standards(self.root, standards),
-                             {NAMES[-1]: "tam metin", "@testing": "test"})
+        with patch.dict(os.environ, {ROLE_ENV: JOB}):
             self.assertEqual(goal_roles.antigravity_context(self.root), "")
+
+    def test_every_project_engine_reviewer_gets_only_the_short_rules(self):
+        standards = {name: "metin " + name for name in NAMES}
+        short = {NAMES[-1]: standards[NAMES[-1]]}
+        for native in ({"role": JOB, "desk": {"kayit": "is.md"}}, {"role": None, "desk": {}}):  # A job; setup or an audit.
+            self.assertEqual(goal_roles.review_standards(standards, native), short)
+        for native in (None, {"role": None}):  # The user's own conversation; a goal the user started alone.
+            self.assertEqual(goal_roles.review_standards(standards, native), standards)
 
 
 @only_own_tests
