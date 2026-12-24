@@ -250,7 +250,11 @@ def research(plan):
 
 
 class LongMap(ValueError):
-    """Nothing is wrong with the map but its length."""
+    """Nothing is wrong with the map but its length; the sources it shows are known."""
+
+    def __init__(self, message, sources):
+        super().__init__(message)
+        self.sources = sources
 
 
 def read_map(base):
@@ -284,10 +288,11 @@ def read_map(base):
         wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
     if not shown:
         wrong.append("indirilen hiçbir kaynak gösterilmiyor")
+    sources = {source: source in shown for source in missing}
     if wrong:
-        only_long = len(text) > MAP_CHARS and len(wrong) == 1
-        raise (LongMap if only_long else ValueError)(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
-    return {source: source in shown for source in missing}
+        message = f"{MAP}: " + "; ".join(wrong[:30]) + "."
+        raise LongMap(message, sources) if len(text) > MAP_CHARS and len(wrong) == 1 else ValueError(message)
+    return sources
 
 
 def mapped(repo, state):

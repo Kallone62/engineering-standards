@@ -38,7 +38,7 @@ class Desk(unittest.TestCase):
         self.write("urun.py", "x = 1\n")
         self.write(QUEUE, json.dumps({"kararlar": [{"path": "karar.md", "sha256": sha_file(self.repo / "karar.md"), "source": None}]}))
         self.state = {key: value for key, value in PLANNING.items() if key != "harita"}
-        self.stored, self.prompts, self.limits, self.agents = [], [], [], []
+        self.stored, self.prompts, self.limits, self.agents, self.systems = [], [], [], [], []
         self.enterContext(patch.object(research, "note_limit", return_value=False))
 
     def git(self, *args):
@@ -64,6 +64,7 @@ class Desk(unittest.TestCase):
             self.assertEqual(executable, agent[0] + ".exe")
             self.agents.append((agent[0], bool(fetch)))
             self.prompts.append(prompt)
+            self.systems.append(system)
             self.limits.append(timeout)
             steps.pop(0)(folder)
             return {"not": "kısa not"}

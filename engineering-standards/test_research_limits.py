@@ -100,6 +100,44 @@ class Limits(Desk):
         self.gather(self.long, self.long, broken, self.rewrite(TEXT))
         self.assertIn("böyle bir satır yok", self.prompts[-1])
 
+    def test_a_short_map_shows_the_very_sources_of_the_long_one(self):
+        unfit = TEXT.index("## İşe yaramayanlar")
+        kasa, defter = TEXT.index("## https://github.com/ornek/kasa"), TEXT.index("## https://github.com/baska/defter")
+        for text, said in ((TEXT[:unfit], "düşen kaynak: site.org/belge"),
+                           (TEXT[:kasa] + TEXT[defter:], "düşen kaynak: github.com/ornek/kasa"),
+                           (TEXT.rstrip("\n") + "\n- `https://github.com/uydurma/depo`: yok\n", "haritada olmayan kaynak: github.com/uydurma/depo"),
+                           (TEXT[:kasa] + TEXT[defter:].rstrip("\n") + "\n- `https://github.com/ornek/kasa`: yok\n",
+                            "artık farklı görünen kaynak: github.com/ornek/kasa")):
+            with self.subTest(said):
+                with self.assertRaisesRegex(ValueError, f"kısaltma da yetmedi.*{said}.*--no-research"):
+                    self.gather(self.long, self.long, self.rewrite(text), self.rewrite(text))
+                self.assertIn(said, self.prompts[-1])
+                self.nothing_came()
+
+    def test_every_shortening_starts_from_the_whole_map(self):
+        seen = []
+
+        def step(after):
+            def run(folder):
+                seen.append((folder / MAP).read_text(encoding="utf-8"))
+                after(folder)
+            return run
+        for spoil in (lambda folder: (folder / MAP).unlink(), self.rewrite("# yarım\n")):
+            seen.clear()
+            self.gather(self.long, self.long, step(spoil), step(self.rewrite(TEXT)))
+            self.assertEqual(seen[0], seen[1])
+            self.assertGreater(len(seen[1]), research.plan_files.MAP_CHARS)
+        self.assertIn("harita", self.state)
+
+    def test_codex_is_told_its_limits_when_it_shortens_too(self):
+        self.gather(self.long, self.long, self.rewrite(TEXT))
+        self.assertNotIn(research.CODEX_SHORTEN_RULE, self.systems[-1])
+        (self.repo / MAP).unlink()
+        self.full(claude=1)
+        self.gather(self.long, self.long, self.rewrite(TEXT))
+        self.assertEqual(self.agents[-1], ("codex", False))
+        self.assertIn(research.CODEX_SHORTEN_RULE, self.systems[-1])
+
     def test_a_map_wrong_in_another_way_is_not_shortened(self):
         def both(folder):
             self.long(folder)
