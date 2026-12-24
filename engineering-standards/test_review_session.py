@@ -61,9 +61,10 @@ class CodexSession(unittest.TestCase):
         for tools in (True, False):
             with patch.object(review_session.subprocess, "run", side_effect=answer) as run:
                 review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA, tools=tools)
-            for closed in ('web_search="disabled"', "features.shell_tool=false", "features.apps=false"):
+            for closed in ('web_search="disabled"', *(f"features.{name}=false" for name in review_session.CODEX_TOOLS)):
                 self.assertEqual(closed in run.call_args.args[0], not tools)
             self.assertIn("read-only", run.call_args.args[0])
+        self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
 
 
 class ClaudeReviewer(unittest.TestCase):
