@@ -232,8 +232,8 @@ class ProjectApprovals(fixtures.ProjectFixture):
             return 0, "bekliyor"
         with patch.object(project_runtime, "wait_for_limit", side_effect=wait):
             self.assertEqual(self.init_command(harness="codex"), ("blocked", []))
-            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "Codex yalnız Claude doluyken.*yalnız codex.*--no-research")
-            state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600, "codex": time.time() + 7200}}
+            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "araştırma yalnız Claude ile.*yalnız codex.*--no-research")
+            state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600, "codex": time.time() + 7200, "antigravity": time.time() + 9000}}
             for first in ("claude", "codex"):  # The one that opens first.
                 state["limitler"][first] = time.time() + 1800
                 with patch.object(project_research, "note_limit", return_value=True), redirect_stdout(StringIO()) as said:
@@ -252,9 +252,9 @@ class ProjectApprovals(fixtures.ProjectFixture):
             return self.researched(agent, *rest)
 
         def note(state, harness, repo, since):
-            if harness == "claude":
+            if harness != "codex":
                 state.setdefault("limitler", {})[harness] = time.time() + 600
-            return harness == "claude"
+            return harness != "codex"
         with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
                 patch.object(project_runtime, "wait_for_limit", return_value=(0, "")) as wait:
             self.assertEqual(self.command("init", "--decisions", self.decision, "--reviewer", self.reviewer, "--orchestrator", "opus",

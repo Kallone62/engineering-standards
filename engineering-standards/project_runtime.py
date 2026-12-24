@@ -383,6 +383,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
             raise ValueError(f"{exc} Bağımsız inceleyici için native Codex de gerekli. {REVIEWER_HINT}") from exc
         raise
+    failed = []  # Tools that brought no research in this run.
     while True:
         restore_publish(root, repo, state)
         if state["setup"] is not None:
@@ -395,14 +396,14 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
                 check_tool(state, harness)
-                tool = researcher(repo, state)[0]
+                tool = researcher(repo, state, paths, failed)[0]
                 if state.get("limitler", {}).get(tool, 0) > time.time():
                     print(f"Araştırma {tool.capitalize()} limitini bekliyor.", NO_RESEARCH, flush=True)
                 waited, reason = wait_for_limit(root, repo, state, tool, store)
                 deadline += waited
                 if reason:
                     return stop_status(root, repo, state, deadline, "paused", f"{reason} {NO_RESEARCH}")
-                gather(root, repo, state, paths, deadline, store)
+                gather(root, repo, state, paths, deadline, store, failed)
                 continue  # Without a map the subscription was full: its equal goes on, or wait again.
         else:
             rows, final, opened = sync_plan(root, repo, state)
