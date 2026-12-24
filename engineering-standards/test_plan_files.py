@@ -94,10 +94,8 @@ Kasa tutan iki proje okundu.
 REJECTED = {"https://github.com/baska/defter (README, Kurulum)": "sürekli açık sunucu istiyor"}
 MAP = """# Kaynak haritası
 ## https://github.com/ornek/kasa
-lisans: MIT
 - `proje/.kaynaklar/kasa/src/toplam.js:2` | kuruş toplama | Tutarı kuruşa çevirip tam sayı olarak toplar.
 ## https://github.com/baska/defter
-lisans: MIT
 - `proje/.kaynaklar/defter/README.md:1` | gün sonu özeti | Günün kayıtlarını sunucuda toplayıp yazar.
 ## İşe yaramayanlar
 - `https://site.org/belge`: yalnız ekran görüntüsü var
@@ -410,23 +408,10 @@ class PlainPlan(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "içinde yok: github.com/baska/uydurma"):
             check(self.repo, state=PLANNING, setup=True)
 
-    def test_code_without_a_license_is_not_taken(self):
-        self.write("proje/PLAN.md", PLAN + SOURCES)
-        for said in ("lisans bulunamadı", "Lisans bulunamadı (README de söylemiyor)", "bulunamadı"):
-            text = MAP.replace("lisans: MIT", "lisans: " + said, 1).encode()
-            (self.repo / "proje/HARITA.md").write_bytes(text)
-            state = {**PLANNING, "harita": sha256(text).hexdigest()}
-            with self.subTest(said), self.assertRaisesRegex(ValueError, "lisansını göstermiyor.*https://github.com/ornek/kasa.*alınmadı: lisans"):
-                plan_files.compile_plan(self.repo, state)
-        self.write("proje/PLAN.md", PLAN + SOURCES.replace("alındı: tutarı", "alınmadı: lisans, tutarı") + "- hiçbiri: lisans yok\n")
-        plan_files.compile_plan(self.repo, state)
-        (self.repo / "proje/HARITA.md").write_bytes(MAP.encode())
+    def test_code_is_not_taken_from_a_source_that_was_not_downloaded(self):
         self.write("proje/PLAN.md", PLAN + SOURCES.replace("github.com/baska/defter", "site.org/belge").replace("alınmadı: sürekli", "alındı: sürekli"))
-        with self.assertRaisesRegex(ValueError, "lisansını göstermiyor.*site.org/belge"):  # Nothing of it was downloaded.
+        with self.assertRaisesRegex(ValueError, "indirilmiş dosya göstermiyor.*site.org/belge"):
             plan_files.compile_plan(self.repo, PLANNING)
-        asked = project_inputs.setup_definition("init", None, research=True)
-        for text in (asked["constraints"][0], asked["acceptance_criteria"]["arastirma"]):
-            self.assertIn("GPL, AGPL, LGPL", " ".join(text.split()))
 
     def test_a_map_shows_only_what_is_there_and_tells_every_mistake_at_once(self):
         path, entry = self.repo / "proje/HARITA.md", "`proje/.kaynaklar/kasa/src/toplam.js:2`"
@@ -439,7 +424,6 @@ class PlainPlan(unittest.TestCase):
                 ("## İşe yaramayanlar\n- `https://github.com/a/bir`: yok\n- `https://github.com/a/iki`: yok\n", "indirilen hiçbir kaynak gösterilmiyor"),
                 (MAP.replace(entry, "`disarida.js:1`"), "proje/.kaynaklar/ dışında yol: disarida.js"),
                 (MAP.replace(entry, "`proje/.kaynaklar/../../disarida.js`"), "Geçersiz proje yolu"),
-                (MAP.replace("lisans: MIT\n", "", 1), "github.com/ornek/kasa: eksik lisans satırı"),
                 (MAP.replace("- " + entry, "Bunu al: " + entry), "okunamayan satır: Bunu al.*eksik yerel dosya gösteren madde"),
                 (MAP.split("## https://github.com/baska")[0], "en az iki ayrı kaynak gerekli, 1 var"),
                 (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil"),
@@ -448,7 +432,7 @@ class PlainPlan(unittest.TestCase):
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
                 plan_files.read_map(self.repo)
         path.write_text(MAP.replace("toplam.js:2", "toplam.js:1-2"), encoding="utf-8")
-        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": "MIT", "github.com/baska/defter": "MIT", "site.org/belge": ""})
+        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": True, "github.com/baska/defter": True, "site.org/belge": False})
 
     def test_a_job_may_not_keep_pointing_at_a_source_that_new_research_removed(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)  # Names nothing the second job points at.

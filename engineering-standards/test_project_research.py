@@ -269,9 +269,9 @@ class Research(unittest.TestCase):
         self.assertTrue((outside / "gizli.txt").exists())
 
     def test_a_wrong_map_is_corrected_once_and_then_the_turn_stops(self):
-        wrong = lambda folder: self.work(folder, TEXT.replace("lisans: MIT\n", "", 1))
+        wrong = lambda folder: self.work(folder, TEXT.replace("toplam.js:2", "toplam.js:9"))
         self.gather(wrong, self.work)
-        self.assertIn("eksik lisans satırı", self.prompts[1])
+        self.assertIn("böyle bir satır yok", self.prompts[1])
         self.assertIn("harita", self.state)
         del self.state["harita"]
         (self.repo / MAP).unlink()

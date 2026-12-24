@@ -40,7 +40,7 @@ Aynı işi yapan açık kaynak çözümleri senden önce bir araştırma ajanı 
 - `https://<başka kaynak>` | `<okuduğun bölüm>` | alınmadı: <neden>
 ```
 
-Lisansı bulunamayan ya da türev işi aynı lisansla yayımlamayı şart koşan (GPL, AGPL, LGPL gibi) kaynaktan kod alma; yalnız fikrinden yararlan ve `alınmadı: lisans` diye yaz. Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan her parça için, onu yazacak işin dosyasına `## Kaynak` bölümü aç: kaynağın adresi ve lisansı, haritadaki yerel yol satır numarası olmadan `dosya: {SOURCES}/<yol>` satırıyla ya da kısa parçada çitli kod bloğu içinde kodun kendisi, ve neden alındığını söyleyen, `neden:` ile başlayan bir satır. İşe yarayan kadarını ver; tamamı işe yarıyorsa tamamını. Bir işte iki kaynak varsa ikisi için de yaz. İşi yapan web'e çıkamaz, elindeki yalnız bu bölüm ve gösterdiği dosyadır; hiçbir işe verilmeyen kaynak planı durdurur. Kaynağın düzeni planın bölünüşüyle çelişirse plan geçerlidir: kaynaktan yapı değil teknik alınır, birden çok işe yayılan kod işlere göre yeniden bölünür. {MAP} dosyasını değiştirme; dosya hiç yoksa kullanıcı araştırmayı kapatmıştır, bu bölümü atla.
+Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı` satırını da ekle. Alınan her parça için, onu yazacak işin dosyasına `## Kaynak` bölümü aç: kaynağın adresi, haritadaki yerel yol satır numarası olmadan `dosya: {SOURCES}/<yol>` satırıyla ya da kısa parçada çitli kod bloğu içinde kodun kendisi, ve neden alındığını söyleyen, `neden:` ile başlayan bir satır. İşe yarayan kadarını ver; tamamı işe yarıyorsa tamamını. Bir işte iki kaynak varsa ikisi için de yaz. İşi yapan web'e çıkamaz, elindeki yalnız bu bölüm ve gösterdiği dosyadır; hiçbir işe verilmeyen kaynak planı durdurur. Kaynağın düzeni planın bölünüşüyle çelişirse plan geçerlidir: kaynaktan yapı değil teknik alınır, birden çok işe yayılan kod işlere göre yeniden bölünür. {MAP} dosyasını değiştirme; dosya hiç yoksa kullanıcı araştırmayı kapatmıştır, bu bölümü atla.
 
 """
 
@@ -398,8 +398,7 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False):
                               "yoksa web aracınla kaynağı aç; iddia kaynakla veya planla "
                               "çelişiyorsa reddet. Kopya da web aracı da yoksa ya da kaynak açılamıyorsa bunu findings alanına yaz, yalnız "
                               "bu nedenle reddetme. İş dosyalarındaki Kaynak bölümünde alıntılanan kısım gösterilen kaynakta "
-                              "gerçekten var; açıp bak. Lisansı bulunamayan ya da türev işi aynı lisansla yayımlamayı şart koşan (GPL, AGPL, "
-                              "LGPL gibi) kaynaktan kod alındıysa reddet. "
+                              "gerçekten var; açıp bak. "
                               "project_setup.research_required false ise kullanıcı araştırmayı kapatmıştır, ölçüt geçer.")}
                              if research else {})}})
 

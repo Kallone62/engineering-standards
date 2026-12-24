@@ -250,9 +250,9 @@ def research(plan):
 
 
 def read_map(base):
-    """The sources of a research map with the license each one shows. Everything wrong is told at once, because its
+    """The sources of a research map and whether each was downloaded. Everything wrong is told at once, because its
     author gets one correction."""
-    text, wrong, missing, licenses, section = read(base, MAP), [], {}, {}, ""
+    text, wrong, missing, shown, section = read(base, MAP), [], {}, set(), ""
     if len(text) > MAP_CHARS:
         wrong.append(f"{len(text)} harf, en çok {MAP_CHARS} olmalı")
     for line in filter(str.strip, text.splitlines()):
@@ -261,12 +261,10 @@ def read_map(base):
             if not section:
                 wrong.append(f"başlık bir kaynak adresi değil: {line}")
             elif section != UNFIT:
-                missing.setdefault(section, {"lisans satırı", "yerel dosya gösteren madde"})
+                missing.setdefault(section, {"yerel dosya gösteren madde"})
+                shown.add(section)
         elif section == UNFIT and (found := re.fullmatch(r"- `([^`]+)` *: *\S.*", line)) and origin(found[1]):
             missing.setdefault(origin(found[1]), set())
-        elif section in missing and (found := re.match(r"lisans *: *(\S.*)", line, re.I)):
-            missing[section].discard("lisans satırı")
-            licenses[section] = "" if re.match(r"(lisans )?bulunamad[ıi]", found[1], re.I) else licenses.get(section, found[1])
         elif section in missing and (found := MAP_ENTRY.fullmatch(line.rstrip())):
             missing[section].discard("yerel dosya gösteren madde")
             if not found[1].startswith(SOURCES + "/"):
@@ -280,11 +278,11 @@ def read_map(base):
     wrong += [f"{source}: eksik {', '.join(sorted(parts))}" for source, parts in missing.items() if parts]
     if len(missing) < 2:
         wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
-    if not licenses:
+    if not shown:
         wrong.append("indirilen hiçbir kaynak gösterilmiyor")
     if wrong:
         raise ValueError(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
-    return {source: licenses.get(source, "") for source in missing}
+    return {source: source in shown for source in missing}
 
 
 def mapped(repo, state):
@@ -302,10 +300,9 @@ def from_map(repo, state, sources):
     if unknown:
         raise ValueError(f"{PLAN}: {RESEARCH} bölümündeki kaynak {MAP} içinde yok: {', '.join(sorted(unknown))}. "
                          "Yalnız haritadaki kaynakları yaz.")
-    unlicensed = [address for source, address in sources.items() if address and not known[source]]
-    if unlicensed:
-        raise ValueError(f"{PLAN}: {MAP} bu kaynağın lisansını göstermiyor, kodu alınamaz: {', '.join(unlicensed)}. "
-                         "Satırı 'alınmadı: lisans' diye yaz.")
+    absent = [address for source, address in sources.items() if address and not known[source]]
+    if absent:
+        raise ValueError(f"{PLAN}: {MAP} bu kaynaktan indirilmiş dosya göstermiyor, kodu alınamaz: {', '.join(absent)}.")
 
 
 def addresses(text):

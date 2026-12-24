@@ -19,10 +19,9 @@ Harita tam bu biçimdedir, en az iki ayrı kaynak, bunlardan en az biri indirilm
 ```
 # Kaynak haritası
 ## https://github.com/<sahip>/<depo>
-lisans: MIT
 - `$sources/<depo>/<yol>:<satır>` | <işlev> | <ne yaptığı ve nasıl çalıştığı, bir iki cümle>
 ## $unfit
 - `https://github.com/<sahip>/<depo>`: <eksik olan, olgu olarak: şu özelliği yok>
 ```
 
-Depodan tek dosya indirdiysen lisans dosyasını da indir ve aç; bulamadıysan `lisans: lisans bulunamadı` yaz. Bakıp ürüne uyan bir şey bulamadığın kaynak $unfit başlığına gider. Bitince not alanına en çok iki cümleyle neyi bulamadığını yaz.
+Bakıp ürüne uyan bir şey bulamadığın kaynak $unfit başlığına gider. Bitince not alanına en çok iki cümleyle neyi bulamadığını yaz.
