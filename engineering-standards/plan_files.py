@@ -419,10 +419,9 @@ def build(repo, state):
             row["depends_on"] = [*row.get("depends_on", []), *added]
     outside = {}
     for item in bullets(plan.get("Kapsam dışı", "")):
-        found = re.match(r"`([^`]+)`\s*:\s*(.+)", item)
-        if not found:
-            raise ValueError(f"{PLAN}: Kapsam dışı satırı '- `karar yolu`: neden' olmalı.")
-        outside[found[1]] = found[2]
+        # Anything else said here is for the reader: which of the owner's words no job carries, and why.
+        if (found := re.match(r"`([^`]+)`\s*:\s*(.+)", item)) and found[1] in decisions:
+            outside[found[1]] = found[2]
     missing = set(decisions) - set(outside) - {name for row in rows.values() for name in row.get("karar_atiflari", [])}
     if missing:
         raise ValueError("Hiçbir işin göstermediği karar dosyası: " + ", ".join(sorted(missing)))

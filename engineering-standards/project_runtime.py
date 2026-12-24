@@ -21,6 +21,7 @@ from project_repairs import JOB_KINDS, definition, independent, job_desk, reconc
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_research import NO_RESEARCH, check_tool, due, gather, researcher
 from project_workers import draft
+from project_words_review import words_reached
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
 
@@ -479,6 +480,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 if state["original_files"] is not None:
                     verify_existing(repo, state["original_files"])
                 check(repo, state=state)
+                reached, waited = words_reached(root, repo, state, native, store)
+                deadline += waited
+                if not reached:
+                    if requested_pause:
+                        return stop_status(root, repo, state, deadline, "paused")
+                    continue
                 goal.time_left(deadline)
                 approve_product(root, repo, state, native, store, deadline)
             # Stored together with the finished job, so a crash cannot lose the wake-up.

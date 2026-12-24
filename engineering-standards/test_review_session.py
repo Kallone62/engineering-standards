@@ -51,8 +51,9 @@ class ClaudeSession(unittest.TestCase):
     def test_failure_timeout_or_free_text_is_not_evidence(self):
         for answer in (reply({"structured_output": {"fixture": "pass"}}, 1), reply({"result": "pass"}),
                        subprocess.TimeoutExpired(["claude"], 1)):
-            with self.subTest(answer=answer), self.assertRaises(ValueError):
+            with self.subTest(answer=answer), self.assertRaises(ValueError) as caught:
                 self.call(answer)
+            self.assertEqual(isinstance(caught.exception, review_session.TimedOut), isinstance(answer, subprocess.TimeoutExpired))
 
 
 class CodexSession(unittest.TestCase):
@@ -67,6 +68,13 @@ class CodexSession(unittest.TestCase):
                 self.assertEqual(closed in run.call_args.args[0], not tools)
             self.assertIn("read-only", run.call_args.args[0])
         self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
+
+
+    def test_a_session_cut_off_by_its_time_limit_is_told_from_one_that_failed(self):
+        for answer, cut in ((subprocess.TimeoutExpired(["codex"], 1), True), (subprocess.CompletedProcess(["codex"], 1, b"", b""), False)):
+            with patch.object(review_session.subprocess, "run", side_effect=[answer]), self.assertRaises(ValueError) as caught:
+                review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA)
+            self.assertEqual(isinstance(caught.exception, review_session.TimedOut), cut)
 
 
 class ClaudeReviewer(unittest.TestCase):

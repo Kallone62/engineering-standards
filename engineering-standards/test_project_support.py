@@ -33,6 +33,9 @@ class ProjectTestSupport:
         os.environ.pop(goal.ENV, None)
         self.wake = self.enterContext(patch("project_orchestrator.ask", return_value={
             "plan": "surdur", "siradaki": [], "neden": "Plan sürüyor."}))
+        # The reader of a finished plan, without a model: every word reached a job.
+        self.words = self.enterContext(patch("project_words_review.ask", return_value={"sozler": [
+            {"soz": "Özet göstersin.", "belge": "x.md", "dayanak": "Özet.", "tasiyan": "proje/PLAN.md"}]}))
         self.reviewer = self.root / "reviewer.py"
         self.reviewer.write_text("# Independent reviewer fixture, not executed.\n", encoding="utf-8")
         self.native_executable = self.root / ("codex.exe" if os.name == "nt" else "codex")

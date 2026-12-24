@@ -99,9 +99,17 @@ def schema(names):
             "properties": {"hukumler": {"type": "array", "items": row}}}
 
 
-def ask(repo, prompt, answer_schema):
+class AllClosed(ValueError):
+    """No subscription is open; `opens` is the tool that opens first and when, or None when none is installed."""
+
+    def __init__(self, closed, opens):
+        super().__init__("açık abonelik yok: " + ", ".join(closed))
+        self.opens = opens
+
+
+def ask(repo, prompt, answer_schema, system=SYSTEM):
     """One fresh session without commands or web: Claude, or Codex while Claude's subscription is full or it is not installed."""
-    closed = []
+    closed, resets = [], []
     for harness in HARNESSES:
         try:
             executable = goal.native_path(harness)
@@ -113,14 +121,15 @@ def ask(repo, prompt, answer_schema):
         if not reset:
             try:
                 if harness == "claude":
-                    return assurance.claude_call(executable, prompt, answer_schema, timeout=SECONDS, system=SYSTEM)
-                return assurance.codex_call(executable, SYSTEM + "\n\n" + prompt, answer_schema, timeout=SECONDS, tools=False)
+                    return assurance.claude_call(executable, prompt, answer_schema, timeout=SECONDS, system=system)
+                return assurance.codex_call(executable, system + "\n\n" + prompt, answer_schema, timeout=SECONDS, tools=False)
             except (OSError, ValueError):
                 reset = usage_limits.full_until(harness, repo, started)
                 if not reset:
                     raise
+        resets.append((reset, harness))
         closed.append(f"{harness} limiti {time.strftime('%d.%m %H:%M', time.localtime(reset))} açılıyor")
-    raise ValueError("açık abonelik yok: " + ", ".join(closed))
+    raise AllClosed(closed, min(resets, default=None))
 
 
 def faults(sent, answer):
