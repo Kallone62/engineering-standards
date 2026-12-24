@@ -74,6 +74,10 @@ class CodexSession(unittest.TestCase):
             for closed in ('web_search="disabled"', *(f"features.{name}=false" for name in review_session.CODEX_TOOLS)):
                 expected = tools != "read" if closed == "features.shell_tool=false" else True
                 self.assertEqual(closed in run.call_args.args[0], tools is not True and expected)
+            # The user's own "allow" rules would run a command outside the sandbox, and it needs no secret variables.
+            for kept_out in ("--ignore-rules", "shell_environment_policy.ignore_default_excludes=false",
+                             'shell_environment_policy.exclude=["*PASSWORD*"]'):
+                self.assertEqual(kept_out in run.call_args.args[0], tools == "read")
             self.assertIn("read-only", run.call_args.args[0])
         self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
 

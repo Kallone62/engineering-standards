@@ -19,6 +19,10 @@ CODEX_FOLDER = ("--ignore-rules", *(part for option in (
     "features.apps=false", "features.plugins=false", "features.browser_use=false", "features.computer_use=false",
     "shell_environment_policy.ignore_default_excludes=false", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
     "sandbox_workspace_write.exclude_slash_tmp=true") for part in ("-c", option)))
+# A session that only reads needs its commands kept in the sandbox too: an "allow" rule of the user runs one outside it.
+# Codex itself leaves out names with KEY, SECRET or TOKEN when asked; PASSWORD is not on its list.
+CODEX_READ = ("--ignore-rules", "-c", "shell_environment_policy.ignore_default_excludes=false",
+              "-c", 'shell_environment_policy.exclude=["*PASSWORD*"]')
 CODEX_WEB = ("-c", 'web_search="cached"', "-c", "sandbox_workspace_write.network_access=true")
 CODEX_NO_WEB = ("-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false")
 CLAUDE_SYSTEM = ("You are an independent reviewer in a fresh read-only session. Read the project files you need with "
@@ -54,6 +58,8 @@ def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=N
             argv.extend([*CODEX_FOLDER, *(CODEX_WEB if web else CODEX_NO_WEB)])
         if sys.platform == "win32":
             argv.extend(["-c", 'windows.sandbox="elevated"'])
+        if tools == "read":
+            argv.extend(CODEX_READ)
         if tools is not True:
             argv.extend(["-c", 'web_search="disabled"'])
             for name in CODEX_TOOLS[1:] if tools == "read" else CODEX_TOOLS:
