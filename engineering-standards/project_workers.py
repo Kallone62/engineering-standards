@@ -10,7 +10,7 @@ import goal
 from clean_session import DOCS, chosen
 from project_modules import RULE
 from project_orchestrator import RECORD, record_path
-from project_plan import decision_rows, document, path_in, read_json, sha_file
+from project_plan import SOURCES, decision_rows, document, given_source, path_in, read_json, saved_paths, sha_file
 import workers
 
 ORDINARY = ("kolay", "orta")
@@ -39,13 +39,20 @@ def kept_private(root, repo, state):
     return "müşteri projesi" if any(name in text for name in names) else ""
 
 
-def capture_tree(repo):
-    """Commit the current files on no branch; the owner's index and history stay as they are."""
+def sources_of(row):
+    """The downloaded files this job was given."""
+    return [name for name in saved_paths(row.get("kaynak", "")) if name.startswith(SOURCES + "/")]
+
+
+def capture_tree(repo, sources=()):
+    """Commit the current files on no branch; the owner's index and history stay as they are.
+
+    Git ignores downloaded sources, so the ones this job was given are named."""
     with tempfile.TemporaryDirectory() as folder:
         env = {**os.environ, **IDENTITY, "GIT_INDEX_FILE": str(Path(folder) / "index")}
 
         def git(*args, check=True):
-            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", *args], env=env, check=check,
+            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], env=env, check=check,
                                   capture_output=True, text=True, encoding="utf-8").stdout.strip()
 
         head = git("rev-parse", "--verify", "--quiet", "HEAD", check=False)
@@ -53,12 +60,14 @@ def capture_tree(repo):
             git("read-tree", head)
         git("add", "-A")
         git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
+        if sources:
+            git("add", "-f", "--", *(":(literal)" + name for name in sources))
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
 
 
 def task_text(repo, row, record):
     target = read_json(repo, row["hedef"])
-    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip()]
+    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip(), *given_source(row)]
     if row.get("karar_atiflari"):
         lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
     if target["constraints"]:
@@ -132,7 +141,7 @@ def draft(root, repo, state, row, native, deadline, store):
             # At least half of the remaining time stays for the review and a possible repair.
             limits = {**limits, "stop_at": time.time() + goal.time_left(deadline) / 2}
             record = workers.start(root, repo, task_text(repo, row, record_name), [], limits, lanes, step=workers.work,
-                                   base=capture_tree(repo), run=run)
+                                   base=capture_tree(repo, sources_of(row)), run=run)
             entry["denemeler"] = [{key: item.get(key) for key in ("lane", "outcome", "seconds")}
                                   for item in record["attempts"]]
             if record["status"] == "review":

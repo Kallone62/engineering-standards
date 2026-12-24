@@ -23,7 +23,7 @@ Neden bu işler ve bu sıra: bir iki cümle.
 
 Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. Küçük tut: hazır test aracı varsa onu kullan, yoksa prototipin açıldığını ve ana işini yaptığını sınayan tek kısa kontrol yaz; dosyasını bu oturumda oluştur. Ölçeceği parça henüz yoksa bunu yazıp geçsin. Kapsam dışı yalnız gerekirse yazılır. Durum bölümünü son denetim ekler.
 
-## proje/isler/01_prototip.md
+$research## proje/isler/01_prototip.md
 
 ```
 ---
@@ -53,7 +53,7 @@ Ne istendiği ve özellikle neyin istenmediği.
 - duzelt: kullanıcının göreceği sonuç
 ```
 
-Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. İşi yapan ajan web'e çıkamaz; işin dayandığı dış bilgi (tarih, fiyat, mevzuat, bir servisin adresi ve alanları) iş dosyasına yazılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
 
 **Ekran.** Kullanıcının göreceği veya dokunacağı bir şey yapan her işe `ekran: evet`, diğerlerine `ekran: hayir` yaz; yazılmazsa plan derlenmez. Ekran işinde Kullanıcının sözleri bölümü, görünüş ve kullanım sözlerinin durduğu karar dosyasını ve bölüm başlığını gösterir; birden çok satır olabilir, başlık yazılmazsa dosyanın tamamı alınır. Kullanıcının örnek görsellerini de `yol` ile ekle. Motor bu sözleri işi yapana ve denetçiye aynen verir, playwright'ı açar ve şunu ölçüt yapar: ekran telefon ve bilgisayar genişliğinde, ürünün dillerinde açıldı, görüntüsüne bakıldı, bu sözlerle karşılaştırıldı. Bunları özetleme, Bitti'ye yeniden yazma. Bu bölüm yalnız ekran işinde bulunur.
 

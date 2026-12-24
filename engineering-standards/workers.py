@@ -238,7 +238,7 @@ def attempt(argv, env, cwd, log, limits):
 
 def git(repo, *args):
     # A project's own checkout hooks must not run for a temporary worktree.
-    result = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(repo), *args],
+    result = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, "-c", "core.longpaths=true", "-C", str(repo), *args],
                             capture_output=True, check=False)
     if result.returncode:
         raise ValueError("git %s failed: %s" % (args[0], result.stderr.decode("utf-8", "replace").strip()))

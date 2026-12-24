@@ -13,7 +13,7 @@ import owner_words
 import project
 from project_inputs import decisions_digest, write_json
 from project_plan import registry
-from project_runtime import load
+from project_runtime import load, snapshot
 from test_project_support import angle_reader, angles_section
 
 
@@ -62,10 +62,10 @@ class UnderstandingGate(unittest.TestCase):
     def files(self, *files):
         return self.run_command("understand", "close", "--step", "ornek", "--files", *files)
 
-    def init(self, *extra):
+    def init(self, *extra, research=("--no-research",)):
         """Whether the installation was reached; the engine itself does not run here."""
         with patch.object(project, "drive", return_value={"status": "paused"}) as drive:
-            self.run_command("init", "--decisions", self.decision, "--minutes", "5", *extra)
+            self.run_command("init", "--decisions", self.decision, "--minutes", "5", *research, *extra)
         return drive.called
 
     def status_note(self):
@@ -123,6 +123,52 @@ class UnderstandingGate(unittest.TestCase):
         with redirect_stderr(StringIO()) as errors:
             self.run_command("plan")
         return errors.getvalue()
+
+    def test_a_new_project_is_planned_with_research_until_the_user_switches_it_off(self):
+        shown = lambda: snapshot(self.repo, load(self.root, self.repo))["arastirma"]
+        self.assertEqual(shown(), "kapali")  # Nothing chosen: a project installed before the option.
+        self.tell()
+        self.guess()
+        self.no_example()
+        self.assertTrue(self.init(research=()))
+        self.assertEqual(shown(), "acik")
+        self.assertIn("arastirma", load(self.root, self.repo)["setup"]["definition"]["acceptance_criteria"])
+        with self.assertRaisesRegex(ValueError, "planlamada araştırma açık"):
+            self.plan("01_ozet")
+        self.assertTrue(self.init())  # The interrupted setup goes on although the choice changed.
+        self.assertEqual(shown(), "kapali")
+        self.assertEqual(self.plan("01_ozet", show=("01_ozet",)), "")
+        self.assertTrue(self.init(research=()))
+        self.assertEqual(shown(), "kapali")
+
+    def test_a_setup_begun_before_the_option_is_never_switched_on_by_itself(self):
+        self.tell()
+        self.guess()
+        self.no_example()
+        self.assertTrue(self.init())
+        state = load(self.root, self.repo)
+        del state["research"]  # As an older engine left it.
+        project.store(self.root, self.repo, state)
+        self.assertTrue(self.init(research=()))
+        with patch.object(project, "drive", return_value={"status": "paused"}):
+            self.run_command("run", "--minutes", "5")
+        self.assertNotIn("research", load(self.root, self.repo))
+        self.assertEqual(self.plan("01_ozet", show=("01_ozet",)), "")
+
+    def test_an_early_stop_keeps_the_choice_and_a_managed_agent_cannot_change_it(self):
+        with self.assertRaisesRegex(ValueError, "Kullanıcıyı anlama adımları"):
+            self.init()
+        self.assertIs(load(self.root, self.repo)["research"], False)
+        with self.assertRaisesRegex(ValueError, "Kullanıcıyı anlama adımları"):
+            self.init("--at", "03:00", research=("--research",))
+        self.assertIs(load(self.root, self.repo)["research"], True)
+        with self.assertRaisesRegex(ValueError, "Kullanıcıyı anlama adımları"):
+            self.init("--at", "03:00")
+        self.assertIs(load(self.root, self.repo)["research"], False)
+        with patch.object(project.goal, "check_controller_entry", side_effect=ValueError("managed goal")), \
+                self.assertRaisesRegex(ValueError, "managed goal"):
+            self.run_command("run", "--minutes", "5", "--research")
+        self.assertIs(load(self.root, self.repo)["research"], False)
 
     def test_only_a_whole_fixed_message_is_a_full_approval(self):
         for message in ("tam olarak bu", "onaylıyorum", "  Tam olarak bu!! ", "ONAYLIYORUM.", "Onayliyorum", "TAM OLARAK BU…"):

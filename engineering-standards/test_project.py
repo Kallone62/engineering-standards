@@ -364,7 +364,7 @@ class ProjectRun(ProjectFixture):
     def test_init_and_revise_use_same_setup_and_owner_budget(self):
         decision = self.write(DECISION, "# Tasarım\nÜrün özet göstersin.\n")
         self.understood(decision)
-        args = project.parser().parse_args(["init", "--decisions", str(decision),
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(decision),
                                            "--harness", "codex", "--minutes", "2"])
         def setup(root, repo, native, deadline):
             if self.is_setup_attempt(native):
@@ -405,7 +405,7 @@ class ProjectRun(ProjectFixture):
         source = self.write("mevcut düzen/eski.py", "DATA = 1\n")
         agents = self.write("AGENTS.md", "# Mevcut proje\n\nBu düzeni koru.\n")
         original = agents.read_bytes()
-        args = project.parser().parse_args(["init", "--decisions", str(decision),
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(decision),
                                             "--harness", "codex", "--minutes", "2"])
         def setup(root, repo, native, deadline):
             if self.is_setup_attempt(native):
@@ -447,7 +447,7 @@ class ProjectRun(ProjectFixture):
         decision = self.write(DECISION, "Ürün özeti göster.\n")
         self.understood(decision)
         existing = self.write("mevcut/ürün.py", "DATA = 1\n")
-        args = project.parser().parse_args(["init", "--decisions", str(decision),
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(decision),
                                             "--harness", "codex", "--minutes", "2"])
         def unsafe_setup(root, repo, native, deadline):
             if self.is_setup_attempt(native):

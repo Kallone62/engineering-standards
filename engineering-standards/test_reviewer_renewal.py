@@ -41,7 +41,7 @@ class ReviewerRenewal(fixtures.ProjectFixture):
     def invoke(self, action, reviewer=None, stop=None):
         args = [action, "--harness", "codex", "--minutes", "2"]
         if action == "init":
-            args.extend(["--decisions", str(self.decision)])
+            args.extend(["--no-research", "--decisions", str(self.decision)])
             if reviewer:
                 args.extend(["--reviewer", str(reviewer)])
 

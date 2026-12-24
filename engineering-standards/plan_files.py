@@ -4,16 +4,17 @@ The plan follows ICM: one screen that points to the jobs, and one file per job t
 everything about it. Each fact is written once, by the orchestrator, for a reader. The queue,
 goals, ownership, questions and the final audit are derived from it and never written by hand.
 """
+from itertools import groupby
 from pathlib import PurePosixPath
 import re
 import shlex
 import sys
 
-from clean_session import BROWSER, DOCS, connectors
+from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
-from project_inputs import write_json
-from project_plan import (QUEUE, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
-                          read_json, registry)
+from project_inputs import researching, write_json
+from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
+                          read_json, registry, saved_paths, sha_file, source_path)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
 FINAL = "son-denetim"
@@ -21,6 +22,17 @@ TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
 FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
+RESEARCH, EXCERPT = "Araştırma", "Kaynak"
+SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
+ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[^\W\d][\w-]*)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
+RAW_FILES = "raw.githubusercontent.com"
+CODE_HOSTS = ("github.com", RAW_FILES, "gitlab.com", "bitbucket.org", "codeberg.org")
+NOT_OWNERS = ("topics", "orgs", "search", "explore", "marketplace", "trending", "collections", "sponsors", "features", "users")
+SOURCE_FORM = ("Her kaynak ayrı satırda: '- `https://...` | `okunan dosya veya bölüm` | alındı: ne' ya da "
+               "'... | alınmadı: neden'.")
+UNFIT = "İşe yaramayanlar"
+MAP_CHARS = 20_000  # About 200 lines: the planner reads the whole map, and only the map.
+MAP_ENTRY = re.compile(r"- `([^`]+?)(?::(\d+)(?:-\d+)?)?` *\| *[^|]*[^|\s] *\| *\S.*")
 AUDIT = """# Son denetim
 
 Bitmiş ürünü ilk kez gören biri gibi aç, kullan ve kullanıcının kararlarıyla karşılaştır. Ürünü değiştirme.
@@ -163,6 +175,9 @@ def job(repo, name, old, decisions):
     row.update({field: labels[field] for field in ("yapan", "dusunme", "denetim") if field in labels})
     row.update({target: [item.strip() for item in labels[field].split(",") if item.strip()]
                 for field, target in LISTS.items() if field in labels})
+    if WEB in row.get("araclar", []) and WEB not in old.get(key, {}).get("araclar", []):
+        raise ValueError(f"{name}: işi yapana web verilmez; araclar alanından web'i çıkar, işin gerektirdiği dış bilgiyi iş "
+                         "dosyasına yaz.")
     # Jobs planned before the screen label keep running without it.
     row.update(labelled(repo, name, labels, parts, decisions, required="ekran" in old.get(key, {"ekran": None})))
     if row.get("ekran"):
@@ -184,6 +199,177 @@ def before(rows, key):
     return seen
 
 
+def origin(address):
+    """What makes two addresses one source: the repository on a code host, the page elsewhere. Empty when it is no address."""
+    found = ADDRESS.fullmatch(address)
+    if not found:
+        return ""
+    host, parts = found[1].casefold(), [part for part in found[2].casefold().split("/") if part]
+    if host in CODE_HOSTS:
+        if len(parts) < 2 or parts[0] in NOT_OWNERS:
+            return ""
+        host, parts = "github.com" if host == RAW_FILES else host, parts[:2]
+    return "/".join([host, *parts]).removesuffix(".git")
+
+
+def research(plan):
+    """What was read before planning, as the alternatives of the decisions it led to, and the address of each source
+    something was taken from. Only the trace can be checked here."""
+    if RESEARCH not in plan:
+        raise ValueError(f"{PLAN}: planlamada araştırma açık ama '## {RESEARCH}' bölümü bulunamadı; başlık satırı tam olarak "
+                         f"'## {RESEARCH}' olmalı. {SOURCE_FORM}")
+    taken, rejected, sources, nothing = [], {}, {}, False
+
+    def reject(name, reason):
+        rejected[name] = "; ".join(dict.fromkeys(filter(None, (rejected.get(name), reason))))
+    for item in bullets(plan[RESEARCH]):
+        if scratch := re.fullmatch(r"hi[çc]biri *: *(.+)", item, re.I):
+            nothing = True
+            reject("İncelenen kaynaklardan parça almak", scratch[1])
+            continue
+        found = SOURCE.fullmatch(item)
+        source = origin(found[1].strip()) if found else ""
+        if not source:
+            raise ValueError(f"{PLAN}: {RESEARCH} bölümünde okunamayan satır: {item}. {SOURCE_FORM}")
+        sources.setdefault(source, "")
+        name = f"{found[1].strip()} ({found[2].strip()})"
+        if "mad" in found[3].casefold():
+            reject(name, found[4])
+        else:
+            taken.append(f"{name}: {found[4]}")
+            sources[source] = found[1].strip()
+    if len(sources) < 2:
+        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, {len(sources)} var. Aynı deponun "
+                         f"dosyaları tek kaynaktır. {SOURCE_FORM}")
+    if bool(taken) == nothing:
+        raise ValueError(f"{PLAN}: {RESEARCH} bölümünde ya en az bir kaynak 'alındı' olmalı ya da hiçbirinden bir şey "
+                         "alınmadıysa '- hiçbiri: neden sıfırdan yazıldığı' satırı bulunmalı; ikisi birlikte olmaz.")
+    if rejected:
+        return {"elenen_secenekler": rejected}, sources
+    return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}, sources
+
+
+class LongMap(ValueError):
+    """Nothing is wrong with the map but its length; the sources it shows are known."""
+
+    def __init__(self, message, sources):
+        super().__init__(message)
+        self.sources = sources
+
+
+def read_map(base):
+    """The sources of a research map and whether each was downloaded. Everything wrong is told at once, because its
+    author gets one correction."""
+    text, wrong, missing, shown, section = read(base, MAP), [], {}, set(), ""
+    if len(text) > MAP_CHARS:
+        wrong.append(f"{len(text)} harf, en çok {MAP_CHARS} olmalı")
+    for line in filter(str.strip, text.splitlines()):
+        if heading := re.fullmatch(r"## +(.*\S)\s*", line):
+            section = heading[1] if heading[1] == UNFIT else origin(heading[1].strip("`<>"))
+            if not section:
+                wrong.append(f"başlık bir kaynak adresi değil: {line}")
+            elif section != UNFIT:
+                missing.setdefault(section, {"yerel dosya gösteren madde"})
+        elif section == UNFIT and (found := re.fullmatch(r"- `([^`]+)` *: *\S.*", line)) and origin(found[1]):
+            missing.setdefault(origin(found[1]), set())
+        elif section in missing and (found := MAP_ENTRY.fullmatch(line.rstrip())):
+            missing[section].discard("yerel dosya gösteren madde")
+            shown.add(section)
+            if not found[1].startswith(SOURCES + "/"):
+                wrong.append(f"{SOURCES}/ dışında yol: {found[1]}")
+            elif not (path := source_path(base, found[1])) or not path.is_file():
+                wrong.append(f"dosya yok: {found[1]}")
+            elif found[2] and not 1 <= int(found[2]) <= len(path.read_bytes().splitlines()):
+                wrong.append(f"dosyada böyle bir satır yok: {found[1]}:{found[2]}")
+        elif not line.startswith("# "):
+            wrong.append(f"okunamayan satır: {line[:200]}")
+    wrong += [f"{source}: eksik {', '.join(sorted(parts))}" for source, parts in missing.items() if parts]
+    if len(missing) < 2:
+        wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
+    if not shown:
+        wrong.append("indirilen hiçbir kaynak gösterilmiyor")
+    sources = {source: source in shown for source in missing}
+    if wrong:
+        message = f"{MAP}: " + "; ".join(wrong[:30]) + "."
+        raise LongMap(message, sources) if len(text) > MAP_CHARS and len(wrong) == 1 else ValueError(message)
+    return sources
+
+
+def mapped(repo, state):
+    """The sources of the map as the research session left it; nobody else may write one."""
+    path = path_in(repo, MAP)
+    if not path.is_file() or sha_file(path) != state.get("harita"):
+        raise ValueError(f"Planlamada araştırma açık ama araştırma oturumunun yazdığı {MAP} yok ya da sonradan değişti.")
+    return read_map(repo)
+
+
+def from_map(repo, state, sources):
+    """The planner has no web, so it cannot have read a source the map does not show."""
+    known = mapped(repo, state)
+    unknown = sources.keys() - known.keys()
+    if unknown:
+        raise ValueError(f"{PLAN}: {RESEARCH} bölümündeki kaynak {MAP} içinde yok: {', '.join(sorted(unknown))}. "
+                         "Yalnız haritadaki kaynakları yaz.")
+    absent = [address for source, address in sources.items() if address and not known[source]]
+    if absent:
+        raise ValueError(f"{PLAN}: {MAP} bu kaynaktan indirilmiş dosya göstermiyor, kodu alınamaz: {', '.join(absent)}.")
+
+
+def addresses(text):
+    """Every address in a text, bare, quoted, emphasised or in a Markdown link."""
+    found = [*re.findall(r"https?://[^\s`<>|'’\"“”\[\]()]+", text), *re.findall(r"https?://[^\s`<>|'’\"“”\[\]]+", text)]
+    return {origin(address.rstrip(".,;:!?*_)")) for address in found} | {origin(address) for address in found}
+
+
+def check_excerpt(name, text, wanted):
+    """A job that builds on someone's code holds what it needs of it, or says where in the project it was saved."""
+    lines = list(markdown_lines(need(name, sections(text), EXCERPT)))
+    parts = [kind for kind, run in groupby(lines, lambda item: "kod" if not item[1] else ">" if item[0].startswith(">") else "")
+             if kind and any(line.strip(" >") and not line.lstrip().startswith(("```", "~~~")) for line, _ in run)]
+    prose = "\n".join(line for line, outside in lines if outside)
+    saved = saved_paths(prose)
+    missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
+    if len(parts) + len(saved) < len(wanted):
+        missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
+    if len(re.findall(r"^(?:[-*] +)?neden *: *\S", prose, re.I | re.M)) < len(wanted):
+        missing.append("neden alındığı (her kaynak için 'neden: ...' satırı)")
+    if missing:
+        raise ValueError(f"{name}: '## {EXCERPT}' bölümünde eksik: {'; '.join(missing)}.")
+
+
+def handed_out(repo, sources, rows):
+    """What was taken reaches the job that builds it, as text in its own file. Finished jobs are left as they are."""
+    texts = {name: read(repo, name) for name in files(repo, JOBS)}
+    given = {name: {source: address for source, address in sources.items() if address and source in addresses(text)}
+             for name, text in texts.items()}
+    lost = [address for source, address in sources.items() if address and not any(source in row for row in given.values())]
+    if lost:
+        raise ValueError(f"{PLAN}: 'alındı' denen kaynak hiçbir işe verilmemiş: {', '.join(lost)}. Parçayı yazacak işin {JOBS} "
+                         f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini, alınacak kısmı ve nedenini yaz.")
+    finished = {row["spec"] for row in rows if row.get("durum") == "tamamlandi"}
+    for name in sorted(given.keys() - finished):
+        # Research may have replaced the sources of a job whose plan no longer names them.
+        for path in saved_paths(sections(texts[name]).get(EXCERPT, "")):
+            if not source_path(repo, path):
+                raise ValueError(f"{name}: '## {EXCERPT}' bölümündeki dosya {SOURCES}/ altında bulunamadı: {path}. "
+                                 "Yolu haritadaki gibi, harfi harfine yaz; kaynak artık kullanılmıyorsa bölümü sil.")
+        if given[name]:
+            check_excerpt(name, texts[name], given[name])
+
+
+def studied_sources(plan, state):
+    """Only a planning turn that was asked for research is refused without it."""
+    if researching(state):
+        return research(plan)[0]
+    if state.get("research") and not state.get("setup"):
+        try:
+            return research(plan)[0]
+        except ValueError as exc:
+            if RESEARCH in plan:  # The accepted decisions stay as they are.
+                print(f"Uyarı: {RESEARCH} bölümü okunamadığı için kararlara işlenmedi. {exc}", file=sys.stderr)
+    return None
+
+
 def digest(repo):
     """The plan without its status section, which the audit fills in at the end."""
     plan = sections(read(repo, PLAN))
@@ -191,28 +377,41 @@ def digest(repo):
     return goal.json_hash([plan, {name: read(repo, name) for name in (*files(repo, JOBS), *files(repo, QUESTIONS))}])
 
 
-def choice(entries, topic, text, targets, decisions):
+def choice(entries, topic, text, targets, decisions, studied=None):
     """Verified reasons are never rewritten; a changed one replaces the last by reference."""
     last = next((entry for entry in reversed(entries) if entry["konu"] == topic), None)
-    if last and last["karar"] == text and not set(last["hedefler"]) - set(targets):
+    if (last and last["karar"] == text and not set(last["hedefler"]) - set(targets)
+            and all(last.get(key) == value for key, value in (studied or {}).items())):
         return entries
     entry = {"id": f"{topic}-{sum(item['konu'] == topic for item in entries) + 1}", "konu": topic, "karar": text,
              "gerekce": f"Nedeni {PLAN} içinde kararla birlikte yazıldı.", "hedefler": targets, "karar_atiflari": decisions,
-             "elenen_secenekler": {}, "secenek_yok_gerekcesi": "Sade planda yalnız seçilen yol ve nedeni yazılır."}
+             **(studied or {"elenen_secenekler": {},
+                            "secenek_yok_gerekcesi": "Sade planda yalnız seçilen yol ve nedeni yazılır."})}
     return [*entries, {**entry, **({"gecersiz_kildigi": [last["id"]]} if last else {})}]
 
 
-def build(repo):
+def build(repo, state):
     """Everything the engine needs, worked out in memory first so a mistake writes nothing."""
     record, plan = registry(repo), sections(read(repo, PLAN))
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
+    studied = studied_sources(plan, state)
     old = {row["id"]: row for row in record.get("sira", [])}
     built = [job(repo, name, old, decisions) for name in files(repo, JOBS)]
     if not built:
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
+    if researching(state):
+        sources = research(plan)[1]
+        from_map(repo, state, sources)
+        handed_out(repo, sources, old.values())
+    for key, row in rows.items():
+        text, before_now = sections(read(repo, row["spec"])).get(EXCERPT), old.get(key)
+        # A contract that is finished, or already accepted outside a planning turn, does not change by itself.
+        if text and (not before_now or before_now.get("kaynak")
+                     or state.get("setup") and before_now.get("durum") != "tamamlandi"):
+            row["kaynak"] = text
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
         added = [name for name in old.get(key, {}).get("depends_on", []) if name in repairs]
@@ -256,7 +455,7 @@ def build(repo):
     entries = read_json(repo, ledger) if path_in(repo, ledger).exists() else []
     everything = [*repairs, *rows, FINAL]
     for topic, title in (("proje_duzeni", "Düzen"), ("is_bolumu", "Bölme")):
-        entries = choice(entries, topic, plan[title], everything, decisions)
+        entries = choice(entries, topic, plan[title], everything, decisions, studied)
     status = lambda row: {**row, **({"durum": old[row["id"]]["durum"]} if "durum" in old.get(row["id"], {}) else {})}
     record.update(
         kayitlar={"sorular": f"{MADE}/sorular.json", "bulgular": f"{MADE}/bulgular.json",
@@ -267,8 +466,8 @@ def build(repo):
     return record, targets, asked, entries, audit
 
 
-def compile_plan(repo):
-    record, targets, asked, entries, audit = build(repo)
+def compile_plan(repo, state=None):
+    record, targets, asked, entries, audit = build(repo, state or {})
     path = path_in(repo, audit["spec"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(AUDIT, encoding="utf-8", newline="\n")
@@ -292,15 +491,23 @@ def check_words(repo, row, decisions):
         document(repo, path, section)
 
 
-def verify(repo, record):
+def verify(repo, record, state=None):
     decisions = [row["path"] for row in record["kararlar"]]
     for row in record["sira"]:
         if row.get("ekran"):
             check_words(repo, row, decisions)
+    researched = researching(state or {})
     if record.get("plan_ozeti") is None:
+        if researched:
+            raise ValueError(f"Planlamada araştırma açık; araştırma yalnız {PLAN} dosyasından project.py plan ile üretilen "
+                             "planda denetlenir. Eski biçimdeki projede kullanıcı run --no-research ile kapatabilir.")
         return  # A project set up before this plan format keeps its own records.
     if digest(repo) != record["plan_ozeti"]:
         raise ValueError("Plan dosyaları değişti; kayıtları yenilemek için project.py plan çalıştır.")
+    if researched:
+        sources = research(sections(read(repo, PLAN)))[1]
+        from_map(repo, state, sources)
+        handed_out(repo, sources, record["sira"])
     rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)
