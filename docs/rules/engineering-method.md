@@ -7,7 +7,7 @@
 
 ## 1. Temel amaç
 
-Kendi amaçlarımız doğrultusunda tam işlevli, nitelikli, güvenilir ve yeniden kurulabilir yazılım sistemleri oluşturmak. Her şeyi sıfırdan geliştirmek veya mevcut projeleri olduğu gibi üst üste kurmak yerine, açık kaynak kodun incelenebilir, değiştirilebilir ve lisansı kapsamında yeniden kullanılabilir olmasından yararlan.
+Kendi amaçlarımız doğrultusunda tam işlevli, nitelikli, güvenilir ve yeniden kurulabilir yazılım sistemleri oluşturmak. Her şeyi sıfırdan geliştirmek veya mevcut projeleri olduğu gibi üst üste kurmak yerine, açık kaynak kodun incelenebilir, değiştirilebilir ve yeniden kullanılabilir olmasından yararlan.
 
 Açık kaynak projeleri yalnızca seçilecek hazır araçlar değil, **incelenebilecek ve birbirini tamamlayabilecek yazılım çözümleri** olarak ele al. Bir proje bütün ihtiyaçlarımızı karşılamıyorsa, diğer projelerdeki üstün veya tamamlayıcı gerçekleştirmeleri değerlendirmeden onu olduğu gibi kabul etme ya da eksik kısmı sıfırdan yazmaya başlama.
 

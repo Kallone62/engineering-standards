@@ -32,7 +32,7 @@ Kararı konuşurken projenin karar belgelerine yaz, sona bırakma. Fikri değiş
 
 - Değişmesi en olası ürün kararları, en üstte.
 - Neyi ve neden istediği, neyi özellikle istemediği, ürünün bitmiş sayılacağı hâl.
-- Beğendiği örnekler ve neresini beğendiği. Bağlantıyı tek başına bırakma, işi yapan onu açamayabilir: ekran görüntüsünü, erişilebiliyorsa ve lisansı uygunsa ilgili kaynak kodunu proje içine koy.
+- Beğendiği örnekler ve neresini beğendiği. Bağlantıyı tek başına bırakma, işi yapan onu açamayabilir: ekran görüntüsünü, erişilebiliyorsa ilgili kaynak kodunu proje içine koy.
 - **Kullanıcı böyle seçer:** bu üründe küçük bir ayrıntıda kalan ajanın onun yerine seçebilmesi için birkaç satır. Yalnız ürünle ilgili tercihleri yaz, kişisel bilgi yazma.
 - Açık kalan sorular.
 
