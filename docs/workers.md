@@ -24,7 +24,7 @@ Sıra `worker_lanes.json` dosyasındadır: önce NVIDIA ve OpenRouter, kapalıys
 
 - Hat 60 saniyede ilk adımı atmazsa, hata verirse veya çalışırken 5 dakika susarsa sıradakine geçilir.
 - Kapalı çıkan hat 1 saat denenmez. Yeniden denendiğinde yine kapalıysa 2 saat denenmez. Süre dolunca hat gerçek bir görevle yeniden denenir; boş deneme isteği gönderilmez.
-- İlerleyen hat, ne kadar sürerse sürsün kesilmez; işin toplam süre sınırı yoktur. Yalnız görevi veren bir bitiş zamanı koyduysa (Project Engine kalan sürenin yarısını verir) o an gelince kesilir ve başka hat denenmez. Bu durumda hat kapalı sayılmaz, o model aynı görevi yeniden almaz. Denenecek model kalmazsa durum `stuck`, çıkış kodu 3 olur ve görev orkestratöre döner.
+- İlerleyen hat, ne kadar sürerse sürsün kesilmez; işin toplam süre sınırı yoktur. Yalnız görevi veren bir bitiş zamanı koyduysa (Project Engine kalan sürenin yarısını verir) o an gelince kesilir ve başka hat denenmez. Bu durumda hat kapalı sayılmaz; görev sürdürülürse yeniden denenebilir. Denenecek model kalmazsa durum `stuck`, çıkış kodu 3 olur ve görev orkestratöre döner.
 - Yarım kalan denemenin dosyaları atılır, sonraki hat temiz kopyayla başlar.
 - Hiç hat açık değilse araç ilk hattın dinlenmesi bitene kadar kendisi bekler ve sürdürür; kimsenin devam demesi gerekmez. Beklemeden dönmesi `--no-wait` ile istenir: durum `waiting`, çıkış kodu 3 olur ve orkestratör görevi Sol veya Sonnet'e verebilir.
 - NVIDIA ve OpenRouter hatları yereldeki FCC sunucusundan geçer. Sunucu kapalıysa araç onu penceresiz ve yalnız bu bilgisayardan erişilecek biçimde başlatır; açıksa ona dokunmaz. FCC başlatılamazsa sıradaki hatta geçilir.

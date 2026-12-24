@@ -28,8 +28,11 @@ say(type="tool_use", part={})
 if mode == "half":
     pathlib.Path("yarim.txt").write_text("x"); say(type="error", error={"message": "koptu"}); sys.exit(1)
 if mode == "stall": time.sleep(60)
-if mode == "endless":
-    while True: say(type="tool_use", part={}); time.sleep(.1)
+if mode == "endless":  # Ends by itself after all, so a limit that no longer works fails a test instead of hanging it.
+    for _ in range(100): say(type="tool_use", part={}); time.sleep(.1)
+if mode == "flood":
+    end = time.monotonic() + 8
+    while time.monotonic() < end: say(type="tool_use", part={})
 if mode == "slow":  # Works far longer than the silence limit, but never falls silent.
     for _ in range(int(sys.argv[2])): say(type="tool_use", part={}); time.sleep(.5)
 if mode == "slow_then_stall":
@@ -73,6 +76,10 @@ class Lanes(unittest.TestCase):
     def run_task(self, *modes, skip=(), limits=LIMITS, step=workers.work):
         lanes = [{"id": "%d-%s" % (n, mode), "adapter": "fcc", "model": mode} for n, mode in enumerate(modes)]
         return workers.start(self.root, self.repo, "Görev", skip, limits, lanes, step=step)
+
+    def attempt(self, mode, limits=LIMITS, **options):
+        return workers.attempt([sys.executable, str(self.fake), mode, self.extra], dict(os.environ), self.repo,
+                               self.root / "deneme.log", limits, **options)
 
     def assert_project_untouched(self):
         self.assertEqual(self.git("status", "--porcelain"), "")
@@ -147,7 +154,9 @@ class Lanes(unittest.TestCase):
         self.extra = "16"  # Eight real seconds: 2400 on the clock.
         with mock.patch.object(workers, "time", Clock()), mock.patch.object(workers.queue, "Queue", Lines):
             result = self.run_task("slow", limits=limits)
+            alone = self.attempt("slow", limits)  # Without a caller's time there is no limit either.
         self.assertEqual([row["outcome"] for row in result["attempts"]], ["done"])
+        self.assertEqual(alone[0], "done")
 
     def test_a_lane_that_falls_silent_after_long_work_is_still_cut(self):
         result = self.run_task("slow_then_stall", "good")
@@ -159,8 +168,26 @@ class Lanes(unittest.TestCase):
         self.assertEqual([row["outcome"] for row in result["attempts"]], ["too_long"])
         self.assertEqual(workers.lane_state(workers.state_dir(self.root)), {})
 
+    def test_the_callers_time_cuts_a_lane_that_never_pauses_and_one_that_is_silent(self):
+        for mode in ("flood", "stall"):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, left=1.0), ("too_long", "Görevi verenin süresi doldu"))
+                self.assertLess(time.monotonic() - started, 6)
+
+    def test_a_lane_cut_only_by_time_is_tried_again_on_resume(self):
+        result = self.run_task("limit")
+        path = workers.state_dir(self.root) / result["id"] / "run.json"
+        lanes = [{"id": name, "adapter": "fcc", "model": "good"} for name in ("reddeden", "yavas")]
+        result["attempts"] = [{**result["attempts"][0], "lane": "reddeden", "outcome": "denied"},
+                              {**result["attempts"][0], "lane": "yavas", "outcome": "too_long"}]
+        workers.life.save(path, result)
+        resumed = workers.resume(self.root, LIMITS, lanes)[0]
+        self.assertEqual((resumed["status"], resumed["lane"]), ("review", "yavas"))
+
     def test_stuck_task_returns_to_the_caller_instead_of_repeating(self):
-        result = self.run_task("endless", limits={**LIMITS, "stop_at": time.time() + 3}, step=workers.work_until_open)
+        with mock.patch.object(workers, "pause_until", side_effect=AssertionError("Bekledi")):
+            result = self.run_task("endless", limits={**LIMITS, "stop_at": time.time() + 3}, step=workers.work_until_open)
         self.assertEqual((result["status"], len(result["attempts"])), ("stuck", 1))
         lanes = [{"id": "0-endless", "adapter": "fcc", "model": "good"}]
         self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])

@@ -209,13 +209,15 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
         with log.open("ab") as record:
             while True:
                 now = time.monotonic()
+                if now - started >= left:  # Looked at on every line: a lane that never pauses is cut too.
+                    return "too_long", "Görevi verenin süresi doldu"
                 due = min(latest + limits["silent_seconds" if working else "first_step_seconds"],
                           started + left)
                 try:
                     raw = lines.get(timeout=max(0.01, due - now))
                 except queue.Empty:
                     if time.monotonic() - started >= left:
-                        return "too_long", "Görevi verenin süresi doldu"
+                        continue
                     return "closed", "Hat ilerlemedi" if working else "Hat ilk adımı atmadı"
                 if raw is None:
                     break
@@ -290,8 +292,9 @@ def work(folder, record, limits, lanes):
             old["outcome"] = "interrupted"
     record["status"] = "running"
     life.save(path, record)
-    # A model that got stuck on this task is not tried again; the orchestrator decides.
-    stuck = {old["lane"] for old in record["attempts"] if old["outcome"] in ("too_long", "denied")}
+    # A model that got stuck on this task is not tried again; the orchestrator decides. Running out of
+    # the caller's time says nothing about the model.
+    stuck = {old["lane"] for old in record["attempts"] if old["outcome"] == "denied"}
     for lane in lanes:
         if lane["id"] in stuck | set(record["skip"]) or lane_state(folder).get(lane["id"], {}).get("until", 0) > time.time():
             continue
