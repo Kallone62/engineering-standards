@@ -236,6 +236,7 @@ def snapshot(repo, state):
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
             "arastirma": "acik" if state.get("research") else "kapali",
             "denetim_modu": mode(state), "denetlenmeyen_isler": unreviewed_jobs(state),
+            "ayirt_edilemeyen_sozler": (state.get("soz_denetimi") or {}).get("ayirt_edilemeyen", []),
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
             "kalan_saniye": state["remaining_seconds"]}

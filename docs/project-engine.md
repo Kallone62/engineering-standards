@@ -166,6 +166,7 @@ Karar belgesi ürünün kullanıcının zihnindeki şeklini onun sözleriyle anl
 
 - Planlama oturumu bağımsız incelemeden geçip kapanınca, işler başlamadan önce motor ayrı, araçsız bir oturum açar (`project_words_review.py`). Bu oturumu planı yazan ajan açmaz, çünkü Codex'in kum havuzunda ağ kapalı olabilir. Okuma `init`, `revise` ve motorun kendi yeniden planlaması için aynıdır.
 - Oturum karar belgelerinin tamamını, PLAN.md'yi, iş dosyalarını ve soruları anlamı için okur ve tek soruya bakar: kullanıcının hangi sözü hiçbir işe ulaşmamış ve planda nedeni de söylenmemiş? Yalnız kayıpları değil, her söz için onu taşıyan işi, soruyu veya PLAN.md'yi ve dayandığı cümleyi döndürür; taşıyanı bulunmayan söz bulgudur. Bir işin belgenin tamamını okutması sözü taşıdığı anlamına gelmez. Ajanın çıkarımının ulaşmaması bulgu değildir.
+- Karar belgesini yazan ortak, kullanıcının sözünü tırnak içinde aynen yazar, onun yerine tamamladığını ayrı bir başlıkta ajanın tamamladığını söyleyerek toplar. Kod bunu ayrıştırmaz: aynı oturuma ikisinin ayırt edilip edilemediği de sorulur. Cevap planı geri çevirmez, çünkü belgeyi planı yazan ajan değil, kullanıcıyla konuşan ortak ayırır.
 - Bulgu varsa planlama turu bitmemiş sayılır ve aynı hedef yeni turda sürer; planı yazan ajan sözleri alıntısı, belgesi ve nedeniyle önceki turun kanıtında görür. Sözü ilgili işe yazar ya da neden dışarıda kaldığını PLAN.md'de söyler. Üç turda düzelmeyen plan durur ve sözler `son_durum` nedeninde görünür; `run` bir tur daha dener.
 - Kod yalnız denetçinin kanıtına bakar. Kayıp denen söz karar belgelerinde birebir geçmiyorsa denetçiden bir kez daha birebir kopyası istenir; yine geçmiyorsa plan kabul edilmez ve hüküm saklanmaz. Satır sonu, boşluk, harf büyüklüğü ve noktalama fark sayılmaz.
 - Hüküm, sorunun ve denetçiye gösterilenlerin özetiyle motorun proje dışındaki kaydında durur. Bunlar değişmedikçe yeniden sorulmaz; bir sorunun `yanit` alanı ve PLAN.md'nin Durum bölümü değişiklik sayılmaz.
@@ -237,6 +238,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 | Araştırmacı | Yönergesinin sonunda | Oturumun notu; motor onu haritayla birlikte saklar ve planlayana veri olarak gösterir |
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
+| Sözlerin denetçisi | Yönergesinin sonunda | Ayırt edemediği yerler `run` çıktısında ve `status` içinde `ayirt_edilemeyen_sozler` alanında; planı durdurmaz |
 | İşi denetleyen | Ürün ve düzeltme işlerinin kabul ölçütleri arasında | Her soruya kanıtıyla `goal_results` içinde |
 
 - İşi yapan, denetçinin sorularını kendi hedefindeki ölçütlerde baştan görür; ücretsiz model de.
