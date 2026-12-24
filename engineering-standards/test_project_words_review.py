@@ -11,7 +11,9 @@ import project
 import project_angle_review
 import project_escalation
 from project_plan import QUEUE, queue_rows, registry, sha_file
+import project_policy
 import project_repairs
+import project_runtime
 from project_runtime import load
 import project_words_review as review
 import project_workers
@@ -135,6 +137,10 @@ class Reading(plain.PlainPlan):
         self.lost()
         self.assertEqual(self.reader.call_count, 3)
         self.state.clear()
+        self.reading(TimedOut("timed out"), answer(LOST), {"sozler": [{**LOST, "soz": "Emoji yok.", "belge": "kararlar/ek.md"}]})
+        self.assertEqual([(row["soz"], row["belge"]) for row in self.lost()],
+                         [("Hesap açılmaz.", "kararlar/urun.md"), ("Emoji yok.", "kararlar/ek.md")])
+        self.state.clear()
         self.reading(TimedOut("timed out"), {"sozler": []}, {"sozler": []})
         with self.assertRaisesRegex(ValueError, "tek bir sözünü göstermiyor"):
             self.lost()
@@ -173,6 +179,10 @@ class Reading(plain.PlainPlan):
         self.assertEqual(self.reader.call_count, 4)
 
     def test_records_written_by_hand_are_not_read(self):
+        plan = self.repo / "proje/PLAN.md"
+        plan.unlink()  # Job files alone are no plan of this format.
+        self.assertEqual(review.words_reached(self.repo, self.repo, self.state, {}, None), (True, 0))
+        plan.write_text(plain.PLAN, encoding="utf-8")
         for name in ("01_prototip", "02_rapor"):
             (self.repo / f"proje/isler/{name}.md").unlink()
         self.assertEqual(review.words_reached(self.repo, self.repo, self.state, {}, None), (True, 0))
@@ -294,6 +304,57 @@ class PlanningTurn(policy.ProjectApprovals):
         self.answers(self.lost(), self.lost(), self.words.return_value)  # The owner's words give the planner all its turns again.
         self.assertEqual(self.start("revise", "--feedback", self.write("geri.md", "Tek satır olsun.\n")), "ready")
         self.assertEqual(self.turns[3:], ["plan"] * 3 + ["iş"] * 2)
+
+    def test_a_plan_that_was_accepted_but_not_closed_takes_no_new_feedback_and_goes_on(self):
+        persist = project_policy.replay
+        def cut_replay(root, repo, state, save):
+            if (state["approval_pending"] or {}).get("kind") == "product":
+                raise ValueError("kesildi")
+            return persist(root, repo, state, save)
+        real = project_runtime.sync_plan
+        def cut_sync(*args, **options):
+            if options.get("setup"):
+                raise ValueError("kesildi")
+            return real(*args, **options)
+        cuts = {"onay bitti": patch.object(project_runtime, "sync_plan", side_effect=cut_sync),
+                "onay yarım": patch.object(project_policy, "replay", side_effect=cut_replay)}
+        for number, (name, cut) in enumerate(cuts.items()):
+            with self.subTest(name):
+                self.turns.clear()
+                start = ("revise", "--feedback-text", "Kısa olsun.") if number else ()
+                with cut:
+                    self.assertEqual(self.start(*start), "blocked")
+                state = load(self.root, self.repo)
+                self.assertEqual((self.reason(), bool(state["approval_pending"])), ("kesildi", bool(number)))
+                before = registry(self.repo)
+                with self.assertRaisesRegex(ValueError, "Bekleyen revizyon var" if number else "önce kurulumu tamamla"):
+                    self.start("revise", "--feedback-text", "Uzun olsun.")
+                self.assertEqual(registry(self.repo), before)
+                self.assertEqual(self.start("run"), "ready")
+                self.assertEqual(self.turns[0], "plan")
+                self.assertNotIn("plan", self.turns[1:])
+
+    def test_only_a_finished_or_refused_turn_of_the_waiting_plan_is_open_to_the_owner(self):
+        self.unread()
+        state, native = load(self.root, self.repo), goal.load(self.root, self.repo)
+        def open_to_owner(changed=None, **fields):
+            row = {**native, **fields}
+            with patch.object(goal, "load", return_value=row):
+                return review.unread_plan(self.root, self.repo, {**state, **(changed or {})}) is row
+        refused = {"history": [{**native["history"][-1], "kayip_soz": 1}]}
+        for expected, asked in ((True, open_to_owner()), (True, open_to_owner(status="paused", **refused)),
+                                (True, open_to_owner(status="stalled", **refused)), (False, open_to_owner(status="paused")),
+                                (False, open_to_owner(status="stalled")), (False, open_to_owner(status="budget_exhausted", **refused)),
+                                (False, open_to_owner(goal_id="0" * 64)), (False, open_to_owner({"setup": None}))):
+            self.assertIs(asked, expected)
+
+    def test_a_revision_that_is_not_finished_takes_no_second_one(self):
+        self.assertEqual(self.start(), "ready")
+        def cut(root, repo, native, deadline):
+            raise goal.BudgetExhausted("süre bitti")
+        self.command("revise", "--feedback-text", "Kısa olsun.", attempt=cut)
+        with self.assertRaisesRegex(ValueError, "Bekleyen revizyon var"):
+            self.start("revise", "--feedback-text", "Uzun olsun.")
 
     def test_a_planning_turn_that_is_not_finished_takes_no_new_feedback(self):
         def cut(root, repo, native, deadline):

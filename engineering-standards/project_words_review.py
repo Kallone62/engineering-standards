@@ -173,8 +173,12 @@ def send_back(root, repo, state, native, said, status, store):
 
 def unread_plan(root, repo, state):
     """The planning goal whose plan is finished but not accepted yet: it waits for the reader, or the reader refused it."""
-    job = state["jobs"].get(SETUP)
-    if not state["setup"] or not job or not goal.state_path(root, repo).exists():
+    setup, job = state["setup"], state["jobs"].get(SETUP)
+    if not setup or not job or not goal.state_path(root, repo).exists():
+        return None
+    # A plan whose checks are approved, or are being approved, is accepted: only run may close it.
+    if state["approval_pending"] or any(event["kind"] == "product" and event["owner_call"] == setup["owner_call"]
+                                        for event in state["approvals"]):
         return None
     native = goal.load(root, repo)
     waits = native["goal_id"] == job["goal_id"] and native["history"] and (
