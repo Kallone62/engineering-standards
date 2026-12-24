@@ -53,6 +53,20 @@ class ClaudeSession(unittest.TestCase):
                 self.call(answer)
 
 
+class CodexSession(unittest.TestCase):
+    def test_only_a_call_without_tools_closes_the_commands_and_the_web(self):
+        def answer(argv, **_):
+            Path(argv[argv.index("--output-last-message") + 1]).write_text('{"fixture": "pass"}', encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        for tools in (True, False):
+            with patch.object(review_session.subprocess, "run", side_effect=answer) as run:
+                review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA, tools=tools)
+            for closed in ('web_search="disabled"', *(f"features.{name}=false" for name in review_session.CODEX_TOOLS)):
+                self.assertEqual(closed in run.call_args.args[0], not tools)
+            self.assertIn("read-only", run.call_args.args[0])
+        self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
+
+
 class ClaudeReviewer(unittest.TestCase):
     def test_review_uses_the_approved_kind_and_keeps_its_verdict(self):
         request = {"required": ["independent"], "project": "/proje"}

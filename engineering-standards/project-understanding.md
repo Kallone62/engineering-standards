@@ -8,6 +8,36 @@ Küçük ve açık bir istekte bu sohbeti açma. Proje motorla yürüyorsa `proj
 
 Onun sözleri, varsa bu bilgisayardaki `owner-words` klasöründedir: bu projede ve öncekilerde yazdıkları, onayladığı alışkanlıkları (`kullanici-profili.md`). Konuyla ilgili olanları ara. Orada veya proje kararlarında cevabı olanı sorma. Kendi çıkarımını onun sözü gibi yazma.
 
+## Açılar
+
+Projeyi aşağıdaki her açıdan bir cümleyle tanımla. Bu bir soru listesi değildir: açı sabittir, tanım bu projeye özgüdür. Başka bir projeye de uyan tanım bir şey söylemez. Tanımı onun eski sözlerinden veya kararlarından çıkarabiliyorsan sorma, dayandığı sözü yaz. Çıkaramıyorsan bu işe özgü tek bir soruyu onun diliyle sor.
+
+- **sebep:** istemesinin nedeni ve bağlı olduğu amaç
+- **örnek:** gösterdiği görsel ya da benzer bir şey
+- **sınır:** verdiği örneğin kapsamın kendisi ya da yalnız örnek oluşu
+- **uç:** herkesin yaptığından ayrıldığı yer
+- **olmayacak:** görünce 'bu değil' diyeceği şey
+- **bitti ölçüsü:** bakıp 'tamam' diyeceği şey, sayı ve miktar dahil
+- **kullanan:** ürünü kullanan kişi, kullandığı an ve ekran, kalıba uymayan istisnalar
+- **şimdi:** bulunulan aşama ve şimdi konuşulmayanlar
+- **dokunma:** aynen kalacaklar ve eskisinden ne kadar uzaklaşılacağı
+- **güncel durum:** önceki kararlar ve güncel sürüm; kullanıcıya sorulmaz, ajan kendisi bakar
+- **olgu:** yalnız onun bildiği adres, sayı, ad gibi bilgiler; yazılmazsa ajan uydurmuş olur
+- **teslim:** çıktının biçimi, aracı ve kullanıcının ne kadar el süreceği
+- **kim yapar:** kararı ya da işi üstlenen: kullanıcı, ajan, sistem veya ürünü kullanan personel
+- **sözlük:** işin ana kelimelerinin onun ağzındaki tam anlamı
+- **ses:** metnin kimin ağzından ve hangi tonda olduğu
+
+Karar belgelerinden yalnız birinde `## Açılar` bölümü olur; her açı orada bir satırdır:
+
+```
+- kullanan: Masa başındaki personel; müşteriyi dosya numarasından değil adından hatırlıyor. Sözü: "kızlar hep isimle arıyo"
+- güncel durum: `kararlar/urun.md`, `README.md`
+- ses: bu işte yok: ürünün kullanıcıya gösterdiği bir metin yok
+```
+
+Tanım senin cümlendir, sözünün kopyası olamaz. Söz en az iki kelimedir ve birebirdir; motor onu bu projede ve `--conversation` ile verdiğin konuşmalarda, tarihine bakmadan arar. Yapıştırdığı metin onun sözü değildir. Sözün o açıyla ilgisine ve tanımın o sözden çıkıp çıkmadığına motorun açtığı ayrı bir denetçi bakar. Kabul etmediği açıda daha ilgili birebir sözünü yaz ve tanımı onunla sınırla, böyle bir söz yoksa ona sor; reddedilen satırı başka kelimelerle yeniden deneme. İşle ilgisi olmayan açıyı "bu işte yok" diye nedeniyle yaz. Atlanamayan açılar: sebep, olmayacak, bitti ölçüsü, kullanan, teslim, güncel durum.
+
 ## Sohbet
 
 Karşılıklı bir sohbettir, anket değil. Merak ettiğini sor, kendi görüşünü söyle, gerekçen varsa karşı çık. Uzunluğuna kullanıcı karar verir. Cevapların kısa ve onun dilinde olsun.
@@ -19,19 +49,19 @@ Sohbetin başında, ürünün temelini değiştiren iki şeyi doğal biçimde ö
 
 Bir mesajda tek soru sor. Ardından şu dört şey açığa çıkmadan ürünü anlamış sayılmazsın:
 
-- **Söylediği:** ne istediği, kimin için, neden.
+- **Söylediği:** açıların tanımları.
 - **Bilmediğini bildiği:** kararsız olduğu yerler. Önce cevabı ürünü en çok değiştirecek olanı seç. Seçenekleri ürünün sonucu ve örnek bir durumla anlat.
-- **Görünce tanıyacağı:** zevk ve çalışma biçimi. Tarif istemek yerine göster: birbirinden gerçekten farklı birkaç kaba örnek, onun beğendiği bir ürün veya örnek bir gün. Ekranı olmayan üründe örnek, farklı çalışma biçimleridir. Neyi tuttuğunu ve neyi attığını ayrı yaz.
+- **Görünce tanıyacağı:** zevk ve çalışma biçimi. Tarif istemek yerine göster: birbirinden gerçekten farklı birkaç kaba örnek, onun beğendiği bir ürün veya örnek bir gün. Ekranı olmayan üründe örnek, farklı çalışma biçimleridir. Neyi tuttuğunu ve neyi attığını ayrı yaz. Görünüşte ince ayarı soruyla çözme: birbirinden gerçekten farklı iki üç görsel varyant göster, o seçsin.
 - **Hiç aklına gelmeyen:** bu tür ürünlerde iyinin nasıl göründüğünü ve nerede takılındığını, bu işte paranın veya zamanın asıl nerede kaybolduğunu araştır; en önemlisini sohbet bitmeden sade dille aç, belgeye soru olarak bırakmakla yetinme.
 
-Cevabı amaçtan veya kararlarından çıkanı sorma; sonucunu yazıp topluca onayına sun. Verdiği örneği kapsamın sınırı sanma. Bir sözü iki farklı ürüne çıkıyorsa ya da iki sözü çelişiyorsa kendin seçme: iki okumayı da söyle, hangisini kastettiğini sor. Bu, diğer sorulardan önce gelir. İsteksiz bir "olabilir" kesin karar değildir, üstüne büyük iş kurulmadan yeniden göster.
+Cevabı amaçtan veya kararlarından çıkanı sorma; sonucunu yazıp topluca onayına sun. Bir sözü iki farklı ürüne çıkıyorsa ya da iki sözü çelişiyorsa kendin seçme: iki okumayı da söyle, hangisini kastettiğini sor. Bu, diğer sorulardan önce gelir. İsteksiz bir "olabilir" kesin karar değildir, üstüne büyük iş kurulmadan yeniden göster.
 
 ## Yazdığın kararlar
 
 Kararı konuşurken projenin karar belgelerine yaz, sona bırakma. Fikri değişince eskisini kaldır; belgede çelişki kalmasın. Belgeyi orkestratör sohbeti görmeden okuyacak. Şunları bulabilsin:
 
 - Değişmesi en olası ürün kararları, en üstte.
-- Neyi ve neden istediği, neyi özellikle istemediği, ürünün bitmiş sayılacağı hâl.
+- Açılar bölümü.
 - Beğendiği örnekler ve neresini beğendiği. Bağlantıyı tek başına bırakma, işi yapan onu açamayabilir: ekran görüntüsünü, erişilebiliyorsa ilgili kaynak kodunu proje içine koy.
 - **Kullanıcı böyle seçer:** bu üründe küçük bir ayrıntıda kalan ajanın onun yerine seçebilmesi için birkaç satır. Yalnız ürünle ilgili tercihleri yaz, kişisel bilgi yazma.
 - Açık kalan sorular.
@@ -44,14 +74,14 @@ Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli ols
 
 Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım kapanmadan motor yeni projeyi kurmaz. Tahmin sınavı geri anlatım kapanınca başlar; örnek dosyası, geri anlatım başladıktan sonra herhangi bir anda verilebilir. Komutları proje klasöründe çalıştır; klasör yeniyse önce `git init` gerekir. `begin` her zaman ona yazmadan önce gelir: motor, adımın başladığı oturumda ondan sonra yazdığı son mesaja bakar, başka oturumlara bakmaz. `--answer` o mesajın tamamıdır, parçası değil; araya başka mesaj girdiyse yeniden sor. Konuşma başka bir klasörde açılmış oturumdaysa her `begin` komutuna `--conversation <o klasör>` ekle.
 
-1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Ürünü baştan sona ona kendi cümlelerinle anlat ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<son mesajı, aynen>"`.
+1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Açılar bölümü burada denetlenir, geçmezse adım başlamaz; birkaç dakika sürebilir, komutu en az 10 dakikalık zaman aşımıyla çalıştır. Ürünü açıların tanımlarından kurarak baştan sona ona kendi cümlelerinle anlat, "bu işte yok" dediğin açıları nedeniyle söyle ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<son mesajı, aynen>"`.
 2. **Tahmin sınavı:** `project.py understand begin --step tahmin --decisions <karar belgeleri>`. Kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir: kararları düzelt ve sınavı yeniden başlat. Hepsi tutunca `project.py understand close --step tahmin --answer "<son mesajı, aynen>"`.
 3. **Örnek:** beğendiği örneği proje içine koy ve `project.py understand close --step ornek --files <örnek dosyaları>` ile kaydet. Motor yalnız dosyanın projede dolu olarak durduğuna ve karar belgesi olmadığına bakar. Örnek gerekmeyebilirse `project.py understand begin --step ornek` çalıştır, ona sor; gerekmediğini söylerse `project.py understand close --step ornek --answer "<son mesajı, aynen>"`.
 
-Kararlar adım açıkken veya sınavdan sonra değişirse ilgili adım yeniden yapılır. İlk iki adımda onayın düzeyini motor belirler:
+Kararlar adım açıkken veya sınavdan sonra değişirse ilgili adım yeniden yapılır; açılar bölümü değişirse geri anlatım. İlk iki adımda onayın düzeyini motor belirler:
 
 - **Kesin onay:** son mesajının tamamı yalnız "tam olarak bu" veya "onaylıyorum". Yanında nokta, ünlem, virgül ve tırnak dışında bir şey (alıntı, yapıştırma, soru işareti, emoji, başka söz) varsa kesin değildir. Sorarken bunu ona söyle: kesin onaylıyorsa alıntı yapmadan yalnız bunlardan birini yazsın.
-- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama ilk ürün işi prototip olur; sorusu cevaplanana kadar sonraki işler başlamaz. Motor cevabı ancak prototip bittikten sonra kullanıcıdan bir mesaj geldiyse kabul eder. Mesajı proje klasöründe ve `begin` ile verilen konuşma klasörlerinde arar, içeriğine bakmaz; prototipi göstermek ve cevabını doğru yazmak senin işin. Yarım onayı karar sayma, konuyu prototipte yeniden göster.
+- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama ilk ürün işi prototip olur; sorusu cevaplanana kadar sonraki işler başlamaz. Motor cevabı ancak prototip bittikten sonra kullanıcıdan bir mesaj geldiyse kabul eder. Mesajı proje klasöründe ve geri anlatım ile tahmin adımlarının başladığı konuşmaların klasörlerinde arar, içeriğine bakmaz; prototipi göstermek ve cevabını doğru yazmak senin işin. Yarım onayı karar sayma, konuyu prototipte yeniden göster.
 
 Motor itirazı onaydan ayıramaz. Kullanıcı düzeltme istiyorsa adımı kapatma; kararı düzelt ve adımı yeniden başlat.
 

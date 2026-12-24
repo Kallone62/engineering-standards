@@ -87,7 +87,8 @@ def decisions_digest(paths):
 
 
 UNDERSTAND = {
-    "anlatim": "ürünü kullanıcıya anlatmadan önce `project.py understand begin --step anlatim --decisions <karar belgeleri>`, "
+    "anlatim": "ürünü kullanıcıya anlatmadan önce `project.py understand begin --step anlatim --decisions <karar belgeleri>` "
+               "(ayrı denetçi okur, birkaç dakika sürebilir: en az 10 dakikalık zaman aşımıyla çalıştır), "
                "o onaylayınca `project.py understand close --step anlatim --answer \"<son mesajı, aynen>\"`",
     "tahmin": "tahminlerini kullanıcıya sormadan önce `project.py understand begin --step tahmin --decisions <karar belgeleri>`, "
               "o cevap verince `project.py understand close --step tahmin --answer \"<son mesajı, aynen>\"`",
@@ -108,6 +109,7 @@ def understanding(root, repo):
 
 
 def begin_understanding(root, repo, step, paths, conversation=None):
+    """Returns the angles that do not apply, for the telling to say aloud."""
     path, record = understanding(root, repo)
     if step != "anlatim" and not record.get("anlatim", {}).get("cevap"):
         raise ValueError("Bu adım, kullanıcı geri anlatımı onaylamadan başlamaz. Sıradaki: " + UNDERSTAND["anlatim"])
@@ -123,14 +125,34 @@ def begin_understanding(root, repo, step, paths, conversation=None):
     if not earlier:
         raise ValueError(f"Bu klasörde açılmış oturumdan kullanıcının yazdığı bir mesaj yok: {conversation}. Konuşma başka bir "
                          "klasörde açılmış oturumdaysa `--conversation <o klasör>` ekle.")
-    # The message that brought the agent here is the newest one, so its session is the conversation.
-    row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
-           "cevap": None}
-    if step != "ornek":
-        row.update(kararlar=[str(p.absolute()) for p in paths], ozet=decisions_digest(paths))
     path.parent.mkdir(exist_ok=True)
+    if str(words) not in record.get("konusmalar", []):
+        # Kept even when the step is refused below: the owner's words may be spread over several conversations.
+        record["konusmalar"] = [*record.get("konusmalar", []), str(words)]
+        life.save(path, record)
+    absent, row = [], {}
+    if step != "ornek":
+        import project_angle_review as angles  # It checks files with this module, which loads first.
+        row = {"kararlar": [str(p.absolute()) for p in paths], "ozet": decisions_digest(paths)}
+        if step == "anlatim":
+            absent, seen, record = angles.require(root, repo, record, paths)
+            row.update(seen)
+        elif gap := angles.gap(root, repo, record, paths):
+            raise ValueError(gap + "Sıradaki: " + UNDERSTAND["anlatim"])
+    # The newest message brought the agent here; what the owner wrote during the reading answers no telling yet.
+    row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
+           "cevap": None, **row}
     # A new telling reopens everything that was built on the previous one. The step begun last stays last.
-    life.save(path, {**({} if step == "anlatim" else {k: v for k, v in record.items() if k != step}), step: row})
+    kept = {k: v for k, v in record.items() if (k in ("konusmalar", "acilar_denetim") if step == "anlatim" else k != step)}
+    life.save(path, {**kept, step: row})
+    return absent
+
+
+def project_file(repo, name, what):
+    path = path_in(repo, name)
+    if not path.is_file() or not path.read_bytes().strip():
+        raise ValueError(f"{what} yok veya boş: {name}")
+    return path
 
 
 def example_file(repo, entry, decisions):
@@ -138,9 +160,7 @@ def example_file(repo, entry, decisions):
     if not path.is_relative_to(repo):
         raise ValueError(f"Örnek proje içinde olmalı: {entry}")
     name = path.relative_to(repo).as_posix()
-    path = path_in(repo, name)
-    if not path.is_file() or not path.read_bytes().strip():
-        raise ValueError(f"Örnek dosyası yok veya boş: {name}")
+    path = project_file(repo, name, "Örnek dosyası")
     if path in decisions:
         raise ValueError(f"Karar dosyası örnek sayılmaz: {name}")
     return name
@@ -207,15 +227,24 @@ def understanding_gap(root, repo, state, decisions=None):
     if "kullanildi" in record and not (record["kullanildi"]["proje"] == str(repo) and "yarim_onay" in state):
         return ("Kullanıcının bu cevaplarıyla başka bir proje kuruldu. Yeni proje için adımları baştan al: "
                 + UNDERSTAND["anlatim"])
+    telling = record.get("anlatim", {})
+    told, retell = telling.get("cevap") and "acilar" in telling, ""
+    if told:
+        import project_angle_review  # It checks files with this module, which loads first.
+        try:
+            retell = project_angle_review.gap(root, repo, record, decisions)
+        except ValueError as exc:
+            return str(exc)
     guess = record.get("tahmin", {})
     changed = bool(guess.get("cevap")) and decisions is not None and decisions_digest(decisions) != guess["ozet"]
     example = record.get("ornek", {})
-    done = {"anlatim": record.get("anlatim", {}).get("cevap"), "tahmin": guess.get("cevap") and not changed,
+    done = {"anlatim": told and not retell, "tahmin": guess.get("cevap") and not changed,
             "ornek": example.get("cevap") or example.get("dosyalar")}
     missing = [step for step in UNDERSTAND if not done[step]]
     if not missing:
         return ""
     return ("Kullanıcıyı anlama adımları tamamlanmadan proje kurulmaz. "
+            + retell
             + ("Kararlar tahmin sınavından sonra değişti. " if changed else "")
             + "Eksik: " + ", ".join(missing) + ". Sıradaki: " + UNDERSTAND[missing[0]])
 

@@ -14,6 +14,7 @@ import project
 from project_inputs import decisions_digest, write_json
 from project_plan import registry
 from project_runtime import load
+from test_project_support import angle_reader, angles_section
 
 
 class UnderstandingGate(unittest.TestCase):
@@ -27,7 +28,7 @@ class UnderstandingGate(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True, capture_output=True)
         self.decision = self.repo / "kararlar" / "ürün.md"
         self.decision.parent.mkdir()
-        self.decision.write_text("Özet göstersin.\n", encoding="utf-8")
+        self.decide("Özet göstersin.")
         # The fixture itself lives in the temporary directory that real sessions never use.
         (self.base / "tmp").mkdir()
         for change in (patch.object(owner_words.tempfile, "gettempdir", return_value=str(self.base / "tmp")),
@@ -36,7 +37,12 @@ class UnderstandingGate(unittest.TestCase):
                        patch.object(project.life, "vault_path")):
             change.start()
             self.addCleanup(change.stop)
+        self.reader = self.enterContext(angle_reader())
         self.say("özet gösteren bir şey yapalım")  # The message that brings the agent here.
+
+    def decide(self, text, **lines):
+        """The decisions with every angle described; a named line replaces that angle's own."""
+        self.decision.write_text(text + "\n" + angles_section("özet gösteren", "kararlar/ürün.md", **lines), encoding="utf-8")
 
     def say(self, text, cwd=None, session="abcdef123456"):
         dispatch("claude", "UserPromptSubmit", {"cwd": str(cwd or self.repo), "session_id": session, "prompt": text},
@@ -236,7 +242,7 @@ class UnderstandingGate(unittest.TestCase):
     def test_a_decision_changed_during_the_telling_restarts_it(self):
         self.begin("anlatim")
         self.say("onaylıyorum")
-        self.decision.write_text("Ürün B.\n", encoding="utf-8")
+        self.decide("Ürün B.")
         with self.assertRaisesRegex(ValueError, "Kararlar bu adım sırasında değişti"):
             self.close("anlatim", "onaylıyorum")
 
@@ -372,7 +378,7 @@ class UnderstandingGate(unittest.TestCase):
     def test_a_decision_corrected_during_the_exam_restarts_it(self):
         self.tell()
         self.begin("tahmin")
-        self.decision.write_text("Özet göstermesin.\n", encoding="utf-8")
+        self.decide("Özet göstermesin.")
         self.say("yok öyle istemem")
         with self.assertRaisesRegex(ValueError, "yeniden başlat"):
             self.close("tahmin", "yok öyle istemem")
@@ -382,7 +388,7 @@ class UnderstandingGate(unittest.TestCase):
         self.tell()
         self.guess()
         self.no_example()
-        self.decision.write_text("Başka ürün.\n", encoding="utf-8")
+        self.decide("Başka ürün.")
         with self.assertRaisesRegex(ValueError, "sonra değişti. Eksik: tahmin"):
             self.init()
 

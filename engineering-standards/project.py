@@ -15,7 +15,8 @@ import plan_files
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules"):
+               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
+               "project_angles", "project_angle_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (accepted_understanding, begin_understanding, close_understanding, existing_files, prepare_inputs,
@@ -133,8 +134,11 @@ def execute(root, repo, args, started):
         return 0
     if args.action == "understand":
         if args.move == "begin":
-            begin_understanding(root, repo, args.step, args.decisions, args.conversation)
+            absent = begin_understanding(root, repo, args.step, args.decisions, args.conversation)
             print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
+            if absent:
+                print("Bu işte yok denen açılar: " + ", ".join(absent) + ". Geri anlatımda bunları nedenleriyle kullanıcıya söyle; "
+                      "fark etmeden bir açı atlanmış olmasın.")
         else:
             level = close_understanding(root, repo, args.step, args.answer, args.files)
             print(f"{args.step} adımı " + {

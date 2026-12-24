@@ -10,6 +10,7 @@ if _root not in sys.path:
 from tests.lifecycle import test_storage, test_state_machine, test_memory, test_gates, test_evaluation, test_campaigns
 from tests.lifecycle.test_review_evidence import ReviewEvidenceTests
 from tests.lifecycle.test_understanding_gate import UnderstandingGate
+from tests.lifecycle.test_angles_gate import AnglesGate
 
 
 class LifecycleTests(test_storage.StorageTests, test_state_machine.StateMachineTests, test_memory.MemoryTests, test_gates.GatesTests, test_evaluation.EvaluationTests, test_campaigns.CampaignsTests):
