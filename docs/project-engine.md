@@ -151,7 +151,7 @@ Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
 
 - Orkestratör iş sözleşmesini kısa yazar: neyi ve neden, ne isteniyor, ne istenmiyor. Yöntemi işi yapan seçer. Ürünün görünüşünü belirleyen iş tasarım kararının tamamını okur.
 - İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur. Uzunluğuna sınır yoktur, olduğu gibi sonrakine geçer; işi yapana, sonrakinin ondan neyi görebileceği [sorulur](#her-rol-işine-sorularla-bakar).
-- Her tamamlanan işten sonra orkestratör araçsız, kısa bir çağrıyla uyanır. Planı ve o işin kaydını okur, denetim yapmaz. Sıradaki işi seçer veya planı düzeltmeye karar verir. Kararları `status` çıktısında `orkestrator_kararlari` altında görünür.
+- Her tamamlanan işten sonra orkestratör kısa bir çağrıyla uyanır. Planı ve o işin kaydını okur, denetim yapmaz. İsterse proje dosyalarını okuyabilir; bu görevi değildir. Dosya yazamaz, web'e çıkamaz. Claude'da komut aracı yoktur; Codex dosyaları salt okunur kum havuzundaki komutla okur. Sıradaki işi seçer veya planı düzeltmeye karar verir. Kararları `status` çıktısında `orkestrator_kararlari` altında görünür.
 - Çağrı yanıtsız kalırsa yazılı plan sürer. Cevap bekleyen bir denetçi sorusu varsa tam planlama turu açılır.
 - Denetçi hatayı işi yapana döndürür. İşin niyetinden şüphelenirse `kind: question` ile orkestratöre sorar. Soru işi reddettirmez. Orkestratör cevabı kararlarda arar; yalnız gerçek bir ürün tercihi kullanıcıya gider.
 - `--harness antigravity` ile yürüyen projede bu kısa çağrı yapılmaz, yazılı sıra izlenir.

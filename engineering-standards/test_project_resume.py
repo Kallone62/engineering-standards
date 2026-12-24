@@ -69,7 +69,7 @@ class ResumeAndRepairs(Base):
     def test_a_small_remark_reaches_the_waiting_job_without_a_planning_turn(self):
         state = self.install_plan()
         told = {}
-        self.wake.side_effect = lambda agent, executable, text, timeout: {
+        self.wake.side_effect = lambda agent, executable, text, timeout, **_: {
             "plan": "surdur", "siradaki": [], "neden": "Not yeter.",
             "notlar": [{"is": MIDDLE, "not": "1024 genişliği de ölç."}, {"is": PRODUCT, "not": "Bitmiş işe not."},
                        {"is": "uydurma", "not": "Yok."}] if f"Biten iş: {PRODUCT}" in text else []}
