@@ -14,7 +14,7 @@ Projeleri yalnızca bir bütün olarak sıralama. Aynı işlevi karşılayan kod
 | Entegrasyon | Mevcut kod, dil, bağımlılıklar, veri sözleşmeleri ve çalışma ortamıyla uyum |
 | Güvenlik | Yetki, veri izolasyonu, güvenli hata davranışı, dış girdiler |
 | Bakım | Kod kalitesi, testler, güncelleme ve yeniden kurulabilirlik |
-| Lisans ve maliyet | Yeniden kullanım koşulları, bağımlılık/model/veri lisansı ve işletim maliyeti |
+| Maliyet | İşletim maliyeti |
 
 Mevcut sistemin ve aday çözümlerin birbirlerine göre üstünlükleri, eksiklikleri ve tamamlayıcı özellikleri karşılaştırılabilir kanıtlarla ortaya konmalıdır. Her önemli üstünlüğün, dezavantajın ve tamamlayıcı özelliğin somut gerekçesi olmalıdır. Kaynak kodu ve uygulanabilir testler gibi kanıtlarla desteklenmeyen üstünlük iddiaları kesin sonuç olarak sunulmamalı; karşılaştırmanın kanıt ve ölçüm sınırları belirtilmelidir.
 
