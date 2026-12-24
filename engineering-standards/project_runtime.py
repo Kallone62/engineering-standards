@@ -21,6 +21,7 @@ from project_repairs import JOB_KINDS, definition, independent, job_desk, reconc
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_research import NO_RESEARCH, check_tool, due, gather, researcher
 from project_workers import draft
+from project_words_review import words_reached
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
 
@@ -38,8 +39,7 @@ def load(root, repo):
     if path is None or (not path.exists() and not path.is_symlink()):
         return {**POLICY_STATE, "approvals": [], "schema": 1, "project": str(repo), "setup": None, "jobs": {}, "done": {},
                 "plan": {}, "paths": {}, "findings": [], "inputs": None, "original_files": None,
-                "release_version": None,
-                "remaining_seconds": 0, "harness": None,
+                "release_version": None, "remaining_seconds": 0, "harness": None,
                 "last": {"status": "pending", "reason": ""}, "publish": None}
     state = life.load(path)
     if state.get("schema") != 1 or state.get("project") != str(repo):
@@ -255,12 +255,10 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
     if job and current and current["goal_id"] == job["goal_id"] and current["status"] == "abandoned":
         state["jobs"].pop(key)
         job = None
-    if current and current["status"] not in goal.TERMINAL and (
-            job is None or current["goal_id"] != job["goal_id"]):
+    if current and current["status"] not in goal.TERMINAL and (job is None or current["goal_id"] != job["goal_id"]):
         raise ValueError("Başka bir Goal Engine hedefi çalışıyor. Önce onu güvenli biçimde kapat.")
     if job is None:
-        job = {"goal_id": secrets.token_hex(32), "spec_sha256": expected,
-               "status": "pending", "reason": ""}
+        job = {"goal_id": secrets.token_hex(32), "spec_sha256": expected, "status": "pending", "reason": ""}
         state["jobs"][key] = job
         store(root, repo, state)
     if current is None or current["goal_id"] != job["goal_id"]:
@@ -421,14 +419,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 loaded = goal.load(root, repo)
                 running = next((name for name, job in state["jobs"].items()
                                 if job["goal_id"] == loaded["goal_id"]), None)
-                if (running in rows and running not in blocked and running not in state["done"]
-                        and loaded["status"] != "abandoned"):
+                if (running in rows and running not in blocked and running not in state["done"] and loaded["status"] != "abandoned"):
                     key = running
             if key is None:
                 if blocked:
                     return stop_status(root, repo, state, deadline, "owner_question", state["paths"]["sorular"])
-                if set(rows) != state["done"].keys() or any(
-                        item["durum"] == "acik" for item in state["findings"]):
+                if set(rows) != state["done"].keys() or any(item["durum"] == "acik" for item in state["findings"]):
                     raise ValueError("Sıra veya açık bulgular doğrulanmış tamamlanma bekliyor")
                 goal.time_left(deadline)
                 return stop_status(root, repo, state, deadline, "ready")
@@ -479,6 +475,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 if state["original_files"] is not None:
                     verify_existing(repo, state["original_files"])
                 check(repo, state=state)
+                reached, waited = words_reached(root, repo, state, native, store)
+                deadline += waited
+                if not reached:
+                    if requested_pause:
+                        return stop_status(root, repo, state, deadline, "paused")
+                    continue
                 goal.time_left(deadline)
                 approve_product(root, repo, state, native, store, deadline)
             # Stored together with the finished job, so a crash cannot lose the wake-up.
@@ -493,8 +495,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             blocked = blocked_targets(rows, opened)
             repair_first = waiting_for_repairs(state, key, rows, blocked)
             # A stronger model meets the same wall when the defect is in another job's files.
-            if (native["status"] == "paused" and key in blocked) or (
-                    native["status"] in ("paused", "stalled") and repair_first):
+            if (native["status"] == "paused" and key in blocked) or (native["status"] in ("paused", "stalled") and repair_first):
                 if not requested_pause:
                     park_goal(root, repo, job, native)
                     continue
@@ -505,8 +506,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
 
 def ready_summary(repo, state):
     rows, _, opened, found, intake, _ = check(repo, state=state)
-    if (state["last"]["status"] != "ready" or set(rows) != state["done"].keys()
-            or blocked_targets(rows, opened) or intake.keys() - found.keys()
+    if (state["last"]["status"] != "ready" or set(rows) != state["done"].keys() or blocked_targets(rows, opened) or intake.keys() - found.keys()
             or any(item["durum"] == "acik" for item in found.values())):
         raise ValueError("Ürün özeti için sıra, bulgular ve son denetim kapanmış olmalı")
     locations = record_paths(repo)

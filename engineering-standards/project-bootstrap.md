@@ -2,7 +2,7 @@
 
 Yalnız planı yaz; ürünü iş ajanları yapar. İşlem: $action. Kullanıcının kararları $registry içindeki kararlar alanında; bu dosyayı ve mevcut dosyaları değiştirme.
 
-Plan iki şeydir: **proje/PLAN.md** tek ekranlık haritadır, **proje/isler/** altında her işin tek dosyası vardır. Her bilgiyi bir kez, ait olduğu yere yaz; başka yerde gerekiyorsa yolunu göster. Sonra `python $runtime/project.py plan` çalıştır (ayrı denetçi okur, birkaç dakika sürebilir: en az 10 dakikalık zaman aşımıyla): sırayı, hedefleri, sahipliği, soruları ve son denetimi motor bu dosyalardan üretir. proje/uretilen altına ve $registry dosyasına elle yazma. Komut hata söylerse plan dosyasını düzelt ve yeniden çalıştır.
+Plan iki şeydir: **proje/PLAN.md** tek ekranlık haritadır, **proje/isler/** altında her işin tek dosyası vardır. Her bilgiyi bir kez, ait olduğu yere yaz; başka yerde gerekiyorsa yolunu göster. Sonra `python $runtime/project.py plan` çalıştır: sırayı, hedefleri, sahipliği, soruları ve son denetimi motor bu dosyalardan üretir. proje/uretilen altına ve $registry dosyasına elle yazma. Komut hata söylerse plan dosyasını düzelt ve yeniden çalıştır.
 
 ## proje/PLAN.md
 
@@ -76,13 +76,13 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 İşi yapan yalnız kendi dosyasını görür; projeyi, diğer işleri ve bu yönergeyi görmez.
 
 - Bilebilir mi: bilmesi gerekeni söyle. Bulabilir mi: dosyanın tam yolunu ver. Görebilir mi: göreceği örneği veya veriyi göster.
-- Kullanıcının kararlarından bu işi etkileyen her şeyi, kendi cümlenle değil onun sözleriyle ve nedeniyle kat; ajan niyeti anlarsa daha iyi yolu bulabilir. İşi etkilemeyeni katma, belgenin kalanını kopyalama, yerini göster. Görünüşü belirleyen işe tasarım kararının tamamını okut.
+- Kullanıcının kararlarından yalnız bu işi etkileyenleri, nedenleriyle birlikte kat; ajan niyeti anlarsa daha iyi yolu bulabilir. Kendi cümlenle değil onun sözleriyle yaz, belgenin kalanını kopyalama, yerini göster. Görünüşü belirleyen işe tasarım kararının tamamını okut.
 - Yöntemi ona bırak: adım, araç ve kod ayrıntısı dayatma.
 - Bitti maddesi yalnız iş başlarken var olan veya bu işin üreteceği şeye dayansın. Denetçi komut çalıştıramaz; ona kanıt olan, motorun çalıştırdığı kontroldür.
 - İşi yapanın notunu $runtime altındaki model-astra.md, model-opus.md, model-sol.md, model-sonnet.md dosyasından oku, ekran olmayan kolay ve orta işte model-ucretsiz.md dosyasından; gereken bir iki noktayı kendi sözünle kat.
 - Göndermeden önce dosyayı işi hiç bilmeyen biri gibi oku: tahmin etmek zorunda kaldığın yeri tamamla, tekrarı sil.
 
-**Hiçbir söz kaybolmasın.** Karar belgeleri ürünün kullanıcının zihnindeki şeklini anlatır; her iş bunun kendine düşen parçasını onun sözleriyle alır. Sözü işin Neden, İş veya Bitti bölümüne yaz ya da ekran işinde Kullanıcının sözleri ile göster; başka bölüm işi yapana gitmez. Belgenin tamamını okutmak parçayı vermek sayılmaz; işin kendi metni onu söylesin. Ajanın çıkarımı olan parçayı öyle olduğunu belirterek ver. Kullanıcının hiçbir işe vermediğin sözünü PLAN.md'nin Kapsam dışı bölümünde nedeniyle, serbest cümleyle söyle; karar dosyasının yoluyla başlayan satır dosyanın tamamını dışarıda bırakır. Plan derlenirken ayrı bir denetçi belgeleri ve planı okuyup tek soruya bakar: onun hangi sözü hiçbir işe ulaşmamış? Her söz için onu taşıyan yeri arar; bulamadığı varsa plan kabul edilmez.
+**Hiçbir söz kaybolmasın.** Karar belgeleri ürünün kullanıcının zihnindeki şeklini anlatır; her iş bunun kendine düşen parçasını onun sözleriyle alır. Sözü işin Neden, İş veya Bitti bölümüne yaz ya da ekran işinde Kullanıcının sözleri ile göster; başka bölüm işi yapana gitmez. Belgenin tamamını okutmak parçayı vermek sayılmaz; işin kendi metni onu söylesin. Ajanın çıkarımı olan parçayı öyle olduğunu belirterek ver. Kullanıcının hiçbir işe vermediğin sözünü PLAN.md'nin Kapsam dışı bölümünde nedeniyle, serbest cümleyle söyle; karar dosyasının yoluyla başlayan satır dosyanın tamamını dışarıda bırakır. Oturumun kapanınca motor belgeleri ve planı ayrı bir denetçiye okutur; o tek soruya bakar: onun hangi sözü hiçbir işe ulaşmamış? Her söz için onu taşıyan yeri arar; bulamadığı varsa plan kabul edilmez ve o sözlerle sana döner. Biten işin dosyasını bunun için değiştirme, iş baştan yapılır: söz üründe varsa bunu Kapsam dışı bölümünde söyle, yoksa yeni iş aç.
 
 ## Revizyon
 

@@ -257,7 +257,7 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
 
 
 class ReaderSession(unittest.TestCase):
-    def ask(self, claude, codex, limits=None, missing=None):
+    def ask(self, claude, codex, limits=None, missing=None, **options):
         """What was asked of whom; `limits` says until when a tool is full once it is looked at."""
         def native(harness):
             if harness in (missing or {}):
@@ -270,7 +270,7 @@ class ReaderSession(unittest.TestCase):
                 patch.object(review.usage_limits, "full_until", side_effect=full), \
                 patch.object(review.assurance, "claude_call", side_effect=[claude]) as self.claude, \
                 patch.object(review.assurance, "codex_call", side_effect=[codex]) as self.codex:
-            return review.ask(Path("proje"), "VERİ", {"type": "object"})
+            return review.ask(Path("proje"), "VERİ", {"type": "object"}, **options)
 
     def test_claude_reads_without_any_tool(self):
         self.assertEqual(self.ask(ANSWER, None), ANSWER)
@@ -286,6 +286,21 @@ class ReaderSession(unittest.TestCase):
                 self.assertEqual(self.ask(codex=ANSWER, **options), ANSWER)
                 self.assertIs(self.codex.call_args.kwargs["tools"], False)
                 self.assertEqual(self.codex.call_args.args[1], review.SYSTEM + "\n\nVERİ")
+
+    def test_another_question_reaches_either_tool_in_place_of_this_one(self):
+        self.ask(ANSWER, None, system="BAŞKA SORU")
+        self.assertEqual(self.claude.call_args.kwargs["system"], "BAŞKA SORU")
+        self.ask(None, ANSWER, missing={"claude": OSError("yok")}, system="BAŞKA SORU")
+        self.assertEqual(self.codex.call_args.args[1], "BAŞKA SORU\n\nVERİ")
+
+    def test_a_refusal_names_the_tool_that_opens_first(self):
+        now = time.time() + 1
+        for limits, missing, opens in (({"claude": (now + 3600, now), "codex": (now + 60, now)}, None, (now + 60, "codex")),
+                                       ({"claude": (now + 3600, now)}, {"codex": OSError("yok")}, (now + 3600, "claude")),
+                                       (None, {"claude": OSError("yok"), "codex": OSError("yok")}, None)):
+            with self.subTest(opens=opens), self.assertRaises(review.AllClosed) as caught:
+                self.ask(ValueError("exit 1"), None, limits, missing)
+            self.assertEqual(caught.exception.opens, opens)
 
     def test_two_full_subscriptions_are_a_refusal_that_says_when(self):
         now = time.time() + 1

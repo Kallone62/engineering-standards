@@ -1,5 +1,5 @@
-"""Before a plan is accepted, an independent reader looks for the owner's words that reached no job."""
-from contextlib import redirect_stderr, redirect_stdout
+"""When a planning turn is finished, an independent reader looks for the owner's words that reached no job."""
+from contextlib import redirect_stdout
 from io import StringIO
 import json
 import time
@@ -9,6 +9,7 @@ from unittest.mock import patch
 import goal
 import project
 import project_angle_review
+import project_escalation
 from project_plan import QUEUE, queue_rows, registry, sha_file
 import project_repairs
 from project_runtime import load
@@ -18,55 +19,54 @@ import test_plan_files as plain
 import test_project_policy as policy
 from test_project_roles import only_own_tests
 
-LOST = {"soz": "Hesap açılmaz.", "belge": "kararlar/urun.md", "dayanak": "Hiçbir iş dosyası hesaptan söz etmiyor.", "tasiyan": review.NONE}
 CARRIED = {"soz": "Tek dükkân.", "belge": "kararlar/urun.md", "dayanak": "Tek sayfa, çünkü sunucu gerekmiyor.", "tasiyan": "proje/PLAN.md"}
+LOST = {"soz": "Hesap açılmaz.", "belge": "kararlar/urun.md", "dayanak": "Hiçbir iş dosyası hesaptan söz etmiyor.", "tasiyan": review.NONE}
 
 
-def reader(*lost):
-    return patch.object(project_angle_review, "ask", return_value={"sozler": [CARRIED, *lost]})
+def answer(*rows):
+    return {"sozler": [CARRIED, *rows]}
 
 
 @only_own_tests
-class WordsReview(plain.PlainPlan):
+class Reading(plain.PlainPlan):
     def setUp(self):
         super().setUp()
-        self.root = self.repo / "motor"
-        self.root.mkdir()
-        self.reading()
+        self.state = {}
+        self.reading(answer())
 
-    def reading(self, *lost):
-        self.reader = self.enterContext(reader(*lost))
+    def reading(self, *answers):
+        self.reader = self.enterContext(patch.object(project_angle_review, "ask", side_effect=[*answers]))
 
-    def plan(self):
-        """The command as the orchestrator gives it; returns what it printed."""
-        output = StringIO()
-        with redirect_stdout(output), redirect_stderr(output):
-            code = project.execute(self.root, self.repo, project.parser().parse_args(["plan"]), time.monotonic())
-        self.assertIn(code, (0, project.OWNER_QUESTION), output.getvalue())
-        return output.getvalue()
+    def lost(self):
+        with redirect_stdout(StringIO()):
+            return review.lost_words(self.repo, self.state)
 
-    def refused(self, message):
-        with self.assertRaisesRegex(ValueError, message) as caught:
-            self.plan()
-        return str(caught.exception)
+    def decide(self, text):
+        self.write("kararlar/urun.md", text)
+        record = registry(self.repo)
+        record["kararlar"][0]["sha256"] = sha_file(self.repo / "kararlar/urun.md")
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
 
     def sent(self):
         return json.loads(self.reader.call_args.args[1])
 
-    def test_a_plan_that_carries_every_word_is_accepted_after_one_reading(self):
-        self.assertIn("Plan kayıtları üretildi: 01_prototip, 02_rapor, son-denetim", self.plan())
-        first = registry(self.repo)
-        self.plan()
-        self.assertEqual(registry(self.repo), first)
+    def test_every_word_that_some_place_carries_is_accepted_after_one_reading(self):
+        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\n---\nHangi renk?\n- mavi: sakin\n- kara: koyu\n")
+        places = ["proje/isler/01_prototip.md", "proje/isler/02_rapor.md", "proje/sorular/renk.md", "proje/PLAN.md"]
+        self.reading(answer(*({**LOST, "tasiyan": name} for name in places)))
+        self.assertEqual(self.lost(), [])
+        self.assertEqual(self.lost(), [])
         self.reader.assert_called_once()
-        self.assertEqual(self.reader.call_args.args[3], review.SYSTEM)
-        rows = self.reader.call_args.args[2]["properties"]["sozler"]["items"]["properties"]
-        self.assertEqual(rows["tasiyan"]["enum"], ["proje/isler/01_prototip.md", "proje/isler/02_rapor.md", "proje/PLAN.md", review.NONE])
+        repo, _, schema, system = self.reader.call_args.args
+        row = schema["properties"]["sozler"]["items"]
+        self.assertEqual((repo, system), (self.repo, review.SYSTEM))
+        self.assertEqual(row["properties"]["tasiyan"]["enum"], [*places, review.NONE])
+        self.assertEqual(row["required"], ["soz", "belge", "dayanak", "tasiyan"])
 
     def test_the_reader_sees_the_whole_decisions_the_plan_the_jobs_and_the_questions(self):
         self.write("proje/PLAN.md", plain.PLAN + "## Durum\nHazır.\n")
-        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\n---\nHangi renk? Panel şifre: Gizli123\n- mavi: sakin\n- kara: koyu\n")
-        self.plan()
+        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\n---\nHangi renk?\n- mavi: sakin\n- kara: koyu\n")
+        self.lost()
         sent = self.sent()
         self.assertEqual(sent["karar_belgeleri"], [{"belge": "kararlar/urun.md", "metin": plain.DECISIONS}])
         self.assertEqual((sent["PLAN.md"]["Bölme"], "Durum" in sent["PLAN.md"]), ("Önce yön görülür, sonra rapor eklenir.", False))
@@ -74,155 +74,222 @@ class WordsReview(plain.PlainPlan):
         self.assertIn("Giriş ekranı istenmiyor.", sent["isler"][0]["metin"])
         self.assertEqual(sent["isler"][0]["alanlar"]["kararlar"], "kararlar/urun.md")
         self.assertIn("Hangi renk?", sent["sorular"][0]["metin"])
-        self.assertNotIn("Gizli123", self.reader.call_args.args[1])
 
-    def test_a_lost_word_refuses_the_plan_with_its_quote_and_the_remedy(self):
-        self.reading(LOST)
-        before = (self.repo / QUEUE).read_bytes()
-        said = self.refused('- "Hesap açılmaz." \\(kararlar/urun.md\\): Hiçbir iş dosyası hesaptan söz etmiyor')
-        self.assertRegex(said, "ilgili işin İş bölümüne onun sözleriyle yaz ya da neden dışarıda kaldığını proje/PLAN.md")
-        self.assertNotIn("revise", said)  # A planning turn changes the jobs itself.
-        self.assertEqual((self.repo / QUEUE).read_bytes(), before)
-        self.assertFalse((self.repo / "proje/uretilen").exists())
-        self.refused("Hesap açılmaz")
+    def test_no_raw_key_reaches_the_reader_from_any_paper(self):
+        self.decide(plain.DECISIONS + "Panel şifre: Gizli1 olsun.\n")
+        self.write("proje/PLAN.md", plain.PLAN.replace("Tek sayfa", "şifre: Gizli2 Tek sayfa") + "## şifre: Gizli3\nx\n")
+        self.write("proje/isler/02_rapor.md", plain.SECOND.replace("zorluk: kolay", "zorluk: kolay\nnot: token=Gizli4") + "- şifre: Gizli5\n")
+        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\nnot: token=Gizli6\n---\nşifre: Gizli7\n- mavi: sakin\n- kara: koyu\n")
+        self.lost()
+        self.assertNotIn("Gizli", self.reader.call_args.args[1])
+        self.assertEqual(self.reader.call_args.args[1].count("[gizli]"), 7)
+
+    def test_a_lost_word_is_told_with_its_document_and_the_reason(self):
+        self.reading(answer(LOST, {**LOST, "soz": "Tek\ndükkân", "belge": "yanlış.md"}))
+        found = [{"soz": "Hesap açılmaz.", "belge": "kararlar/urun.md", "neden": LOST["dayanak"]},
+                 {"soz": "Tek dükkân", "belge": "kararlar/urun.md", "neden": LOST["dayanak"]}]
+        self.assertEqual(self.lost(), found)
+        self.assertEqual(self.lost(), found)
         self.reader.assert_called_once()  # The same plan is not read again.
 
-    def test_either_remedy_is_read_again_and_opens_the_plan(self):
-        told = "## Kapsam dışı\nTek kişi kullanıyor.\n- \"Hesap açılmaz.\" sözü bir iş istemiyor, çünkü hesap hiç yapılmıyor.\n- `Hesap`: açılmaz\n"
-        for name, text in (("proje/PLAN.md", plain.PLAN + told),
-                           ("proje/isler/02_rapor.md", plain.SECOND.replace("Oku:", "\"Hesap açılmaz.\" Oku:"))):
-            with self.subTest(name):
-                old = (self.repo / name).read_text(encoding="utf-8")
-                self.reading(LOST)
-                self.write("proje/isler/01_prototip.md", plain.FIRST + f"\n<!-- {name} -->\n")
-                self.refused("Hesap açılmaz")
-                self.reading()
-                self.write(name, text)
-                self.plan()
-                self.reader.assert_called_once()
-                self.assertEqual(registry(self.repo)["kapsam_disi"], {})  # A word left out does not take its document along.
-                self.write(name, old)
-
-    def test_a_quote_that_is_in_no_decision_is_no_finding(self):
-        self.reading({**LOST, "soz": "Yazdırma düğmesi olsun."}, {**LOST, "soz": "Hesap açıl"}, {**LOST, "soz": "**…**"})
-        self.assertIn("bulunmayan alıntısı sayılmadı: Yazdırma düğmesi olsun.", self.plan())
-        self.reading({**LOST, "soz": "Yazdırma düğmesi olsun."}, LOST)
-        self.write("proje/PLAN.md", plain.PLAN.replace("sonra rapor", "ardından rapor"))
-        self.assertNotIn("Yazdırma", self.refused("Hesap açılmaz"))
-
     def test_line_ends_spacing_and_marks_do_not_make_a_quote_false(self):
-        self.write("kararlar/urun.md", plain.DECISIONS + "> Akşam **kasayı**\r\n>  kapatırken\n> özet İSTİYORUM, tek satır.\n")
-        record = registry(self.repo)
-        record["kararlar"][0]["sha256"] = sha_file(self.repo / "kararlar/urun.md")
-        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
-        self.reading({**LOST, "soz": "akşam kasayı kapatırken\nözet istiyorum,  tek satır", "belge": "yanlış.md"})
-        self.refused(r'"akşam kasayı kapatırken özet istiyorum, tek satır" \(kararlar/urun.md\)')
+        self.decide(plain.DECISIONS + "> Akşam **kasayı**\r\n>  kapatırken\n> özet İSTİYORUM, tek satır.\n")
+        self.reading(answer({**LOST, "soz": "akşam kasayı kapatırken\nözet istiyorum,  tek satır"}))
+        self.assertEqual(self.lost()[0]["soz"], "akşam kasayı kapatırken özet istiyorum, tek satır")
+        self.reader.assert_called_once()
 
-    def test_only_what_the_reader_is_shown_earns_a_new_reading(self):
-        self.plan()
+    def test_a_lost_word_that_was_not_quoted_exactly_is_asked_for_once_more(self):
+        loose = [{**LOST, "soz": "Hesap açılmasın."}, {**LOST, "soz": "Emoji olmasın"}]
+        self.reading(answer(loose[0], LOST, loose[1]), {"alintilar": [{"no": 2, "soz": "Emoji yok."}, {"no": 1, "soz": "Hesap açılmaz."}]})
+        self.assertEqual([row["soz"] for row in self.lost()], ["Hesap açılmaz.", "Hesap açılmaz.", "Emoji yok."])
+        _, prompt, schema, system = self.reader.call_args.args
+        self.assertEqual((schema, system), (review.COPIES, review.COPY))
+        self.assertEqual([(row["no"], row["soz"]) for row in json.loads(prompt)["alintilar"]], [(1, "Hesap açılmasın."), (2, "Emoji olmasın")])
+
+    def test_a_word_that_is_in_no_decision_even_then_accepts_nothing_and_keeps_no_verdict(self):
+        for quote, copies in (("Yazdırma düğmesi olsun.", [{"no": 1, "soz": "Yazdırma düğmesi  olsun."}]), ("Yazdırma düğmesi olsun.", []),
+                              ("Hesap açıl", [{"no": 1, "soz": "**…**"}]), ("Hesap açıl", [{"no": 0, "soz": "Hesap açılmaz."}, {"no": 2, "soz": "x"}])):
+            with self.subTest(quote=quote, copies=copies):
+                self.reading(answer(LOST, {**LOST, "soz": quote}), {"alintilar": copies})
+                said = " ".join((copies[0]["soz"] if copies and copies[0]["no"] == 1 else quote).split())
+                with self.assertRaises(ValueError) as caught:
+                    self.lost()
+                self.assertIn(f'karar belgelerinde birebir bulunamadı: "{said}"', str(caught.exception))
+                self.assertEqual((self.state, self.reader.call_count), ({}, 2))
+
+    def test_a_bad_answer_is_no_verdict(self):
+        for bad in ({}, {"sozler": "x"}, {"sozler": []}, {"sozler": ["x"]}, {"sozler": [{"soz": "Hesap açılmaz."}]},
+                    answer({**LOST, "dayanak": " "}), answer({**LOST, "tasiyan": "proje/isler/99.md"})):
+            with self.subTest(bad=bad):
+                self.reading(bad)
+                with self.assertRaises((ValueError, TypeError, KeyError)):
+                    self.lost()
+                self.assertEqual(self.state, {})
+
+    def test_only_what_the_reader_is_shown_or_asked_earns_a_new_reading(self):
+        self.reading(*[answer()] * 4)
+        self.lost()
         self.write("proje/isler/01_prototip.md", plain.FIRST.replace("zorluk: zor", "zorluk: zor\nyanit: devam"))
         self.write("proje/PLAN.md", plain.PLAN + "## Durum\nHazır.\n")
-        self.plan()
+        self.lost()
         self.reader.assert_called_once()
         self.write("proje/isler/02_rapor.md", plain.SECOND + "- Bir madde daha.\n")
-        self.plan()
+        self.lost()
         self.assertEqual(self.reader.call_count, 2)
-        self.write("kararlar/urun.md", plain.DECISIONS + "Rapor yazdırılsın.\n")
-        record = registry(self.repo)
-        record["kararlar"][0]["sha256"] = sha_file(self.repo / "kararlar/urun.md")
-        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
-        self.plan()
+        self.decide(plain.DECISIONS + "Rapor yazdırılsın.\n")
+        self.lost()
         self.assertEqual(self.reader.call_count, 3)
+        with patch.object(review, "SYSTEM", "Yeni soru."):
+            self.lost()
+        self.assertEqual(self.reader.call_count, 4)
 
-    def test_a_reader_that_fails_or_answers_badly_refuses_the_plan_and_may_be_asked_again(self):
-        for answer in (ValueError("açık abonelik yok: claude limiti 24.12 18:00 açılıyor"), OSError("yok"), {}, {"sozler": "x"}, {"sozler": []},
-                       {"sozler": ["x"]}, {"sozler": [{"soz": "Hesap açılmaz."}]}, {"sozler": [CARRIED, {**LOST, "dayanak": " "}]}):
-            with self.subTest(answer=answer), patch.object(project_angle_review, "ask", side_effect=[answer]):
-                self.refused("denetçi sonuç vermedi.*Plan kayıtları değişmedi.*Aynı komutu yeniden çalıştır")
-                self.assertFalse((self.repo / "proje/uretilen").exists())
-        self.plan()
+    def test_records_written_by_hand_are_not_read(self):
+        self.assertEqual(review.words_reached(self.repo, self.repo, self.state, {}, None), (True, 0))
+        self.reader.assert_not_called()
+
+    def test_a_word_left_out_in_free_text_does_not_take_its_document_along(self):
+        self.write("proje/PLAN.md", plain.PLAN + "## Kapsam dışı\nTek kişi kullanıyor.\n- \"Hesap açılmaz.\" bir iş istemiyor.\n- `Hesap`: açılmaz\n")
+        plain.plan_files.compile_plan(self.repo)
+        self.assertEqual(registry(self.repo)["kapsam_disi"], {})
 
     def test_whose_word_it_is_reaches_every_maker_as_the_orchestrator_wrote_it(self):
         said = "Kullanıcı: \"tek satır olsun, uzatma\".\nAjanın çıkarımı, onun sözü değil: tutarlar sağa yaslı."
         self.write("proje/isler/02_rapor.md", plain.SECOND.replace("Oku: `kasa.js`.", said))
-        self.plan()
+        plain.plan_files.compile_plan(self.repo)
         row = queue_rows(self.repo)[0]["02_rapor"]
         told = project_repairs.definition(self.repo, row, registry(self.repo)["kayitlar"])["constraints"]
         contract = next(text for text in told if text.startswith("İş sözleşmesi"))
         self.assertEqual(contract.partition(":\n")[2], said)
-        self.assertIn("Sözleşme:\n" + said + "\n", project_workers.task_text(self.repo, row, "kayit.md").replace("Sözleşme:\n\n", "Sözleşme:\n"))
-
-    def test_a_mistake_in_the_plan_is_told_before_any_reading(self):
-        self.write("proje/isler/02_rapor.md", plain.SECOND.replace("## Neden", "## Niye"))
-        self.refused("'## Neden'")
-        self.reader.assert_not_called()
+        self.assertIn("Sözleşme:\n" + said + "\n", project_workers.task_text(self.repo, row, "kayit.md"))
 
 
 @only_own_tests
-class RunningProject(policy.ProjectApprovals):
-    """A project planned before this reading: its next plan is read, and nothing it finished is done again."""
+class PlanningTurn(policy.ProjectApprovals):
+    """The engine reads the plan after the planner's session is closed, and gives a lost word back to the planner."""
 
-    def halfway(self):
-        """The first job is finished and the budget ends at the final audit."""
-        def attempt(root, repo, native, deadline):
-            self.calls.append(native["spec"]["objective"])
-            if len(self.calls) == 3:
-                raise goal.BudgetExhausted("süre bitti")
-            return self.planned(root, repo, native, deadline)
-        self.assertEqual(self.init_command(attempt=attempt)[0], "budget_exhausted")
-        self.assertEqual(list(load(self.root, self.repo)["done"]), ["01_ozet"])
-        self.calls.clear()
-
-    def plan(self):
-        with redirect_stdout(StringIO()):
-            return project.execute(self.root, self.repo, project.parser().parse_args(["plan"]), time.monotonic())
-
-    def finish(self, *command):
-        def attempt(root, repo, native, deadline):
-            self.calls.append(native["spec"]["objective"])
-            return self.receipt(native) if not self.is_setup_attempt(native) else self.replanned(root, repo, native)
-        return self.command(*command, attempt=attempt)[0]
-
-    def replanned(self, root, repo, native):
-        """The planning turn is refused once, says why the word needs no job and is accepted."""
-        path = repo / "proje/PLAN.md"
-        path.write_text(path.read_text(encoding="utf-8") + "## Kapsam dışı\n- `geri.md`: yalnız teşekkür\n", encoding="utf-8")
-        with reader(self.lost()), self.assertRaisesRegex(ValueError, "yeni iş aç\\. Kararlar"):
-            self.plan()
-        self.explain("")
-        with reader():
-            self.assertEqual(self.plan(), 0)
-        return self.receipt(native)
-
-    def explain(self, title="## Kapsam dışı\n"):
-        path = self.repo / "proje/PLAN.md"
-        path.write_text(path.read_text(encoding="utf-8") + title
-                        + "- \"Ürün özet göstersin.\" biten işte zaten var.\n", encoding="utf-8")
+    def setUp(self):
+        super().setUp()
+        self.turns = []
 
     def lost(self):
-        return {"soz": "Ürün özet göstersin.", "belge": policy.fixtures.DECISION, "dayanak": "Özet hiçbir işte yok.", "tasiyan": review.NONE}
+        return {"sozler": [{"soz": "Ürün özet göstersin.", "belge": policy.fixtures.DECISION, "dayanak": "Özet hiçbir işte yok.",
+                            "tasiyan": review.NONE}]}
 
-    def test_a_refused_plan_leaves_the_running_project_as_it_was(self):
-        self.halfway()
-        with reader(self.lost()), self.assertRaisesRegex(ValueError, "Ürün özet göstersin.*(?s:.*)project.py revise"):
-            self.plan()
-        self.assertEqual(self.finish("run"), "ready")
-        self.assertEqual(len(self.calls), 1, self.calls)  # Only the final audit was left.
+    def answers(self, *answers):
+        self.words.side_effect = [*answers]
 
-    def test_the_reason_in_the_plan_lets_it_go_on_without_repeating_a_job(self):
-        self.halfway()
-        self.explain()
-        with reader() as asked:
-            self.assertEqual(self.plan(), 0)
-        asked.assert_called_once()
-        self.assertEqual(self.finish("run"), "ready")
-        self.assertEqual(len(self.calls), 1, self.calls)
+    def attempt(self, root, repo, native, deadline):
+        """The planner rewrites its plan in every turn; its own command opens no reader."""
+        self.turns.append("plan" if self.is_setup_attempt(native) else "iş")
+        if not self.is_setup_attempt(native):
+            return self.receipt(native)
+        self.told = json.dumps(native["history"], ensure_ascii=False)
+        self.last = native["history"][-1] if native["history"] else None
+        before = self.words.call_count
+        self.planned(root, repo, native, deadline)
+        path = repo / "proje/PLAN.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("Tek sayfa", f"{len(self.turns)}. deneme: tek sayfa"), encoding="utf-8")
+        with redirect_stdout(StringIO()):
+            self.assertEqual(project.execute(root, repo, project.parser().parse_args(["plan"]), time.monotonic()), 0)
+        self.assertEqual(self.words.call_count, before)
+        return self.receipt(native)
 
-    def test_a_revision_passes_the_reader_and_keeps_the_finished_job(self):
-        self.assertEqual(self.init_command()[0], "ready")
-        self.assertEqual(self.finish("revise", "--no-research", "--feedback", self.write("geri.md", "Teşekkürler.\n")), "ready")
-        self.assertEqual(len(self.calls), 2, self.calls)  # The planning turn and the final audit.
-        self.assertEqual(registry(self.repo)["kapsam_disi"], {"geri.md": "yalnız teşekkür"})
+    def start(self, *command):
+        return (self.command(*command, attempt=self.attempt) if command else self.init_command(attempt=self.attempt))[0]
+
+    def reason(self):
+        return load(self.root, self.repo)["last"]["reason"]
+
+    def test_a_lost_word_goes_back_to_the_planner_as_evidence_before_any_job(self):
+        self.answers(self.lost(), self.words.return_value)
+        self.assertEqual(self.start(), "ready")
+        self.assertEqual(self.turns, ["plan", "plan", "iş", "iş"])
+        self.assertIn('\\"Ürün özet göstersin.\\" (' + policy.fixtures.DECISION + "): Özet hiçbir işte yok.", self.told)
+        self.assertIn("'Kapsam dışı' bölümünde söyle", self.told)
+        said = self.last["failures"][-1]
+        self.assertEqual((self.last["status"], self.last["results"]["traceability"], self.last["goal_evidence"]["traceability"]),
+                         ("unverified", "fail", said))
+
+    def test_a_plan_that_keeps_losing_words_stops_for_the_owner_and_can_go_on(self):
+        self.words.side_effect = lambda *args: self.lost()
+        self.assertEqual(self.start(), "blocked")
+        self.assertEqual(self.turns, ["plan"] * 3)
+        self.assertRegex(self.reason(), "Plan 3 turda düzelmedi.*(?s:.*)Ürün özet göstersin")
+        self.answers(self.words.return_value)
+        self.assertEqual(self.start("run"), "ready")
+        self.assertEqual(self.turns[3:], ["plan", "iş", "iş"])
+
+    def test_a_reader_that_fails_keeps_the_finished_plan_and_only_the_reading_is_repeated(self):
+        for number, bad in enumerate((ValueError("timed out"), OSError("yok"), {}, project_angle_review.AllClosed(["claude kurulu değil"], None))):
+            self.answers(bad)
+            self.assertEqual(self.start() if not number else self.start("run"), "blocked")
+            self.assertRegex(self.reason(), "bağımsız denetçi (sonuç vermedi|açılamadı)")
+            self.assertEqual(self.turns, ["plan"])
+        self.answers(self.words.return_value)
+        self.assertEqual(self.start("run"), "ready")
+        self.assertEqual(self.turns, ["plan", "iş", "iş"])
+
+    def test_a_verdict_survives_a_stop_right_after_it(self):
+        with patch("project_runtime.approve_product", side_effect=ValueError("kesildi")):
+            self.assertEqual(self.start(), "blocked")
+        self.assertEqual(self.start("run"), "ready")
+        self.assertEqual((self.words.call_count, self.turns), (1, ["plan", "iş", "iş"]))
+
+    def test_a_pause_asked_for_during_a_refused_turn_is_kept(self):
+        real = self.attempt
+
+        def paused(root, repo, native, deadline):
+            goal.life.save(goal.pause_path(root, repo), {"goal_id": native["goal_id"]})
+            return real(root, repo, native, deadline)
+        self.answers(self.lost(), self.words.return_value)
+        self.assertEqual((self.init_command(attempt=paused)[0], self.turns), ("paused", ["plan"]))
+        self.assertEqual(self.start("run"), "ready")
+        self.assertEqual(self.turns, ["plan", "plan", "iş", "iş"])
+
+    def test_a_full_subscription_is_waited_for_and_costs_no_budget(self):
+        waits, opens = [], time.time() + 600
+
+        def wait(root, repo, state, tool, store):
+            waits.append((tool, state["limitler"].pop(tool)))
+            return 1000, ""
+        self.answers(project_angle_review.AllClosed(["dolu"], (opens, "claude")), self.words.return_value)
+        with patch.object(review, "wait_for_limit", side_effect=wait):
+            self.assertEqual(self.start(), "ready")
+        self.assertEqual((waits, self.turns), ([("claude", opens + 60)], ["plan", "iş", "iş"]))
+        self.assertEqual(self.words.call_count, 2)  # Nothing is accepted by waiting alone.
+        self.assertGreater(load(self.root, self.repo)["remaining_seconds"], 1000)
+
+    def test_a_subscription_that_opens_too_late_stops_and_says_when(self):
+        self.answers(project_angle_review.AllClosed(["dolu"], (time.time() + 2 * project_escalation.LONGEST_WAIT, "codex")))
+        self.assertEqual(self.start(), "blocked")
+        self.assertRegex(self.reason(), "Plan denetçisi bekliyor: codex limiti .* açılıyor. O saatten sonra run ile sürdür")
+
+    def test_a_revision_is_read_too_and_repeats_no_finished_job(self):
+        self.assertEqual(self.start(), "ready")
+        self.turns.clear()
+
+        def revised(root, repo, native, deadline):
+            self.turns.append("plan" if self.is_setup_attempt(native) else "iş")
+            if self.is_setup_attempt(native):
+                path = repo / "proje/PLAN.md"
+                more = "- \"Ürün özet göstersin.\" biten işte zaten var.\n" if native["history"] else "## Kapsam dışı\n- `geri.md`: yalnız teşekkür\n"
+                path.write_text(path.read_text(encoding="utf-8") + more, encoding="utf-8")
+                policy.plain.plan_files.compile_plan(repo, load(root, repo))
+            return self.receipt(native)
+        self.answers(self.lost(), self.words.return_value)
+        status, _ = self.command("revise", "--no-research", "--feedback", self.write("geri.md", "Teşekkürler.\n"), attempt=revised)
+        self.assertEqual((status, self.turns), ("ready", ["plan", "plan", "iş"]))  # Only the final audit is new.
+
+    def test_an_answered_question_is_compiled_by_hand_without_a_reader(self):
+        self.write("proje/sorular/renk.md", "---\nisler: 01_ozet\n---\nHangi renk?\n- mavi: sakin\n- kara: koyu\n")
+        self.assertEqual((self.start(), self.turns), ("owner_question", ["plan"]))
+        self.words.side_effect = AssertionError("okuma açılmamalı")
+        path = self.repo / "proje/sorular/renk.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("isler: 01_ozet", "isler: 01_ozet\nyanit: mavi"), encoding="utf-8")
+        with redirect_stdout(StringIO()):
+            self.assertEqual(project.execute(self.root, self.repo, project.parser().parse_args(["plan"]), time.monotonic()), 0)
+        self.assertEqual(self.start("run"), "ready")
+        self.assertEqual(self.turns, ["plan", "iş", "iş"])
 
 
 if __name__ == "__main__":

@@ -12,7 +12,6 @@ import goal
 import lifecycle as life
 import owner_words
 import plan_files
-import project_words_review
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
@@ -123,8 +122,7 @@ def execute(root, repo, args, started):
         return check_command(repo, args.lifecycle, load(root, repo))
     if args.action == "plan":
         state = load(root, repo)
-        print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(
-            repo, state, lambda: project_words_review.require(root, repo, state))))
+        print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo, state)))
         return check_command(repo, True, state)
     if args.action == "status":
         state = load(root, repo)

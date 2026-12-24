@@ -465,9 +465,8 @@ def build(repo, state):
     return record, targets, asked, entries, audit
 
 
-def compile_plan(repo, state=None, accept=lambda: None):
+def compile_plan(repo, state=None):
     record, targets, asked, entries, audit = build(repo, state or {})
-    accept()  # It raises when the plan is refused, before anything is written.
     path = path_in(repo, audit["spec"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(AUDIT, encoding="utf-8", newline="\n")
