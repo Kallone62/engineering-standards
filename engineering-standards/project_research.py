@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 import zipfile
 import zlib
 
@@ -35,14 +35,17 @@ INSTRUCTIONS = ("agents.md", "agents.override.md", "claude.md", "claude.local.md
 NO_RESEARCH = "Araştırmasız sürdürmek için run --no-research."
 WAY_OUT = "Aynı run komutu araştırmayı yeniden dener. " + NO_RESEARCH
 NAT64 = ipaddress.ip_network("64:ff9b::/96")  # The last four bytes are an ordinary address behind a translator.
+# 6to4 and local translators carry an inner address too; older Pythons call them global.
+WRAPPED = tuple(map(ipaddress.ip_network, ("2002::/16", "64:ff9b:1::/48")))
 
 
 def checked(host, port):
     """The addresses of a name, refused if any of them leads anywhere but the open web."""
     found = [place[0] for *_, place in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
     for ip in map(ipaddress.ip_address, found):
-        ip = ipaddress.ip_address(int(ip) & 0xffffffff) if ip in NAT64 else ip
-        if not ip.is_global or ip.is_multicast:
+        ip = getattr(ip, "ipv4_mapped", None) or (ipaddress.ip_address(int(ip) & 0xffffffff) if ip in NAT64 else ip)
+        if (not ip.is_global or ip.is_multicast or ip.is_reserved or getattr(ip, "is_site_local", False)
+                or any(ip in net for net in WRAPPED)):
             raise ValueError(f"yerel ağ adresi indirilmez: {host}")
     return found
 
@@ -131,8 +134,8 @@ def download(folder, address, name):
             skipped.append(entry)
     with tempfile.TemporaryFile() as data:
         # The address comes from the command line on purpose: it is https only, has no query, and every connection
-        # goes to an address checked to be on the open web.
-        with build_opener(Redirects(), Pinned()).open(Request(address, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:  # NOSONAR
+        # goes to an address checked to be on the open web. No proxy: it would resolve the name out of our sight.
+        with build_opener(ProxyHandler({}), Redirects(), Pinned()).open(Request(address, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:  # NOSONAR
             shutil.copyfileobj(response, data)
         if zipfile.is_zipfile(data):
             try:

@@ -11,7 +11,7 @@ import time
 import tracemalloc
 import unittest
 from unittest.mock import patch
-from urllib.request import AbstractHTTPHandler, HTTPSHandler
+from urllib.request import AbstractHTTPHandler, HTTPSHandler, ProxyHandler
 from urllib.response import addinfourl
 import zipfile
 
@@ -350,6 +350,20 @@ class Download(unittest.TestCase):
         with patch.object(research, "build_opener", wraps=research.build_opener) as built:
             self.get(b"x")
         self.assertTrue(any(isinstance(handler, research.Pinned) for handler in built.call_args.args))
+        self.assertTrue(any(isinstance(handler, ProxyHandler) and not handler.proxies for handler in built.call_args.args))
+
+    def test_every_address_of_a_name_must_be_on_the_open_web(self):
+        several = lambda *ips: patch.object(research.socket, "getaddrinfo", return_value=[(0, 0, 0, "", (ip, 443)) for ip in ips])
+        for ip in ("127.0.0.1", "10.0.0.1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:224.0.0.1",
+                   "64:ff9b::7f00:1", "64:ff9b:1::7f00:1", "2002:7f00:1::", "fec0::1", "::127.0.0.1", "fd00:ec2::254"):
+            with self.subTest(ip), several("93.184.216.34", ip), self.assertRaisesRegex(ValueError, "yerel ağ adresi indirilmez"):
+                research.checked("ornek.org", 443)
+        for ip in ("93.184.216.34", "::ffff:8.8.8.8", "2606:4700:4700::1111", "64:ff9b::808:808"):
+            with self.subTest(ip), several(ip):
+                self.assertEqual(research.checked("ornek.org", 443), [ip])
+        refuse = lambda place, *rest: (_ for _ in ()).throw(OSError("kapalı")) if place[0] == "93.184.216.34" else "hat"
+        with several("93.184.216.34", "1.1.1.1"), patch.object(research.socket, "create_connection", side_effect=refuse):
+            self.assertEqual(research.reach(("ornek.org", 443)), "hat")  # The next address is tried.
 
     def answer(self, request):
         self.asked.append(request.full_url)
