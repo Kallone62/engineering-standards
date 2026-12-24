@@ -204,6 +204,7 @@ class Orchestrated(test_project.ProjectRun):
         self.assertIn("Boş özet için ayrı ileti seçtim.", texts[0])
         self.assertNotIn("Ürün özet göstersin.", texts[0])
         self.assertEqual(self.wake.call_args.args[0], ("codex", "gpt-6.3-astra"))
+        self.assertEqual({call.kwargs["project"] for call in self.wake.call_args_list}, {self.repo})
         answers = snapshot(self.repo, load(self.root, self.repo))["orkestrator_kararlari"]
         self.assertEqual([(row["is"], row["siradaki"]) for row in answers][0], (PRODUCT, [MIDDLE, SECOND]))
 
@@ -258,6 +259,9 @@ class Orchestrated(test_project.ProjectRun):
             answer = project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x",
                                                   goal.time.monotonic() + 9)
             self.assertEqual(answer["plan"], plan)
+        state["uyanis"] = {"is": PRODUCT, "sorular": []}
+        project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9000)
+        self.assertEqual(self.wake.call_args.args[3], 600)
 
     def test_wake_up_may_read_the_project_but_not_write_run_or_browse(self):
         self.doCleanups()  # Use the real call instead of the shared stand-in.

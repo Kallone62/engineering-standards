@@ -12,7 +12,7 @@ from goal_roles import ORCHESTRATOR, heard
 from project_inputs import portable_decision_name
 from project_plan import decision_rows, path_in, read, read_json
 
-WAKE_SECONDS = 300
+WAKE_SECONDS = 600
 # The user reads no code: choices made in their place must be findable, not buried in a change list.
 RECORD = ("ne yaptın ve neden; sözleşmeden nerede ve neden ayrıldın; kullanıcının yerine neyi seçtin; neyi denemedin; "
           "sıradaki işin bilmesi gereken ne. Seni üründen değil motorun kendisinden gelen bir şey "
