@@ -35,8 +35,8 @@ ABSENT = "bu işte yok"
 # Only a colon and a reason skip an angle; a description may begin with the same three words.
 ABSENT_LINE = re.compile(ABSENT + r"\s*(?::(.*)|\W*)")
 FORMAT = (f"Her açı '## {TITLE}' bölümünde bir satırdır: '- açı: projenin o açıdan tanımı. Sözü: \"kullanıcının birebir sözü\"', "
-          f"'- açı: {ABSENT}: nedeni' veya '- {CURRENT}: `baktığın dosya`'. Uzun satır alt satırda "
-          "girintiyle sürer.")
+          f"'- açı: {ABSENT}: nedeni' veya '- {CURRENT}: `baktığın dosya`'. Satır girintisiz '- ' ile başlar, "
+          "uzunsa alt satırda girintiyle sürer.")
 
 
 def items(text):

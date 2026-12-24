@@ -56,11 +56,15 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
     def test_only_its_own_list_item_describes_an_angle(self):
         written = lambda: self.decision.read_text(encoding="utf-8")
         for after in ("\nBu bölüm sohbetten çıktı.\n", "Bitişik not.\n", "\n---\n", "\n### Notlar\nmetin\n", "\n```\n- renk: koyu\n```\n",
-                      "\n    Girintili not.\n", "\n# Diğer\n- madde\n"):
+                      "  ```\n  - kod\n  ```\n", "\n    Girintili not.\n", "\n# Diğer\n- madde\n"):
             with self.subTest(after=after):
                 self.decide("Özet göstersin.")
                 self.decision.write_text(written() + after, encoding="utf-8")
                 self.begin("anlatim")
+        self.decide("Özet göstersin.", ses="bu işte yok:")
+        self.decision.write_text(written() + "  ```\n  kod neden değil\n  ```\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ses: bu işte neden olmadığını yaz"):
+            self.begin("anlatim")
         self.decide("Özet göstersin.", ses="bu işte yok:")
         self.decision.write_text(written() + "\nBu paragraf neden değil.\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "ses: bu işte neden olmadığını yaz"):
@@ -77,6 +81,15 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         for line in ('Sade. Sözü: "özet gösteren".', 'Sade ve\n  kısa. Sözü:\n  "özet\n\tgösteren"', "Sade. Sözü: “özet gösteren”"):
             with self.subTest(line=line):
                 self.decide("Özet göstersin.", ses=line)
+                self.begin("anlatim")
+        self.decide("Özet göstersin.")
+        plain = self.decision.read_text(encoding="utf-8")
+        for changed in (plain.replace("\n- ", "\n* "), plain.replace("- uç:", "### Kalanlar\n- uç:")):
+            self.decision.write_text(changed, encoding="utf-8")
+            self.begin("anlatim")
+        for marker in ("+ ", "1. ", "  - "):
+            self.decision.write_text(plain.replace("\n- ", "\n" + marker), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Eksik açılar: sebep.*girintisiz '- ' ile başlar"):
                 self.begin("anlatim")
         for label in ("**ses:**", "**ses**:"):
             self.decide("Özet göstersin.", ses="bu işte yok: metin yok")
@@ -122,14 +135,28 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         self.say("yeni proje konuşalım", cwd=chat)
         self.begin("anlatim", "--conversation", chat)  # Every quote was written in the project folder.
 
-    def test_every_named_conversation_may_answer_the_prototype(self):
-        chat = self.base / "sohbet"
-        chat.mkdir()
-        self.say("yeni proje konuşalım", cwd=chat)
-        self.begin("anlatim", "--conversation", chat)
-        self.understood()  # Told again from the project folder alone.
+    def test_a_folder_named_in_a_refused_start_cannot_answer_the_prototype(self):
+        other = self.base / "ilgisiz"
+        other.mkdir()
+        self.say("başka bir iş", cwd=other)
+        self.decide("Özet göstersin.", ses=None)
+        with self.assertRaisesRegex(ValueError, "Eksik açılar: ses"):
+            self.begin("anlatim", "--conversation", other)
+        self.decide("Özet göstersin.")
+        self.understood()
         self.assertTrue(self.init())
-        self.assertEqual(set(load(self.root, self.repo)["soz_dosyalari"].values()), {str(self.repo), str(chat)})
+        self.assertEqual(list(load(self.root, self.repo)["soz_dosyalari"].values()), [str(self.repo)])
+
+    def test_a_record_without_named_conversations_still_works(self):
+        self.understood()
+        record = json.loads(self.record().read_text(encoding="utf-8"))
+        record.pop("konusmalar")
+        self.record().write_text(json.dumps(record), encoding="utf-8")
+        self.assertEqual(self.status_note(), "")
+        self.assertTrue(self.init())
+        for step in ("anlatim", "tahmin"):  # Each start works without the field too.
+            self.record().write_text(json.dumps({key: row for key, row in record.items() if key != "ornek"}), encoding="utf-8")
+            self.begin(step)
 
     def test_words_from_every_named_conversation_count_together(self):
         first, second = self.base / "sohbet", self.base / "öbür"

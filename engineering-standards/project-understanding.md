@@ -81,7 +81,7 @@ Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım kap
 Kararlar adım açıkken veya sınavdan sonra değişirse ilgili adım yeniden yapılır; açılar bölümü değişirse geri anlatım. İlk iki adımda onayın düzeyini motor belirler:
 
 - **Kesin onay:** son mesajının tamamı yalnız "tam olarak bu" veya "onaylıyorum". Yanında nokta, ünlem, virgül ve tırnak dışında bir şey (alıntı, yapıştırma, soru işareti, emoji, başka söz) varsa kesin değildir. Sorarken bunu ona söyle: kesin onaylıyorsa alıntı yapmadan yalnız bunlardan birini yazsın.
-- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama ilk ürün işi prototip olur; sorusu cevaplanana kadar sonraki işler başlamaz. Motor cevabı ancak prototip bittikten sonra kullanıcıdan bir mesaj geldiyse kabul eder. Mesajı proje klasöründe ve `begin` ile verilen konuşma klasörlerinde arar, içeriğine bakmaz; prototipi göstermek ve cevabını doğru yazmak senin işin. Yarım onayı karar sayma, konuyu prototipte yeniden göster.
+- **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama ilk ürün işi prototip olur; sorusu cevaplanana kadar sonraki işler başlamaz. Motor cevabı ancak prototip bittikten sonra kullanıcıdan bir mesaj geldiyse kabul eder. Mesajı proje klasöründe ve geri anlatım ile tahmin adımlarının başladığı konuşmaların klasörlerinde arar, içeriğine bakmaz; prototipi göstermek ve cevabını doğru yazmak senin işin. Yarım onayı karar sayma, konuyu prototipte yeniden göster.
 
 Motor itirazı onaydan ayıramaz. Kullanıcı düzeltme istiyorsa adımı kapatma; kararı düzelt ve adımı yeniden başlat.
 

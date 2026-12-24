@@ -111,7 +111,7 @@ def angle_rows(root, repo, record, paths):
     """The angles as the decisions describe them, checked against the owner's words; with the hash the telling keeps."""
     import project_angles  # It checks files with this module, which loads first.
     own = owner_words.words_path(root, "claude", {"cwd": str(repo)})
-    rows = project_angles.described(repo, paths, {own, *map(Path, record.get("konusmalar", {}))})
+    rows = project_angles.described(repo, paths, {own, *map(Path, record.get("konusmalar", []))})
     return project_angles.absent(rows), goal.json_hash(rows)
 
 
@@ -133,9 +133,9 @@ def begin_understanding(root, repo, step, paths, conversation=None):
         raise ValueError(f"Bu klasörde açılmış oturumdan kullanıcının yazdığı bir mesaj yok: {conversation}. Konuşma başka bir "
                          "klasörde açılmış oturumdaysa `--conversation <o klasör>` ekle.")
     path.parent.mkdir(exist_ok=True)
-    if str(words) not in record.get("konusmalar", {}):
+    if str(words) not in record.get("konusmalar", []):
         # Kept even when the step is refused below: the owner's words may be spread over several conversations.
-        record["konusmalar"] = {**record.get("konusmalar", {}), str(words): str(conversation)}
+        record["konusmalar"] = [*record.get("konusmalar", []), str(words)]
         life.save(path, record)
     # The message that brought the agent here is the newest one, so its session is the conversation.
     row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
@@ -211,9 +211,10 @@ def close_understanding(root, repo, step, answer, files):
 def accepted_understanding(root, repo):
     """What the project keeps from the owner's record; later changes to the record do not reach it."""
     _, record = understanding(root, repo)
+    steps = [record["anlatim"], record["tahmin"]]
     return {"yarim_onay": {step: record[step]["cevap"] for step in ("anlatim", "tahmin") if record[step]["duzey"] != "kesin"},
             "soz_dosyalari": {str(owner_words.words_path(root, "claude", {"cwd": str(repo)})): str(repo),
-                              **record["konusmalar"]}}
+                              **{row["sozler"]: row["klasor"] for row in steps}}}
 
 
 def use_understanding(root, repo):
