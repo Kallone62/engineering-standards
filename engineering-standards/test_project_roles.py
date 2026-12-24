@@ -3,13 +3,16 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import unittest
 from unittest.mock import patch
 
 import goal
 import goal_roles
 from goal_roles import JOB, ROLE_ENV
 from hook_runtime import NAMES, dispatch
+from project_inputs import setup_definition
 import project_orchestrator
+import project_research
 import project_runtime
 from project_orchestrator import record_path
 from project_plan import queue_rows, registry
@@ -61,6 +64,23 @@ class RoleContext(test_hooks.HookTests):
             self.assertEqual(goal_roles.review_standards(standards, native), short)
         for native in (None, {"role": None}):  # The user's own conversation; a goal the user started alone.
             self.assertEqual(goal_roles.review_standards(standards, native), standards)
+
+
+class RoleQuestions(unittest.TestCase):
+    def test_every_question_has_an_identity_of_its_own_and_known_roles(self):
+        names = [key for key, _, _ in goal_roles.QUESTIONS]
+        self.assertEqual(len(names), len(set(names)))
+        for key, roles, text in goal_roles.QUESTIONS:
+            self.assertRegex(key, r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")  # The reviewer's become acceptance criteria.
+            self.assertTrue(roles and set(roles) <= goal_roles.TOLD.keys() | {goal_roles.REVIEWER}, key)
+            self.assertTrue(text.endswith("?"))
+
+    def test_the_planner_is_asked_about_the_map_only_when_there_is_one(self):
+        own = goal_roles.asked(goal_roles.PLANNER)
+        for research in (True, False):
+            said = setup_definition("init", None, research=research)["constraints"][0]
+            self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in said},
+                             own.keys() if research else own.keys() - {"harita_yeter"})
 
 
 @only_own_tests

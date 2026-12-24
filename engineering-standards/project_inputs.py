@@ -407,7 +407,7 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False):
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     constraints = Template(template("project-bootstrap.md")).substitute(
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
-        risk=RISK, review=REVIEW, research=RESEARCH if research else "", questions=heard(PLANNER))
+        risk=RISK, review=REVIEW, research=RESEARCH if research else "", questions=heard(PLANNER, () if research else ("harita_yeter",)))
     asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
     unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
               "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."

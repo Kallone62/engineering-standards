@@ -426,20 +426,14 @@ class PlainPlan(unittest.TestCase):
                 (MAP.replace(entry, "`proje/.kaynaklar/../../disarida.js`"), "Geçersiz proje yolu"),
                 (MAP.replace("- " + entry, "Bunu al: " + entry), "okunamayan satır: Bunu al.*eksik yerel dosya gösteren madde"),
                 (MAP.split("## https://github.com/baska")[0], "en az iki ayrı kaynak gerekli, 1 var"),
-                (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil"),
-                (MAP.replace("yalnız ekran", "x" * plan_files.MAP_CHARS), "harf, en çok 20000 olmalı")):
+                (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil")):
             path.write_text(text, encoding="utf-8")
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
                 plan_files.read_map(self.repo)
         path.write_text(MAP.replace("toplam.js:2", "toplam.js:1-2"), encoding="utf-8")
         self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": True, "github.com/baska/defter": True, "site.org/belge": False})
-        room = "x" * (plan_files.MAP_CHARS - len(MAP) + len("yalnız ekran"))
-        path.write_text(MAP.replace("yalnız ekran", room), encoding="utf-8")
-        sources = plan_files.read_map(self.repo)  # The last letter that fits.
-        path.write_text(MAP.replace("yalnız ekran", room + "x"), encoding="utf-8")
-        with self.assertRaisesRegex(plan_files.LongMap, "20001 harf") as long:
-            plan_files.read_map(self.repo)
-        self.assertEqual(long.exception.sources, sources)
+        path.write_text(MAP.replace("yalnız ekran", "x" * 200_000), encoding="utf-8")  # How long it is is no mistake.
+        self.assertEqual(len(plan_files.read_map(self.repo)), 3)
         path.write_text(MAP + "## https://site.org/belge\n", encoding="utf-8")  # A heading with no file under it downloads nothing.
         self.assertIs(plan_files.read_map(self.repo)["site.org/belge"], False)
 

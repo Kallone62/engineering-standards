@@ -60,7 +60,7 @@ class Desk(unittest.TestCase):
         """Each step is what one session does in its folder."""
         steps = list(steps)
 
-        def session(agent, executable, system, prompt, folder, timeout, fetch=""):
+        def session(agent, executable, system, prompt, folder, timeout, fetch):
             self.assertEqual(executable, agent[0] + ".exe")
             self.agents.append((agent[0], bool(fetch)))
             self.prompts.append(prompt)
@@ -311,14 +311,12 @@ class Research(Desk):
             return subprocess.CompletedProcess(argv, 0, b'{"structured_output": {"not": ""}}', b"")
         with patch.object(review_session.subprocess, "run", side_effect=run):
             research.session(("claude", "sonnet"), "cli", "yönerge", "istek", folder, 9, "indir")
-            research.session(("claude", "sonnet"), "cli", "yönerge", "istek", folder, 9)
-        (argv, place), (short, _) = calls
+        (argv, place), = calls
         self.assertEqual((place, argv[argv.index("--model") + 1]), (folder, "sonnet"))
         self.assertEqual(argv[argv.index("--tools") + 1], "Read,Write,Edit,Grep,Glob,Bash," + clean_session.WEB_TOOLS)
         rules = argv[argv.index("--allowedTools") + 1:]
         self.assertEqual((rules[:2], rules[3:]), (["WebSearch", "WebFetch"], ["Bash(indir *)"]))
         self.assertTrue(rules[2].startswith("Edit(//") and rules[2].endswith("/masa/proje/HARITA.md)"), rules[2])
-        self.assertEqual((short[short.index("--tools") + 1], short[short.index("--allowedTools") + 1:]), ("Read,Write,Edit", [rules[2]]))
 
 
 def archive(*names, body="x"):

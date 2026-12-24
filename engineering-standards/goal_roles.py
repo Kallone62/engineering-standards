@@ -18,6 +18,7 @@ PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER = (
 # acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back.
 QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
+    ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
 )
 LOOK = "Bitirmeden şu sorulara cevap ver; cevabı hayır olanı düzelt, düzeltemediğini {} yaz:"
 TOLD = {PLANNER: LOOK.format("PLAN.md'ye düz cümleyle"), RESEARCHER: LOOK.format("not alanına"), WORKER: LOOK.format("kaydına"),

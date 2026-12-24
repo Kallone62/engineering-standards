@@ -1,4 +1,4 @@
-"""Research while a subscription is full, and a map that is only too long."""
+"""Research while a subscription is full, and a map of any length."""
 from pathlib import Path
 import subprocess
 import time
@@ -27,12 +27,11 @@ class Limits(Desk):
             Path(argv[argv.index("--output-last-message") + 1]).write_text('{"not": ""}', encoding="utf-8")
             return subprocess.CompletedProcess(argv, 0, b"", b"")
         with patch.object(review_session.subprocess, "run", side_effect=run):
-            for fetch in ("indir", ""):
-                research.session(("codex", "gpt-6.2-sol"), "cli", "yönerge", "istek", self.repo, 9, fetch)
-        for (argv, place, said), web, network in zip(calls, ("cached", "disabled"), ("true", "false")):
+            research.session(("codex", "gpt-6.2-sol"), "cli", "yönerge", "istek", self.repo, 9, "indir")
+        for argv, place, said in calls:
             self.assertEqual((place, said, argv[argv.index("--model") + 1]), (self.repo, "yönerge\n\nistek", "gpt-6.2-sol"))
             self.assertEqual(argv[argv.index("--sandbox") + 1], "workspace-write")
-            for option in ('approval_policy="never"', f'web_search="{web}"', f"sandbox_workspace_write.network_access={network}", *CLOSED):
+            for option in ('approval_policy="never"', 'web_search="cached"', "sandbox_workspace_write.network_access=true", *CLOSED):
                 self.assertIn(option, [value for before, value in zip(argv, argv[1:]) if before == "-c"])
             self.assertLessEqual({"--ignore-user-config", "--ignore-rules"}, set(argv))
             self.assertNotIn("--ephemeral", argv)
@@ -97,78 +96,12 @@ class Limits(Desk):
         self.assertTrue((self.repo / SOURCES / "kasa/AGENTS.md.kaynak").is_file())
         self.assertIn("harita", self.state)
 
-    def long(self, folder):
-        self.work(folder, TEXT.replace("yalnız ekran", "x" * research.plan_files.MAP_CHARS))
-
-    def rewrite(self, text):
-        def step(folder):
-            self.assertTrue(folder.name.startswith("engineering-review-"))
-            self.assertEqual([path.name for path in folder.rglob("*") if path.is_file()], ["HARITA.md"])  # No source, no decision.
-            self.write(MAP, text, folder)
-        return step
-
-    def test_a_map_that_is_only_too_long_is_shortened_and_the_sources_stay(self):
-        self.gather(self.long, self.long, self.rewrite(TEXT))
-        self.assertEqual(self.agents, [("claude", True), ("claude", True), ("claude", False)])
-        self.assertEqual((self.repo / MAP).read_bytes(), TEXT.encode())
-        self.assertTrue((self.repo / CODE).is_file())
+    def test_a_long_map_is_taken_as_it_is_in_one_session(self):
+        text = TEXT.replace("yalnız ekran", "x" * 200_000)
+        self.gather(lambda folder: self.work(folder, text))
+        self.assertEqual(self.agents, [("claude", True)])
+        self.assertEqual((self.repo / MAP).read_bytes(), text.encode())
         self.assertFalse(research.due(self.repo, self.state))
-
-    def test_shortening_gets_one_correction_and_then_the_turn_stops(self):
-        still = lambda folder: self.write(MAP, TEXT.replace("yalnız ekran", "y" * research.plan_files.MAP_CHARS), folder)
-        broken = self.rewrite(TEXT.replace("toplam.js:2", "toplam.js:9"))
-        for step, reason in ((still, "en çok 20000"), (broken, "böyle bir satır yok")):
-            with self.assertRaisesRegex(ValueError, f"kısaltma da yetmedi.*{reason}.*--no-research"):
-                self.gather(self.long, self.long, step, still if step is still else broken)
-            self.nothing_came()
-        self.gather(self.long, self.long, broken, self.rewrite(TEXT))
-        self.assertIn("böyle bir satır yok", self.prompts[-1])
-
-    def test_a_short_map_shows_the_very_sources_of_the_long_one(self):
-        unfit = TEXT.index("## İşe yaramayanlar")
-        kasa, defter = TEXT.index("## https://github.com/ornek/kasa"), TEXT.index("## https://github.com/baska/defter")
-        for text, said in ((TEXT[:unfit], "düşen kaynak: site.org/belge"),
-                           (TEXT[:kasa] + TEXT[defter:], "düşen kaynak: github.com/ornek/kasa"),
-                           (TEXT.rstrip("\n") + "\n- `https://github.com/uydurma/depo`: yok\n", "haritada olmayan kaynak: github.com/uydurma/depo"),
-                           (TEXT[:kasa] + TEXT[defter:].rstrip("\n") + "\n- `https://github.com/ornek/kasa`: yok\n",
-                            "artık farklı görünen kaynak: github.com/ornek/kasa")):
-            with self.subTest(said):
-                with self.assertRaisesRegex(ValueError, f"kısaltma da yetmedi.*{said}.*--no-research"):
-                    self.gather(self.long, self.long, self.rewrite(text), self.rewrite(text))
-                self.assertIn(said, self.prompts[-1])
-                self.nothing_came()
-
-    def test_every_shortening_starts_from_the_whole_map(self):
-        seen = []
-
-        def step(after):
-            def run(folder):
-                seen.append((folder / MAP).read_text(encoding="utf-8"))
-                after(folder)
-            return run
-        for spoil in (lambda folder: (folder / MAP).unlink(), self.rewrite("# yarım\n")):
-            seen.clear()
-            self.gather(self.long, self.long, step(spoil), step(self.rewrite(TEXT)))
-            self.assertEqual(seen[0], seen[1])
-            self.assertGreater(len(seen[1]), research.plan_files.MAP_CHARS)
-        self.assertIn("harita", self.state)
-
-    def test_codex_is_told_its_limits_when_it_shortens_too(self):
-        self.gather(self.long, self.long, self.rewrite(TEXT))
-        self.assertNotIn(research.CODEX_SHORTEN_RULE, self.systems[-1])
-        (self.repo / MAP).unlink()
-        self.full(claude=1)
-        self.gather(self.long, self.long, self.rewrite(TEXT))
-        self.assertEqual(self.agents[-1], ("codex", False))
-        self.assertIn(research.CODEX_SHORTEN_RULE, self.systems[-1])
-
-    def test_a_shortening_that_fails_for_another_reason_is_not_repeated(self):
-        def broken(folder):
-            raise ValueError("oturum kapalı")
-        with self.assertRaisesRegex(ValueError, "kısaltan oturum tamamlanmadı: oturum kapalı.*--no-research"):
-            self.gather(self.long, self.long, broken)
-        self.assertEqual(len(self.agents), 3)
-        self.nothing_came()
 
     def test_a_codex_that_does_not_work_tells_when_claude_opens(self):
         def broken(folder):
@@ -176,7 +109,7 @@ class Limits(Desk):
         self.full(claude=1)
         opens = time.strftime("%d.%m %H:%M", time.localtime(self.state["limitler"]["claude"]))
         empty = lambda folder: None
-        for steps in ((broken,), (self.long, self.long, broken), (empty, empty)):
+        for steps in ((broken,), (empty, empty)):
             with self.assertRaisesRegex(ValueError, f"Claude {opens} açılıyor.*yine Codex'i dener.*run --no-research"):
                 self.gather(*steps)
         self.full()
@@ -184,62 +117,20 @@ class Limits(Desk):
             self.gather(broken)
         self.assertNotIn("açılıyor", str(plain.exception))
 
-    def test_a_short_map_that_is_a_link_is_not_followed(self):
+    def test_a_map_that_is_a_link_is_not_followed(self):
         outside = self.repo / "disarida.md"
         outside.write_bytes(TEXT.encode())
 
         def step(folder):
+            self.work(folder)
             (folder / MAP).unlink()
             try:
                 (folder / MAP).symlink_to(outside)
             except OSError:
                 self.skipTest("Bu Windows hesabı dosya bağlantısı kuramıyor.")
-        with self.assertRaisesRegex(ValueError, "kısaltma da yetmedi. Bağlantılı proje yolu"):
-            self.gather(self.long, self.long, step, step)
+        with self.assertRaisesRegex(ValueError, "geçerli bir harita vermedi. Bağlantılı proje yolu"):
+            self.gather(step, step)
         self.nothing_came()
-
-    def test_decisions_changed_during_the_shortening_refuse_the_map(self):
-        with self.assertRaisesRegex(ValueError, "kayıttan farklı: karar.md"):
-            self.gather(self.long, self.long, lambda folder: (self.rewrite(TEXT)(folder), self.write("karar.md", "yeni\n")))
-        self.nothing_came()
-
-    def test_a_map_wrong_in_another_way_is_not_shortened(self):
-        def both(folder):
-            self.long(folder)
-            (folder / CODE).unlink()
-        with self.assertRaisesRegex(ValueError, "geçerli bir harita vermedi. .*dosya yok"):
-            self.gather(both, both)
-        self.nothing_came()
-
-    def test_a_shortening_that_wrote_anything_else_is_refused(self):
-        def step(folder):
-            self.rewrite(TEXT)(folder)
-            self.write(SOURCES + "/yeni.js", "x", folder)
-        with self.assertRaisesRegex(ValueError, "dışına yazdı.*yeni.js"):
-            self.gather(self.long, self.long, step)
-        self.nothing_came()
-
-    def test_a_shortening_cut_off_by_its_limit_goes_to_the_equal_or_waits(self):
-        refused = []
-
-        def cut(folder):
-            refused.append(True)
-            raise ValueError("limit")
-
-        def note(state, harness, repo, since):
-            full = bool(refused and refused.pop())
-            if full:
-                state["limitler"][harness] = time.time() + 600
-            return full
-        self.full()
-        with patch.object(research, "note_limit", side_effect=note):
-            self.gather(self.long, self.long, cut, cut)
-            self.assertEqual(self.agents[2:], [("claude", False), ("codex", False)])
-            self.nothing_came()
-            self.assertEqual(set(self.stored[-1]["limitler"]), {"claude", "codex"})
-            self.full()
-            self.gather(self.long, self.long, cut, self.rewrite(TEXT))
-        self.assertIn("harita", self.state)
 
 
 if __name__ == "__main__":
