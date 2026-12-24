@@ -40,7 +40,7 @@ if mode == "once":  # Changes a file at the start and only talks afterwards.
     for _ in range(100): say(type="tool_use", part={}); time.sleep(.1)
 if mode in ("late", "noisy"):  # Says that it is done and takes its time to exit.
     time.sleep(1); say(type="step_finish", part={"reason": "stop"})
-    if mode == "late": time.sleep(2.5); sys.exit(0)
+    if mode == "late": time.sleep(1.5); print("kapaniyor", flush=True); time.sleep(1); sys.exit(0)
     end = time.monotonic() + 10
     while time.monotonic() < end: print("gurultu", flush=True); time.sleep(.001)
 if mode == "writer":  # Changes one file again and again, deep in the copy, and talks in between.
@@ -99,7 +99,10 @@ class LastChange(unittest.TestCase):
             handle.write("x")
         os.utime(workers.long_path(deep), (self.OLD, self.OLD))
         self.age()
-        self.assertGreater(workers.last_change(self.tree), self.OLD)
+        with mock.patch.object(workers.os, "walk", side_effect=os.walk) as walk:
+            self.assertGreater(workers.last_change(self.tree), self.OLD)
+        # Some computers open long names without this form too, so the result alone would not show that it is used.
+        walk.assert_called_once_with(workers.long_path(self.tree))
 
     def test_nothing_behind_a_link_counts_and_a_loop_ends(self):
         outside = self.base / "disari"
