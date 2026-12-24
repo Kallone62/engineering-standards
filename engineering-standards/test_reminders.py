@@ -182,24 +182,53 @@ class Reminders(unittest.TestCase):
 
     def test_the_call_has_no_hooks_or_tools_and_would_not_start_another_even_with_hooks(self):
         self.switch_on()
-        calls, real = [], subprocess.run
+        session = Mock(**{"wait.return_value": 0, "poll.return_value": 0})
 
-        def run(argv, **options):
-            if argv[0] != "claude-double":
-                return real(argv, **options)
-            calls.append(argv)
-            self.say(options["input"].decode("utf-8"), cwd=options["cwd"])  # As a host whose hooks were not switched off.
-            return Mock(returncode=0, stdout=b'{"structured_output": {"ilgili": [2]}}')
+        def popen(argv, cwd, stdin, stdout, **options):
+            self.say(stdin.read().decode("utf-8"), cwd=cwd)  # As a host whose hooks were not switched off.
+            stdout.write(b'{"structured_output": {"ilgili": [2]}}')
+            return session
+        self.popen.side_effect = popen
+        reminders.subprocess.CompletedProcess = subprocess.CompletedProcess
         import goal
         before = self.files()
-        with patch.object(subprocess, "run", run), patch.object(goal, "native_path", return_value="claude-double"):
+        with patch.object(goal, "native_path", return_value="claude-double"):
             self.assertEqual(reminders.choose(["bir", "iki"], MESSAGE), [2])
-        argv = calls[0]
+        self.popen.assert_called_once()
+        self.assertEqual(session.wait.call_args_list[0].kwargs, {"timeout": 60})
+        argv = self.popen.call_args.args[0]
+        self.assertIn("--no-session-persistence", argv)
         self.assertEqual(argv[argv.index("--settings") + 1], '{"disableAllHooks":true}')
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertEqual(argv[argv.index("--model") + 1], reminders.MODEL)
         self.assertEqual(self.files(), before)
-        self.popen.assert_not_called()
+
+    def session(self, body, timeout=2):
+        """What run_and_stop makes of a real process; the script stands where the native tool would."""
+        script = "import os, subprocess, sys, time\n" + body
+        with patch.object(reminders, "subprocess", subprocess):
+            return reminders.run_and_stop([sys.executable, "-c", script], cwd=self.base, input="soru ş".encode(), timeout=timeout,
+                                          capture_output=True, check=False)
+
+    def test_the_session_reads_its_input_and_gives_its_answer(self):
+        done = self.session("sys.stdout.buffer.write(sys.stdin.buffer.read()); sys.exit(3)", timeout=30)
+        self.assertEqual((done.returncode, done.stdout), (3, "soru ş".encode()))
+
+    def test_at_the_time_limit_the_children_of_the_session_end_too(self):
+        child = "import time; time.sleep(5); open('late', 'w').close()"
+        began = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.session(f"subprocess.Popen([sys.executable, '-c', {child!r}]); open('ready', 'w').close(); time.sleep(30)")
+        self.assertLess(time.monotonic() - began, 15)
+        self.assertTrue((self.base / "ready").exists())
+        time.sleep(5)
+        self.assertFalse((self.base / "late").exists())
+
+    def test_a_child_left_behind_does_not_hold_the_answer_back(self):
+        child = "import time; time.sleep(3); open('late', 'w').close()"
+        done = self.session(f"print('tamam', flush=True); subprocess.Popen([sys.executable, '-c', {child!r}])", timeout=20)
+        self.assertEqual(done.stdout.strip(), b"tamam")
+        self.assertFalse((self.base / "late").exists())
 
     def hook(self, worker):
         """A hook in a process of its own, as a host starts it; the worker is real, only the model's answer is not."""

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 
+import assurance
 import owner_words
 
 # On 98 labelled messages of the owner Sonnet found a right decision for 53 of 61 and stayed silent for 28 of 37; Haiku for
@@ -57,13 +58,31 @@ def start(words, harness, payload):
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
 
 
+def run_and_stop(argv, *, cwd, input, timeout, **_):
+    """Like subprocess.run, but nothing is kept on disk, and at the time limit the whole process tree ends.
+
+    Files instead of pipes: a process the session left behind would hold a pipe open and this one with it."""
+    from session_watch import stop_tree
+    options = {} if os.name == "nt" else {"start_new_session": True}
+    argv = [*argv, "--no-session-persistence"]
+    with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as answer:
+        given.write(input)
+        given.seek(0)
+        process = subprocess.Popen(argv, cwd=cwd, stdin=given, stdout=answer, stderr=subprocess.DEVNULL, **options)
+        try:
+            code = process.wait(timeout=timeout)
+        finally:
+            stop_tree(process)
+        answer.seek(0)
+        return subprocess.CompletedProcess(argv, code, answer.read())
+
+
 def choose(texts, message):
     """Numbers of the decisions that bear on the message. The call has no hooks, no tools and an empty temporary folder."""
-    import assurance  # Loaded only in the background process; the hook must stay quick.
-    import goal
+    import goal  # Loaded only in the background process; the hook must stay quick.
     numbered = "\n".join(f"{number}. {text}" for number, text in enumerate(texts, 1))
     return assurance.claude_call(goal.native_path("claude"), f"Kararlar:\n{numbered}\n\nYeni mesaj:\n{message}", SCHEMA,
-                                 timeout=SECONDS, model=MODEL, system=SYSTEM)["ilgili"]
+                                 timeout=SECONDS, model=MODEL, system=SYSTEM, run=run_and_stop)["ilgili"]
 
 
 def read(log):
@@ -78,7 +97,6 @@ def read(log):
 
 def observe(words, session, stamp, text, ask=choose):
     """Add one line with the choice, an empty one too: silence is half of what is measured."""
-    import assurance
     import decisions
     row = {"zaman": stamp, "oturum": session, "mesaj": text[:EXCERPT], "kararlar": [], "tekrar": [], "metin": "",
            "model": MODEL, "sure": 0.0, "hata": None}

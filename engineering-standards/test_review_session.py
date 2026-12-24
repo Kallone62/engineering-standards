@@ -48,6 +48,17 @@ class ClaudeSession(unittest.TestCase):
         self.assertNotIn("--add-dir", argv)
         self.assertNotIn("--allowedTools", argv)
 
+    def test_the_command_line_holds_nothing_a_caller_did_not_ask_for(self):
+        head = ["claude", "-p", "--model", "sonnet", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools"]
+        tail = ["--settings", '{"disableAllHooks":true}', "--system-prompt", "s", "--output-format", "json",
+                "--json-schema", json.dumps(SCHEMA)]
+        web = "WebSearch,WebFetch"
+        for options, tools, more in (({}, "", []), ({"tools": "Read", "allowed": ["Read", "Edit"]}, "Read", ["--allowedTools", "Read", "Edit"]),
+                                     ({"project": "/p"}, "Read,Grep,Glob," + web, ["--allowedTools", web, "--add-dir", "/p"])):
+            with self.subTest(options=options):
+                self.call(reply({"structured_output": {"fixture": "pass"}}), system="s", **options)
+                self.assertEqual(self.run_call.args[0], [*head, tools, *tail, *more])
+
     def test_failure_timeout_or_free_text_is_not_evidence(self):
         for answer in (reply({"structured_output": {"fixture": "pass"}}, 1), reply({"result": "pass"}),
                        subprocess.TimeoutExpired(["claude"], 1)):
