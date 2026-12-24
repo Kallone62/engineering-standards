@@ -26,7 +26,8 @@ from session_watch import stop_tree
 
 ROOT = Path(__file__).resolve().parent.parent
 LANES = Path(__file__).resolve().with_name("worker_lanes.json")
-LIMITS = ("first_step_seconds", "silent_seconds", "rest_seconds", "longest_rest_seconds")
+LIMITS = ("first_step_seconds", "silent_seconds", "idle_seconds", "rest_seconds", "longest_rest_seconds")
+IDLE_SECONDS = 1800  # For a lane file from before this limit.
 UNFINISHED = ("new", "running", "waiting")
 # Windows passes the task on a command line of at most 32767 characters.
 TASK_LIMIT = 24000
@@ -47,6 +48,8 @@ GÖREV
 def read_lanes(path):
     config = json.loads(Path(path).read_text(encoding="utf-8"))
     limits, lanes = config.get("limits"), config.get("lanes")
+    if isinstance(limits, dict):  # A limit that an older version knew does not stop the lanes.
+        limits = {name: value for name, value in {"idle_seconds": IDLE_SECONDS, **limits}.items() if name in LIMITS}
     if (not isinstance(limits, dict) or set(limits) != set(LIMITS)
             or any(type(value) is not int or value <= 0 for value in limits.values())):
         raise ValueError("Invalid lane limits")
@@ -188,10 +191,23 @@ def read_event(line):
     return None, ""
 
 
+def last_change(tree):
+    """When a file or folder in the working copy last changed. Only the names and times are read."""
+    newest = 0
+    for place, _, files in os.walk(("\\\\?\\" if os.name == "nt" else "") + str(tree)):
+        for path in (place, *(os.path.join(place, name) for name in files)):
+            try:
+                newest = max(newest, os.lstat(path).st_mtime)
+            except OSError:
+                pass  # The lane removed it meanwhile; its folder carries the time.
+    return newest
+
+
 def attempt(argv, env, cwd, log, limits, left=float("inf")):
     """Run one lane. Return (outcome, message); only 'done' means it finished.
 
-    A lane that keeps working is never cut, except when the caller's own time, `left` seconds, is over."""
+    A lane that keeps working is never cut, except when the caller's own time, `left` seconds, is over.
+    Work is a changed file: a lane that only talks is closed after `idle_seconds`."""
     options = {} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, **options)
@@ -204,6 +220,7 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
 
     threading.Thread(target=pump, daemon=True).start()
     started = latest = time.monotonic()
+    began, look = time.time(), started + limits["idle_seconds"]
     working, outcome, message = False, None, ""
     try:
         with log.open("ab") as record:
@@ -211,12 +228,17 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
                 now = time.monotonic()
                 if now - started >= left:  # Looked at on every line: a lane that never pauses is cut too.
                     return "too_long", "Görevi verenin süresi doldu"
-                due = min(latest + limits["silent_seconds" if working else "first_step_seconds"],
-                          started + left)
+                if now >= look:  # The copy is read again only when its last known change is old enough.
+                    idle = time.time() - max(began, last_change(cwd))
+                    if idle >= limits["idle_seconds"]:
+                        return "idle", "Hat konuştu ama %d saniyedir hiçbir dosyayı değiştirmedi" % limits["idle_seconds"]
+                    look = now + limits["idle_seconds"] - idle
+                silent = latest + limits["silent_seconds" if working else "first_step_seconds"]
+                due = min(silent, look, started + left)
                 try:
                     raw = lines.get(timeout=max(0.01, due - now))
                 except queue.Empty:
-                    if time.monotonic() - started >= left:
+                    if time.monotonic() < silent:
                         continue
                     return "closed", "Hat ilerlemedi" if working else "Hat ilk adımı atmadı"
                 if raw is None:
@@ -294,7 +316,7 @@ def work(folder, record, limits, lanes):
     life.save(path, record)
     # A model that got stuck on this task is not tried again; the orchestrator decides. Running out of
     # the caller's time says nothing about the model.
-    stuck = {old["lane"] for old in record["attempts"] if old["outcome"] == "denied"}
+    stuck = {old["lane"] for old in record["attempts"] if old["outcome"] in ("denied", "idle")}
     for lane in lanes:
         if lane["id"] in stuck | set(record["skip"]) or lane_state(folder).get(lane["id"], {}).get("until", 0) > time.time():
             continue

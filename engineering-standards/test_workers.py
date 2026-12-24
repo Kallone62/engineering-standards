@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workers
 
-LIMITS = {"first_step_seconds": 3, "silent_seconds": 3,
+LIMITS = {"first_step_seconds": 3, "silent_seconds": 3, "idle_seconds": 60,
           "rest_seconds": 900, "longest_rest_seconds": 3600}
 FAKE = r'''
 import json, pathlib, subprocess, sys, time
@@ -35,6 +35,11 @@ if mode == "flood":
     while time.monotonic() < end: say(type="tool_use", part={})
 if mode == "slow":  # Works far longer than the silence limit, but never falls silent.
     for _ in range(int(sys.argv[2])): say(type="tool_use", part={}); time.sleep(.5)
+if mode == "writer":  # Changes one file again and again, deep in the copy, and talks in between.
+    deep = pathlib.Path("a/b"); deep.mkdir(parents=True)
+    for n in range(12):
+        if n % 3 == 0: (deep / "is.txt").write_text(str(n))
+        say(type="tool_use", part={}); time.sleep(.5)
 if mode == "slow_then_stall":
     for _ in range(8): say(type="tool_use", part={}); time.sleep(.5)
     time.sleep(60)
@@ -175,6 +180,27 @@ class Lanes(unittest.TestCase):
                 self.assertEqual(self.attempt(mode, left=1.0), ("too_long", "Görevi verenin süresi doldu"))
                 self.assertLess(time.monotonic() - started, 6)
 
+    def test_a_lane_that_talks_but_changes_nothing_is_closed_and_the_next_one_works(self):
+        result = self.run_task("endless", "good", limits={**LIMITS, "idle_seconds": 2})
+        self.assertEqual([(row["outcome"], row["message"]) for row in result["attempts"]],
+                         [("idle", "Hat konuştu ama 2 saniyedir hiçbir dosyayı değiştirmedi"), ("done", "bitti")])
+        self.assertEqual(workers.lane_state(workers.state_dir(self.root)), {})  # The lane itself is not shut.
+
+    def test_a_lane_that_changes_a_file_now_and_then_is_not_closed(self):
+        with mock.patch.object(workers, "last_change", side_effect=workers.last_change) as looked:
+            result = self.run_task("writer", limits={**LIMITS, "idle_seconds": 3})
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["done"])
+        self.assertTrue(1 <= looked.call_count <= 4, looked.call_count)  # Not at every line.
+
+    def test_a_lane_that_only_talked_does_not_get_the_same_task_again(self):
+        with mock.patch.object(workers, "pause_until", side_effect=AssertionError("Bekledi")):
+            result = self.run_task("endless", limits={**LIMITS, "idle_seconds": 2}, step=workers.work_until_open)
+        self.assertEqual((result["status"], len(result["attempts"])), ("stuck", 1))
+        path = workers.state_dir(self.root) / result["id"] / "run.json"
+        workers.life.save(path, {**result, "status": "waiting"})
+        lanes = [{"id": "0-endless", "adapter": "fcc", "model": "good"}]
+        self.assertEqual(workers.resume(self.root, LIMITS, lanes, step=workers.work)[0]["status"], "stuck")
+
     def test_a_lane_cut_only_by_time_is_tried_again_on_resume(self):
         result = self.run_task("limit")
         path = workers.state_dir(self.root) / result["id"] / "run.json"
@@ -285,11 +311,20 @@ class Lanes(unittest.TestCase):
 
 
 class Configuration(unittest.TestCase):
-    def read(self, *lanes):
+    def read(self, *lanes, limits=LIMITS):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "lanes.json"
-            path.write_text(json.dumps({"limits": LIMITS, "lanes": list(lanes)}), encoding="utf-8")
+            path.write_text(json.dumps({"limits": limits, "lanes": list(lanes)}), encoding="utf-8")
             return workers.read_lanes(path)
+
+    def test_a_lane_file_from_an_older_version_still_loads(self):
+        lane = {"id": "a", "adapter": "zen", "model": "opencode/x-free"}
+        old = {name: value for name, value in LIMITS.items() if name != "idle_seconds"}
+        self.assertEqual(self.read(lane, limits={**old, "total_seconds": 1800})[0], {**old, "idle_seconds": 1800})
+        self.assertEqual(workers.read_lanes(workers.LANES)[0]["idle_seconds"], 1800)
+        for broken in ({**LIMITS, "idle_seconds": 0}, {"idle_seconds": 5}, None):
+            with self.subTest(limits=broken), self.assertRaises(ValueError):
+                self.read(lane, limits=broken)
 
     def test_shipped_order(self):
         _, lanes = workers.read_lanes(workers.LANES)

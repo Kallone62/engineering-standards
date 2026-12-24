@@ -2,6 +2,7 @@
   "limits": {
     "first_step_seconds": 60,
     "silent_seconds": 300,
+    "idle_seconds": 1800,
     "rest_seconds": 3600,
     "longest_rest_seconds": 7200
   },
