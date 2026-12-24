@@ -9,7 +9,7 @@ import project_research as research
 from project_plan import MAP, SOURCES
 import review_session
 from test_plan_files import MAP as TEXT
-from test_project_research import CODE, Desk
+from test_project_research import Desk
 
 
 # Written out here on purpose: leaving one out of the engine's own list must break a test.
