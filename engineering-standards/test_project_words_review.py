@@ -10,6 +10,7 @@ import goal
 import project
 import project_angle_review
 import project_escalation
+import project_inputs
 from project_plan import QUEUE, queue_rows, registry, sha_file
 import project_policy
 import project_repairs
@@ -317,6 +318,60 @@ class PlanningTurn(policy.ProjectApprovals):
         self.answers(self.lost(), self.lost(), self.words.return_value)  # The owner's words give the planner all its turns again.
         self.assertEqual(self.start("revise", "--feedback", self.write("geri.md", "Tek satır olsun.\n")), "ready")
         self.assertEqual(self.turns[3:], ["plan"] * 3 + ["iş"] * 2)
+
+    def reacted(self, *command, text="# Özet\r\n\"Kısa olsun.\"\r\n", feedback="Kısa olsun."):
+        """A revision whose planner writes the owner's reaction into the decision, as its instructions say."""
+        self.evidence = []
+
+        def attempt(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.decision.write_bytes(text.encode())
+                self.definition = native["spec"]
+            result = self.attempt(root, repo, native, deadline)
+            if self.is_setup_attempt(native):
+                self.evidence.append(project.setup_review_evidence(root, repo, native))
+            return result
+        return self.command(*(command or ("revise", "--feedback-text", feedback)), attempt=attempt)[0]
+
+    def test_a_reaction_enters_the_decisions_and_what_they_said_before_stays_in_the_archive(self):
+        self.assertEqual(self.start(), "ready")
+        before, name = self.decision.read_bytes(), policy.fixtures.DECISION
+        self.turns.clear()
+        self.assertEqual(self.reacted(), "ready")
+        self.assertEqual(self.turns[0], "plan")
+        [kept] = (self.repo / project_inputs.ARCHIVE).iterdir()
+        self.assertRegex(kept.name, r"^\d{4}-\d\d-\d\d-[0-9a-f]{8}-" + self.decision.name + "$")
+        self.assertEqual(kept.read_bytes(), before)
+        self.assertEqual(self.evidence[0]["previous_decisions"], {name: kept.relative_to(self.repo).as_posix()})
+        self.assertIn("Bu geri bildirimdeki her yeni söz karar belgesine onun sözleriyle girdi mi?", self.definition["constraints"][0])
+        self.assertIn("arşivdeki önceki hâlini", self.definition["acceptance_criteria"][project_inputs.FEEDBACK_CRITERION])
+        rows = {row["path"]: row["sha256"] for row in registry(self.repo)["kararlar"]}
+        self.assertEqual((len(rows), rows[name]), (2, sha_file(self.decision)))  # The raw feedback stays a decision of its own.
+        self.assertIn('\\"Kısa olsun.\\"', json.dumps(self.words.call_args.args[1]["karar_belgeleri"], ensure_ascii=False))
+        self.assertEqual(self.start("run"), "ready")  # The new text is what later runs are compared with.
+        second = self.decision.read_bytes()
+        self.assertEqual(self.reacted(text="# Özet\n\"Uzun olsun.\"\n", feedback="Uzun olsun."), "ready")
+        self.assertEqual({path.read_bytes() for path in (self.repo / project_inputs.ARCHIVE).iterdir()}, {before, second})
+
+    def test_only_a_reaction_opens_the_decisions_to_the_planner(self):
+        self.assertEqual(self.start(), "ready")
+        self.decision.write_text("Elle değişti.\n", encoding="utf-8")
+        self.assertEqual(self.start("run"), "blocked")
+        self.assertRegex(self.reason(), "revise gerekir")
+        # The owner corrected the decision in place: there is nothing to copy, and the planner may not write.
+        self.assertNotEqual(self.reacted("revise", "--feedback", self.decision), "ready")
+        self.assertNotIn(project_inputs.FEEDBACK_CRITERION, self.definition["acceptance_criteria"])
+        self.assertFalse((self.repo / project_inputs.ARCHIVE).exists())
+
+    def test_a_second_reaction_before_the_plan_is_read_keeps_the_text_the_turn_began_with(self):
+        self.assertEqual(self.start(), "ready")
+        before = self.decision.read_bytes()
+        self.answers(*[TimedOut("timed out")] * 3)
+        self.assertEqual(self.reacted(), "blocked")
+        self.answers(self.words.return_value)
+        self.assertEqual(self.reacted(text="# Özet\n\"Tek satır olsun.\"\n", feedback="Tek satır olsun."), "ready")
+        self.assertIn("yeni sözleri karar belgesine de ekle", self.told)
+        self.assertEqual([path.read_bytes() for path in (self.repo / project_inputs.ARCHIVE).iterdir()], [before])
 
     def test_a_plan_that_was_accepted_but_not_closed_takes_no_new_feedback_and_goes_on(self):
         persist = project_policy.replay

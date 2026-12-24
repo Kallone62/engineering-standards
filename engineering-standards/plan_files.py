@@ -12,7 +12,7 @@ import sys
 
 from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
-from project_inputs import researching, write_json
+from project_inputs import archive_decisions, renew_decisions, researching, write_json
 from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
                           read_json, registry, saved_paths, sha_file, source_path)
 
@@ -380,6 +380,7 @@ def choice(entries, topic, text, targets, decisions, studied=None):
 def build(repo, state):
     """Everything the engine needs, worked out in memory first so a mistake writes nothing."""
     record, plan = registry(repo), sections(read(repo, PLAN))
+    renew_decisions(repo, record, state)
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
@@ -454,6 +455,7 @@ def build(repo, state):
 
 def compile_plan(repo, state=None):
     record, targets, asked, entries, audit = build(repo, state or {})
+    archive_decisions(repo, record, state)
     path = path_in(repo, audit["spec"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(AUDIT, encoding="utf-8", newline="\n")

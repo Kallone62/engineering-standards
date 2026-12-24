@@ -11,7 +11,7 @@ import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import existing_files, researching, verify_existing, write_json
+from project_inputs import changed_decisions, existing_files, researching, same_decisions, verify_existing, write_json
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
@@ -60,9 +60,15 @@ def setup_review_evidence(root, repo, binding):
     action = state["setup"]["action"]
     record = registry(repo)
     decisions = decision_rows(repo, record=record)
-    if goal.json_hash(decisions) != state["inputs"]:
+    if not same_decisions(decisions, state):
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
     evidence = {"action": action, "decision_records_verified": decisions}
+    if changed := changed_decisions(decisions, state):
+        for row in changed:
+            path = path_in(repo, row["arsiv"])
+            if not path.is_file() or path.read_bytes() != row["metin"].encode("utf-8"):
+                raise ValueError(f"Karar belgesinin önceki hâli arşivde yok veya değişmiş: {row['arsiv']}")
+        evidence["previous_decisions"] = {row["path"]: row["arsiv"] for row in changed}
     paths = record_paths(repo, record)
     rows, _ = queue_rows(repo, record)
     evidence["system_decisions_verified"] = {
@@ -158,7 +164,8 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
             raise ValueError("Ürün kontrol listesi değişti. revise ile yeniden doğrula.")
     locations = record_paths(repo, record)
     rows, final, opened, found, intake, entries = check(repo, record, state=state, setup=setup)
-    if goal.json_hash(decision_rows(repo, record=record)) != state["inputs"]:
+    decisions = decision_rows(repo, record=record)
+    if not same_decisions(decisions, state):
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
     current = contracts(repo, rows)
     if list(found.values()) != state["findings"]:
@@ -205,6 +212,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished:
         state["jobs"].pop(finished)
     if setup:
+        state["inputs"] = goal.json_hash(decisions)
         state["setup"] = None
         state["original_files"] = None
     state["publish"] = {"old_record": record, "old_findings": list(found.values()),

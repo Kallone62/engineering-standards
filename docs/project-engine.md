@@ -110,6 +110,8 @@ python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da
 
 Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
 
+Tepki, sıfat listesini büyütür. Planlayan, geri bildirimdeki her yeni sözü ilgili karar belgesine kullanıcının sözüyle ekler, geçersiz kıldığı eski sözü çıkarır; ham geri bildirim dosyası da karar kaydı olarak kalır. Motor değişen belgenin önceki hâlini `project.py plan` sırasında `proje/karar-arsivi/<tarih>-<özet>-<ad>` olarak aynen saklar ve hiçbirini silmez. Bağımsız inceleyici arşivin yolunu `project_setup.previous_decisions` içinde görür ve belgeden başka söz çıkıp çıkmadığına bakar. Karar belgesine yalnız böyle bir tur yazabilir: ilk kurulumda, motorun kendi yeniden planlamasında ve iş oturumlarında değişen belge eskisi gibi `revise` ister. Kullanıcı belgeyi yerinde düzeltip `revise --feedback <o belge>` dediyse söz zaten belgededir, arşiv yazılmaz; elle değiştirmeden önceki hâl motorda yoktur. `plan_ozeti` olmayan eski biçimli projede ve ilk planı henüz kabul edilmemiş projede geri bildirim yalnız ayrı karar dosyası olarak kalır.
+
 ### Her işin modeli ve takılan iş
 
 Projenin tek orkestratörü vardır. Projeyi böler, her işin `zorluk` değerini ve işi yapacak modeli (`yapan`) seçer, takılan işi yeniden planlar. Kullanıcıya model sorulmaz. İşi yapanlar orkestratörün araç ailesinden olmak zorunda değildir: Opus, zor işi Astra'ya verebilir.
@@ -234,7 +236,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 
 | Rol | Soruyu nerede görür | Cevabı nereye gider |
 |---|---|---|
-| Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken | Haritayı düzeltmez; hayırsa neyin eksik kaldığı PLAN.md içinde düz cümle |
+| Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken, tepki sorusu yalnız kullanıcının geri bildiriminde | Tepki turunda karar belgesindeki eksiği tamamlar; haritayı düzeltmez, hayırsa neyin eksik kaldığı PLAN.md içinde düz cümle |
 | Kısa uyanan orkestratör | Yönergesinin sonunda; şimdilik sorusu yok | Kararının nedeni |
 | Araştırmacı | Yönergesinin sonunda | Oturumun notu; motor onu haritayla birlikte saklar ve planlayana veri olarak gösterir |
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |

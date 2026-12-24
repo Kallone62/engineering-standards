@@ -19,8 +19,8 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_angles", "project_angle_review", "project_words_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import (RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
-                            prepare_inputs, require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
+from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
+                            prepare_inputs, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -37,7 +37,7 @@ def check_command(repo, lifecycle_check=False, state=None):
             verify_existing(repo, state["original_files"])
         _, _, opened, found, intake, _ = check(repo, state=state)
         proposals(registry(repo))
-        if state is not None and state["inputs"] and goal.json_hash(decision_rows(repo)) != state["inputs"]:
+        if state is not None and state["inputs"] and not same_decisions(decision_rows(repo), state):
             raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
         if not lifecycle_check and intake.keys() - found.keys():
             raise ValueError("Bağlı düzeltme hedefi bekleyen bulgu: " + ", ".join(
@@ -246,6 +246,8 @@ def execute(root, repo, args, started):
                 raise ValueError("Bekleyen kurulumun girdileri değiştirilemez")
             reviewer = str(args.reviewer.absolute()) if args.action == "init" and args.reviewer else None
             setup = pending or {"action": args.action, "definition": definition}
+            if not pending and FEEDBACK_CRITERION in definition["acceptance_criteria"]:
+                setup["kararlar"] = remember(repo, decision_rows(repo))
             if "owner_call" not in setup or (reviewer is not None and reviewer != setup.get("reviewer")):
                 setup["owner_call"] = {"id": secrets.token_hex(16), "action": args.action,
                                        "harness": harness, "orchestrator": chosen, "minutes": args.minutes,

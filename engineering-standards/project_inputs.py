@@ -30,6 +30,10 @@ REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kus
           "bozan kusur içindir. Normal çalışmada nasıl oluşacağını gösteremediğin varsayımsal durumu findings alanına not et, "
           "ret nedeni yapma.")
 
+FEEDBACK_CRITERION, ARCHIVE = "geri_bildirim", "proje/karar-arsivi"
+FEEDBACK = f"""
+
+**Kullanıcının tepkisi.** $feedback onun ham sözüdür, onu değiştirme. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Aşağıdaki tepki sorusunun cevabı hayırsa eksik sözü belgeye ekle. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
 RESEARCH_CRITERION = "arastirma"
 RESEARCH = f"""## Araştırma
 
@@ -51,6 +55,44 @@ def researching(state):
     setup = state.get("setup") or {}
     return (bool(state.get("research")) and not setup.get("arastirma_kapandi")
             and RESEARCH_CRITERION in setup.get("definition", {}).get("acceptance_criteria", {}))
+
+
+def deciding(state):
+    """The decisions as they were when the owner's feedback opened this planning turn; only such a turn may write into them."""
+    return ((state or {}).get("setup") or {}).get("kararlar") or []
+
+
+def remember(repo, decisions, begun=()):
+    """The decisions with their text and the name it gets in the archive; what the turn began with stays."""
+    known, date = {row["path"]: row for row in begun}, datetime.now(timezone.utc).date().isoformat()
+    return [known.get(row["path"]) or {**row, "metin": path_in(repo, row["path"]).read_bytes().decode("utf-8"),
+                                       "arsiv": f"{ARCHIVE}/{date}-{row['sha256'][:8]}-{Path(row['path']).name}"}
+            for row in decisions]
+
+
+def renew_decisions(repo, record, state):
+    """Record the decisions as the planner of a feedback turn wrote them."""
+    if deciding(state):
+        record["kararlar"] = [{**row, "sha256": sha_file(path_in(repo, row["path"]))} for row in record["kararlar"]]
+
+
+def archive_decisions(repo, record, state):
+    """Keep what each decision said before the planner changed it."""
+    for row in changed_decisions(record["kararlar"], state):
+        if not path_in(repo, row["arsiv"]).exists():
+            write_once(repo, row["arsiv"], row["metin"])
+
+
+def changed_decisions(decisions, state):
+    now = {row["path"]: row["sha256"] for row in decisions}
+    return [row for row in deciding(state) if now.get(row["path"]) != row["sha256"]]
+
+
+def same_decisions(decisions, state):
+    """Whether these are the inputs the plan was opened with; a feedback turn may change their text, never the list."""
+    if begun := deciding(state):
+        return [[row["path"], row.get("source")] for row in decisions] == [[row["path"], row.get("source")] for row in begun]
+    return goal.json_hash(decisions) == state["inputs"]
 
 
 def template(name):
@@ -402,12 +444,14 @@ def verify_existing(repo, baseline):
                              "Projenin kullanıcısı olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
-def setup_definition(action, feedback, *, mode=None, half=None, research=False):
+def setup_definition(action, feedback, *, mode=None, half=None, research=False, writes=False):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
+    unasked = [key for key, on in (("harita_yeter", research), ("tepki_listede", writes)) if not on]
     constraints = Template(template("project-bootstrap.md")).substitute(
+        feedback=Template(FEEDBACK).substitute(feedback=feedback) if writes else "",
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
-        risk=RISK, review=REVIEW, research=RESEARCH if research else "", questions=heard(PLANNER, () if research else ("harita_yeter",)))
+        risk=RISK, review=REVIEW, research=RESEARCH if research else "", questions=heard(PLANNER, unasked))
     asked = {"anlatim": "ürünün geri anlatımına", "tahmin": "kararlarda yazmayan durumlar için yapılan tahminlere"}
     unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
               "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."
@@ -422,6 +466,10 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False):
                                             "durumlar ret nedeni değildir. Kararlara uygunluk, işler ve son denetim "
                                             "kapanırken ürünün kendisinde aranır.",
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor.",
+                          **({FEEDBACK_CRITERION: (
+                              f"{feedback} içinde kullanıcının ürün için söylediği her yeni şey bir karar belgesinde onun sözüyle duruyor. "
+                              "project_setup.previous_decisions değişen her belgenin arşivdeki önceki hâlini gösterir: belgeden yalnız bu "
+                              "geri bildirimin geçersiz kıldığı söz çıkmış.")} if writes else {}),
                           **({RESEARCH_CRITERION: (
                               "PLAN.md Araştırma bölümünde gösterilen dosya veya bölüm, o kaynaktan alındığı ya da alınmadığı "
                               f"söylenen şeyi gerçekten içeriyor. {MAP} indirilen kopyanın yerini gösterir; onu, "
@@ -440,7 +488,7 @@ def prepare_inputs(repo, action, paths, *, half=None, research=False):
         entries = capture(repo, paths, existing=existing)
         if existing and entries != existing:
             raise ValueError("Kuruluma kayıtlı kararlar korunur. Yeni girdi için revise kullan.")
-        feedback = None
+        feedback, writes = None, False
     else:
         source = paths[0].resolve(strict=True)
         if not source.is_file():
@@ -448,10 +496,12 @@ def prepare_inputs(repo, action, paths, *, half=None, research=False):
         entries = capture(repo, paths, existing=existing, update=True)
         feedback = (source.relative_to(repo).as_posix() if source.is_relative_to(repo)
                     else next(row["path"] for row in entries if row["source"] == str(source)))
+        # A decision the owner corrected in place needs no copying; hand-written records of an older project cannot be renewed.
+        writes = feedback not in [row["path"] for row in existing] and record.get("plan_ozeti") is not None
     if not existing or entries != existing:
         record["kararlar"] = entries
         if action == "init":
             write_once(repo, QUEUE, json.dumps(record, ensure_ascii=False) + "\n")
         else:
             write_json(repo, QUEUE, record)
-    return setup_definition(action, feedback, half=half, research=research)
+    return setup_definition(action, feedback, half=half, research=research, writes=writes)

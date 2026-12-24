@@ -86,7 +86,7 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 
 ## Revizyon
 
-Kullanıcının baktığı işin yanıtını yaz, yalnız etkilenen iş dosyalarını değiştir; biten ve etkilenmeyen dosyalara dokunma. Biten eski işe ekran veya hassas etiketi ekleme, gerekmez; ekran etiketi eklenen biten iş baştan yapılır. Önce biten işlerin proje/is-kayitlari altındaki kayıtlarını oku; öğrenileni yalnız ilgilendirdiği işe bir cümleyle taşı. Yön kökten değiştiyse yeni bir prototip işi aç. Kayıtta sira olup plan_ozeti yoksa proje eski biçimdedir: kayıtlarını yerinde güncelle, bu biçime çevirme.
+Kullanıcının baktığı işin yanıtını yaz, yalnız etkilenen iş dosyalarını değiştir; biten ve etkilenmeyen dosyalara dokunma. Biten eski işe ekran veya hassas etiketi ekleme, gerekmez; ekran etiketi eklenen biten iş baştan yapılır. Önce biten işlerin proje/is-kayitlari altındaki kayıtlarını oku; öğrenileni yalnız ilgilendirdiği işe bir cümleyle taşı. Yön kökten değiştiyse yeni bir prototip işi aç. Kayıtta sira olup plan_ozeti yoksa proje eski biçimdedir: kayıtlarını yerinde güncelle, bu biçime çevirme.$feedback
 
 $risk
 $review

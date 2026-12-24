@@ -15,6 +15,7 @@ import owner_words
 import project_angle_review
 from plan_files import JOBS, PLAN, QUESTIONS, files, split
 from project_escalation import SETUP, wait_for_limit
+from project_inputs import deciding, remember
 from project_plan import decision_rows, markdown_heading, markdown_lines, nonempty, path_in, read
 from review_session import TimedOut
 
@@ -204,9 +205,11 @@ def replan_unread(root, repo, state, native, feedback, store):
         turn.pop("kayip_soz", None)  # The owner's new words earn the planner its full number of turns.
     decisions = decision_rows(repo)
     state["inputs"] = goal.json_hash(decisions)
+    if begun := deciding(state):
+        state["setup"]["kararlar"] = remember(repo, decisions, begun)
     name = next(row["path"] for row in decisions if feedback in (repo / row["path"], Path(row.get("source") or "")))
-    send_back(root, repo, state, native, f"Plan kabul edilmeden kullanıcı yeni söz ekledi: {name} dosyasını oku, planı ona "
-              "göre güncelle ve project.py plan çalıştır.", "paused", store)
+    send_back(root, repo, state, native, f"Plan kabul edilmeden kullanıcı yeni söz ekledi: {name} dosyasını oku, "
+              + ("yeni sözleri karar belgesine de ekle, " if begun else "") + "planı ona göre güncelle ve project.py plan çalıştır.", "paused", store)
 
 
 def words_reached(root, repo, state, native, store):
