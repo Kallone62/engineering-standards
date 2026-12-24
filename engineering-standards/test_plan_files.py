@@ -262,6 +262,13 @@ class PlainPlan(unittest.TestCase):
             self.write("proje/isler/02_rapor.md", SECOND.replace("- `rapor.js`", f"- `rapor.js`\n- `{name}`"))
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Yazar listesinde olamaz: " + name):
                 plan_files.compile_plan(self.repo)
+        self.write("proje/isler/02_rapor.md", SECOND)
+        plan_files.compile_plan(self.repo)
+        record = registry(self.repo)
+        next(row for row in record["sira"] if row["id"] == "02_rapor")["durum"] = "tamamlandi"
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        self.write("proje/isler/02_rapor.md", SECOND.replace("- `rapor.js`", "- `rapor.js`\n- `kararlar/urun.md`"))
+        plan_files.compile_plan(self.repo)  # A finished job of an older plan writes nothing any more.
 
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "hassas: evet\nzorluk: zor"))
