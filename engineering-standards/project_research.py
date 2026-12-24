@@ -174,9 +174,13 @@ def download(folder, address, name):
 
 def look(folder, _, name, word=""):
     """List the files below a name among the sources, or the lines that hold a word."""
-    base = Path(folder)
+    base = Path(folder).resolve()
     top = path_in(base, f"{SOURCES}/{name}")
+    if not top.exists():
+        raise ValueError(f"{SOURCES}/{name} yok")
     for path in sorted([top] if top.is_file() else (path for path in top.rglob("*") if path.is_file())):
+        if not path.resolve().is_relative_to(base):  # Behind a link that leads out of the folder.
+            continue
         shown = path.relative_to(base).as_posix()
         if not word:
             print(shown)
@@ -208,7 +212,7 @@ class NoResult(ValueError):
 
 
 def researcher(repo, state, paths, failed=()):
-    """The first installed tool that is open. When all are full, the one that opens first; after a failure, none."""
+    """The first installed tool that is open and has not failed. When all are full, the one that opens first."""
     if not state.get("orchestrator"):  # The user's own choice of a single tool is kept.
         return None if failed else LANES[HARNESS]
     full = state.setdefault("limitler", {})
@@ -219,7 +223,7 @@ def researcher(repo, state, paths, failed=()):
             note_limit(state, name, repo, 0)
         if full.get(name, 0) <= time.time():
             return LANES[name]
-    return None if failed else LANES[min(lanes, key=full.get)]
+    return LANES[min(lanes, key=full.get)] if lanes else None
 
 
 def decisions(repo):
@@ -303,19 +307,11 @@ def refuse_strays(given, base, *places):
                          f"{', '.join(strayed[:20])}. {WAY_OUT}")
 
 
-def way_out(state, harness):
-    """A tool that fails for another reason than its limit is tried again by every run until Claude opens."""
-    reset = state.get("limitler", {}).get(HARNESS, 0)
-    if harness == HARNESS or reset <= time.time():
-        return WAY_OUT
-    again = "Codex'i" if harness == "codex" else "Antigravity'yi"
-    return (f"Claude {time.strftime('%d.%m %H:%M', time.localtime(reset))} açılıyor; o saatten sonra run araştırmayı Claude'da "
-            f"yapar, daha önce yine {again} dener. {NO_RESEARCH}")
+def gather(root, repo, state, paths, deadline, store, failed):
+    """Bring a checked map and its sources into the project, or say why there is none.
 
-
-def gather(root, repo, state, paths, deadline, store):
-    """Bring a checked map and its sources into the project, or say why there is none."""
-    agent, failed = researcher(repo, state, paths), []
+    `failed` belongs to the whole run: a tool that brought nothing is not tried again after a wait for another one."""
+    agent = researcher(repo, state, paths, failed)
     while True:
         try:
             return gather_with(agent, root, repo, state, paths, deadline, store)
@@ -325,6 +321,8 @@ def gather(root, repo, state, paths, deadline, store):
             if agent is None:
                 raise
             print(f"{exc} Sıradaki araç deneniyor.", flush=True)
+            if state["limitler"].get(agent[0], 0) > time.time():
+                return store(root, repo, state)  # The caller waits until it opens.
 
 
 def gather_with(agent, root, repo, state, paths, deadline, store):
@@ -360,7 +358,7 @@ def gather_with(agent, root, repo, state, paths, deadline, store):
             except (OSError, ValueError) as exc:
                 if note_limit(state, harness, repo, started):
                     return store(root, repo, state)
-                raise NoResult(f"Araştırma oturumu tamamlanmadı: {exc}. {way_out(state, harness)}") from exc
+                raise NoResult(f"Araştırma oturumu tamamlanmadı: {exc}. {WAY_OUT}") from exc
             refuse_strays(given, base, SOURCES + "/")
             decisions(repo)  # A map of the old decisions is of no use.
             try:
@@ -375,7 +373,7 @@ def gather_with(agent, root, repo, state, paths, deadline, store):
                     return store(root, repo, state)
                 if last:
                     raise NoResult(f"Araştırma geçerli bir harita vermedi. {exc} Oturumun notu: {answer.get('not', '')[:500]} "
-                                     f"{way_out(state, harness)}") from exc
+                                     f"{WAY_OUT}") from exc
                 prompt += f"\n\n{MAP} kabul edilmedi, indirilenler yerinde duruyor. Yalnız şunları düzelt: {exc}"
         try:
             state["harita"] = install(base, repo, state)

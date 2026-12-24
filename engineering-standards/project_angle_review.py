@@ -134,11 +134,14 @@ def ask(repo, prompt, answer_schema, system=SYSTEM):
                 reset = usage_limits.full_until(harness, repo, started)
                 if not reset:
                     failed.append(exc)
+                    closed.append(f"{harness} sonuç vermedi ({exc})")
                     continue
         resets.append((reset, harness))
         closed.append(f"{harness} limiti {time.strftime('%d.%m %H:%M', time.localtime(reset))} açılıyor")
-    if failed:  # A reading that was cut off can be repeated with less text, so that is what the caller must hear.
-        raise next((exc for exc in failed if isinstance(exc, TimedOut)), failed[-1])
+    # A reading that was cut off can be repeated with less text, so that is what the caller must hear.
+    cut = next((exc for exc in failed if isinstance(exc, TimedOut)), None)
+    if cut or failed and not resets:
+        raise cut or failed[-1]
     raise AllClosed(closed, min(resets, default=None))
 
 

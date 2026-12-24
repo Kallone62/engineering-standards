@@ -328,6 +328,15 @@ class ReaderSession(unittest.TestCase):
             self.ask(None, None, {"antigravity": (now + 9, now)}, {"claude": OSError("yok"), "codex": OSError("yok")}, agy=ANSWER)
         self.agy.assert_not_called()
 
+    def test_a_broken_tool_does_not_end_the_wait_for_a_full_one(self):
+        now = time.time() + 1
+        limits = {"claude": (now + 3600, now), "codex": (now + 60, now)}
+        with self.assertRaisesRegex(review.AllClosed, "antigravity sonuç vermedi .giriş yok") as caught:
+            self.ask(ValueError("x"), None, limits, agy=ValueError("giriş yok"))
+        self.assertEqual(caught.exception.opens, (now + 60, "codex"))
+        with self.assertRaises(review.TimedOut):
+            self.ask(ValueError("x"), None, limits, agy=review.TimedOut("kesildi"))
+
     def test_when_every_tool_fails_the_failure_is_said_and_a_cut_reading_first(self):
         with self.assertRaisesRegex(ValueError, "son"):
             self.ask(ValueError("ilk"), ValueError("orta"), agy=ValueError("son"))

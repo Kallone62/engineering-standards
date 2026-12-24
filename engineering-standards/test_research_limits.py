@@ -1,5 +1,7 @@
 """Research while a subscription is full, and a map of any length."""
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import unittest
@@ -74,8 +76,22 @@ class Limits(Desk):
             research.look(self.repo, "--bak", "kasa", "toplam")
         self.assertEqual([call.args[0] for call in said.call_args_list],
                          [SOURCES + "/kasa/a.js", SOURCES + "/kasa/alt/b.js", SOURCES + "/kasa/a.js:2: Toplam iki"])
-        with self.assertRaises(ValueError):
-            research.look(self.repo, "--bak", "../../..")
+        for name in ("../../..", "yokboyle"):
+            with self.assertRaises(ValueError):
+                research.look(self.repo, "--bak", name)
+
+    def test_the_search_does_not_follow_a_link_out_of_the_folder(self):
+        folder, outside = self.repo / "is", self.repo / "disari"
+        self.write(SOURCES + "/kasa/a.js", "gizli değil\n", folder)
+        self.write("gizli.txt", "gizli\n", outside)
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(folder / SOURCES / "kasa/jun"), str(outside)], check=True, capture_output=True)
+        else:
+            (folder / SOURCES / "kasa/jun").symlink_to(outside)
+        with patch("builtins.print") as said:
+            research.look(folder, "--bak", "kasa")
+            research.look(folder, "--bak", "kasa", "gizli")
+        self.assertEqual([call.args[0] for call in said.call_args_list], [SOURCES + "/kasa/a.js", SOURCES + "/kasa/a.js:1: gizli değil"])
 
     def test_codex_writes_only_in_its_folder_and_leaves_a_record_for_the_limit_reader(self):
         calls = []
@@ -142,11 +158,11 @@ class Limits(Desk):
             self.work(folder)
             self.write("AGENTS.md", "x", folder)
         with self.assertRaisesRegex(ValueError, "dışına yazdı.*AGENTS.md"):
-            self.gather(elsewhere)
+            self.gather(elsewhere, paths={"codex": "codex.exe"})
         self.nothing_came()
         wrong = lambda folder: self.work(folder, TEXT.replace("toplam.js:2", "toplam.js:9"))
         with self.assertRaisesRegex(ValueError, "geçerli bir harita vermedi.*böyle bir satır yok"):
-            self.gather(wrong, wrong)
+            self.gather(wrong, wrong, paths={"codex": "codex.exe"})
         self.nothing_came()
         with patch("builtins.print") as said:
             self.gather(wrong, lambda folder: (self.work(folder), self.write(SOURCES + "/kasa/AGENTS.md", "talimat", folder)))
@@ -162,19 +178,28 @@ class Limits(Desk):
         self.assertEqual((self.repo / MAP).read_bytes(), text.encode())
         self.assertFalse(research.due(self.repo, self.state))
 
-    def test_a_codex_that_does_not_work_tells_when_claude_opens(self):
-        def broken(folder):
-            raise ValueError("oturum kapalı")
-        self.full(claude=1)
-        opens = time.strftime("%d.%m %H:%M", time.localtime(self.state["limitler"]["claude"]))
+    def test_a_tool_that_does_not_work_leaves_the_research_waiting_for_a_full_one(self):
+        three = {**PATHS, "antigravity": "antigravity.exe"}
         empty = lambda folder: None
-        for steps in ((broken,), (empty, empty)):
-            with self.assertRaisesRegex(ValueError, f"Claude {opens} açılıyor.*yine Codex'i dener.*run --no-research"):
-                self.gather(*steps)
+        for hours, steps, failed, waited in (({"claude": 1}, (self.broken,), ["codex"], "claude"), ({"claude": 1}, (empty, empty), ["codex"], "claude"),
+                                             ({"claude": 2, "codex": 1}, (self.broken,), ["antigravity"], "codex")):
+            with self.subTest(hours=hours, steps=len(steps)):
+                self.stored.clear()
+                self.full(**hours)
+                paths = three if "antigravity" in failed else PATHS
+                self.gather(*steps, paths=paths)
+                self.nothing_came()
+                self.assertEqual((self.failed, len(self.stored)), (failed, 1))
+                self.assertEqual(research.researcher(self.repo, self.state, paths, self.failed)[0], waited)
+                self.state["limitler"].clear()  # After the wait the broken tool is not opened again.
+                self.agents.clear()
+                self.gather(self.work, paths=paths, failed=self.failed)
+                self.assertEqual([name for name, _ in self.agents], ["claude"])
+                del self.state["harita"]
+                shutil.rmtree(self.repo / "proje")
         self.full()
-        with self.assertRaisesRegex(ValueError, "yeniden dener. Araştırmasız") as plain:
-            self.gather(broken, broken)
-        self.assertNotIn("açılıyor", str(plain.exception))
+        with self.assertRaisesRegex(ValueError, "yeniden dener. Araştırmasız"):
+            self.gather(self.broken, self.broken)
 
     def test_a_map_that_is_a_link_is_not_followed(self):
         outside = self.repo / "disarida.md"
