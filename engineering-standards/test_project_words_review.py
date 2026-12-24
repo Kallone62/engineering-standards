@@ -103,6 +103,13 @@ class Reading(plain.PlainPlan):
         self.assertIn("- Koyu ve sakin dursun", said.getvalue())
         self.assertEqual(self.state["soz_denetimi"][review.UNCLEAR], ["Koyu ve sakin dursun"])
         self.assertIn(review.UNCLEAR, self.reader.call_args.args[2]["required"])
+        with patch.object(project_runtime, "path_in", return_value=self.repo / "yok"):
+            shown = project_runtime.snapshot(self.repo, {**load(self.repo / "kok", self.repo), "soz_denetimi": self.state["soz_denetimi"]})
+        self.assertEqual(shown["ayirt_edilemeyen_sozler"], ["Koyu ve sakin dursun"])
+        for bad in (None, "metin", 7, [1, None], {"a": 1}):  # It only informs: a bad one stops nothing.
+            self.state.clear()
+            self.reading({**answer(), review.UNCLEAR: bad})
+            self.assertEqual((self.lost(), self.state["soz_denetimi"][review.UNCLEAR]), ([], []))
         self.two_papers()  # Read one by one, what every reading could not tell apart is kept.
         self.reading(TimedOut("timed out"), {**answer(), review.UNCLEAR: ["a"]}, {"sozler": [], review.UNCLEAR: ["b"]})
         self.assertEqual(self.lost(), [])
