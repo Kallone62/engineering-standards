@@ -88,7 +88,7 @@ class RoleQuestions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(project_research, "decision_rows", return_value=[]), \
                 patch.object(project_research, "note_limit", return_value=False), patch("builtins.print"), \
                 patch.object(project_research, "session", return_value={"not": ""}) as session, self.assertRaises(ValueError):
-            project_research.gather(Path(folder), Path(folder), {}, {"claude": ""}, time.monotonic() + 60, None)
+            project_research.gather(Path(folder), Path(folder), {}, {"claude": ""}, time.monotonic() + 60, None, [])
         return session.call_args.args[2]
 
     def test_every_role_is_asked_its_own_questions_and_nobody_elses(self):
