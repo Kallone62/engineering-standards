@@ -28,7 +28,9 @@ from test_plan_files import DOWNLOADED, MAP as TEXT, PLANNING
 CODE = SOURCES + "/kasa/src/toplam.js"
 
 
-class Research(unittest.TestCase):
+class Desk(unittest.TestCase):
+    """A project and research sessions whose work is made up."""
+
     def setUp(self):
         self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.git("init", "-q")
@@ -36,7 +38,7 @@ class Research(unittest.TestCase):
         self.write("urun.py", "x = 1\n")
         self.write(QUEUE, json.dumps({"kararlar": [{"path": "karar.md", "sha256": sha_file(self.repo / "karar.md"), "source": None}]}))
         self.state = {key: value for key, value in PLANNING.items() if key != "harita"}
-        self.stored, self.prompts, self.limits = [], [], []
+        self.stored, self.prompts, self.limits, self.agents = [], [], [], []
         self.enterContext(patch.object(research, "note_limit", return_value=False))
 
     def git(self, *args):
@@ -58,13 +60,15 @@ class Research(unittest.TestCase):
         """Each step is what one session does in its folder."""
         steps = list(steps)
 
-        def session(executable, system, prompt, folder, timeout, fetch):
+        def session(agent, executable, system, prompt, folder, timeout, fetch=""):
+            self.assertEqual(executable, agent[0] + ".exe")
+            self.agents.append((agent[0], bool(fetch)))
             self.prompts.append(prompt)
             self.limits.append(timeout)
             steps.pop(0)(folder)
             return {"not": "kısa not"}
         with patch.object(research, "session", side_effect=session):
-            research.gather(self.repo, self.repo, self.state, "claude", time.monotonic() + 60,
+            research.gather(self.repo, self.repo, self.state, {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
                             lambda *args: self.stored.append(dict(args[2])))
         self.assertLessEqual(max(self.limits), 30)  # Half of the minute; the plan needs the rest.
         self.assertEqual(steps, [])
@@ -73,6 +77,8 @@ class Research(unittest.TestCase):
         self.assertFalse((self.repo / "proje").exists())
         self.assertNotIn("harita", self.state)
 
+
+class Research(Desk):
     def test_the_map_and_the_sources_arrive_and_the_product_never_sees_the_code(self):
         self.assertTrue(research.due(self.repo, self.state))
         self.gather(self.work)
@@ -303,13 +309,15 @@ class Research(unittest.TestCase):
             calls.append((argv, options["cwd"]))
             return subprocess.CompletedProcess(argv, 0, b'{"structured_output": {"not": ""}}', b"")
         with patch.object(review_session.subprocess, "run", side_effect=run):
-            research.session("cli", "yönerge", "istek", folder, 9, "indir")
-        (argv, place), = calls
+            research.session(("claude", "sonnet"), "cli", "yönerge", "istek", folder, 9, "indir")
+            research.session(("claude", "sonnet"), "cli", "yönerge", "istek", folder, 9)
+        (argv, place), (short, _) = calls
         self.assertEqual((place, argv[argv.index("--model") + 1]), (folder, "sonnet"))
         self.assertEqual(argv[argv.index("--tools") + 1], "Read,Write,Edit,Grep,Glob,Bash," + clean_session.WEB_TOOLS)
         rules = argv[argv.index("--allowedTools") + 1:]
         self.assertEqual((rules[:2], rules[3:]), (["WebSearch", "WebFetch"], ["Bash(indir *)"]))
         self.assertTrue(rules[2].startswith("Edit(//") and rules[2].endswith("/masa/proje/HARITA.md)"), rules[2])
+        self.assertEqual((short[short.index("--tools") + 1], short[short.index("--allowedTools") + 1:]), ("Read,Write,Edit", [rules[2]]))
 
 
 def archive(*names, body="x"):
@@ -387,17 +395,21 @@ class Download(unittest.TestCase):
         with chdir(self.folder / "proje"):
             self.get(b"kod", "depo/a.py")
         self.assertEqual(self.files(), {SOURCES + "/depo/a.py"})
-        self.command()
+        self.assertFalse(self.command().startswith("&"))
+        self.assertEqual(self.command(codex=True).startswith('& "'), os.name == "nt")  # PowerShell only prints a quoted path.
 
-    def command(self):
+    def command(self, codex=False):
         """The agent is told, and allowed, the command with the full path of its folder."""
-        told = []
+        told, state = [], {"orchestrator": "opus", "limitler": {"claude": time.time() + 60}} if codex else {}
         with patch.object(research, "session", side_effect=lambda *args: told.append(args) or {"not": ""}), \
                 patch.object(research, "decision_rows", return_value=[]), patch.object(research, "note_limit", return_value=False), \
                 self.assertRaises(ValueError):
-            research.gather(self.folder, self.folder, {}, "claude", time.monotonic() + 60, None)
-        self.assertIn(told[0][5] + " https://", told[0][1])
-        self.assertTrue(told[0][5].endswith(f' "{told[0][3].as_posix()}"'), told[0][5])
+            research.gather(self.folder, self.folder, state, {"claude": "", "codex": ""}, time.monotonic() + 60, None)
+        _, _, system, _, folder, _, fetch = told[0]
+        self.assertIn(fetch + " https://", system)
+        self.assertTrue(fetch.endswith(f' "{folder.as_posix()}"'), fetch)
+        self.assertEqual(research.CODEX_RULE in system, codex)
+        return fetch
 
     def test_an_archive_is_unpacked_without_leaving_the_folder(self):
         said = self.get(archive("depo-HEAD/src/a.py", "depo-HEAD/AGENTS.md", "depo-HEAD/.git/config", "depo-HEAD/../../../../kacak.py",

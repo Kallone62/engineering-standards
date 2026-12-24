@@ -22,12 +22,16 @@ from clean_session import WEB_TOOLS
 import goal
 from lifecycle.review_evidence import linked
 import plan_files
-from project_escalation import AGENTS, note_limit
+from project_escalation import AGENTS, EQUALS, available, note_limit
 from project_inputs import existing_files, researching, template
 from project_plan import MAP, SOURCES, StaleDecisions, decision_rows, path_in, sha_file
 
-# Only Claude can be held to one command; Codex would read the web with an open shell and network.
-HARNESS, MODEL = AGENTS["sonnet"]
+# Claude is held to one command. Codex cannot be: its shell has an open network and reads this computer. The user accepted
+# that for the time Claude is full (2026-12-24); its writes, its result and the map are still held to the same checks.
+NAME = "sonnet"
+HARNESS = AGENTS[NAME][0]
+CODEX_RULE = ("Kabukta yalnız yukarıdaki indirme komutunu ve kendi klasöründeki dosyaları okuyan komutları çalıştır; ağa "
+              "başka bir komutla çıkma, bu klasörün dışındaki hiçbir dosyayı okuma.")
 SCHEMA = assurance.string_schema(["not"])
 # Agents load these as instructions as soon as they read something beside them.
 INSTRUCTIONS = ("agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md", ".claude", ".cursor",
@@ -171,8 +175,19 @@ def due(repo, state):
 
 def check_tool(state, harness):
     if not state.get("orchestrator") and harness != HARNESS:
-        raise ValueError(f"Araştırma oturumu yalnız Claude ile açılır, bu proje yalnız {harness} ile yürüyor. "
-                         + NO_RESEARCH)
+        raise ValueError(f"Araştırma Claude ile yapılır, Codex yalnız Claude doluyken devralır; bu proje yalnız {harness} ile "
+                         "yürüyor. " + NO_RESEARCH)
+
+
+def researcher(repo, state):
+    """Claude, or its equal while Claude is full. When both are full, the one that opens first."""
+    full = state.get("limitler", {})
+    if state.get("orchestrator") and full.get(HARNESS, 0) > time.time():
+        note_limit(state, AGENTS[EQUALS[NAME]][0], repo, 0)
+    name = available(state, NAME)
+    if state.get("orchestrator") and full.get(AGENTS[name][0], 0) > time.time():
+        name = min(name, EQUALS[name], key=lambda each: full[AGENTS[each][0]])
+    return AGENTS[name]
 
 
 def decisions(repo):
@@ -228,20 +243,37 @@ def install(base, repo, state):
     return sha_file(sheet)
 
 
-def session(executable, system, prompt, folder, timeout, fetch):
+def session(agent, executable, system, prompt, folder, timeout, fetch=""):
+    """Without a download command there is no web either: the session may only rewrite the map."""
+    harness, model = agent
+    if harness == "codex":
+        return assurance.codex_call(executable, f"{system}\n\n{prompt}", SCHEMA, timeout=timeout, model=model, folder=folder,
+                                    web=bool(fetch))
     # The rule names the map's full path (//c/... on Windows): a relative one stops matching after the agent's first cd.
     drive, _, rest = (folder / MAP).as_posix().rpartition(":")
-    return assurance.claude_call(executable, prompt, SCHEMA, timeout=timeout, model=MODEL, system=system, folder=folder,
-                                 tools="Read,Write,Edit,Grep,Glob,Bash," + WEB_TOOLS,
-                                 allowed=[*WEB_TOOLS.split(","), f"Edit(/{'/' + drive.lower() if drive else ''}{rest})",
-                                          f"Bash({fetch} *)"])
+    return assurance.claude_call(executable, prompt, SCHEMA, timeout=timeout, model=model, system=system, folder=folder,
+                                 tools="Read,Write,Edit" + (",Grep,Glob,Bash," + WEB_TOOLS if fetch else ""),
+                                 allowed=[*(WEB_TOOLS.split(",") if fetch else ()),
+                                          f"Edit(/{'/' + drive.lower() if drive else ''}{rest})",
+                                          *([f"Bash({fetch} *)"] if fetch else ())])
 
 
-def gather(root, repo, state, executable, deadline, store):
+def refuse_strays(given, base, *places):
+    after = existing_files(base)
+    strayed = sorted(name for name in given.keys() | after.keys() if given.get(name) != after.get(name)
+                     and name != MAP and not name.startswith(places))
+    if strayed:
+        raise ValueError("Araştırma oturumu kaynak klasörü ve harita dışına yazdı, sonuç alınmadı: "
+                         f"{', '.join(strayed[:20])}. {WAY_OUT}")
+
+
+def gather(root, repo, state, paths, deadline, store):
     """Bring a checked map and its sources into the project, or say why there is none.
 
     A session cut off by a full subscription leaves nothing behind but the time it opens again."""
-    started = time.time()
+    agent, started = researcher(repo, state), time.time()
+    harness = agent[0]
+    print("Araştırma Codex'te sürüyor: Claude aboneliği dolu." if harness != HARNESS else "Araştırma Claude'da sürüyor.", flush=True)
     # The limit reader finds refused sessions by this folder name.
     with tempfile.TemporaryDirectory(prefix="engineering-review-", ignore_cleanup_errors=True) as folder:
         base = Path(folder).resolve()
@@ -252,23 +284,22 @@ def gather(root, repo, state, executable, deadline, store):
         (base / SOURCES).mkdir(parents=True)
         given = existing_files(base)
         fetch = " ".join([f'"{Path(sys.executable).as_posix()}" -B', *(f'"{path.as_posix()}"' for path in (Path(__file__).resolve(), base))])
+        if harness == "codex" and os.name == "nt":
+            fetch = "& " + fetch  # Its shell is PowerShell, where a quoted path alone is only a text.
         system = Template(template("project-research.md")).substitute(
             fetch=fetch, sources=SOURCES, map=MAP, unfit=plan_files.UNFIT, limit=plan_files.MAP_CHARS)
+        if harness == "codex":
+            system += "\n" + CODEX_RULE
         prompt = "Ürünün karar dosyaları:\n" + "\n".join("- " + name for name in names)
         for last in (False, True):
             limit = goal.time_left(deadline) / 2  # The plan needs the rest.
             try:
-                answer = session(executable, system, prompt, base, limit, fetch)
+                answer = session(agent, paths[harness], system, prompt, base, limit, fetch)
             except (OSError, ValueError) as exc:
-                if note_limit(state, HARNESS, repo, started):
+                if note_limit(state, harness, repo, started):
                     return store(root, repo, state)
                 raise ValueError(f"Araştırma oturumu tamamlanmadı: {exc}. {WAY_OUT}") from exc
-            after = existing_files(base)
-            strayed = sorted(name for name in given.keys() | after.keys() if given.get(name) != after.get(name)
-                             and name != MAP and not name.startswith(SOURCES + "/"))
-            if strayed:
-                raise ValueError("Araştırma oturumu kaynak klasörü ve harita dışına yazdı, sonuç alınmadı: "
-                                 f"{', '.join(strayed[:20])}. {WAY_OUT}")
+            refuse_strays(given, base, SOURCES + "/")
             decisions(repo)  # A map of the old decisions is of no use.
             try:
                 tidy(base / SOURCES)
@@ -278,7 +309,7 @@ def gather(root, repo, state, executable, deadline, store):
                 found = plan_files.read_map(base)
                 break
             except ValueError as exc:
-                if note_limit(state, HARNESS, repo, started):
+                if note_limit(state, harness, repo, started):
                     return store(root, repo, state)
                 if last:
                     raise ValueError(f"Araştırma geçerli bir harita vermedi. {exc} Oturumun notu: {answer.get('not', '')[:500]} "
