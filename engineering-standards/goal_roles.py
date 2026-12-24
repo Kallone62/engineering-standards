@@ -20,6 +20,7 @@ QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
     ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),
+    ("sozler_karsilandi", (WORKER,), "Kullanıcının bu işe düşen sözlerinden karşılayamadıklarının hepsi kaydında yazıyor mu?"),
     ("bu_urunun_tanimi", (ANGLE_REVIEWER,), "Bu tanımlar herhangi bir ürüne değil, onun sözlerinden çıkan bu ürüne mi ait?"),
     ("soz_ayri", (WORDS_REVIEWER,), "Karar belgelerinde kullanıcının kendi söylediği ile ajanın onun yerine tamamladığı ayırt edilebiliyor mu?"),
 )
