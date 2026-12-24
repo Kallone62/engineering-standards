@@ -182,6 +182,23 @@ python "$engine/project.py" run --review-mode orta --minutes 180
 - Denetlenmeyen işin ölçütleri `pass` değil `denetlenmedi` olarak kaydedilir. `status` çıktısında `denetlenmeyen_isler` altında, bitiş özetinde `bağımsız denetimden geçmedi` notuyla görünür. Mod sonradan yükseltilirse bitmiş iş yeniden denetlenmez, bu notu taşımayı sürdürür.
 - Plan her modda denetlenir: motorun kendi çalıştıracağı kontrol komutları o incelemeyle onaylanır. Denetlenmeyen işin ortak hafızaya yazdığı öğrenim notu da paylaşılmadan önce ayrıca incelenir.
 
+### Ürünün kaynak dosyaları küçük kalır
+
+Bir işin penceresini en çok dosya okumak doldurur. Küçük dosya, kullanıcının sözlerine yer bırakır. Kural motorun kendi deposuna değil, ürettiği ürünlere uygulanır.
+
+| İş başlarken dosya | Kapanıştaki sınırı |
+|---|---|
+| Yoktu veya sınırın altındaydı | 500 satır ve 30.000 karakter |
+| Bir ölçüde sınırdan büyüktü | O ölçüde işin başındaki boyu; küçülebilir, büyüyemez |
+| Yeni, ama bu işte başka bir dosya kayboldu (ad değiştirme, taşıma) | Kaybolan dosyanın eski boyu, en az genel sınır; her kaybolan dosya yalnız bir yeni dosyaya sayılır, büyükten küçüğe |
+
+- Motor dosyaları her işin başında, ücretsiz model taslağını yazmadan önce ölçer. Aynı iş kaç oturum sürerse sürsün ölçü değişmez. Sonraki iş yeniden ölçer; küçülen dosyanın sınırı da böylece düşer.
+- Kapanış denetimi ürün, düzeltme, ara denetim ve son denetim işlerinde ve her denetim modunda aynıdır; ücretsiz modelin işi de aynı kapıdan geçer. Yeni dosyalara ve işin yazabileceği dosyalara bakılır; iş sürerken başkasının büyüttüğü dosya işi açık tutmaz. Sınır aşılırsa iş kapanmaz; ajana dosya, aşılan ölçü ve sınırı söylenir. Düzeltme işi büyük dosyayı küçültmek zorunda değildir, yalnız büyütemez.
+- Dosya boyu hatası üç tur üst üste gelir ve toplam aşım bu turların ilkindekinden küçülmezse iş takılmış sayılır ve [yükselir](#her-işin-modeli-ve-takılan-iş). Bilinen sınır: yeniden planlama yeni hedef açar, yeni hedef dosyaları o anki boyuyla ölçer. Takılan işte büyümüş dosya böylece kabul edilmiş olur; projenin sonsuza dek kilitlenmesini önleyen çıkış budur.
+- Sayılan: kod ve ekran dosyaları (`project_modules.py` içindeki `SOURCE`), testler dahil, boş satır ve yorumlarla birlikte. Sayılmayan: Git'in yok saydığı dosyalar, `proje/`, `engineering-state/`, `node_modules/`, `vendor/`, `third_party/`, `dist/`, `build/`, `migrations/`, `.min.*`, `.d.ts`, ilk beş satırında bir yorumda `@generated` veya büyük harfle `DO NOT EDIT` yazan üretilmiş dosyalar, veri, kilit, görsel ve Markdown dosyaları. İşin başında ölçülmüş dosya sonradan yok sayılsa veya bu işareti alsa da ölçülür.
+- Sınırı tutturmak için bölmek yasaktır. Denetçi `dosya_bolme` ölçütünde, bir özelliği değiştirmek için okunması gereken dosya ve satırın gerçekten azalıp azalmadığına bakar; yalnız satır taşıyan bölmeyi reddeder. Denetçiye gitmeyen işte bu soruyu kimse sormaz. Motor yalnız en kaba belirtiyi yakalar: sınırın beşte dördüne ulaşmış bir dosyanın yanına, planda adı geçmeyen `panel_part2.js` veya `panel-parça-2.js` gibi numaralı devam dosyası açılması.
+- Eski projeler kilitlenmez: var olan büyük dosya olduğu gibi kalabilir. Güncellemeden önce başlamış iş kayıtlı hedefiyle sürer; dosyaları güncellemeden sonraki ilk oturumunun başında ölçülür. Bitmiş işler yeniden açılmaz.
+
 ### Ekran işi kullanıcının kendi sözleriyle yapılır
 
 Orkestratör her işe `ekran: evet` veya `ekran: hayir` yazar; yazmazsa plan derlenmez. Bu etiketten önce kurulmuş projelerin işleri olduğu gibi sürer. Ekran işinde:

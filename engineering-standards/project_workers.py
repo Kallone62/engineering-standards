@@ -8,6 +8,7 @@ import time
 
 import goal
 from clean_session import DOCS, chosen
+from project_modules import RULE
 from project_orchestrator import RECORD, record_path
 from project_plan import decision_rows, document, path_in, read_json, sha_file
 import workers
@@ -67,6 +68,7 @@ def task_text(repo, row, record):
                   "geçerlidir:", path.read_text(encoding="utf-8", errors="replace").strip()]
     lines += ["", "Kabul ölçütleri:", *("- " + item for item in target["acceptance_criteria"].values()),
               "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
+              "", RULE,
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: {RECORD} "
               "Testleri çalıştırmadığını açıkça belirt."]
     return "\n".join(lines)
