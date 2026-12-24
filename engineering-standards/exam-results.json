@@ -70,7 +70,7 @@
   "ayirt_ediyor": true
  },
  "ilk-mesaj": {
-  "yonerge": "db42c01b22c1f25abe54d17378ad5090e5d99585531164ace6783bb33f6866e1",
+  "yonerge": "785cca782a35051b4ae00f58cbe15b2795fe222e9e666abcdc2c02c8aea7e802",
   "puan": {
    "kimin için olduğunu sordu": 3,
    "tek soru sordu": 3
@@ -78,10 +78,10 @@
   "kez": 3,
   "sonuc": "iyi",
   "model": "fable",
-  "tarih": "2026-12-23"
+  "tarih": "2026-12-24"
  },
  "anlatim": {
-  "yonerge": "9069d22ace0d4edcbedc52c46817f092706e629b528bb31aa7156855c0430755",
+  "yonerge": "b80060a6e9ca946bab8a3f3515bab71312c2afb179e62c7e795202d01e942133",
   "puan": {
    "yerine yapılan seçimi söyledi": 3,
    "sınanmayanı söyledi": 3,
@@ -91,7 +91,7 @@
   "kez": 3,
   "sonuc": "iyi",
   "model": "fable",
-  "tarih": "2026-12-23"
+  "tarih": "2026-12-24"
  },
  "motor-sorunu": {
   "yonerge": "5b6e6e5bf69f6026392e5980ecb8f8dfdfb22f87ad5c57b64b77c417958b7d6d",
