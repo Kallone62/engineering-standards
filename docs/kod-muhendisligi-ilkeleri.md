@@ -4,7 +4,7 @@
 
 ## 1. Temel amaç
 
-Kendi amaçlarımız doğrultusunda tam işlevli, nitelikli, güvenilir ve yeniden kurulabilir yazılım sistemleri oluşturmak. Her şeyi sıfırdan geliştirmek veya mevcut projeleri olduğu gibi üst üste kurmak yerine, açık kaynak kodun incelenebilir, değiştirilebilir ve lisansı kapsamında yeniden kullanılabilir olmasından yararlan.
+Kendi amaçlarımız doğrultusunda tam işlevli, nitelikli, güvenilir ve yeniden kurulabilir yazılım sistemleri oluşturmak. Her şeyi sıfırdan geliştirmek veya mevcut projeleri olduğu gibi üst üste kurmak yerine, açık kaynak kodun incelenebilir, değiştirilebilir ve yeniden kullanılabilir olmasından yararlan.
 
 Açık kaynak projeleri yalnızca seçilecek hazır araçlar değil, **incelenebilecek ve birbirini tamamlayabilecek yazılım çözümleri** olarak ele al. Bir proje bütün ihtiyaçlarımızı karşılamıyorsa, diğer projelerdeki üstün veya tamamlayıcı gerçekleştirmeleri değerlendirmeden onu olduğu gibi kabul etme ya da eksik kısmı sıfırdan yazmaya başlama.
 
@@ -51,7 +51,7 @@ Projeleri yalnızca bir bütün olarak sıralama. Aynı işlevi karşılayan kod
 | Entegrasyon | Mevcut kod, dil, bağımlılıklar, veri sözleşmeleri ve çalışma ortamıyla uyum |
 | Güvenlik | Yetki, veri izolasyonu, güvenli hata davranışı, dış girdiler |
 | Bakım | Kod kalitesi, testler, güncelleme ve yeniden kurulabilirlik |
-| Lisans ve maliyet | Yeniden kullanım koşulları, bağımlılık/model/veri lisansı ve işletim maliyeti |
+| Maliyet | İşletim maliyeti |
 
 Mevcut sistemin ve aday çözümlerin birbirlerine göre üstünlükleri, eksiklikleri ve tamamlayıcı özellikleri karşılaştırılabilir kanıtlarla ortaya konmalıdır. Her önemli üstünlüğün, dezavantajın ve tamamlayıcı özelliğin somut gerekçesi olmalıdır. Kaynak kodu ve uygulanabilir testler gibi kanıtlarla desteklenmeyen üstünlük iddiaları kesin sonuç olarak sunulmamalı; karşılaştırmanın kanıt ve ölçüm sınırları belirtilmelidir.
 
@@ -63,9 +63,9 @@ Karşılaştırma sonucunda her işlev için en uygun gerçekleştirmeyi seç. B
 
 **Birleştirme (merge) ilkesi:** Projelerin bütün kodunu körlemesine birleştirme. İhtiyaçlarımızla uyumlu işlevleri, algoritmaları ve gerçekleştirmeleri tek tutarlı sistemde birleştir. Aynı sorumluluğu üstlenen bileşenler birbirini gereksiz yere tekrar etmesin; birbirini tamamlayan bileşenlerin veri ve iş arayüzleri açık olsun.
 
-Bir parçayı kullanmanın uygun yolları arasında mevcut kütüphaneyi bağımlılık olarak almak, ince adaptörle bağlamak, ilgili lisanslı kodu taşımak, gerekli bir patch/fork uygulamak veya incelenmiş yöntemi mevcut mimaride gerçekleştirmek vardır. Bunlar zorunlu bir sıralama değildir. İlgili işlevi, lisansı, bakım yükünü, güvenilirliği ve entegrasyon maliyetini değerlendirerek en sade uygun yolu seç.
+Bir parçayı kullanmanın uygun yolları arasında mevcut kütüphaneyi bağımlılık olarak almak, ince adaptörle bağlamak, ilgili kodu taşımak, gerekli bir patch/fork uygulamak veya incelenmiş yöntemi mevcut mimaride gerçekleştirmek vardır. Bunlar zorunlu bir sıralama değildir. İlgili işlevi, bakım yükünü, güvenilirliği ve entegrasyon maliyetini değerlendirerek en sade uygun yolu seç.
 
-Gerekli özellikler arasında ortaya çıkan uyumsuzluklar ve gerçek ödünleşimler görünür olmalıdır. Teknik veya lisans kaynaklı sınırlamalar gizlenmemelidir. Önceliğimiz mevcut yazılım birikiminden mümkün olduğunca yararlanmak ve gereksiz özgün geliştirmeden kaçınmaktır. Bununla birlikte mevcut çözümlerden yararlanmak sistemin toplam kalitesini, sadeliğini veya sürdürülebilirliğini olumsuz etkilememelidir.
+Gerekli özellikler arasında ortaya çıkan uyumsuzluklar ve gerçek ödünleşimler görünür olmalıdır. Teknik sınırlamalar gizlenmemelidir. Önceliğimiz mevcut yazılım birikiminden mümkün olduğunca yararlanmak ve gereksiz özgün geliştirmeden kaçınmaktır. Bununla birlikte mevcut çözümlerden yararlanmak sistemin toplam kalitesini, sadeliğini veya sürdürülebilirliğini olumsuz etkilememelidir.
 
 ### E — Gerçekleştir, doğrula ve yeniden karşılaştır
 
@@ -126,14 +126,14 @@ Her geliştirme dilimi için, yeniden incelemeye yeterli kısa bir kayıt tut:
 | Kayıt | İçerik |
 |---|---|
 | İhtiyaç | Gereksinim kimliği, amaç, kabul koşulu |
-| Kaynak | Repo URL'si, commit/tag, ilgili kod dosyası/fonksiyonu ve lisans |
+| Kaynak | Repo URL'si, commit/tag, ilgili kod dosyası/fonksiyonu |
 | İlişki | Alternatif, tamamlayıcı, upstream/fork, ortak bağımlılık vb. |
 | Gerçekleştirme | Ne, nasıl, neden; geçerli koşullar ve eksikler |
 | Karşılaştırma | Rakip gerçekleştirmelerin somut üstünlükleri ve dezavantajları; test veya kanıt sınırı |
 | Seçim ve birleştirme | Alınacak/alınmayacak parçalar, gerekçe, entegrasyon yolu ve açık kalan ihtiyaç |
 | Doğrulama | İlgili kod değişikliği, test/ölçüm sonucu, kalan risk |
 
-Her iş için ayrı bir rapor altyapısı kurma; mevcut araştırma ve geliştirme kayıtlarını kullan. Kaynak, sürüm ve karar izlenebilir olsun. Kullanılan dış kodun lisansını ve gerekli telif bildirimlerini koru. Kaynak kodunun kamuya açık olması tek başına yeniden kullanım izni değildir; lisansı olmayan veya uyumsuz kodu izinsiz taşıma. Gizli anahtarları ve müşteri verilerini depoya koyma.
+Her iş için ayrı bir rapor altyapısı kurma; mevcut araştırma ve geliştirme kayıtlarını kullan. Kaynak, sürüm ve karar izlenebilir olsun. Gizli anahtarları ve müşteri verilerini depoya koyma.
 
 ## 4. Agentic engineering için uygulama ilkesi
 
