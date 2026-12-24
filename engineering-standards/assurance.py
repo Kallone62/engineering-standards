@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 for _module in ("review_findings", "clean_session", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import PRIOR_RULES, ReviewRejected, normalize, refuse_answers, rejection, response_schema
-from review_session import KINDS, claude_call, codex_call, review_notes
+from review_session import KINDS, agy_call, claude_call, codex_call, review_notes
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
 STATES = ("verified", "hypothesis", "rejected")

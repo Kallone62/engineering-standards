@@ -1,14 +1,20 @@
 """Read from this computer's own session records when a full subscription window opens again.
 
-Nothing is asked over the network and no credential is read. Claude writes the reset time
-beside the error that ended a session; Codex writes its windows into every session.
+No credential is read. Claude writes the reset time beside the error that ended a session;
+Codex writes its windows into every session. Antigravity keeps no such record, so its own
+`usage` command is asked; that opens no model session.
 """
+from datetime import datetime
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 
 import hook_config
+from review_session import agy_env
 
 FULL_PERCENT = 97  # A job cut in half costs more than one that starts after the reset.
 RECENT_FILES = 20
@@ -53,9 +59,26 @@ def codex_reset(home):
                 if (window.get("used_percent") or 0) >= FULL_PERCENT and window.get("resets_at")), default=0)
 
 
+def agy_reset():
+    """When the last of the full Gemini windows opens again; an answer that cannot be read says nothing."""
+    executable = shutil.which("agy")
+    if not executable:
+        return 0
+    with tempfile.TemporaryDirectory(prefix="engineering-agy-", ignore_cleanup_errors=True) as home:
+        try:
+            proc = subprocess.run([executable, "usage", "--json"], cwd=home, env=agy_env(home), capture_output=True, timeout=60,
+                                  check=False)
+            groups = json.loads(proc.stdout.decode("utf-8"))["command"]["data"]["groups"]
+            return max((datetime.fromisoformat(bucket["reset_time"]).timestamp() for group in groups for bucket in group["buckets"]
+                        if bucket["id"].startswith("gemini") and bucket.get("reset_time")
+                        and bucket.get("remaining_fraction", 0) <= 1 - FULL_PERCENT / 100), default=0)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            return 0
+
+
 def full_until(harness, cwd, since):
     """Epoch seconds until which this tool cannot work, or 0 when nothing says so."""
     homes = hook_config.global_dirs(Path.home().resolve())
     reset = (claude_reset(homes["claude"], cwd, since) if harness == "claude"
-             else codex_reset(homes["codex"]) if harness == "codex" else 0)
+             else codex_reset(homes["codex"]) if harness == "codex" else agy_reset() if harness == "antigravity" else 0)
     return reset if reset > time.time() else 0
