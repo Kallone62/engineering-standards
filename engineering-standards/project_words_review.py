@@ -208,7 +208,7 @@ def replan_unread(root, repo, state, native, name, store):
     state["inputs"] = goal.json_hash(decisions)
     task = ""
     if deciding(state):
-        setup, raw = state["setup"], is_raw(name, state.get("tepkiler", []))
+        setup, raw = state["setup"], is_raw(next(row for row in decisions if row["path"] == name), state.get("tepkiler", []))
         setup["kararlar"] = remember(repo, state, decisions, name)
         if raw:
             setup["tepkiler"] = [*dict.fromkeys([*setup["tepkiler"], name])]

@@ -11,7 +11,7 @@ import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import (archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
+from project_inputs import (GIVEN, IN_SESSION, OUTSIDE, UNKNOWN, archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
                             write_json)
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
@@ -70,7 +70,13 @@ def setup_review_evidence(root, repo, binding):
             if not archived(repo, text):
                 raise ValueError(f"Karar belgesinin önceki hâli arşivde yok veya değişmiş: {text['arsiv']}")
         evidence["feedback"] = state["setup"]["tepkiler"]
-        evidence["previous_decisions"] = {name: [text["arsiv"] for text in texts] for name, texts in earlier.items()}
+        # A raw file the owner did not give in this form says nothing of theirs; it is only kept.
+        raw = {row["path"] for row in deciding(state) if row["ham"]}
+        shown = {name: [{"arsiv": text["arsiv"], "zaman": text["zaman"]} for text in texts if name not in raw or text["zaman"] == GIVEN]
+                 for name, texts in earlier.items()}
+        evidence["previous_decisions"] = {name: texts for name, texts in shown.items() if texts}
+    if state.get("tur_disi"):
+        evidence["changed_outside_turn"] = state["tur_disi"]
     paths = record_paths(repo, record)
     rows, _ = queue_rows(repo, record)
     evidence["system_decisions_verified"] = {
@@ -216,6 +222,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if setup:
         state["inputs"] = goal.json_hash(decisions)
         state["setup"] = None
+        state.pop("tur_disi", None)
         state["original_files"] = None
     state["publish"] = {"old_record": record, "old_findings": list(found.values()),
                         "record": {**record, "sira": queued}, "findings": findings,
@@ -376,7 +383,7 @@ def stop_for_project_wait(root, repo, state, key, current):
     if state["original_files"] is not None:
         verify_existing(repo, state["original_files"])
     if key == SETUP:
-        witness(repo, state)
+        witness(repo, state, IN_SESSION)  # The session before this one, if any, has just ended.
         store(root, repo, state)
         return False
     rows, _, opened = sync_plan(root, repo, state, history=current["history"])
@@ -471,7 +478,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if key != SETUP and not native["history"]:  # Later turns are compared with the job's own beginning.
                 native.setdefault("onceki", existing_files(repo))
             goal.store(root, repo, native)
+            if key == SETUP:
+                witness(repo, state, UNKNOWN if state["setup"].get("oturum") else OUTSIDE)
+                state["setup"]["oturum"] = True
+                store(root, repo, state)
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
+            if key == SETUP:
+                witness(repo, state, IN_SESSION if native["status"] in ("completed", "stalled", "paused") else UNKNOWN)
+                state["setup"]["oturum"] = native["status"] == "interrupted"  # Its processes may still be writing.
+                store(root, repo, state)
             if out_of_limit(root, repo, state, native, started, store):
                 continue
             if native["status"] != "completed" and state["original_files"] is not None:

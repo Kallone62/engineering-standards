@@ -19,8 +19,8 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_angles", "project_angle_review", "project_words_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
-                            feedback_name, prepare_inputs, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
+from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, close_understanding,
+                            deciding, existing_files, feedback_name, note_feedback, prepare_inputs, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -232,12 +232,18 @@ def execute(root, repo, args, started):
                                  "--no-research ile çalıştır.")
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
+            rows = decision_rows(repo, verify=False)
+            if not deciding(state):  # An open turn remembers every text itself.
+                changed = changed_outside(repo, state, rows, args.feedback and args.feedback.resolve())
+                state["tur_disi"] = [*dict.fromkeys([*state.get("tur_disi", []), *changed])]
+                if changed:
+                    print(f"Tur dışında değişmiş karar belgesi bu hâliyle alındı: {', '.join(changed)}. Sen değiştirmediysen "
+                          "eski hâlini geri koy.", flush=True)
             source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
-            known = [row["path"] for row in decision_rows(repo, verify=False)]
+            note_feedback(repo, state, rows, source.resolve())
+            store(root, repo, state)  # The records change next; a stop in between must not forget whose words these are.
             definition = prepare_inputs(repo, "revise", [source], research=state.get("research"), raw=state.get("tepkiler", []))
             name = feedback_name(repo, decision_rows(repo), source.resolve())
-            if name not in known:
-                state["tepkiler"] = [*state.get("tepkiler", []), name]
             if unread:  # The same planning goal goes on with the owner's new words.
                 replan_unread(root, repo, state, unread, name, store)
                 definition = pending["definition"]

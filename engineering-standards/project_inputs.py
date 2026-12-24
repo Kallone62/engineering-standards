@@ -57,9 +57,33 @@ def researching(state):
             and RESEARCH_CRITERION in setup.get("definition", {}).get("acceptance_criteria", {}))
 
 
-def is_raw(name, known):
+# When a text of a decision was written; the reviewer judges by it whose words may be missing.
+GIVEN, AT_START, IN_SESSION, OUTSIDE, UNKNOWN = ("kullanıcı verdi", "tur başında", "planlama oturumunda", "oturum dışında", "belirsiz")
+
+
+def is_raw(row, known):
     """Whether a decision file is the owner's own feedback, the source of their words; no agent may change it."""
-    return name.startswith(FEEDBACK_FOLDER + "/") or name in known
+    return row["path"].startswith(FEEDBACK_FOLDER + "/") or row["path"] in known or row.get("source") in known
+
+
+def note_feedback(repo, state, rows, source):
+    """Remember a new feedback file as the owner's own before the project's records name it: by its path, or by where it
+    came from while it has no name here."""
+    if not any(source in (repo / row["path"], Path(row.get("source") or "")) for row in rows):
+        name = source.relative_to(repo).as_posix() if source.is_relative_to(repo) else str(source)
+        state["tepkiler"] = [*dict.fromkeys([*state.get("tepkiler", []), name])]
+
+
+def changed_outside(repo, state, rows, given):
+    """The decisions that changed while no feedback turn was open, besides the file the owner gives now.
+
+    The owner may well have corrected one by hand, so it is taken and told; their raw feedback comes again only by name."""
+    changed = [row for row in rows if given not in (repo / row["path"], Path(row.get("source") or ""))
+               and not (path_in(repo, row["path"]).is_file() and sha_file(path_in(repo, row["path"])) == row["sha256"])]
+    if raw := [row["path"] for row in changed if is_raw(row, state.get("tepkiler", []))]:
+        raise ValueError(f"Kullanıcının ham geri bildirimi tur dışında değişmiş veya silinmiş: {', '.join(raw)}. Aslını geri koy "
+                         "(ör. Git geçmişinden); sen değiştirdiysen `revise --feedback <o dosya>` ile ver.")
+    return [row["path"] for row in changed]
 
 
 def feedback_name(repo, decisions, source):
@@ -72,31 +96,31 @@ def deciding(state):
     return ((state or {}).get("setup") or {}).get("kararlar") or []
 
 
-def text_now(repo, name):
-    """What a file says now, byte for byte, and the name this text gets in the archive."""
+def text_now(repo, name, when):
+    """What a file says now, byte for byte, when it was written, and the name this text gets in the archive."""
     data, date = path_in(repo, name).read_bytes(), datetime.now(timezone.utc).date().isoformat()
     digest = life.sha(data)
-    return {"sha256": digest, "metin": data.decode("utf-8", "surrogateescape"), "arsiv": f"{ARCHIVE}/{date}-{digest[:8]}-{Path(name).name}"}
+    return {"sha256": digest, "zaman": when, "metin": data.decode("utf-8", "surrogateescape"), "arsiv": f"{ARCHIVE}/{date}-{digest[:8]}-{Path(name).name}"}
 
 
 def remember(repo, state, decisions, given=None):
     """The decisions a feedback turn works on; what it began with stays, except the feedback file the owner gives again."""
     known, rows = {row["path"]: row for row in deciding(state)}, []
     for row in decisions:
-        name, raw = row["path"], is_raw(row["path"], state.get("tepkiler", []))
+        name, raw = row["path"], is_raw(row, state.get("tepkiler", []))
         old = known.get(name)
         if old is None or raw and name == given:
             old = {"path": name, "source": row.get("source"), "sha256": row["sha256"], "ham": raw,
-                   "haller": [text_now(repo, name), *(old or {}).get("haller", [])]}
+                   "haller": [text_now(repo, name, GIVEN if raw else AT_START), *(old or {}).get("haller", [])]}
         rows.append(old)
     return rows
 
 
-def witness(repo, state):
-    """Before a planning session opens: whatever a decision says now, perhaps by the owner's own hand, is remembered."""
+def witness(repo, state, when):
+    """Whatever a decision says now, by the planner or by the owner's own hand, is remembered with when it was written."""
     for row in deciding(state):
         if path_in(repo, row["path"]).is_file():
-            now = text_now(repo, row["path"])
+            now = text_now(repo, row["path"], when)
             if now["sha256"] not in [text["sha256"] for text in row["haller"]]:
                 row["haller"].append(now)
 
@@ -121,12 +145,15 @@ def renew_decisions(repo, record, state):
     begun = {row["path"]: row for row in deciding(state)}
     for row in record["kararlar"] if begun else ():
         first = begun.get(row["path"])
-        now = text_now(repo, row["path"])
+        now = text_now(repo, row["path"], IN_SESSION) if path_in(repo, row["path"]).is_file() else {"sha256": None}
         if first and first["ham"] and now["sha256"] != first["sha256"]:
             original = next(text for text in first["haller"] if text["sha256"] == first["sha256"])
             archive(repo, original)
-            raise StaleDecisions(f"Kararlar değişti: {row['path']} kullanıcının ham sözüdür, değiştirilemez. "
-                                 f"Aslı {original['arsiv']} dosyasında; aynen geri koy ve project.py plan çalıştır.")
+            raise StaleDecisions(f"Kararlar değişti: {row['path']} kullanıcının ham sözüdür, değiştirilemez ve silinemez. "
+                                 f"Aslı {original['arsiv']} dosyasında; aynen geri koy ve project.py plan çalıştır. Kullanıcı "
+                                 f"düzelttiyse değişikliğini tur bitince `revise --feedback {row['path']}` ile verir.")
+        if now["sha256"] is None:
+            raise ValueError(f"Karar belgesi silinmiş: {row['path']}")
         if first and now["sha256"] != first["sha256"]:
             try:
                 empty = not now["metin"].encode("utf-8", "surrogateescape").decode("utf-8-sig").strip()
@@ -537,10 +564,14 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
                               "project_setup.feedback bu turda gelen bütün geri bildirimleri gösterir. Kullanıcının onlarda ürün için söylediği her "
                               "yeni şey bir karar belgesinde onun sözüyle duruyor; ham geri bildirim dosyasının kendisi sayılmaz, sonraki "
                               "bir geri bildirimin geçersiz kıldığı söz aranmaz. Planlayanın eklediği söz, biten bir işin gösterdiği bölümde "
-                              "değil kendi başlığı altında. project_setup.previous_decisions belgelerin bu turdaki bütün önceki hâllerinin "
-                              "arşivdeki yerini gösterir: onlardaki kullanıcı sözlerinden yalnız bu geri bildirimlerden birinin veya "
-                              "kullanıcının belgeye kendi yazdığı daha yeni bir sözün geçersiz kıldıkları çıkmış. Planlayanın bu turda "
-                              "yazıp düzelttiği kendi metni aranmaz.")} if writes else {}),
+                              "değil kendi başlığı altında; belgenin tamamını gösteren biten iş sayılmaz. project_setup.previous_decisions "
+                              "belgelerin bu turdaki önceki hâllerinin arşivdeki yerini ve yazıldığı zamanı gösterir: "
+                              f"'{AT_START}' ve '{OUTSIDE}' yazılmış hâllerdeki kullanıcı sözlerinden yalnız bu geri bildirimlerden "
+                              "birinin veya kullanıcının belgeye kendi yazdığı daha yeni bir sözün geçersiz kıldıkları çıkmış. "
+                              f"'{IN_SESSION}' yazılan planlayanın kendi metnidir, aranmaz. '{UNKNOWN}' hâlin kimin yazdığı bilinmez: "
+                              "kullanıcının sözü olabilecek bir cümle çıktıysa findings alanına yaz, yalnız bu nedenle reddetme. "
+                              "project_setup.changed_outside_turn tur açılmadan değişmiş belgeleri sayar; dayanağını göremediğin "
+                              "değişikliği findings alanına yaz.")} if writes else {}),
                           **({RESEARCH_CRITERION: (
                               "PLAN.md Araştırma bölümünde gösterilen dosya veya bölüm, o kaynaktan alındığı ya da alınmadığı "
                               f"söylenen şeyi gerçekten içeriyor. {MAP} indirilen kopyanın yerini gösterir; onu, "
@@ -566,8 +597,9 @@ def prepare_inputs(repo, action, paths, *, half=None, research=False, raw=()):
             raise ValueError("Geri bildirim bir Markdown dosyası olmalı")
         entries = capture(repo, paths, existing=existing, update=True)
         feedback = feedback_name(repo, entries, source)
+        row = next(row for row in entries if row["path"] == feedback)
         # A decision the owner corrected in place needs no copying; hand-written records of an older project cannot be renewed.
-        reaction = is_raw(feedback, raw) or feedback not in [row["path"] for row in existing]
+        reaction = is_raw(row, raw) or feedback not in [row["path"] for row in existing]
         writes = reaction and record.get("plan_ozeti") is not None
     if not existing or entries != existing:
         record["kararlar"] = entries
