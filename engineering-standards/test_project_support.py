@@ -7,6 +7,14 @@ import goal
 import owner_words
 from project_inputs import begin_understanding, close_understanding, write_json
 from project_plan import sha_file
+from project_angles import ANGLES, CURRENT, TITLE
+
+
+def angles_section(quote, file, **lines):
+    """The owner's words support every angle; a named line replaces its own, and None leaves it out."""
+    rows = {name: f"Bu projede {name} belli. Sözü: \"{quote}\"" for name in ANGLES}
+    rows = {**rows, CURRENT: f"`{file}`", **lines}
+    return f"\n## {TITLE}\n" + "".join(f"- {name}: {line}\n" for name, line in rows.items() if line is not None)
 
 
 class ProjectTestSupport:
@@ -28,7 +36,10 @@ class ProjectTestSupport:
         # Real words are never kept for a project in the temporary directory, where this fixture lives.
         self.enterContext(patch.object(owner_words, "words_path", return_value=words))
         message = "\n## 2026-01-01 10:00 · claude · abcdef12\n\nonaylıyorum\n"
-        words.write_text(message, encoding="utf-8")
+        words.write_text(message.replace("onaylıyorum", "özet göstersin bana"), encoding="utf-8")
+        if f"## {TITLE}" not in decisions[0].read_text(encoding="utf-8"):
+            with decisions[0].open("a", encoding="utf-8") as handle:
+                handle.write(angles_section("özet göstersin", decisions[0].relative_to(self.repo).as_posix()))
         for step in ("anlatim", "tahmin", "ornek"):
             begin_understanding(self.root, self.repo, step, decisions)
             with words.open("a", encoding="utf-8") as handle:

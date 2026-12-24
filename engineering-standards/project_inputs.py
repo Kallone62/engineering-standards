@@ -95,6 +95,7 @@ UNDERSTAND = {
              "`project.py understand close --step ornek --answer \"<son mesajı, aynen>\"`",
 }
 NO_WORDS = "Geçici klasörde kullanıcının sözleri kaydedilmez. Projeyi ve konuşmayı kalıcı bir klasöre taşı."
+ANGLES_CHANGED = "Açılar bölümü geri anlatım onayından sonra değişti; geri anlatım yeniden yapılır. "
 
 
 def understanding(root, repo):
@@ -106,7 +107,16 @@ def understanding(root, repo):
     return path, json.loads(read_text(path)) if path.is_file() else {}
 
 
+def angle_rows(root, repo, record, paths):
+    """The angles as the decisions describe them, checked against the owner's words; with the hash the telling keeps."""
+    import project_angles  # It reads documents with plan_files, which loads this module first.
+    own = owner_words.words_path(root, "claude", {"cwd": str(repo)})
+    rows = project_angles.described(repo, paths, {own, *map(Path, record.get("konusmalar", []))})
+    return project_angles.absent(rows), goal.json_hash(rows)
+
+
 def begin_understanding(root, repo, step, paths, conversation=None):
+    """Returns the angles that do not apply, for the telling to say aloud."""
     path, record = understanding(root, repo)
     if step != "anlatim" and not record.get("anlatim", {}).get("cevap"):
         raise ValueError("Bu adım, kullanıcı geri anlatımı onaylamadan başlamaz. Sıradaki: " + UNDERSTAND["anlatim"])
@@ -122,14 +132,33 @@ def begin_understanding(root, repo, step, paths, conversation=None):
     if not earlier:
         raise ValueError(f"Bu klasörde açılmış oturumdan kullanıcının yazdığı bir mesaj yok: {conversation}. Konuşma başka bir "
                          "klasörde açılmış oturumdaysa `--conversation <o klasör>` ekle.")
+    path.parent.mkdir(exist_ok=True)
+    if str(words) not in record.get("konusmalar", []):
+        # Kept even when the step is refused below: the owner's words may be spread over several conversations.
+        record["konusmalar"] = [*record.get("konusmalar", []), str(words)]
+        life.save(path, record)
     # The message that brought the agent here is the newest one, so its session is the conversation.
     row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
            "cevap": None}
+    absent = []
     if step != "ornek":
+        absent, angles = angle_rows(root, repo, record, paths)
+        if step == "anlatim":
+            row["acilar"] = angles
+        elif angles != record["anlatim"].get("acilar"):
+            raise ValueError(ANGLES_CHANGED + "Sıradaki: " + UNDERSTAND["anlatim"])
         row.update(kararlar=[str(p.absolute()) for p in paths], ozet=decisions_digest(paths))
-    path.parent.mkdir(exist_ok=True)
     # A new telling reopens everything that was built on the previous one. The step begun last stays last.
-    life.save(path, {**({} if step == "anlatim" else {k: v for k, v in record.items() if k != step}), step: row})
+    kept = {k: v for k, v in record.items() if (k == "konusmalar" if step == "anlatim" else k != step)}
+    life.save(path, {**kept, step: row})
+    return absent if step == "anlatim" else []
+
+
+def project_file(repo, name, what):
+    path = path_in(repo, name)
+    if not path.is_file() or not path.read_bytes().strip():
+        raise ValueError(f"{what} yok veya boş: {name}")
+    return path
 
 
 def example_file(repo, entry, decisions):
@@ -137,9 +166,7 @@ def example_file(repo, entry, decisions):
     if not path.is_relative_to(repo):
         raise ValueError(f"Örnek proje içinde olmalı: {entry}")
     name = path.relative_to(repo).as_posix()
-    path = path_in(repo, name)
-    if not path.is_file() or not path.read_bytes().strip():
-        raise ValueError(f"Örnek dosyası yok veya boş: {name}")
+    path = project_file(repo, name, "Örnek dosyası")
     if path in decisions:
         raise ValueError(f"Karar dosyası örnek sayılmaz: {name}")
     return name
@@ -206,15 +233,23 @@ def understanding_gap(root, repo, state, decisions=None):
     if "kullanildi" in record and not (record["kullanildi"]["proje"] == str(repo) and "yarim_onay" in state):
         return ("Kullanıcının bu cevaplarıyla başka bir proje kuruldu. Yeni proje için adımları baştan al: "
                 + UNDERSTAND["anlatim"])
+    telling = record.get("anlatim", {})
+    told, retell = telling.get("cevap") and "acilar" in telling, False
+    if told and decisions is not None:
+        try:
+            retell = angle_rows(root, repo, record, decisions)[1] != telling["acilar"]
+        except ValueError as exc:
+            return str(exc)
     guess = record.get("tahmin", {})
     changed = bool(guess.get("cevap")) and decisions is not None and decisions_digest(decisions) != guess["ozet"]
     example = record.get("ornek", {})
-    done = {"anlatim": record.get("anlatim", {}).get("cevap"), "tahmin": guess.get("cevap") and not changed,
+    done = {"anlatim": told and not retell, "tahmin": guess.get("cevap") and not changed,
             "ornek": example.get("cevap") or example.get("dosyalar")}
     missing = [step for step in UNDERSTAND if not done[step]]
     if not missing:
         return ""
     return ("Kullanıcıyı anlama adımları tamamlanmadan proje kurulmaz. "
+            + (ANGLES_CHANGED if retell else "")
             + ("Kararlar tahmin sınavından sonra değişti. " if changed else "")
             + "Eksik: " + ", ".join(missing) + ". Sıradaki: " + UNDERSTAND[missing[0]])
 
