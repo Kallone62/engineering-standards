@@ -28,6 +28,11 @@ Kullanıcının yazdığı her mesaj, projenin kayıtlı olup olmadığına bak�
 
 **Geçerli kararlar ve arşiv.** `decisions.py ekle` yeni kararı önce `<proje>-kararlar.md` listesine yazar, sonra tek işi bu olan ayrı bir model oturumuna (arşivci) hangi eski kararların yerine geçtiğini sorar; taşımayı kod yapar. Karar, kendisine ait alt satırlarla birlikte tek kayıttır ve satırının sonundaki kalıcı işaretle (`<!-- k1a2b3 -->`) izlenir; yeri veya başlığı değişse de aynı karardır. Eski karar tarihi, başlığı ve yerine geçen kararla `<proje>-karar-arsivi.md` dosyasına gider. Birlikte geçerli olup olmadığı belli olmayan veya yalnız bir kısmı değişen karar listede kalır; ajana kullanıcıya sorması ya da kalanını yeniden yazması söylenir. Elle değiştirilen veya silinen karar bir sonraki komutta arşive alınır. Arşivci çalışmazsa karar yine listededir. Karar metni komuta değil dosyaya yazılır, çünkü kabuk `$` ve tırnağı bozar. Ajanlar yalnız listeyi okur; arşivin yolu, bugünkü iş için açılmaması kaydıyla verilir. İş ajanı bu komutla yazamaz. İlk komuttan önce elle silinen satır ve düz metin paragrafları izlenmez.
 
+**Karar hatırlatma, gölge mod (varsayılan kapalı).** Açıkken `reminders.py`, kullanıcının mesajıyla ilgili en çok beş kararı listeden seçer ve yalnız kayda yazar; ajana hiçbir şey gösterilmez. Seçim hook'tan ayrılmış bir süreçte, araçsız ve hook'suz kısa bir model çağrısıyla yapılır; kullanıcının turu onu beklemez. Üç kelimeden kısa mesajda, otomatik bildirimde ve karar listesi yokken çağrı yapılmaz. Aynı oturumda daha önce seçilmiş karar `kararlar` alanına yeniden girmez, `tekrar` alanında görünür. Sonu `<!-- k1a2b3 -->` işaretiyle bitmeyen, elle eklenmiş karar bir sonraki `decisions.py` komutu onu işaretleyene kadar seçilmez.
+
+- Açma: karar listesinin yanında `<proje>-hatirlatma-golge.acik` adlı boş bir dosya oluştur. Kapatma: dosyayı kaldır. Ayar proje başınadır; sonraki mesajda geçerli olur.
+- Kayıt: aynı klasörde `<proje>-hatirlatma-golge.jsonl`. Her satırda zaman, oturum, mesajın ilk 200 harfi, seçilen kimlikler, gösterilseydi görünecek metin (`metin`), model, süre ve varsa hata durur. Boş seçim de yazılır; susma oranı bundan ölçülür. Metin, kararın listedeki satırıdır; kullanıcının nedeni orada yazılıysa görünür, yoksa eklenmez.
+
 Dosya bu bilgisayarda kalır, commit edilmez. Yaygın anahtar biçimleri maskelenir; bu, her gizli bilginin yakalandığı anlamına gelmez. Bilinen sınırlar: Antigravity'de kayıt tutulur ama oturum başında yeri söylenmez; başka bir ajanın gerçek proje klasöründe elle başlattığı oturumun mesajı kullanıcınınki sanılabilir.
 
 ## Göreve göre ilk okunacak dosyalar
@@ -42,6 +47,7 @@ Repo köküne göre kod `engineering-standards/lifecycle/`, test `tests/lifecycl
 | Kapanış | gates.py | test_gates.py | verification.md |
 | Bağımsız inceleme kanıtı ve bulgular | review_evidence.py, E/review_findings.py | test_review_evidence.py, E/test_review_findings.py | assurance.md, ../goal-engine.md |
 | Hook olayları | runner.py, E/hook_runtime.py | test_state_machine.py, test_gates.py, E/test_hooks.py | docs/hook-kaynaklari.md |
+| Kullanıcının sözleri, kararlar, hatırlatma | E/owner_words.py, E/decisions.py, E/reminders.py | test_owner_words.py, test_decisions.py, E/test_reminders.py | bu dosya |
 | CLI/API, kurulum | cli.py, __init__.py, E/install.py | E/test_lifecycle_facade.py, E/test_install.py | docs/lifecycle.md |
 | Ölçüm/teşhis | evaluation.py, diagnostics.py | test_evaluation.py, test_diagnostics.py | evaluation.md |
 | Kampanya/yayın | campaigns.py, release.py, E/method_admission.py | test_campaigns.py, E/test_improvement.py, E/test_method_review.py | improvement.md, autonomy.md |
