@@ -224,6 +224,29 @@ class Reminders(unittest.TestCase):
         self.assertEqual([(row["kararlar"], row["hata"]) for row in self.rows()], [([MARKS[1]], None)])
         self.assertEqual(list(self.temporary.iterdir()), [])
 
+    def test_without_a_working_module_the_words_are_kept_and_the_turn_goes_on(self):
+        """The whole hook of an installed copy, in a process of its own, as when an update leaves the module out or broken."""
+        import install
+        target = self.base / "target"
+        target.mkdir()
+        install.run("install", target)
+        module, sound = target / "engineering" / "reminders.py", None
+        env = {**os.environ, "TMP": str(self.temporary), "TEMP": str(self.temporary), "TMPDIR": str(self.temporary)}
+        payload = json.dumps({"cwd": str(self.repo), "session_id": "abcdef123456", "prompt": MESSAGE}).encode()
+        for content in (module.read_bytes(), None, b"def (\n", b"import no_such_module\n", b"raise RuntimeError\n"):
+            module.unlink() if content is None else module.write_bytes(content)
+            told = []
+            for event in ("UserPromptSubmit", "Stop"):
+                done = subprocess.run([sys.executable, "-B", str(target / "engineering" / "hook_runtime.py"), "--engineering-standards",
+                                       "claude", event, "--global-lifecycle"], cwd=self.repo, env=env, input=payload,
+                                      capture_output=True, timeout=60)
+                told.append((done.returncode, done.stdout))
+            sound = sound or told
+            self.assertEqual(told, sound)
+            self.assertNotIn(b"block", told[1][1])
+        kept = next((target / owner_words.FOLDER).glob("*.md")).read_text(encoding="utf-8")
+        self.assertEqual(kept.count(MESSAGE), 5)
+
     def test_a_worker_that_breaks_leaves_the_turn_as_it_was(self):
         silent = self.hook("")
         self.switch_on()

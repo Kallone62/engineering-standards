@@ -6,14 +6,22 @@ from . import storage as _storage
 from . import state_machine as _state_machine
 from . import gates as _gates
 import owner_words as _owner_words
-import reminders as _reminders
 import write_guard as _write_guard
+
+
+def remind(words, harness, payload):
+    """Optional: a missing or broken reminder module costs neither the owner's words nor the turn."""
+    try:
+        import reminders
+        reminders.start(words, harness, payload)
+    except Exception as exc:
+        print("Reminder selection not started: " + type(exc).__name__, file=sys.stderr)
 
 
 def dispatch(root, harness, event, payload, vault=None):
     if event in ("UserPromptSubmit", "PreInvocation"):
         words = _owner_words.record(root, harness, payload)  # Every project, registered or not.
-        _reminders.start(words, harness, payload)
+        remind(words, harness, payload)
     selected = _state_machine.scope(harness, payload)
     if selected is None:
         if event == "Stop":

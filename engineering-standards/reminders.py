@@ -37,7 +37,7 @@ def log_path(words):
 
 
 def start(words, harness, payload):
-    """Runs inside the owner's turn: a few file checks, then a process that outlives the hook. Never blocks the turn.
+    """Runs inside the owner's turn: a few file checks, then a process that outlives the hook. The caller reports a failure.
 
     words is where the message was just recorded, or None when it was not the owner's own."""
     if words is None or not switch_path(words).is_file() or not owner_words.decisions_path(words).is_file():
@@ -49,15 +49,12 @@ def start(words, harness, payload):
     given = {"words": str(words), "session": session, "stamp": time.strftime("%Y-%m-%d %H:%M"), "text": text}
     options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == "nt" else {"start_new_session": True})
-    try:
-        # A pipe would make the hook wait for the reader. The host waits for whoever holds the hook's own output.
-        with tempfile.TemporaryFile() as handle:
-            handle.write(json.dumps(given).encode("utf-8"))
-            handle.seek(0)
-            subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=words.parent, stdin=handle,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
-    except (OSError, ValueError) as exc:
-        print("Reminder selection not started: " + type(exc).__name__, file=sys.stderr)
+    # A pipe would make the hook wait for the reader. The host waits for whoever holds the hook's own output.
+    with tempfile.TemporaryFile() as handle:
+        handle.write(json.dumps(given).encode("utf-8"))
+        handle.seek(0)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve())], cwd=words.parent, stdin=handle,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
 
 
 def choose(texts, message):
