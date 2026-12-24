@@ -32,7 +32,7 @@ KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince o an şu ko
 FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
-             "<agent-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
+             "<agent-message", "<cross-session-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
              "This is an app-generated request")
 SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
