@@ -249,6 +249,10 @@ def research(plan):
     return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}, sources
 
 
+class LongMap(ValueError):
+    """Nothing is wrong with the map but its length."""
+
+
 def read_map(base):
     """The sources of a research map and whether each was downloaded. Everything wrong is told at once, because its
     author gets one correction."""
@@ -281,7 +285,8 @@ def read_map(base):
     if not shown:
         wrong.append("indirilen hiçbir kaynak gösterilmiyor")
     if wrong:
-        raise ValueError(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
+        only_long = len(text) > MAP_CHARS and len(wrong) == 1
+        raise (LongMap if only_long else ValueError)(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
     return {source: source in shown for source in missing}
 
 

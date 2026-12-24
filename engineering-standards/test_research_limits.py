@@ -1,4 +1,4 @@
-"""Research while a subscription is full."""
+"""Research while a subscription is full, and a map that is only too long."""
 from pathlib import Path
 import subprocess
 import time
@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import project_research as research
-from project_plan import SOURCES
+from project_plan import MAP, SOURCES
 import review_session
 from test_plan_files import MAP as TEXT
 from test_project_research import CODE, Desk
@@ -71,6 +71,71 @@ class Limits(Desk):
         self.assertIn("Araştırma Codex'te sürüyor: Claude aboneliği dolu.", [call.args[0] for call in said.call_args_list])
         self.assertEqual({name for name, _ in self.agents}, {"codex"})
         self.assertTrue((self.repo / SOURCES / "kasa/AGENTS.md.kaynak").is_file())
+        self.assertIn("harita", self.state)
+
+    def long(self, folder):
+        self.work(folder, TEXT.replace("yalnız ekran", "x" * research.plan_files.MAP_CHARS))
+
+    def rewrite(self, text):
+        def step(folder):
+            self.assertTrue(folder.name.startswith("engineering-review-"))
+            self.assertEqual([path.name for path in folder.rglob("*") if path.is_file()], ["HARITA.md"])  # No source, no decision.
+            self.write(MAP, text, folder)
+        return step
+
+    def test_a_map_that_is_only_too_long_is_shortened_and_the_sources_stay(self):
+        self.gather(self.long, self.long, self.rewrite(TEXT))
+        self.assertEqual(self.agents, [("claude", True), ("claude", True), ("claude", False)])
+        self.assertEqual((self.repo / MAP).read_bytes(), TEXT.encode())
+        self.assertTrue((self.repo / CODE).is_file())
+        self.assertFalse(research.due(self.repo, self.state))
+
+    def test_shortening_gets_one_correction_and_then_the_turn_stops(self):
+        still = lambda folder: self.write(MAP, TEXT.replace("yalnız ekran", "y" * research.plan_files.MAP_CHARS), folder)
+        broken = self.rewrite(TEXT.replace("toplam.js:2", "toplam.js:9"))
+        for step, reason in ((still, "en çok 20000"), (broken, "böyle bir satır yok")):
+            with self.assertRaisesRegex(ValueError, f"kısaltma da yetmedi.*{reason}.*--no-research"):
+                self.gather(self.long, self.long, step, still if step is still else broken)
+            self.nothing_came()
+        self.gather(self.long, self.long, broken, self.rewrite(TEXT))
+        self.assertIn("böyle bir satır yok", self.prompts[-1])
+
+    def test_a_map_wrong_in_another_way_is_not_shortened(self):
+        def both(folder):
+            self.long(folder)
+            (folder / CODE).unlink()
+        with self.assertRaisesRegex(ValueError, "geçerli bir harita vermedi. .*dosya yok"):
+            self.gather(both, both)
+        self.nothing_came()
+
+    def test_a_shortening_that_wrote_anything_else_is_refused(self):
+        def step(folder):
+            self.rewrite(TEXT)(folder)
+            self.write(SOURCES + "/yeni.js", "x", folder)
+        with self.assertRaisesRegex(ValueError, "dışına yazdı.*yeni.js"):
+            self.gather(self.long, self.long, step)
+        self.nothing_came()
+
+    def test_a_shortening_cut_off_by_its_limit_goes_to_the_equal_or_waits(self):
+        refused = []
+
+        def cut(folder):
+            refused.append(True)
+            raise ValueError("limit")
+
+        def note(state, harness, repo, since):
+            full = bool(refused and refused.pop())
+            if full:
+                state["limitler"][harness] = time.time() + 600
+            return full
+        self.full()
+        with patch.object(research, "note_limit", side_effect=note):
+            self.gather(self.long, self.long, cut, cut)
+            self.assertEqual(self.agents[2:], [("claude", False), ("codex", False)])
+            self.nothing_came()
+            self.assertEqual(set(self.stored[-1]["limitler"]), {"claude", "codex"})
+            self.full()
+            self.gather(self.long, self.long, cut, self.rewrite(TEXT))
         self.assertIn("harita", self.state)
 
 
