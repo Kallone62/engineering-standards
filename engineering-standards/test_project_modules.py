@@ -1,231 +1,142 @@
-"""Products are built in small source files, and an old long file never locks a project."""
+"""How long a source file may be is no rule of the engine; whether the next agent finds its way in it is the reviewer's question."""
+import json
 from pathlib import Path
 import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 
+import assurance
 import goal
-import lifecycle as life
+import goal_roles
+from goal_roles import JOB, REVIEWER, REVIEWER_ONLY, WORKER, asked
 from project_inputs import setup_definition
-from project_modules import CHARACTERS, LIMIT, LIMITS, RULE, SPLIT, measure, outgrown
 from project_plan import queue_rows
 from project_repairs import definition, reconcile
-from project_runtime import load
-from test_project import FINAL, LOCATIONS, MIDDLE, PRODUCT, ProjectRun as Base
+from review_findings import open_findings, refuse_answers
+from test_project import LOCATIONS, PRODUCT, ProjectRun as Base
 from test_project_roles import only_own_tests
 import test_project_workers
 
+KEY, QUESTION = next(iter(asked(REVIEWER).items()))
 
-class SmallModules(unittest.TestCase):
-    def setUp(self):
-        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
 
-    def lines(self, name, count, first=""):
-        path = self.repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(first + "x\n" * count, encoding="utf-8")
+class ReviewerAnswers(unittest.TestCase):
+    """The native reviewer's answer, without a model."""
+    def request(self, open_ids=()):
+        return {"required": ["independent"], "project": "/urun", "version": "v", "process_evaluation": True, "goal_review": {
+            "finding_protocol": 1, "objective": "Özet", "constraints": [], "acceptance_criteria": {"ozet": "Özet görünüyor", KEY: QUESTION},
+            "open_findings": [{"id": name, "criterion": KEY} for name in open_ids]}}
 
-    def begin(self, *own, **legacy):
-        """A job as it starts; without names it has no list of its own files."""
-        return {**measure(self.repo), "desk": {"yazabilir": list(own)} if own else {}, **legacy}
+    def answer(self, status, evidence="panel.js:40", **changed):
+        quality = {name: {"status": "adequate", "evidence": "x"} for name in assurance.PROCESS_DIMENSIONS}
+        return {"verdict": "pass", "evidence": {"independent": "kaynak"}, "findings": "", "blocking_reason": "", "process_quality": quality,
+                "goal_results": {"ozet": {"status": "pass", "evidence": "test"}, KEY: {"status": status, "evidence": evidence}},
+                "finding_review": {"new": [], "prior": {}}, **changed}
 
-    def told(self, job):
-        return outgrown(self.repo, job)[0]
+    def review(self, answer, open_ids=()):
+        with patch.object(assurance, "claude_call", return_value=answer) as self.call:
+            return assurance.codex_review("claude", self.request(open_ids), "a" * 64, kind="claude")
 
-    def move(self, old, new):
-        (self.repo / new).parent.mkdir(parents=True, exist_ok=True)
-        (self.repo / old).rename(self.repo / new)
+    def refused(self, answer, open_ids=()):
+        with self.assertRaises(assurance.ReviewRejected) as raised:
+            self.review(answer, open_ids)
+        return raised.exception
 
-    def test_only_source_people_read_is_counted(self):
-        counted = ("panel.js", "public/stil.css", "Sayfa.HTML", "src/özet.py", "modul.mjs", "testler/test_a.py", "distance/a.ts")
-        for name in counted:
-            self.lines(name, 3)
-        for name in ("package-lock.json", "veri.csv", "NOT.md", "resim.svg", "kutu.min.js", "dist/a.js", "web/node_modules/a.js",
-                     "public/vendor/a.js", "proje/isler/a.py", "proje/.kaynaklar/depo/a.py", "engineering-state/a.py", "gizli.py",
-                     "prisma/client.d.ts", "db/migrations/0001_init.py"):
-            self.lines(name, 3)
-        (self.repo / ".gitignore").write_text("gizli.py", encoding="utf-8")
-        self.lines("bag.js", 3)
-        real = Path.is_symlink  # Windows may not let a test create a link.
-        with patch.object(Path, "is_symlink", lambda path: path.name == "bag.js" or real(path)):
-            self.assertEqual(measure(self.repo), {"satirlar": dict.fromkeys(counted, 3), "karakterler": dict.fromkeys(counted, 6)})
-        (self.repo / "panel.js").write_bytes("ş\r\nb\r\nc".encode())  # Line endings and a missing last one change nothing.
-        sizes = measure(self.repo)
-        self.assertEqual((sizes["satirlar"]["panel.js"], sizes["karakterler"]["panel.js"]), (3, 5))
+    def test_the_reviewer_is_asked_and_must_answer(self):
+        self.review(self.answer("pass"))
+        prompt, schema = self.call.call_args.args[1:3]
+        self.assertIn(QUESTION, json.loads(prompt.split("\nReview scope: ")[1].split("\nRequest data: ")[0])["goal_review"]["acceptance_criteria"][KEY])
+        self.assertIn("passes when its answer is yes and fails when it is no", prompt)
+        self.assertIn(KEY, schema["properties"]["goal_results"]["required"])
+        for answer in (self.answer("pass", evidence=" "), self.answer("fail", evidence="")):
+            with self.assertRaisesRegex(ValueError, "Invalid acceptance criterion evidence: " + KEY):
+                self.review(answer)
 
-    def test_only_a_comment_at_the_top_marks_a_generated_file(self):
-        for index, mark in enumerate(("// Code generated by protoc. DO NOT EDIT.", "# @generated", "/* DO NOT EDIT */", " * @generated",
-                                      "<!-- DO NOT EDIT -->", "-- @Generated")):
-            self.lines(f"uretilmis{index}.ts", 3, mark + "\n")
-        self.lines("besinci.ts", 3, "\n" * 4 + "// DO NOT EDIT\n")
-        self.assertEqual(measure(self.repo)["satirlar"], {})
-        self.lines("altinci.ts", 3, "\n" * 5 + "// DO NOT EDIT\n")
-        self.lines("ekran.html", 3, "<p>Do not edit this field</p>\n")
-        self.lines("metin.js", 3, "const m = 'do not edit'\n")
-        self.lines("sira.ts", 3, "// Do not edit the order of these imports\n")
-        self.assertEqual(set(measure(self.repo)["satirlar"]), {"altinci.ts", "ekran.html", "metin.js", "sira.ts"})
+    def test_a_no_is_a_finding_and_refuses_the_work_even_under_a_passing_verdict(self):
+        exc = self.refused(self.answer("fail"))
+        self.assertEqual(exc.verdict, "fail")
+        self.assertIn(f"Cevap hayır: {QUESTION} panel.js:40", str(exc))
+        self.assertEqual(exc.finding_review["new"], [{"criterion": KEY, "lens": "quality", "kind": "finding",
+                                                      "description": "Cevap hayır: " + QUESTION, "evidence": "panel.js:40"}])
+        row = {"status": "unverified", "version": "v", "results": {}, "review_feedback": {**exc.diagnostic(), "version": "v"}}
+        self.assertEqual([item["criterion"] for item in open_findings([row])], [KEY])
 
-    def test_new_and_short_files_stay_within_the_limit_and_long_ones_only_shrink(self):
-        self.lines("kisa.py", 10)
-        self.lines("uzun.py", LIMIT + 300)
-        job = self.begin()
-        self.assertEqual(self.told(job), "")  # An untouched old file holds nobody.
-        for name, limit in (("yeni.py", LIMIT), ("kisa.py", LIMIT), ("uzun.py", LIMIT + 300)):
-            with self.subTest(name):
-                self.lines(name, limit)
-                self.assertEqual(self.told(job), "")
-                self.lines(name, limit + 1)
-                said = self.told(job)
-                self.assertIn(f"{name} {limit + 1} satır, sınırı {limit}", said)
-                self.assertTrue(said.endswith("Sınırı tutturmak için bölme, sorumluluğa göre ayır."))
-                self.lines(name, limit)
-        self.lines("uzun.py", LIMIT + 100)
-        self.assertEqual(self.told(job), "")
-        job = self.begin()  # The next job starts from the smaller file.
-        self.lines("uzun.py", LIMIT + 101)
-        self.assertIn(f"sınırı {LIMIT + 100}", self.told(job))
+    def test_an_answer_the_reviewer_already_reported_is_not_told_twice(self):
+        own = {"criterion": KEY, "lens": "quality", "kind": "finding", "description": "panel.js üç iş yapıyor", "evidence": "panel.js"}
+        self.assertEqual(self.refused(self.answer("fail", finding_review={"new": [own], "prior": {}})).finding_review["new"], [own])
+        for status, new in (("not_addressed", 0), ("addressed", 1)):
+            prior = {"b" * 64: {"status": status, "evidence": "panel.js"}}
+            exc = self.refused(self.answer("fail", finding_review={"new": [], "prior": prior}), ["b" * 64])
+            self.assertEqual(len(exc.finding_review["new"]), new)
+        exc = self.refused(self.answer("fail", verdict="insufficient", blocking_reason="Test yok."))
+        self.assertEqual((exc.verdict, exc.blocking_reason.startswith("Test yok. Cevap hayır")), ("insufficient", True))
 
-    def test_joined_lines_meet_the_character_limit(self):
-        write = lambda name, size: (self.repo / name).write_text("ş" * size, encoding="utf-8")
-        write("uzun.js", CHARACTERS + 5000)
-        job = self.begin()
-        for name, limit, said in (("yeni.js", CHARACTERS, "30.001 karakter, sınırı 30.000"),
-                                  ("uzun.js", CHARACTERS + 5000, "35.001 karakter, sınırı 35.000")):
-            with self.subTest(name):
-                write(name, limit)
-                self.assertEqual(self.told(job), "")
-                write(name, limit + 1)
-                self.assertIn(f"{name} {said}", self.told(job))
-                self.assertNotIn("satır,", self.told(job))
-                # A session that began when only lines were counted.
-                self.assertEqual(self.told({"satirlar": job["satirlar"]}), "")
-                write(name, limit)
-        self.lines("yeni.js", LIMIT + 1)
-        self.assertIn("yeni.js 501 satır", self.told({"satirlar": job["satirlar"]}))
+    def test_a_question_to_the_orchestrator_is_not_the_finding(self):
+        question = {"criterion": KEY, "lens": "quality", "kind": "question", "description": "Böyle mi istemiştik?", "evidence": "kayıt"}
+        exc = self.refused(self.answer("fail", finding_review={"new": [question], "prior": {}}))
+        self.assertEqual([item["kind"] for item in exc.finding_review["new"]], ["question", "finding"])
 
-    def test_a_session_from_before_the_rule_is_not_measured(self):
-        self.lines("yeni.py", LIMIT + 1)
-        self.assertEqual(self.told({}), "")
+    def test_an_answer_that_could_not_be_established_is_no_refusal(self):
+        result = self.review(self.answer("insufficient"))
+        self.assertEqual((result["goal_results"][KEY]["status"], result["finding_review"]["new"]), ("insufficient", []))
 
-    def test_a_file_the_job_may_not_touch_does_not_hold_it(self):
-        for name in ("baskasi.js", "Benim.js"):
-            self.lines(name, 480)
-        job = self.begin("BENIM.js")  # The plan may spell a name differently.
-        self.lines("baskasi.js", 620)
-        self.assertEqual(self.told(job), "")
-        self.assertIn("baskasi.js 620", self.told({**job, "desk": {}}))
-        self.lines("Benim.js", 620)
-        self.lines("yeni.js", 620)
-        said = self.told(job)
-        self.assertIn("Benim.js 620", said)
-        self.assertIn("yeni.js 620", said)
+    def test_only_a_question_the_goal_asked_can_refuse(self):
+        request, answer = self.request(), self.answer("fail", finding_review={"new": [], "prior": []})
+        del request["goal_review"]["acceptance_criteria"][KEY]  # A goal approved before the question existed.
+        before = json.dumps(answer)
+        refuse_answers(answer, request, asked(REVIEWER))
+        self.assertEqual(json.dumps(answer), before)
 
-    def test_a_renamed_or_moved_long_file_keeps_its_size(self):
-        self.lines("src/eski.py", LIMIT + 100)
-        self.lines("src/orta.py", LIMIT + 50)
-        job = self.begin("app/eski.py")
-        self.lines("app/eski.py", LIMIT + 100)  # A copy is not a move.
-        self.assertIn(f"sınırı {LIMIT}.", self.told(job))
-        for name in ("src/eski.py", "src/orta.py"):
-            (self.repo / name).unlink()
-        self.assertEqual(self.told(job), "")
-        self.lines("app/eski.py", LIMIT + 101)
-        self.assertIn(f"sınırı {LIMIT + 100}", self.told(job))
+    def external(self, **changed):
+        """The approved Python reviewer says no under a passing verdict."""
+        request = self.request()
+        key = assurance.digest(json.dumps(request, sort_keys=True, ensure_ascii=True).encode())
+        reply = {"request_sha256": key, **self.answer("fail", finding_review={"new": [], "prior": []}), **changed}
+        done = subprocess.CompletedProcess([], 0, json.dumps(reply).encode(), b"")
+        with patch.object(assurance, "reviewer_path", return_value=Path("reviewer.py")), \
+                patch.object(assurance.subprocess, "run", return_value=done), self.assertRaises(ValueError) as raised:
+            assurance.review(Path("/urun"), {"reviewer": {"path": "reviewer.py"}}, request)
+        return raised.exception
 
-    def test_a_lost_file_makes_room_for_one_new_file_only(self):
-        self.lines("panel.js", 3000)
-        self.lines("liste.js", 700)
-        job = self.begin("panel.js", "liste.js")
-        self.move("panel.js", "app/panel.js")
-        self.move("liste.js", "app/liste.js")
-        self.assertEqual(outgrown(self.repo, job), ("", 0))  # Each of the two has its own old size.
-        self.lines("app/liste.js", 701)
-        self.assertEqual(outgrown(self.repo, job)[1], 1)
-        self.lines("app/form.js", 600)
-        self.assertIn("app/form.js 600 satır, sınırı 500;", self.told(job))
-        (self.repo / "app/form.js").unlink()
-        (self.repo / "app/liste.js").unlink()
-        self.lines("liste.js", 700)
-        (self.repo / "app/panel.js").unlink()
-        for name in ("panel/form.js", "panel/liste.js"):
-            self.lines(name, 1500)
-        said, over = outgrown(self.repo, job)
-        self.assertEqual((said.count("1.500 satır, sınırı 500"), over), (1, 1000))
+    def test_a_no_from_an_external_reviewer_refuses_too_but_only_for_this_request(self):
+        exc = self.external()
+        self.assertIsInstance(exc, assurance.ReviewRejected)
+        self.assertEqual([item["criterion"] for item in exc.finding_review["new"]], [KEY])
+        # An answer to another request is not even read.
+        exc = self.external(request_sha256="b" * 64, finding_review="bozuk")
+        self.assertEqual(str(exc), "Independent reviewer did not pass this exact request")
 
-    def test_characters_make_room_once_too(self):
-        write = lambda name: (self.repo / name).write_text("x" * (CHARACTERS + 100), encoding="utf-8")
-        write("a.js")
-        job = self.begin("a.js")
-        self.move("a.js", "b.js")
-        self.assertEqual(self.told(job), "")
-        write("c.js")
-        self.assertEqual(outgrown(self.repo, job)[1], 100)
+    def test_an_ordinary_criterion_still_leaves_an_increment(self):
+        answer = self.answer("pass")
+        answer["goal_results"]["ozet"]["status"] = "fail"
+        self.assertEqual(self.review(answer)["goal_results"]["ozet"]["status"], "fail")
 
-    def test_a_folder_of_the_job_covers_the_files_in_it(self):
-        for name in ("src/a.js", "srcx/b.js"):
-            self.lines(name, 480)
-        job = self.begin("Src/")
-        for name in ("src/a.js", "srcx/b.js"):
-            self.lines(name, 900)
-        self.assertIn("src/a.js 900", self.told(job))
-        self.assertNotIn("srcx/b.js", self.told(job))
+    def test_a_no_that_survives_three_reviews_stops_the_job(self):
+        state, turns = {"history": []}, []
+        for number in range(4):
+            known = [item["id"] for item in open_findings(state["history"])]
+            prior = {name: {"status": "not_addressed", "evidence": "panel.js"} for name in known}
+            exc = self.refused(self.answer("fail", finding_review={"new": [], "prior": prior}), known)
+            version = f"{number}"
+            turns.append(goal.record(state, {"status": "unverified", "version": version, "results": {}, "review_context_sha256": version,
+                                             "review_feedback": {**exc.diagnostic(), "version": version}}))
+        self.assertEqual(turns, ["running", "running", "running", "stalled"])
+        self.assertEqual(len({item["id"] for item in open_findings(state["history"])}), 1)
 
-    def test_hiding_a_measured_file_does_not_free_it(self):
-        self.lines("panel.js", 10)
-        job = self.begin("panel.js")
-        self.lines("panel.js", LIMIT + 1, "// DO NOT EDIT\n")
-        self.assertIn("panel.js 502 satır", self.told(job))
-        (self.repo / ".gitignore").write_text("panel.js", encoding="utf-8")
-        self.assertIn("panel.js 502 satır", self.told(job))
 
-    def test_a_long_file_is_not_continued_under_a_part_number(self):
-        near = LIMIT * 4 // 5
-        self.lines("panel.js", LIMIT + 300)
-        self.lines("sinir.js", near)
-        self.lines("ince.js", near - 1)
-        self.lines("eski.js", LIMIT)
-        self.lines("eski_part2.js", 5)
-        for name in ("oauth.py", "base.py", "utf.js", "step.tsx", "v.py", "test_panel.py", "counter.js"):
-            self.lines(name, 450)
-        job = self.begin("panel.js", "eski_part2.js", "panel_part9.js")
-        self.lines("panel.js", 300)
-        # Named by its responsibility, beside a short file, already there, chosen by the plan, or simply a name with a number.
-        for name in ("panel_liste.js", "ince_part2.js", "eski_part2.js", "panel_part9.js", "oauth2.py", "base64.py", "utf8.js",
-                     "step2.tsx", "step_2.tsx", "v2.py", "test_panel2.py", "counterpart2.js"):
-            self.lines(name, 30)
-        self.assertEqual(self.told(job), "")
-        self.assertNotIn("eski_part2.js", self.told({**job, "desk": {}}))
-        for name, first in (("panel_part2.js", "panel.js"), ("panel-parça-3.js", "panel.js"), ("sinir.parca2.js", "sinir.js")):
-            with self.subTest(name):
-                self.lines(name, 300)
-                self.assertIn(f"{name}, {first} dosyasının numaralı devamı", self.told(job))
-                (self.repo / name).unlink()
-
-    def test_a_moved_pair_is_silent_but_a_file_replaced_by_its_parts_is_not(self):
-        self.lines("src/panel.js", 450)
-        self.lines("src/panel_part2.js", 40)
-        job = self.begin()
-        self.move("src/panel.js", "app/panel.js")
-        self.move("src/panel_part2.js", "app/panel_part2.js")
-        self.assertEqual(self.told(job), "")
-        job = self.begin()
-        (self.repo / "app/panel.js").unlink()
-        self.lines("app/panel_part3.js", 200)
-        self.assertIn("app/panel_part3.js, app/panel.js", self.told(job))
-
-    def test_the_planner_is_told_the_limit(self):
+class Planner(unittest.TestCase):
+    def test_the_planner_names_the_files_and_counts_nothing(self):
         planner = setup_definition("init", None)["constraints"][0]
-        self.assertIn("Kaynak kod dosyası en çok 500 satır ve 30.000 karakter olur", planner)
-        self.assertIn("Ekleme var olan dosyayı sınırın üstüne çıkaracaksa önce sorumluluğa göre ayırt", planner)
+        for gone in ("500 satır", "karakter", "$"):
+            self.assertNotIn(gone, planner)
+        self.assertIn("çıkacak dosyaları Yazar listesine yaz", planner)
         self.assertIn("HTML, CSS ve betiği baştan ayrı dosyalar", planner)
         self.assertIn("- `public/index.html`\n- `public/stil.css`\n- `public/uygulama.js`\n", planner)
 
 
 @only_own_tests
 class JobBeginning(Base):
-    def test_maker_and_reviewer_hear_the_rule_for_a_job_and_its_repair(self):
+    def test_maker_and_reviewer_know_the_question_of_a_job_and_its_repair(self):
         self.install_plan()
         rows, final = queue_rows(self.repo)
         found = self.finding()
@@ -233,49 +144,23 @@ class JobBeginning(Base):
         repair = next(row for row in queued if row.get("tur") == "duzeltme")
         for row in (rows[PRODUCT], repair):
             spec = definition(self.repo, row, LOCATIONS)
-            self.assertEqual(spec["acceptance_criteria"]["dosya_bolme"], SPLIT)
-            said = goal.prompt_for({"spec": spec, "history": [], "attempt": "a", "prompt_format": 4, "role": "is"})
-            self.assertIn(f"Kaynak kod dosyası en çok {LIMITS} olur", said)
-
-    def test_every_job_and_repair_is_measured_once_at_its_own_beginning(self):
-        state, seen = self.install_plan(), []
-        sizes = iter(range(1, 100))
-
-        def attempt(root, repo, native, deadline):
-            seen.append((native["spec"]["objective"][:7], native["satirlar"], goal.load(root, repo)["satirlar"]))
-            if native["spec"]["objective"] == MIDDLE and not native["history"]:
-                finding = {"criterion": "contract", "lens": "spec", "description": f"[spec:{PRODUCT}] Boş özette hata",
-                           "evidence": "gözlendi"}
-                return self.receipt(native, completed=False, finding=finding)
-            return self.attempt(root, repo, native, deadline)
-        with patch("project_runtime.measure", side_effect=lambda repo: {"satirlar": {"a.py": next(sizes)}}):
-            self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
-        self.assertTrue(all(given == stored for _, given, stored in seen))
-        self.assertEqual([(name, given["a.py"]) for name, given, _ in seen],
-                         [(PRODUCT[:7], 1), (MIDDLE[:7], 2), ("review-", 3), (MIDDLE[:7], 2), (FINAL[:7], 4)])
+            self.assertEqual(spec["acceptance_criteria"][KEY], QUESTION)
+            self.assertNotIn("dosya_bolme", spec["acceptance_criteria"])
+            self.assertIn(REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.", spec["constraints"])
+            self.assertIn(QUESTION, goal.prompt_for({"spec": spec, "history": [], "attempt": "a", "prompt_format": 4, "role": JOB}))
+            request = {"required": ["independent"], "project": "/urun", "goal_review": {"finding_protocol": 1, "open_findings": [], **spec}}
+            with patch.object(assurance, "claude_call", side_effect=KeyboardInterrupt) as call, self.assertRaises(KeyboardInterrupt):
+                assurance.codex_review("claude", request, "a" * 64, kind="claude")
+            prompt = json.dumps(json.loads(call.call_args.args[1].split("\nReview scope: ")[1].split("\nRequest data: ")[0]), ensure_ascii=False)
+            self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in prompt}, set(asked(REVIEWER)))
 
 
 @only_own_tests
-class DraftBeginning(test_project_workers.WorkerDrafts):
-    def test_a_free_models_draft_does_not_become_its_own_limit(self):
-        state, seen = self.plan(), []
-        self.write("eski.py", "x\n" * 3)
-        begun = {"satirlar": {"eski.py": 3}, "karakterler": {"eski.py": 6}}
-
-        def attempt(root, repo, native, deadline):
-            if native["spec"]["objective"] == PRODUCT:
-                seen.append({key: native[key] for key in begun})
-            return self.attempt(root, repo, native, deadline)
-        real = subprocess.run
-        listing = lambda repo, *args: real(["git", "-C", str(repo), *args], check=True, capture_output=True).stdout
-        with patch.object(life, "git", side_effect=listing), patch("project_runtime.wait_for_limit", return_value=(0, "limit dolu")):
-            self.assertEqual(self.run_queue(state, attempt)["status"], "paused")
-        self.assertTrue((self.repo / test_project_workers.OWNED).exists())
-        self.assertEqual({key: goal.load(self.root, self.repo)[key] for key in begun}, begun)
-        with patch.object(life, "git", side_effect=listing):
-            self.assertEqual(self.run_queue(load(self.root, self.repo), attempt)["status"], "ready")
-        self.assertEqual(seen, [begun])
-        self.assertIn(RULE, self.tasks[0])  # The free model hears the rule before it writes.
+class Draft(test_project_workers.WorkerDrafts):
+    def test_a_free_model_knows_the_questions_before_it_writes(self):
+        self.assertEqual(self.run_queue(self.plan())["status"], "ready")
+        for question in (*asked(REVIEWER).values(), *asked(WORKER).values()):
+            self.assertIn(question, self.tasks[0])
 
 
 del Base

@@ -104,12 +104,16 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
     def test_a_description_is_the_agents_own_sentence_about_this_project(self):
         self.refused("ses: projeyi bu açıdan tanımlayan kendi cümleni yaz", ses='Sözü: "özet gösteren"')
         self.refused("ses: projeyi bu açıdan tanımlayan kendi cümleni yaz", ses='... Sözü: "özet gösteren"')
-        for copied in ("özet gösteren", "Özet  Gösteren."):
-            self.refused("ses: tanım, kullanıcının sözünün kopyası", ses=f'{copied} Sözü: "özet gösteren"')
         self.refused("ses: satırın biçimi tanınmadı", ses="Sade bir dil.")
 
+    def test_a_short_quote_and_a_copied_description_are_left_to_the_reader(self):
+        for line in ('Sade. Sözü: "özet"', 'özet gösteren Sözü: "özet gösteren"'):
+            self.decide("Özet göstersin.", ses=line)
+            self.assertIn("anlatim adımı başladı", self.begin("anlatim"))
+
     def test_a_quote_is_something_the_owner_wrote(self):
-        self.refused("ses: alıntı en az iki kelime", ses='Sade. Sözü: "özet"')
+        for empty in ("", " ... "):
+            self.refused("ses: tanımın dayandığı kullanıcı sözünü yaz", ses=f'Sade. Sözü: "{empty}"')
         self.refused("ses: bu söz kullanıcının mesajlarında yok.*ona sor", ses='Sade. Sözü: "resmi bir dil"')
         self.refused("ses: bu söz", ses='Sade. Sözü: "zet göster"')  # Whole words only.
         self.say("> ajan: samimi olsun\n<pasted_content id=\"1\">\nresmi bir dil\n</pasted_content id=\"1\">\nbakalım")

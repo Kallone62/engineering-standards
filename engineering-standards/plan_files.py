@@ -31,7 +31,6 @@ NOT_OWNERS = ("topics", "orgs", "search", "explore", "marketplace", "trending", 
 SOURCE_FORM = ("Her kaynak ayrı satırda: '- `https://...` | `okunan dosya veya bölüm` | alındı: ne' ya da "
                "'... | alınmadı: neden'.")
 UNFIT = "İşe yaramayanlar"
-MAP_CHARS = 20_000  # About 200 lines: the planner reads the whole map, and only the map.
 MAP_ENTRY = re.compile(r"- `([^`]+?)(?::(\d+)(?:-\d+)?)?` *\| *[^|]*[^|\s] *\| *\S.*")
 AUDIT = """# Son denetim
 
@@ -249,20 +248,10 @@ def research(plan):
     return {"elenen_secenekler": {}, "secenek_yok_gerekcesi": "İncelenen her kaynaktan parça alındı. " + "; ".join(taken)}, sources
 
 
-class LongMap(ValueError):
-    """Nothing is wrong with the map but its length; the sources it shows are known."""
-
-    def __init__(self, message, sources):
-        super().__init__(message)
-        self.sources = sources
-
-
 def read_map(base):
     """The sources of a research map and whether each was downloaded. Everything wrong is told at once, because its
     author gets one correction."""
     text, wrong, missing, shown, section = read(base, MAP), [], {}, set(), ""
-    if len(text) > MAP_CHARS:
-        wrong.append(f"{len(text)} harf, en çok {MAP_CHARS} olmalı")
     for line in filter(str.strip, text.splitlines()):
         if heading := re.fullmatch(r"## +(.*\S)\s*", line):
             section = heading[1] if heading[1] == UNFIT else origin(heading[1].strip("`<>"))
@@ -288,11 +277,9 @@ def read_map(base):
         wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
     if not shown:
         wrong.append("indirilen hiçbir kaynak gösterilmiyor")
-    sources = {source: source in shown for source in missing}
     if wrong:
-        message = f"{MAP}: " + "; ".join(wrong[:30]) + "."
-        raise LongMap(message, sources) if len(text) > MAP_CHARS and len(wrong) == 1 else ValueError(message)
-    return sources
+        raise ValueError(f"{MAP}: " + "; ".join(wrong[:30]) + ".")
+    return {source: source in shown for source in missing}
 
 
 def mapped(repo, state):

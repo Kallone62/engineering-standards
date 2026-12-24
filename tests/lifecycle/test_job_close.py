@@ -7,13 +7,12 @@ from unittest.mock import patch
 import zlib
 
 import goal
+from goal_roles import REVIEWER, asked
 from install import NAMES
 import lifecycle as life
 from project_inputs import existing_files
-from project_modules import LIMIT, measure
-from project_orchestrator import RECORD_CHARS
 from project_review import strayed
-from review_findings import PRIOR_RULES
+from review_findings import PRIOR_RULES, open_findings
 from tests.lifecycle.fixture import LifecycleFixture
 
 RECORD = "is-kayitlari/is.md"
@@ -21,7 +20,7 @@ SHOTS = "ekran-goruntuleri/is/"
 
 
 class JobClose(LifecycleFixture):
-    def prepare(self, **fields):
+    def prepare(self, criteria=None, **fields):
         """A running job of a project whose reviewer leaves a mark every time it is asked."""
         self.asked = self.root / "asked.txt"
         reviewer = self.root / "reviewer.py"
@@ -31,7 +30,8 @@ class JobClose(LifecycleFixture):
             f"open({str(self.asked)!r},'a').write(','.join(req['required'])+'\\n')\n"
             "print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pass',"
             "'evidence':{name:'fixture' for name in req['required']},"
-            "'goal_results':{'whole':{'status':'pass','evidence':'app.txt'}}}))\n", encoding="utf-8")
+            "'goal_results':{name:{'status':'pass','evidence':'app.txt'} for name in req['goal_review']['acceptance_criteria']}"
+            " if req.get('goal_review') else {}}))\n", encoding="utf-8")
         check = "import pathlib,sys; sys.exit(pathlib.Path('app.txt').read_text() == 'kirmizi')"
         config = self.repo / "engineering" / "checks.json"
         config.parent.mkdir()
@@ -43,7 +43,7 @@ class JobClose(LifecycleFixture):
         self.git("commit", "-m", "fixture")
         life.enable(self.root, self.repo, approve=True)
         self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
-                                "acceptance_criteria": {"whole": "app.txt v2"}}, 5, "claude", sys.executable)
+                                "acceptance_criteria": {"whole": "app.txt v2", **(criteria or {})}}, 5, "claude", sys.executable)
         self.goal.update(status="running", attempt="1" * 64, prompt_format=4, onceki=existing_files(self.repo),
                          **{"desk": {"kayit": RECORD, "yazabilir": ["app.txt", RECORD]}, **fields})
         goal.store(self.root, self.repo, self.goal)
@@ -160,18 +160,6 @@ class JobClose(LifecycleFixture):
         receipt = life.load(self.path)
         return goal.evaluate_receipt(self.goal, receipt, life.fingerprint(self.repo))
 
-    def test_a_long_record_is_returned_to_its_author_once_and_never_blocks(self):
-        self.prepare()
-        self.work(record="x" * (RECORD_CHARS + 1))
-        told = self.event("Stop")
-        self.assertEqual(told["decision"], "block")
-        self.assertIn(f"{RECORD} {RECORD_CHARS + 1} harf", told["reason"])
-        self.assertFalse(self.asked.exists())  # Nobody reviews work that is about to change.
-        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
-        row = self.closed()
-        self.assertEqual((row["status"], row["long_note"]), ("completed", True))
-        self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), RECORD_CHARS + 1)
-
     def picture(self, name, width, height=844, whole=True, age=0):
         """A plain but real PNG, as if taken this many seconds before the screen was last changed."""
         chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -211,64 +199,61 @@ class JobClose(LifecycleFixture):
                     self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
-    def test_a_job_that_outgrew_its_files_stays_open_in_any_mode(self):
+    def test_a_long_file_closes_in_any_mode(self):
         for review in (True, False):
             with self.subTest(review=review):
                 self.setUp()
-                (self.repo / "eski.py").write_text("x\n" * (LIMIT + 200), encoding="utf-8")
                 self.prepare(review=review)
-                self.goal.update(measure(self.repo))
-                self.goal["desk"]["yazabilir"] += ["yeni.py", "eski.py"]
+                (self.repo / "app_part2.txt").write_text("x\n", encoding="utf-8")
+                self.goal["desk"]["yazabilir"] += ["yeni.py", "app_part2.txt"]
                 goal.store(self.root, self.repo, self.goal)
-                for name, lines in (("yeni.py", LIMIT + 1), ("eski.py", LIMIT + 201)):
-                    (self.repo / name).write_text("x\n" * lines, encoding="utf-8")
+                (self.repo / "yeni.py").write_text("x = 1\n" * 9000, encoding="utf-8")
                 self.work()
-                told = self.event("Stop")["reason"]
-                self.assertIn(f"yeni.py {LIMIT + 1} satır, sınırı {LIMIT}", told)
-                self.assertIn(f"eski.py {LIMIT + 201} satır, sınırı {LIMIT + 200}", told)
-                self.assertIn("Sınırı tutturmak için bölme, sorumluluğa göre ayır", told)
-                self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
-                self.assertIn("yeni.py", str(self.closed()["failures"]))  # The next session hears it too.
-                for name, lines in (("yeni.py", LIMIT), ("eski.py", LIMIT + 199)):
-                    (self.repo / name).write_text("x\n" * lines, encoding="utf-8")
-                self.hand_in()
-                self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+                self.assertEqual(self.event("Stop"), {})
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
-    def test_a_repaired_file_is_not_reported_again_by_a_closing_that_broke_off(self):
-        self.prepare()
-        self.goal.update(measure(self.repo))
-        goal.store(self.root, self.repo, self.goal)
-        path = self.repo / "yeni.py"
-        path.write_text("x\n" * (LIMIT + 1), encoding="utf-8")
-        self.work()
-        self.event("Stop")
-        self.assertEqual((self.closed()["dosya_asimi"], "yeni.py" in self.closed()["dosya_boyu"]), (1, True))
-        path.write_text("x\n", encoding="utf-8")
-        # Not handed in again, so this closing ends before the files are measured.
-        self.assertIn("Stale or invalid learning submission", str(self.event("Stop", stop_hook_active=True)))
-        self.assertEqual({"dosya_boyu", "dosya_asimi"} & {*life.load(self.path), *self.closed()}, set())
+    def test_a_question_answered_no_sends_the_job_back_until_the_answer_is_yes(self):
+        (key, question), = asked(REVIEWER).items()
+        self.prepare(asked(REVIEWER))
+        self.assertIn(question, self.payload["prompt"])  # The worker knows it from the start.
+        reviewer = self.root / "reviewer.py"
+        real = life.assurance.review
 
-    def test_a_long_record_does_not_hide_a_failing_check(self):
-        self.prepare()
-        self.work(text="kirmizi", record="x" * (RECORD_CHARS + 1))
-        told = self.event("Stop")["reason"]
-        self.assertIn("harfe kendin kısalt", told)
-        self.assertIn("test: exit 1", told)
-        self.assertFalse(self.asked.exists())
+        def review(status, proof):
+            def answer(repo, config, request):
+                known = [row["id"] for row in request["goal_review"]["open_findings"]]
+                results = {name: {"status": "pass", "evidence": "app.txt"} for name in request["goal_review"]["acceptance_criteria"]}
+                quality = {name: {"status": "adequate", "evidence": "x"} for name in life.assurance.PROCESS_DIMENSIONS}
+                reply = {"verdict": "pass", "evidence": dict.fromkeys(request["required"], "kaynak"), "findings": "", "blocking_reason": "",
+                         "process_quality": quality, "goal_results": {**results, key: {"status": status, "evidence": proof}},
+                         "finding_review": {"new": [], "prior": {name: {"status": "addressed", "evidence": "app.txt"} for name in known}}}
+                native = {**config, "reviewer": {**config["reviewer"], "kind": "claude"}}
+                with patch.object(life.assurance, "reviewer_path", return_value=reviewer), \
+                        patch.object(life.assurance, "claude_call", return_value=reply):
+                    return real(repo, native, request)
+            return patch.object(life.assurance, "review", side_effect=answer)
         self.work()
-        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        with review("pass", " "):
+            self.assertIn("Invalid acceptance criterion evidence: " + key, self.event("Stop")["reason"])
+        with review("fail", "app.txt içinde aranan yer bulunamıyor"):
+            told = self.event("Stop")
+        self.assertEqual(told["decision"], "block")
+        self.assertIn(f"Cevap hayır: {question} app.txt içinde aranan yer bulunamıyor", told["reason"])
+        row = self.closed()
+        self.assertEqual(row["status"], "unverified")
+        self.assertEqual([item["criterion"] for item in open_findings([row])], [key])
+        self.assertIn("Cevap hayır: " + question, goal.prompt_for({**self.goal, "history": [row]}))
+        self.work(record="Böldüm.")
+        with review("pass", "app.txt:1"):
+            self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        self.assertEqual((self.closed()["status"], open_findings([self.closed()])), ("completed", []))
+
+    def test_a_long_record_closes_at_once_and_stays_whole(self):
+        self.prepare()
+        self.work(record="x" * 60_000)
+        self.assertEqual(self.event("Stop"), {})
         self.assertEqual(self.closed()["status"], "completed")
-
-    def test_the_next_session_of_the_same_job_is_not_told_again(self):
-        self.prepare(history=[{"status": "unverified", "version": "v", "results": {}, "long_note": True}])
-        self.work(record="x" * (RECORD_CHARS + 1))
-        self.assertEqual(self.event("Stop"), {})
-
-    def test_a_record_within_the_limit_closes_at_once(self):
-        self.prepare()
-        self.work(record="x" * RECORD_CHARS)
-        self.assertEqual(self.event("Stop"), {})
+        self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), 60_000)
 
 
 del LifecycleFixture

@@ -14,7 +14,6 @@ from goal_roles import JOB
 from project_inputs import existing_files, researching, verify_existing, write_json
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
-from project_modules import measure
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
@@ -442,9 +441,6 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
-                if "satirlar" not in native:  # The job's own beginning, before a free model writes its draft.
-                    native.update(measure(repo))
-                    goal.store(root, repo, native)
                 draft(root, repo, state, rows[key], native, deadline, store)
             waited, reason = wait_for_limit(root, repo, state, tool, store)
             deadline += waited
@@ -457,7 +453,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, review=reviewed,
                           review_closed=mode(state) == "kapali",
                           desk=job_desk(repo, state, key, {} if key == SETUP else rows),
-                          role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
+                          role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None,
+                          arastirma_notu=state.get("harita_notu", "") if key == SETUP and researching(state) else "")
             if key != SETUP and not native["history"]:  # Later turns are compared with the job's own beginning.
                 native.setdefault("onceki", existing_files(repo))
             goal.store(root, repo, native)

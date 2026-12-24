@@ -17,7 +17,7 @@ from hook_runtime import verify_runtime_module
 
 for _module in ("review_findings", "clean_session", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
-from review_findings import PRIOR_RULES, ReviewRejected, normalize, rejection, response_schema
+from review_findings import PRIOR_RULES, ReviewRejected, normalize, refuse_answers, rejection, response_schema
 from review_session import KINDS, claude_call, codex_call, review_notes
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
@@ -222,6 +222,12 @@ def native_review_data(request):
             "\nRequest data: " + json.dumps(current, ensure_ascii=True))
 
 
+def reviewer_questions():
+    verify_runtime_module(Path(__file__).resolve().parent, "goal_roles")
+    from goal_roles import REVIEWER, asked
+    return asked(REVIEWER)
+
+
 def codex_review(executable, request, key, *, timeout=None, kind="codex"):
     """Review with any native tool."""
     from hook_runtime import render_context, verify_runtime_module
@@ -401,6 +407,8 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
             "a real scope/constraint violation is grounds to reject. Do not infer completion from "
             "the producer's claims or test exit codes. Goal criteria do not replace the approved "
             "project acceptance criteria.")
+        if reviewer_questions().keys() & goal_criteria.keys():
+            prompt += " A criterion written as a question passes when its answer is yes and fails when it is no."
     prompt += review_guidance(request)
     if goal_review and goal_review.get("finding_protocol") == 1:
         open_ids = [row["id"] for row in goal_review.get("open_findings", [])]
@@ -425,6 +433,7 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
         finding_review["prior"] = [{"id": finding_id, **assessment} for finding_id, assessment in prior.items()]
     if set(data) != expected:
         raise ValueError("Incomplete independent review response")
+    refuse_answers(data, request, reviewer_questions())
     if data["verdict"] != "pass":
         raise rejection(data, request, key, digest(json.dumps(data, sort_keys=True, ensure_ascii=True).encode()))
     if request.get("process_evaluation") is True and data["blocking_reason"] != "":
@@ -477,6 +486,8 @@ def review(repo, config, request):
             raise ValueError("Independent reviewer failed or returned oversized evidence")
         response = result.stdout
         data = json.loads(response.decode("utf-8"))
+        if isinstance(data, dict) and data.get("request_sha256") == key and "verdict" in data:
+            refuse_answers(data, request, reviewer_questions())
     if not isinstance(data, dict) or data.get("request_sha256") != key or data.get("verdict") != "pass":
         if (isinstance(data, dict) and data.get("request_sha256") == key
                 and data.get("verdict") in ("fail", "insufficient") and request.get("process_evaluation") is True):

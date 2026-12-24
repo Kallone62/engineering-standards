@@ -247,17 +247,6 @@ class GoalTests(unittest.TestCase):
         for expected in ("running", "running", "stalled"):
             self.assertEqual(goal.record(self.state, dict(repeated)), expected)
 
-    def test_oversized_files_stall_only_without_progress_over_three_turns(self):
-        def turns(*sizes):
-            self.state["history"] = []
-            return [goal.record(self.state, {"status": "unverified", "version": f"{i}", "dosya_boyu": f"ileti {i}",
-                                             **({} if size is None else {"dosya_asimi": size})}) for i, size in enumerate(sizes)]
-        self.assertEqual(turns(400, 401, 400), ["running", "running", "stalled"])
-        self.assertEqual(turns(0, 0, 0)[-1], "stalled")  # A numbered continuation has no size of its own.
-        self.assertEqual(set(turns(400, 300, 200, 201, 199)), {"running"})
-        self.assertEqual(set(turns(None, None, None, 400, 400)), {"running"})  # Rows written before the number was kept.
-        self.assertEqual(goal.record(self.state, {"status": "unverified", "version": "x"}), "running")
-
     def execute(self, complete_sequence, missing_hook=False):
         # Only the provider process is simulated; state, receipt binding and
         # completion/stall decisions use the actual controller.

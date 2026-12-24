@@ -91,6 +91,28 @@ def normalize(data, request):
     return value
 
 
+def refuse_answers(data, request, questions):
+    """A question the reviewer answers with "no" is a finding and refuses the work, whatever its verdict says."""
+    asked = (request.get("goal_review") or {}).get("acceptance_criteria", {})
+    answers = data.get("goal_results")
+    refused = {key: row["evidence"].strip() for key, row in (answers if isinstance(answers, dict) else {}).items()
+               if key in questions and key in asked and isinstance(row, dict) and row.get("status") == "fail"
+               and isinstance(row.get("evidence"), str) and row["evidence"].strip()}
+    if not refused:
+        return
+    review = normalize(data, request)
+    if review is not None:
+        left = {row["id"] for row in review["prior"] if row["status"] != "addressed"}
+        told = {row["criterion"] for row in review["new"] if row["kind"] != "question"} | {
+            row["criterion"] for row in request["goal_review"].get("open_findings", []) if row["id"] in left}
+        review["new"] += [{"criterion": key, "lens": "quality", "description": "Cevap hayır: " + asked[key],
+                           "evidence": proof, "kind": "finding"} for key, proof in refused.items() if key not in told]
+    said = [f"Cevap hayır: {asked[key]} {proof}" for key, proof in refused.items()]
+    data["blocking_reason"] = " ".join(filter(None, (data.get("blocking_reason"), *said)))
+    if data["verdict"] == "pass":
+        data["verdict"] = "fail"
+
+
 def feedback(rejected, version):
     result = {"blocking_reason": rejected.get("blocking_reason") or "",
               "findings": rejected.get("findings") or "", "evidence": rejected.get("evidence") or {}}
@@ -215,15 +237,11 @@ def evaluate_receipt(state, receipt, version):
     previous = turn_history(receipt)
     if previous:
         result["stop_rejections"] = previous
-    if receipt.get("long_note"):
-        result["long_note"] = True
     if receipt.get("strayed"):
         result["strayed"] = receipt["strayed"]
     if receipt["status"] != "verified":
         if receipt.get("failed_checks"):
             result["failed_checks"] = receipt["failed_checks"]
-        if receipt.get("dosya_boyu"):
-            result.update(dosya_boyu=receipt["dosya_boyu"], dosya_asimi=receipt.get("dosya_asimi"))
         rejected = receipt.get("rejected_review")
         if rejected and rejected.get("version", version) == version:
             result["review_feedback"] = feedback(rejected, version)
