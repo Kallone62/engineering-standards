@@ -30,7 +30,7 @@ TOLD = {PLANNER: "Bitirmeden şu sorulara cevap ver; haritayı düzeltme, cevab�
         RESEARCHER: LOOK.format("not alanına"), WORKER: LOOK.format("kaydına"),
         ORCHESTRATOR: "Karar verirken şu sorulara bak, cevabını nedende söyle:",
         ANGLE_REVIEWER: "Tanım taşıyan her satırda şu sorulara da bak; cevabı hayır olan satırın hükmü dayanaksiz olur:",
-        WORDS_REVIEWER: "Satırları değiştirmeden şu soruya da bak; cevabı hayırsa ayırt edemediğin yerleri ayirt_edilemeyen listesine yaz, "
+        WORDS_REVIEWER: "Satırların bitince, onları değiştirmeden şu soruya da bak; cevabı hayırsa ayırt edemediğin yerleri ayirt_edilemeyen listesine yaz, "
                         "evetse listeyi boş bırak:"}
 
 
