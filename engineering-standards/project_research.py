@@ -278,6 +278,15 @@ def refuse_strays(given, base, *places):
                          f"{', '.join(strayed[:20])}. {WAY_OUT}")
 
 
+def way_out(state, harness):
+    """A Codex that fails for another reason than its limit is tried again by every run until Claude opens."""
+    reset = state.get("limitler", {}).get(HARNESS, 0)
+    if harness == HARNESS or reset <= time.time():
+        return WAY_OUT
+    return (f"Claude {time.strftime('%d.%m %H:%M', time.localtime(reset))} açılıyor; o saatten sonra run araştırmayı Claude'da "
+            f"yapar, daha önce yine Codex'i dener. {NO_RESEARCH}")
+
+
 def same_sources(whole, found):
     """What was left out for its length may not take a source with it, and nothing may be made up."""
     wrong = [f"{said}: {', '.join(names)}" for said, names in (
@@ -311,7 +320,7 @@ def shorten(repo, state, paths, base, deadline, long):
             except (OSError, ValueError) as exc:
                 if note_limit(state, harness, repo, started):
                     continue  # Its equal goes on with the same map.
-                raise ValueError(f"Haritayı kısaltan oturum tamamlanmadı: {exc}. {WAY_OUT}") from exc
+                raise ValueError(f"Haritayı kısaltan oturum tamamlanmadı: {exc}. {way_out(state, harness)}") from exc
             refuse_strays(given, desk)
             tries += 1
             try:
@@ -320,7 +329,7 @@ def shorten(repo, state, paths, base, deadline, long):
             except (OSError, ValueError) as exc:
                 if tries == SHORTENINGS:
                     raise ValueError(f"Araştırma geçerli bir harita vermedi, kısaltma da yetmedi. {exc} "
-                                     f"{WAY_OUT}") from exc
+                                     f"{way_out(state, harness)}") from exc
                 problem = f"Önceki kısaltma kabul edilmedi, dosya yeniden asıl uzun hâlinde. Bu kez şunları önle: {exc}"
 
 
@@ -355,7 +364,7 @@ def gather(root, repo, state, paths, deadline, store):
             except (OSError, ValueError) as exc:
                 if note_limit(state, harness, repo, started):
                     return store(root, repo, state)
-                raise ValueError(f"Araştırma oturumu tamamlanmadı: {exc}. {WAY_OUT}") from exc
+                raise ValueError(f"Araştırma oturumu tamamlanmadı: {exc}. {way_out(state, harness)}") from exc
             refuse_strays(given, base, SOURCES + "/")
             decisions(repo)  # A map of the old decisions is of no use.
             try:
@@ -376,7 +385,7 @@ def gather(root, repo, state, paths, deadline, store):
                     break
                 if last:
                     raise ValueError(f"Araştırma geçerli bir harita vermedi. {exc} Oturumun notu: {answer.get('not', '')[:500]} "
-                                     f"{WAY_OUT}") from exc
+                                     f"{way_out(state, harness)}") from exc
                 prompt += f"\n\n{MAP} kabul edilmedi, indirilenler yerinde duruyor. Yalnız şunları düzelt: {exc}"
         try:
             state["harita"] = install(base, repo, state)

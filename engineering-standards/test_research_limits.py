@@ -138,6 +138,20 @@ class Limits(Desk):
         self.assertEqual(self.agents[-1], ("codex", False))
         self.assertIn(research.CODEX_SHORTEN_RULE, self.systems[-1])
 
+    def test_a_codex_that_does_not_work_tells_when_claude_opens(self):
+        def broken(folder):
+            raise ValueError("oturum kapalı")
+        self.full(claude=1)
+        opens = time.strftime("%d.%m %H:%M", time.localtime(self.state["limitler"]["claude"]))
+        empty = lambda folder: None
+        for steps in ((broken,), (self.long, self.long, broken), (empty, empty)):
+            with self.assertRaisesRegex(ValueError, f"Claude {opens} açılıyor.*yine Codex'i dener.*run --no-research"):
+                self.gather(*steps)
+        self.full()
+        with self.assertRaisesRegex(ValueError, "yeniden dener. Araştırmasız") as plain:
+            self.gather(broken)
+        self.assertNotIn("açılıyor", str(plain.exception))
+
     def test_a_map_wrong_in_another_way_is_not_shortened(self):
         def both(folder):
             self.long(folder)
