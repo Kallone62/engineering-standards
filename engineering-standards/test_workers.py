@@ -35,6 +35,14 @@ if mode == "flood":
     while time.monotonic() < end: say(type="tool_use", part={})
 if mode == "slow":  # Works far longer than the silence limit, but never falls silent.
     for _ in range(int(sys.argv[2])): say(type="tool_use", part={}); time.sleep(.5)
+if mode == "once":  # Changes a file at the start and only talks afterwards.
+    pathlib.Path("is.txt").write_text("x")
+    for _ in range(100): say(type="tool_use", part={}); time.sleep(.1)
+if mode in ("late", "noisy"):  # Says that it is done and takes its time to exit.
+    time.sleep(1); say(type="step_finish", part={"reason": "stop"})
+    if mode == "late": time.sleep(2.5); sys.exit(0)
+    end = time.monotonic() + 10
+    while time.monotonic() < end: print("gurultu", flush=True); time.sleep(.001)
 if mode == "writer":  # Changes one file again and again, deep in the copy, and talks in between.
     deep = pathlib.Path("a/b"); deep.mkdir(parents=True)
     for n in range(12):
@@ -48,6 +56,76 @@ if mode == "good": pathlib.Path("yeni dosya.txt").write_text("tamam")
 say(type="text", part={"text": "bitti"})
 say(type="step_finish", part={"reason": "stop"})
 '''
+
+
+class LastChange(unittest.TestCase):
+    OLD = 1_000_000_000
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.tree = self.base / "kopya"
+        (self.tree / "a").mkdir(parents=True)
+        (self.tree / "a" / "is.txt").write_text("x")
+        self.age()
+
+    def age(self):
+        for path in (self.tree / "a" / "is.txt", self.tree / "a", self.tree):
+            if path.exists():
+                os.utime(path, (self.OLD, self.OLD))
+
+    def test_a_removed_file_is_a_change(self):
+        self.assertEqual(workers.last_change(self.tree), self.OLD)
+        (self.tree / "a" / "is.txt").unlink()
+        self.assertGreater(workers.last_change(self.tree), self.OLD)
+
+    def test_a_file_that_vanishes_while_it_is_read_is_passed_over(self):
+        real = os.lstat
+
+        def lstat(path, **options):
+            if str(path).endswith("is.txt"):
+                raise FileNotFoundError(path)
+            return real(path, **options)
+
+        with mock.patch.object(workers.os, "lstat", lstat):
+            self.assertEqual(workers.last_change(self.tree), self.OLD)
+
+    def test_a_change_beyond_the_usual_length_of_a_windows_path_is_seen(self):
+        deep = self.tree / "a" / ("k" * 120) / ("m" * 120)
+        os.makedirs(workers.long_path(deep))
+        os.utime(workers.long_path(deep.parent), (self.OLD, self.OLD))
+        with open(workers.long_path(deep / "uzun.txt"), "w") as handle:
+            handle.write("x")
+        os.utime(workers.long_path(deep), (self.OLD, self.OLD))
+        self.age()
+        self.assertGreater(workers.last_change(self.tree), self.OLD)
+
+    def test_nothing_behind_a_link_counts_and_a_loop_ends(self):
+        outside = self.base / "disari"
+        outside.mkdir()
+        for name, target in (("bag", outside), ("dongu", self.tree)):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(target), str(self.tree / name))
+            else:
+                os.symlink(target, self.tree / name)
+        before = workers.last_change(self.tree)
+        later = time.time() + 2
+        (outside / "yeni.txt").write_text("x")
+        os.utime(outside / "yeni.txt", (later, later))
+        self.assertEqual(workers.last_change(self.tree), before)
+
+    def test_a_relative_path_is_read_and_a_missing_one_is_unknown(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.base)
+        self.assertEqual(workers.last_change("kopya"), self.OLD)
+        self.assertIsNone(workers.last_change("yok"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows paths")
+    def test_a_network_folder_keeps_its_name(self):
+        for path, full in ((r"\\sunucu\pay\is", r"\\?\UNC\sunucu\pay\is"), (r"C:\is", r"\\?\C:\is"), (r"\\?\C:\is", r"\\?\C:\is")):
+            self.assertEqual(workers.long_path(path), full)
 
 
 class Lanes(unittest.TestCase):
@@ -191,6 +269,40 @@ class Lanes(unittest.TestCase):
             result = self.run_task("writer", limits={**LIMITS, "idle_seconds": 3})
         self.assertEqual([row["outcome"] for row in result["attempts"]], ["done"])
         self.assertTrue(1 <= looked.call_count <= 4, looked.call_count)  # Not at every line.
+
+    def test_the_first_step_and_the_silence_have_limits_of_their_own(self):
+        for mode, first, silent, said in (("stall", 9, 2, "Hat ilerlemedi"), ("silent", 2, 9, "Hat ilk adımı atmadı")):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, {**LIMITS, "first_step_seconds": first, "silent_seconds": silent}),
+                                 ("closed", said))
+                self.assertLess(time.monotonic() - started, 7)
+
+    def test_idle_time_counts_from_the_last_change_and_needs_no_new_line(self):
+        for mode, idle in (("once", 4), ("stall", 2)):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, {**LIMITS, "silent_seconds": 9, "idle_seconds": idle})[0], "idle")
+                self.assertLess(time.monotonic() - started, 7)
+
+    def test_a_file_dated_in_the_future_does_not_keep_a_talking_lane_open(self):
+        later = time.time() + 365 * 86400
+        for path in (self.repo / "kod.txt", self.repo):
+            os.utime(path, (later, later))
+        self.assertEqual(self.attempt("endless", {**LIMITS, "idle_seconds": 2})[0], "idle")
+
+    def test_a_lane_that_said_it_is_done_keeps_its_work_until_it_exits(self):
+        self.assertEqual(self.attempt("late", {**LIMITS, "idle_seconds": 2})[0], "done")
+        self.assertEqual(self.attempt("late", left=2)[0], "done")
+        started = time.monotonic()
+        self.assertEqual(self.attempt("noisy", left=2), ("closed", "Hat ilerlemedi"))  # It never exits.
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_copy_that_cannot_be_read_does_not_cost_the_lane_its_work(self):
+        self.extra = "8"
+        with mock.patch.object(workers, "last_change", side_effect=lambda tree: None) as looked:
+            self.assertEqual(self.attempt("slow", {**LIMITS, "idle_seconds": 1})[0], "done")
+        looked.assert_called_once()
 
     def test_a_lane_that_only_talked_does_not_get_the_same_task_again(self):
         with mock.patch.object(workers, "pause_until", side_effect=AssertionError("Bekledi")):

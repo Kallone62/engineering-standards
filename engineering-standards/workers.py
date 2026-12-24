@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assurance
 import goal
 from lifecycle import storage as life
+from lifecycle.review_evidence import linked
 from session_watch import stop_tree
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -191,15 +192,39 @@ def read_event(line):
     return None, ""
 
 
+def long_path(path):
+    """The full path in the form in which Windows also opens names beyond its usual length."""
+    path = os.path.abspath(path)
+    if os.name != "nt" or path.startswith("\\\\?\\"):
+        return path
+    return "\\\\?\\UNC" + path[1:] if path.startswith("\\\\") else "\\\\?\\" + path
+
+
 def last_change(tree):
-    """When a file or folder in the working copy last changed. Only the names and times are read."""
-    newest = 0
-    for place, _, files in os.walk(("\\\\?\\" if os.name == "nt" else "") + str(tree)):
-        for path in (place, *(os.path.join(place, name) for name in files)):
+    """When a file or folder in the working copy last changed, or None when the copy cannot be read.
+
+    Only the names and times are read, and nothing behind a link."""
+    def moment(seen):
+        # A date in the future would look like a fresh change for ever; a few seconds are only an uneven clock.
+        return seen.st_mtime if seen.st_mtime <= time.time() + 5 else 0
+
+    root = long_path(tree)
+    try:
+        os.scandir(root).close()
+        newest = moment(os.lstat(root))
+    except OSError:
+        return None
+    for place, folders, files in os.walk(root):
+        inside = set()
+        for name in (*folders, *files):
             try:
-                newest = max(newest, os.lstat(path).st_mtime)
+                seen = os.lstat(os.path.join(place, name))
             except OSError:
-                pass  # The lane removed it meanwhile; its folder carries the time.
+                continue  # The lane removed it meanwhile; its folder carries the time.
+            if not linked(seen):
+                inside.add(name)
+            newest = max(newest, moment(seen))
+        folders[:] = [name for name in folders if name in inside]
     return newest
 
 
@@ -207,7 +232,8 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
     """Run one lane. Return (outcome, message); only 'done' means it finished.
 
     A lane that keeps working is never cut, except when the caller's own time, `left` seconds, is over.
-    Work is a changed file: a lane that only talks is closed after `idle_seconds`."""
+    Work is a changed file: a lane that only talks is closed after `idle_seconds`. A lane that said it is
+    done only has to exit; until then nothing but silence throws its work away."""
     options = {} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, **options)
@@ -226,15 +252,19 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
         with log.open("ab") as record:
             while True:
                 now = time.monotonic()
-                if now - started >= left:  # Looked at on every line: a lane that never pauses is cut too.
+                ended = outcome == "done"
+                if not ended and now - started >= left:  # Looked at on every line: a lane that never pauses is cut too.
                     return "too_long", "Görevi verenin süresi doldu"
-                if now >= look:  # The copy is read again only when its last known change is old enough.
-                    idle = time.time() - max(began, last_change(cwd))
+                if not ended and now >= look:  # The copy is read again only when its last known change is old enough.
+                    changed = last_change(cwd)
+                    idle = float("-inf") if changed is None else time.time() - max(began, changed)
                     if idle >= limits["idle_seconds"]:
                         return "idle", "Hat konuştu ama %d saniyedir hiçbir dosyayı değiştirmedi" % limits["idle_seconds"]
                     look = now + limits["idle_seconds"] - idle
                 silent = latest + limits["silent_seconds" if working else "first_step_seconds"]
-                due = min(silent, look, started + left)
+                if ended and now >= silent:  # Lines that mean nothing must not keep it open.
+                    return "closed", "Hat ilerlemedi"
+                due = silent if ended else min(silent, look, started + left)
                 try:
                     raw = lines.get(timeout=max(0.01, due - now))
                 except queue.Empty:
