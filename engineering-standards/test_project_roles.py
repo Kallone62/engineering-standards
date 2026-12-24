@@ -104,6 +104,17 @@ class RoleQuestions(unittest.TestCase):
         self.assertNotIn("harita_yeter", goal_roles.asked(goal_roles.PLANNER, ("harita_yeter",)))
         self.carries(setup_definition("init", None)["constraints"][0])  # Without research there is no map to ask about.
 
+    def test_each_role_is_told_where_its_answer_goes_and_a_role_without_questions_nothing(self):
+        self.assertIn("düzeltemediğini not alanına yaz:", goal_roles.heard(goal_roles.RESEARCHER))
+        self.assertIn("düzeltemediğini kaydına yaz:", goal_roles.heard(goal_roles.WORKER))
+        planner = goal_roles.heard(goal_roles.PLANNER)
+        self.assertIn("haritayı düzeltme, cevabın hayırsa neyin eksik kaldığını PLAN.md'ye düz cümleyle yaz:", planner)
+        self.assertNotIn("hayır olanı düzelt", planner)
+        # The worker meets the reviewer's question as a criterion, not as one it answers itself.
+        self.assertNotIn("okunur_kod", goal_roles.asked(goal_roles.WORKER))
+        with patch.object(goal_roles, "QUESTIONS", ()):
+            self.assertEqual({goal_roles.heard(role) for role in goal_roles.TOLD}, {""})
+
     def test_one_new_line_reaches_every_role(self):
         code = '''if True:
             import sys, types

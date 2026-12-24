@@ -453,7 +453,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, review=reviewed,
                           review_closed=mode(state) == "kapali",
                           desk=job_desk(repo, state, key, {} if key == SETUP else rows),
-                          role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None)
+                          role=JOB if key != SETUP and rows[key].get("tur", "urun") in JOB_KINDS else None,
+                          arastirma_notu=state.get("harita_notu", "") if key == SETUP and researching(state) else "")
             if key != SETUP and not native["history"]:  # Later turns are compared with the job's own beginning.
                 native.setdefault("onceki", existing_files(repo))
             goal.store(root, repo, native)

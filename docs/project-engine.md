@@ -232,9 +232,9 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 
 | Rol | Soruyu nerede görür | Cevabı nereye gider |
 |---|---|---|
-| Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken | Hayırsa PLAN.md içinde düz cümle |
+| Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken | Haritayı düzeltmez; hayırsa neyin eksik kaldığı PLAN.md içinde düz cümle |
 | Kısa uyanan orkestratör | Yönergesinin sonunda; şimdilik sorusu yok | Kararının nedeni |
-| Araştırmacı | Yönergesinin sonunda | Oturumun not alanı |
+| Araştırmacı | Yönergesinin sonunda | Oturumun notu; motor onu haritayla birlikte saklar ve planlayana veri olarak gösterir |
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
 | İşi denetleyen | Ürün ve düzeltme işlerinin kabul ölçütleri arasında | Her soruya kanıtıyla `goal_results` içinde |

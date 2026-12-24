@@ -84,7 +84,7 @@ class Research(Desk):
         self.assertTrue(research.due(self.repo, self.state))
         self.gather(self.work)
         self.assertFalse(research.due(self.repo, self.state))
-        self.assertEqual(self.stored[-1]["harita"], PLANNING["harita"])
+        self.assertEqual((self.stored[-1]["harita"], self.stored[-1]["harita_notu"]), (PLANNING["harita"], "kısa not"))
         self.assertTrue((self.repo / CODE).is_file())
         self.assertIn(MAP, self.git("status", "--porcelain", "-uall"))
         self.assertNotIn(".kaynaklar", self.git("status", "--porcelain", "-uall"))

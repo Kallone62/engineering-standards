@@ -325,6 +325,7 @@ def gather(root, repo, state, paths, deadline, store):
                 prompt += f"\n\n{MAP} kabul edilmedi, indirilenler yerinde duruyor. Yalnız şunları düzelt: {exc}"
         try:
             state["harita"] = install(base, repo, state)
+            state["harita_notu"] = answer["not"].strip()  # Its answer to the questions; the planner reads it.
         except OSError as exc:
             raise ValueError(f"Araştırma bitti ama sonucu projeye alınamadı: {exc}. {SOURCES} klasörünü kullanan programı "
                              f"kapatıp run çalıştır. {NO_RESEARCH}") from exc
