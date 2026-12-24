@@ -9,6 +9,7 @@ import time
 
 import assurance
 import goal
+from goal_roles import ANGLE_REVIEWER, heard
 import lifecycle as life
 import owner_words
 import project_angles
@@ -40,7 +41,8 @@ SYSTEM = (
     f"Kararsızsan {FINE} de. Amaç bariz ilgisizliği ve içi boş tanımı yakalamaktır, ajanı ince yorum farkıyla kilitlemek değil: "
     "sözün makul bir okuması tanımı destekliyorsa yeterlidir. Aynı sözün birden çok açıda kullanılması tek başına kusur "
     "değildir; her satıra ayrı bak. Olumsuz hükümde gerekce, neyin tutmadığını söyleyen tek cümledir; uygun hükümde boş kalır. "
-    "Her açı için tam bir satır döndür, açı adlarını aynen yaz.")
+    "Her açı için tam bir satır döndür, açı adlarını aynen yaz."
+    + heard(ANGLE_REVIEWER))
 
 
 def judged(rows):

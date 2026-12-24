@@ -36,7 +36,7 @@ Karar belgelerinden yalnız birinde `## Açılar` bölümü olur; her açı orad
 - ses: bu işte yok: ürünün kullanıcıya gösterdiği bir metin yok
 ```
 
-Tanım senin cümlendir, sözünün kopyası olamaz. Söz en az iki kelimedir ve birebirdir; motor onu bu projede ve `--conversation` ile verdiğin konuşmalarda, tarihine bakmadan arar. Yapıştırdığı metin onun sözü değildir. Sözün o açıyla ilgisine ve tanımın o sözden çıkıp çıkmadığına motorun açtığı ayrı bir denetçi bakar. Kabul etmediği açıda daha ilgili birebir sözünü yaz ve tanımı onunla sınırla, böyle bir söz yoksa ona sor; reddedilen satırı başka kelimelerle yeniden deneme. İşle ilgisi olmayan açıyı "bu işte yok" diye nedeniyle yaz. Atlanamayan açılar: sebep, olmayacak, bitti ölçüsü, kullanan, teslim, güncel durum.
+Tanım senin cümlendir. Söz birebirdir; motor onu bu projede ve `--conversation` ile verdiğin konuşmalarda, tarihine bakmadan arar. Yapıştırdığı metin onun sözü değildir. Sözün o açıyla ilgisine, tanımın o sözden çıkıp çıkmadığına ve bu ürüne ait olup olmadığına motorun açtığı ayrı bir denetçi bakar. Kabul etmediği açıda daha ilgili birebir sözünü yaz ve tanımı onunla sınırla, böyle bir söz yoksa ona sor; reddedilen satırı başka kelimelerle yeniden deneme. İşle ilgisi olmayan açıyı "bu işte yok" diye nedeniyle yaz. Atlanamayan açılar: sebep, olmayacak, bitti ölçüsü, kullanan, teslim, güncel durum.
 
 ## Sohbet
 

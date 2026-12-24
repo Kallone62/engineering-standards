@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import assurance
 import goal
+import goal_roles
 from goal_roles import JOB, REVIEWER, WORKER, asked
 from project_inputs import setup_definition
 from project_plan import queue_rows
@@ -109,6 +110,11 @@ class JobBeginning(Base):
             self.assertEqual(spec["acceptance_criteria"][KEY], QUESTION)
             self.assertNotIn("dosya_bolme", spec["acceptance_criteria"])
             self.assertIn(QUESTION, goal.prompt_for({"spec": spec, "history": [], "attempt": "a", "prompt_format": 4, "role": JOB}))
+            request = {"required": ["independent"], "project": "/urun", "goal_review": {"finding_protocol": 1, "open_findings": [], **spec}}
+            with patch.object(assurance, "claude_call", side_effect=KeyboardInterrupt) as call, self.assertRaises(KeyboardInterrupt):
+                assurance.codex_review("claude", request, "a" * 64, kind="claude")
+            prompt = json.dumps(json.loads(call.call_args.args[1].split("\nReview scope: ")[1].split("\nRequest data: ")[0]), ensure_ascii=False)
+            self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in prompt}, set(asked(REVIEWER)))
 
 
 @only_own_tests

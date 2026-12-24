@@ -105,10 +105,8 @@ def fault(repo, name, value, texts):
     description, quote = map(bare, found.groups())
     if not re.search(r"\w", description):
         return f"{name}: projeyi bu açıdan tanımlayan kendi cümleni yaz."
-    if description == quote:
-        return f"{name}: tanım, kullanıcının sözünün kopyası; bu proje için ne demek olduğunu kendi cümlenle yaz."
-    if len(re.findall(r"\S*\w\S*", quote)) < 2:
-        return f"{name}: alıntı en az iki kelime olmalı."
+    if not re.search(r"\w", quote):  # An empty quote would be found in every message.
+        return f"{name}: tanımın dayandığı kullanıcı sözünü yaz."
     if not any(stands_in(quote, text) for text in texts):
         return (f"{name}: bu söz kullanıcının mesajlarında yok. Birebir sözünü yaz; başka bir klasörde açılmış oturumda söylediyse "
                 "adımı `--conversation <o klasör>` ile başlat, hiç söylemediyse ona sor.")

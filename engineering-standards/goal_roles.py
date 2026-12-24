@@ -19,6 +19,8 @@ PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER = (
 QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
+    ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),
+    ("bu_urunun_tanimi", (ANGLE_REVIEWER,), "Bu tanımlar herhangi bir ürüne değil, onun sözlerinden çıkan bu ürüne mi ait?"),
 )
 LOOK = "Bitirmeden şu sorulara cevap ver; cevabı hayır olanı düzelt, düzeltemediğini {} yaz:"
 TOLD = {PLANNER: LOOK.format("PLAN.md'ye düz cümleyle"), RESEARCHER: LOOK.format("not alanına"), WORKER: LOOK.format("kaydına"),

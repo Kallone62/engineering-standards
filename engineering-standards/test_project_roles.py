@@ -3,6 +3,9 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +13,7 @@ import goal
 import goal_roles
 from goal_roles import JOB, ROLE_ENV
 from hook_runtime import NAMES, dispatch
+import project_angle_review
 from project_inputs import setup_definition
 import project_orchestrator
 import project_research
@@ -75,12 +79,51 @@ class RoleQuestions(unittest.TestCase):
             self.assertTrue(roles and set(roles) <= goal_roles.TOLD.keys() | {goal_roles.REVIEWER}, key)
             self.assertTrue(text.endswith("?"))
 
-    def test_the_planner_is_asked_about_the_map_only_when_there_is_one(self):
-        own = goal_roles.asked(goal_roles.PLANNER)
-        for research in (True, False):
-            said = setup_definition("init", None, research=research)["constraints"][0]
-            self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in said},
-                             own.keys() if research else own.keys() - {"harita_yeter"})
+    def carries(self, text, *roles):
+        """Exactly the questions of these roles."""
+        self.assertEqual({key for key, _, question in goal_roles.QUESTIONS if question in text},
+                         {key for role in roles for key in goal_roles.asked(role)})
+
+    def research_prompt(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(project_research, "decision_rows", return_value=[]), \
+                patch.object(project_research, "note_limit", return_value=False), patch("builtins.print"), \
+                patch.object(project_research, "session", return_value={"not": ""}) as session, self.assertRaises(ValueError):
+            project_research.gather(Path(folder), Path(folder), {}, {"claude": ""}, time.monotonic() + 60, None)
+        return session.call_args.args[2]
+
+    def test_every_role_is_asked_its_own_questions_and_nobody_elses(self):
+        job = {"objective": "is", "constraints": [], "acceptance_criteria": {"a": "b", **goal_roles.asked(goal_roles.REVIEWER)}}
+        worker = goal.prompt_for({"role": JOB, "spec": job, "history": [], "attempt": "a", "prompt_format": 4})
+        self.carries(goal_roles.JOB_INSTRUCTIONS, goal_roles.WORKER)
+        self.carries(worker, goal_roles.WORKER, goal_roles.REVIEWER)  # It knows what its work will be looked at with.
+        self.carries(self.research_prompt(), goal_roles.RESEARCHER)
+        self.carries(project_angle_review.SYSTEM, goal_roles.ANGLE_REVIEWER)
+        self.carries(setup_definition("init", None, research=True)["constraints"][0], goal_roles.PLANNER)
+        for told in (project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM):
+            self.carries(told, goal_roles.ORCHESTRATOR)
+        self.assertNotIn("harita_yeter", goal_roles.asked(goal_roles.PLANNER, ("harita_yeter",)))
+        self.carries(setup_definition("init", None)["constraints"][0])  # Without research there is no map to ask about.
+
+    def test_one_new_line_reaches_every_role(self):
+        code = '''if True:
+            import sys, types
+            from pathlib import Path
+            folder = Path(sys.argv[1])
+            sys.path.insert(0, str(folder))
+            text = (folder / "goal_roles.py").read_text(encoding="utf-8")
+            start = "QUESTIONS = (\\n"
+            assert text.count(start) == 1
+            line = '    ("yeni", (PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER), "Yeni soru mu?"),\\n'
+            roles = sys.modules["goal_roles"] = types.ModuleType("goal_roles")
+            roles.__file__ = str(folder / "goal_roles.py")
+            exec(compile(text.replace(start, start + line), roles.__file__, "exec"), vars(roles))
+            import project_angle_review, project_inputs, project_orchestrator
+            told = [roles.JOB_INSTRUCTIONS, project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM, project_angle_review.SYSTEM,
+                    project_inputs.setup_definition("init", None)["constraints"][0], roles.heard(roles.RESEARCHER), roles.asked(roles.REVIEWER)["yeni"]]
+            print(sum("Yeni soru mu?" in text for text in told), len(told))
+        '''
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(Path(goal_roles.__file__).parent)], capture_output=True, text=True)
+        self.assertEqual(done.stdout.split(), ["7", "7"], done.stderr)
 
 
 @only_own_tests

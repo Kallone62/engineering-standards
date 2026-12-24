@@ -11,7 +11,6 @@ from goal_roles import REVIEWER, asked
 from install import NAMES
 import lifecycle as life
 from project_inputs import existing_files
-from project_orchestrator import RECORD_CHARS
 from project_review import strayed
 from review_findings import PRIOR_RULES, open_findings
 from tests.lifecycle.fixture import LifecycleFixture
@@ -161,18 +160,6 @@ class JobClose(LifecycleFixture):
         receipt = life.load(self.path)
         return goal.evaluate_receipt(self.goal, receipt, life.fingerprint(self.repo))
 
-    def test_a_long_record_is_returned_to_its_author_once_and_never_blocks(self):
-        self.prepare()
-        self.work(record="x" * (RECORD_CHARS + 1))
-        told = self.event("Stop")
-        self.assertEqual(told["decision"], "block")
-        self.assertIn(f"{RECORD} {RECORD_CHARS + 1} harf", told["reason"])
-        self.assertFalse(self.asked.exists())  # Nobody reviews work that is about to change.
-        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
-        row = self.closed()
-        self.assertEqual((row["status"], row["long_note"]), ("completed", True))
-        self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), RECORD_CHARS + 1)
-
     def picture(self, name, width, height=844, whole=True, age=0):
         """A plain but real PNG, as if taken this many seconds before the screen was last changed."""
         chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
@@ -261,26 +248,12 @@ class JobClose(LifecycleFixture):
             self.assertEqual(self.event("Stop", stop_hook_active=True), {})
         self.assertEqual((self.closed()["status"], open_findings([self.closed()])), ("completed", []))
 
-    def test_a_long_record_does_not_hide_a_failing_check(self):
+    def test_a_long_record_closes_at_once_and_stays_whole(self):
         self.prepare()
-        self.work(text="kirmizi", record="x" * (RECORD_CHARS + 1))
-        told = self.event("Stop")["reason"]
-        self.assertIn("harfe kendin kısalt", told)
-        self.assertIn("test: exit 1", told)
-        self.assertFalse(self.asked.exists())
-        self.work()
-        self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        self.work(record="x" * 60_000)
+        self.assertEqual(self.event("Stop"), {})
         self.assertEqual(self.closed()["status"], "completed")
-
-    def test_the_next_session_of_the_same_job_is_not_told_again(self):
-        self.prepare(history=[{"status": "unverified", "version": "v", "results": {}, "long_note": True}])
-        self.work(record="x" * (RECORD_CHARS + 1))
-        self.assertEqual(self.event("Stop"), {})
-
-    def test_a_record_within_the_limit_closes_at_once(self):
-        self.prepare()
-        self.work(record="x" * RECORD_CHARS)
-        self.assertEqual(self.event("Stop"), {})
+        self.assertEqual(len((self.repo / RECORD).read_text(encoding="utf-8")), 60_000)
 
 
 del LifecycleFixture
