@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import assurance
 import hook_runtime
 import owner_words
 import reminders
@@ -229,6 +230,39 @@ class Reminders(unittest.TestCase):
         done = self.session(f"print('tamam', flush=True); subprocess.Popen([sys.executable, '-c', {child!r}])", timeout=20)
         self.assertEqual(done.stdout.strip(), b"tamam")
         self.assertFalse((self.base / "late").exists())
+
+    def test_only_two_choose_at_once_and_a_message_left_out_is_told_apart_from_silence(self):
+        self.switch_on()
+        locks = [self.words.parent / f"hatirlatma-golge-{number}.lock" for number in range(2)]
+        with assurance.file_lock(locks[0]):
+            self.say(MESSAGE)
+            self.assertEqual((self.popen.call_count, self.rows()), (1, []))
+            with assurance.file_lock(locks[1]):
+                self.say(MESSAGE)
+                self.assertEqual(self.popen.call_count, 1)
+                # The place can be taken between the hook's look and the new process.
+                given = {"words": str(self.words), "session": "abcdef12", "stamp": "2026-03-03 10:00", "text": MESSAGE}
+                with patch.object(sys, "stdin", Mock(buffer=io.BytesIO(json.dumps(given).encode()))), patch.object(reminders, "observe") as observe:
+                    reminders.main()
+                observe.assert_not_called()
+        self.assertEqual([(row["hata"], row["kararlar"], row["mesaj"]) for row in self.rows()], [(reminders.BUSY, [], MESSAGE)] * 2)
+        self.say(MESSAGE)
+        self.assertEqual(self.popen.call_count, 2)
+
+    def test_a_dead_process_leaves_its_place_free(self):
+        holder = ("import sys, time; sys.path.insert(0, sys.argv[1]); import reminders\nfrom pathlib import Path\n"
+                  "with reminders.place(Path(sys.argv[2])) as free:\n    print(free, flush=True); time.sleep(60)")
+        argv = [sys.executable, "-B", "-c", holder, str(SOURCE), str(self.words.parent)]
+        with subprocess.Popen(argv, stdout=subprocess.PIPE) as one, subprocess.Popen(argv, stdout=subprocess.PIPE) as two:
+            try:
+                self.assertEqual((one.stdout.readline().strip(), two.stdout.readline().strip()), (b"True", b"True"))
+                with reminders.place(self.words.parent) as free:
+                    self.assertFalse(free)
+            finally:
+                one.kill()
+                two.kill()
+        with reminders.place(self.words.parent) as free:
+            self.assertTrue(free)
 
     def hook(self, worker):
         """A hook in a process of its own, as a host starts it; the worker is real, only the model's answer is not."""

@@ -4,6 +4,7 @@ Shadow mode: nobody is shown anything. The hook starts a process of its own and 
 process asks a model without tools and adds one line to a local file next to the decision list.
 Off unless a file with the switch's name stands next to the project's decision list.
 """
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import owner_words
 # On 98 labelled messages of the owner Sonnet found a right decision for 53 of 61 and stayed silent for 28 of 37; Haiku for
 # 45 and 29. Neither reaches the wanted 80% and 90% together, which is why the choice is only recorded.
 MODEL = "sonnet"
+AT_ONCE, BUSY = 2, "atlandı: yoğun"
 SECONDS, FEWEST_WORDS, MOST, EXCERPT = 60, 3, 5, 200
 SYSTEM = (
     "Kullanıcı bir ajana mesaj yazdı. Elinde kullanıcının geçerli kararları var. Bir kararı yalnız şu iki durumda getir: mesaj "
@@ -37,6 +39,20 @@ def log_path(words):
     return words.with_name(words.stem + "-hatirlatma-golge.jsonl")
 
 
+@contextmanager
+def place(folder):
+    """Whether one of the few places on this computer is free, held until the end. The system frees a dead process's place."""
+    with ExitStack() as held:
+        for number in range(AT_ONCE):
+            try:
+                held.enter_context(assurance.file_lock(folder / f"hatirlatma-golge-{number}.lock"))
+            except OSError:
+                continue
+            yield True
+            return
+        yield False
+
+
 def start(words, harness, payload):
     """Runs inside the owner's turn: a few file checks, then a process that outlives the hook. The caller reports a failure.
 
@@ -47,6 +63,10 @@ def start(words, harness, payload):
     if len(text.split()) < FEWEST_WORDS:
         return
     session = str(payload.get("conversationId" if harness == "antigravity" else "session_id") or "")[:8]
+    with place(words.parent) as free:
+        pass  # Only a look: the lock cannot be handed over, so the new process takes a place for itself.
+    if not free:
+        return append(log_path(words), blank(session, time.strftime("%Y-%m-%d %H:%M"), text, BUSY))
     given = {"words": str(words), "session": session, "stamp": time.strftime("%Y-%m-%d %H:%M"), "text": text}
     options = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
                if os.name == "nt" else {"start_new_session": True})
@@ -95,11 +115,26 @@ def read(log):
     return rows
 
 
+def blank(session, stamp, text, error=None):
+    return {"zaman": stamp, "oturum": session, "mesaj": text[:EXCERPT], "kararlar": [], "tekrar": [], "metin": "",
+            "model": MODEL, "sure": 0.0, "hata": error}
+
+
+def append(log, row, chosen=()):
+    """Write the line; of the chosen decisions only those not yet chosen in this session count."""
+    with assurance.file_lock(log.with_suffix(".lock"), wait=True):
+        seen = {mark for old in read(log) if old["oturum"] == row["oturum"] for mark in old["kararlar"]}
+        row["kararlar"] = [mark for mark in chosen if mark not in seen]
+        row["tekrar"] = [mark for mark in chosen if mark in seen]
+        row["metin"] = "\n".join("- " + chosen[mark] for mark in row["kararlar"])
+        with log.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
 def observe(words, session, stamp, text, ask=choose):
     """Add one line with the choice, an empty one too: silence is half of what is measured."""
     import decisions
-    row = {"zaman": stamp, "oturum": session, "mesaj": text[:EXCERPT], "kararlar": [], "tekrar": [], "metin": "",
-           "model": MODEL, "sure": 0.0, "hata": None}
+    row = blank(session, stamp, text)
     began, chosen = time.perf_counter(), {}
     try:
         items = decisions.only(decisions.parse(decisions.text_of(owner_words.decisions_path(words))))
@@ -112,19 +147,17 @@ def observe(words, session, stamp, text, ask=choose):
     except (OSError, ValueError, KeyError, TypeError) as exc:
         row["hata"] = f"{type(exc).__name__}: {exc}"[:EXCERPT]
     row["sure"] = round(time.perf_counter() - began, 1)
-    log = log_path(words)
-    with assurance.file_lock(log.with_suffix(".lock"), wait=True):
-        seen = {mark for old in read(log) if old["oturum"] == session for mark in old["kararlar"]}
-        row["kararlar"] = [mark for mark in chosen if mark not in seen]
-        row["tekrar"] = [mark for mark in chosen if mark in seen]
-        row["metin"] = "\n".join("- " + chosen[mark] for mark in row["kararlar"])
-        with log.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+    append(log_path(words), row, chosen)
 
 
 def main():
     given = json.loads(sys.stdin.buffer.read())
-    observe(Path(given.pop("words")), **given)
+    words = Path(given.pop("words"))
+    with place(words.parent) as free:
+        if free:
+            observe(words, **given)
+        else:
+            append(log_path(words), blank(**given, error=BUSY))
 
 
 if __name__ == "__main__":
