@@ -11,7 +11,8 @@ import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import changed_decisions, existing_files, researching, same_decisions, verify_existing, write_json
+from project_inputs import (archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
+                            write_json)
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
@@ -63,12 +64,13 @@ def setup_review_evidence(root, repo, binding):
     if not same_decisions(decisions, state):
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
     evidence = {"action": action, "decision_records_verified": decisions}
-    if changed := changed_decisions(decisions, state):
-        for row in changed:
-            path = path_in(repo, row["arsiv"])
-            if not path.is_file() or path.read_bytes() != row["metin"].encode("utf-8"):
-                raise ValueError(f"Karar belgesinin önceki hâli arşivde yok veya değişmiş: {row['arsiv']}")
-        evidence["previous_decisions"] = {row["path"]: row["arsiv"] for row in changed}
+    if deciding(state):
+        earlier = previous_decisions(decisions, state)
+        for text in (text for texts in earlier.values() for text in texts):
+            if not archived(repo, text):
+                raise ValueError(f"Karar belgesinin önceki hâli arşivde yok veya değişmiş: {text['arsiv']}")
+        evidence["feedback"] = state["setup"]["tepkiler"]
+        evidence["previous_decisions"] = {name: [text["arsiv"] for text in texts] for name, texts in earlier.items()}
     paths = record_paths(repo, record)
     rows, _ = queue_rows(repo, record)
     evidence["system_decisions_verified"] = {
@@ -374,6 +376,8 @@ def stop_for_project_wait(root, repo, state, key, current):
     if state["original_files"] is not None:
         verify_existing(repo, state["original_files"])
     if key == SETUP:
+        witness(repo, state)
+        store(root, repo, state)
         return False
     rows, _, opened = sync_plan(root, repo, state, history=current["history"])
     blocked = blocked_targets(rows, opened)

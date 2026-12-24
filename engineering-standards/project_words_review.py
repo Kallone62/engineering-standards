@@ -6,7 +6,6 @@ session does not open it: its sandbox may have no network. Code checks only the 
 word really is in the decisions.
 """
 import json
-from pathlib import Path
 import re
 
 import goal
@@ -15,7 +14,7 @@ import owner_words
 import project_angle_review
 from plan_files import JOBS, PLAN, QUESTIONS, files, split
 from project_escalation import SETUP, wait_for_limit
-from project_inputs import deciding, remember
+from project_inputs import deciding, is_raw, remember
 from project_plan import decision_rows, markdown_heading, markdown_lines, nonempty, path_in, read
 from review_session import TimedOut
 
@@ -201,17 +200,21 @@ def unread_plan(root, repo, state):
     return native if waits else None
 
 
-def replan_unread(root, repo, state, native, feedback, store):
+def replan_unread(root, repo, state, native, name, store):
     """The owner changes a plan nobody could read, or one that keeps losing words, instead of waiting for a verdict."""
     for turn in native["history"]:
         turn.pop("kayip_soz", None)  # The owner's new words earn the planner its full number of turns.
     decisions = decision_rows(repo)
     state["inputs"] = goal.json_hash(decisions)
-    if begun := deciding(state):
-        state["setup"]["kararlar"] = remember(repo, decisions, begun)
-    name = next(row["path"] for row in decisions if feedback in (repo / row["path"], Path(row.get("source") or "")))
+    task = ""
+    if deciding(state):
+        setup, raw = state["setup"], is_raw(name, state.get("tepkiler", []))
+        setup["kararlar"] = remember(repo, state, decisions, name)
+        if raw:
+            setup["tepkiler"] = [*dict.fromkeys([*setup["tepkiler"], name])]
+        task = "yeni sözleri karar belgesine de ekle, " if raw else "kullanıcının oraya yazdığı yeni sözleri koru, "
     send_back(root, repo, state, native, f"Plan kabul edilmeden kullanıcı yeni söz ekledi: {name} dosyasını oku, "
-              + ("yeni sözleri karar belgesine de ekle, " if begun else "") + "planı ona göre güncelle ve project.py plan çalıştır.", "paused", store)
+              + task + "planı ona göre güncelle ve project.py plan çalıştır.", "paused", store)
 
 
 def words_reached(root, repo, state, native, store):

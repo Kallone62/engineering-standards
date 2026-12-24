@@ -20,7 +20,7 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
-                            prepare_inputs, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
+                            feedback_name, prepare_inputs, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -233,9 +233,13 @@ def execute(root, repo, args, started):
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
-            definition = prepare_inputs(repo, "revise", [source], research=state.get("research"))
+            known = [row["path"] for row in decision_rows(repo, verify=False)]
+            definition = prepare_inputs(repo, "revise", [source], research=state.get("research"), raw=state.get("tepkiler", []))
+            name = feedback_name(repo, decision_rows(repo), source.resolve())
+            if name not in known:
+                state["tepkiler"] = [*state.get("tepkiler", []), name]
             if unread:  # The same planning goal goes on with the owner's new words.
-                replan_unread(root, repo, state, unread, source.resolve(), store)
+                replan_unread(root, repo, state, unread, name, store)
                 definition = pending["definition"]
         else:
             if not pending and not state["plan"]:
@@ -247,7 +251,7 @@ def execute(root, repo, args, started):
             reviewer = str(args.reviewer.absolute()) if args.action == "init" and args.reviewer else None
             setup = pending or {"action": args.action, "definition": definition}
             if not pending and FEEDBACK_CRITERION in definition["acceptance_criteria"]:
-                setup["kararlar"] = remember(repo, decision_rows(repo))
+                setup.update(kararlar=remember(repo, state, decision_rows(repo)), tepkiler=[name])
             if "owner_call" not in setup or (reviewer is not None and reviewer != setup.get("reviewer")):
                 setup["owner_call"] = {"id": secrets.token_hex(16), "action": args.action,
                                        "harness": harness, "orchestrator": chosen, "minutes": args.minutes,
