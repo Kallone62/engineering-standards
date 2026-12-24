@@ -68,7 +68,7 @@ Kararı konuşurken projenin karar belgelerine yaz, sona bırakma. Fikri değiş
 
 Her kararın yanında nedenini yaz. Orkestratör işi yapan ajana yalnız o işi etkileyen kararları verir; ajan niyeti bu nedenlerden anlar ve daha iyi bir yolu ancak öyle bulabilir.
 
-Kararın kendi sözüne mi yoksa senin çıkarımına mı dayandığı belli olsun.
+Onun sözü ile senin tamamladığın ayrı dursun: söylediğini tırnak içinde aynen yaz; onun yerine tamamladıklarını ayrı bir başlık altında topla ve ajanın tamamladığını orada söyle. Belgeyi ilk kez okuyan hangisinin kimden geldiğini görebilsin.
 
 ## Ne zaman anladın
 

@@ -12,8 +12,8 @@ from write_guard import FILES_ENV
 
 ROLE_ENV = "ENGINEERING_GOAL_ROLE"
 JOB = "is"
-PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER = (
-    "planlayan", "orkestrator", "arastirmaci", "isci", "denetci", "aci_denetcisi")
+PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER, WORDS_REVIEWER = (
+    "planlayan", "orkestrator", "arastirmaci", "isci", "denetci", "aci_denetcisi", "soz_denetcisi")
 # The only list of the questions each role looks at its work with; a new one is one line here. The reviewer's are
 # acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back.
 QUESTIONS = (
@@ -21,12 +21,15 @@ QUESTIONS = (
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
     ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),
     ("bu_urunun_tanimi", (ANGLE_REVIEWER,), "Bu tanımlar herhangi bir ürüne değil, onun sözlerinden çıkan bu ürüne mi ait?"),
+    ("soz_ayri", (WORDS_REVIEWER,), "Karar belgelerinde kullanıcının kendi söylediği ile ajanın onun yerine tamamladığı ayırt edilebiliyor mu?"),
 )
 LOOK = "Bitirmeden şu sorulara cevap ver; cevabı hayır olanı düzelt, düzeltemediğini {} yaz:"
 TOLD = {PLANNER: "Bitirmeden şu sorulara cevap ver; haritayı düzeltme, cevabın hayırsa neyin eksik kaldığını PLAN.md'ye düz cümleyle yaz:",
         RESEARCHER: LOOK.format("not alanına"), WORKER: LOOK.format("kaydına"),
         ORCHESTRATOR: "Karar verirken şu sorulara bak, cevabını nedende söyle:",
-        ANGLE_REVIEWER: "Tanım taşıyan her satırda şu sorulara da bak; cevabı hayır olan satırın hükmü dayanaksiz olur:"}
+        ANGLE_REVIEWER: "Tanım taşıyan her satırda şu sorulara da bak; cevabı hayır olan satırın hükmü dayanaksiz olur:",
+        WORDS_REVIEWER: "Satırları değiştirmeden şu soruya da bak; cevabı hayırsa ayırt edemediğin yerleri ayirt_edilemeyen listesine yaz, "
+                        "evetse listeyi boş bırak:"}
 
 
 def asked(role, skip=()):

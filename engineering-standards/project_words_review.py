@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 import goal
+from goal_roles import WORDS_REVIEWER, heard
 import owner_words
 import project_angle_review
 from plan_files import JOBS, PLAN, QUESTIONS, files, split
@@ -18,6 +19,7 @@ from project_plan import decision_rows, markdown_heading, markdown_lines, nonemp
 from review_session import TimedOut
 
 NONE = "hicbiri"
+UNCLEAR = "ayirt_edilemeyen"  # Told to the owner's side; it refuses no plan.
 SYSTEM = (
     "Bağımsız bir denetçisin. Bir orkestratör, kullanıcının kararlarından bir ürün planı yazdı; her işi ayrı bir ajan yapacak. "
     "Tek soruya cevap ver: kullanıcının hangi sözü hiçbir işe ulaşmamış ve planda nedeni de söylenmemiş?\n"
@@ -48,7 +50,8 @@ SYSTEM = (
     f"- tasiyan: o cümlenin durduğu dosya; yoksa {NONE}.\n"
     f"Sonraya bırakılmış ya da bir şeyi yasaklayan söz de sözdür. Böyle bir cümle gösteremiyorsan {NONE} de; genel bir benzerlik "
     "veya ürünün bütününü anlatan bir cümle yetmez. Ama ince yorum farkı arama: cümle sözün istediğini makul bir okumayla "
-    "karşılıyorsa ulaşmıştır. Biçim, yazım, bölünüş ve planın iyi olup olmadığı senin işin değil.")
+    "karşılıyorsa ulaşmıştır. Biçim, yazım, bölünüş ve planın iyi olup olmadığı senin işin değil."
+    + heard(WORDS_REVIEWER))
 
 
 COPY = (
@@ -67,8 +70,9 @@ def carriers(sent):
 def schema(sent):
     row = {name: {"type": "string"} for name in ("soz", "belge", "dayanak")}
     row["tasiyan"] = {"type": "string", "enum": carriers(sent)}
-    return {"type": "object", "additionalProperties": False, "required": ["sozler"], "properties": {"sozler": {
-        "type": "array", "items": {"type": "object", "additionalProperties": False, "required": [*row], "properties": row}}}}
+    return {"type": "object", "additionalProperties": False, "required": ["sozler", UNCLEAR], "properties": {"sozler": {
+        "type": "array", "items": {"type": "object", "additionalProperties": False, "required": [*row], "properties": row}},
+        UNCLEAR: {"type": "array", "items": {"type": "string"}}}}
 
 
 def request(repo):
@@ -108,30 +112,34 @@ def place(sent, row):
     return row["belge"] if row["belge"] in names else next(iter(names), None)
 
 
-def places(repo, sent):
-    """Where the reader says every word went. What takes too long together is read one document at a time."""
+def places(repo, sent, unclear):
+    """Where the reader says every word went. What takes too long together is read one document at a time.
+
+    What it could not tell apart, the owner's word or an agent's, is added to unclear."""
     papers = sent["karar_belgeleri"]
     try:
-        rows = ask(repo, sent, schema(sent), SYSTEM)["sozler"]
+        answer = ask(repo, sent, schema(sent), SYSTEM)
+        rows = answer["sozler"]
     except TimedOut as exc:
         if len(papers) == 1:
             raise TimedOut(f"{papers[0]['belge']} tek başına da {project_angle_review.SECONDS} saniyede okunamadı; belgeyi "
                            "konularına göre ayrı dosyalara böl") from exc
         print("Okuma süreye sığmadı; karar belgeleri tek tek okunuyor.", flush=True)
-        return [row for paper in papers for row in places(repo, {**sent, "karar_belgeleri": [paper]})]
+        return [row for paper in papers for row in places(repo, {**sent, "karar_belgeleri": [paper]}, unclear)]
     if not isinstance(rows, list) or any(
             not nonempty(row[part]) for row in rows for part in ("soz", "belge", "dayanak", "tasiyan")) or any(
             row["tasiyan"] not in carriers(sent) for row in rows):
         raise ValueError("cevap kullanıcının sözlerini alıntısı, belgesi, dayanağı ve taşıyanıyla göstermiyor")
+    unclear += answer.get(UNCLEAR, [])
     return rows
 
 
-def findings(repo, sent):
+def findings(repo, sent, unclear):
     """The words that reached no job, each as it stands in its document.
 
     The reader shows where every word went, so that none is passed over; a list without a single word is no verdict.
     A lost word that was not quoted exactly is asked for once more, and never dropped in silence."""
-    rows = places(repo, sent)
+    rows = places(repo, sent, unclear)
     if not rows:
         raise ValueError("cevap kullanıcının tek bir sözünü göstermiyor")
     lost = [row for row in rows if row["tasiyan"] == NONE]
@@ -155,7 +163,11 @@ def lost_words(repo, state):
     key = goal.json_hash([SYSTEM, sent])
     if (state.get("soz_denetimi") or {}).get("girdi") != key:
         print("Planı ayrı bir denetçi okuyor: kullanıcının hangi sözü hiçbir işe ulaşmamış? Birkaç dakika sürebilir.", flush=True)
-        state["soz_denetimi"] = {"girdi": key, "ulasmayan": findings(repo, sent)}
+        unclear = []
+        state["soz_denetimi"] = {"girdi": key, "ulasmayan": findings(repo, sent, unclear), UNCLEAR: unclear}
+        if unclear:
+            print("Karar belgelerinde kullanıcının sözü mü, ajanın tamamladığı mı olduğu anlaşılmayan yerler (planı durdurmaz; "
+                  "kullanıcıya sor, cevabını revise ile ilet):\n" + "\n".join("- " + text for text in unclear), flush=True)
     return state["soz_denetimi"]["ulasmayan"]
 
 
