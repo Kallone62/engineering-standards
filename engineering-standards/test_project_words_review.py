@@ -18,11 +18,12 @@ import test_plan_files as plain
 import test_project_policy as policy
 from test_project_roles import only_own_tests
 
-LOST = {"soz": "Hesap açılmaz.", "belge": "kararlar/urun.md", "neden": "Hiçbir iş dosyası hesaptan söz etmiyor."}
+LOST = {"soz": "Hesap açılmaz.", "belge": "kararlar/urun.md", "dayanak": "Hiçbir iş dosyası hesaptan söz etmiyor.", "tasiyan": review.NONE}
+CARRIED = {"soz": "Tek dükkân.", "belge": "kararlar/urun.md", "dayanak": "Tek sayfa, çünkü sunucu gerekmiyor.", "tasiyan": "proje/PLAN.md"}
 
 
 def reader(*lost):
-    return patch.object(project_angle_review, "ask", return_value={"ulasmayan": list(lost)})
+    return patch.object(project_angle_review, "ask", return_value={"sozler": [CARRIED, *lost]})
 
 
 @only_own_tests
@@ -58,7 +59,9 @@ class WordsReview(plain.PlainPlan):
         self.plan()
         self.assertEqual(registry(self.repo), first)
         self.reader.assert_called_once()
-        self.assertEqual(self.reader.call_args.args[2:], (review.SCHEMA, review.SYSTEM))
+        self.assertEqual(self.reader.call_args.args[3], review.SYSTEM)
+        rows = self.reader.call_args.args[2]["properties"]["sozler"]["items"]["properties"]
+        self.assertEqual(rows["tasiyan"]["enum"], ["proje/isler/01_prototip.md", "proje/isler/02_rapor.md", "proje/PLAN.md", review.NONE])
 
     def test_the_reader_sees_the_whole_decisions_the_plan_the_jobs_and_the_questions(self):
         self.write("proje/PLAN.md", plain.PLAN + "## Durum\nHazır.\n")
@@ -132,8 +135,8 @@ class WordsReview(plain.PlainPlan):
         self.assertEqual(self.reader.call_count, 3)
 
     def test_a_reader_that_fails_or_answers_badly_refuses_the_plan_and_may_be_asked_again(self):
-        for answer in (ValueError("açık abonelik yok: claude limiti 24.12 18:00 açılıyor"), OSError("yok"), {}, {"ulasmayan": "x"},
-                       {"ulasmayan": ["x"]}, {"ulasmayan": [{"soz": "Hesap açılmaz."}]}, {"ulasmayan": [{**LOST, "neden": " "}]}):
+        for answer in (ValueError("açık abonelik yok: claude limiti 24.12 18:00 açılıyor"), OSError("yok"), {}, {"sozler": "x"}, {"sozler": []},
+                       {"sozler": ["x"]}, {"sozler": [{"soz": "Hesap açılmaz."}]}, {"sozler": [CARRIED, {**LOST, "dayanak": " "}]}):
             with self.subTest(answer=answer), patch.object(project_angle_review, "ask", side_effect=[answer]):
                 self.refused("denetçi sonuç vermedi.*Plan kayıtları değişmedi.*Aynı komutu yeniden çalıştır")
                 self.assertFalse((self.repo / "proje/uretilen").exists())
@@ -197,7 +200,7 @@ class RunningProject(policy.ProjectApprovals):
                         + "- \"Ürün özet göstersin.\" biten işte zaten var.\n", encoding="utf-8")
 
     def lost(self):
-        return {"soz": "Ürün özet göstersin.", "belge": policy.fixtures.DECISION, "neden": "Özet hiçbir işte yok."}
+        return {"soz": "Ürün özet göstersin.", "belge": policy.fixtures.DECISION, "dayanak": "Özet hiçbir işte yok.", "tasiyan": review.NONE}
 
     def test_a_refused_plan_leaves_the_running_project_as_it_was(self):
         self.halfway()
