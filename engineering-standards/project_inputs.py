@@ -86,7 +86,8 @@ def decisions_digest(paths):
 
 
 UNDERSTAND = {
-    "anlatim": "ürünü kullanıcıya anlatmadan önce `project.py understand begin --step anlatim --decisions <karar belgeleri>`, "
+    "anlatim": "ürünü kullanıcıya anlatmadan önce `project.py understand begin --step anlatim --decisions <karar belgeleri>` "
+               "(ayrı denetçi okur, birkaç dakika sürebilir: en az 10 dakikalık zaman aşımıyla çalıştır), "
                "o onaylayınca `project.py understand close --step anlatim --answer \"<son mesajı, aynen>\"`",
     "tahmin": "tahminlerini kullanıcıya sormadan önce `project.py understand begin --step tahmin --decisions <karar belgeleri>`, "
               "o cevap verince `project.py understand close --step tahmin --answer \"<son mesajı, aynen>\"`",
@@ -133,11 +134,11 @@ def begin_understanding(root, repo, step, paths, conversation=None):
         import project_angle_review as angles  # It checks files with this module, which loads first.
         row = {"kararlar": [str(p.absolute()) for p in paths], "ozet": decisions_digest(paths)}
         if step == "anlatim":
-            absent, row["acilar"] = angles.require(root, repo, path, record, paths)
+            absent, seen, record = angles.require(root, repo, record, paths)
+            row.update(seen)
         elif gap := angles.gap(root, repo, record, paths):
             raise ValueError(gap + "Sıradaki: " + UNDERSTAND["anlatim"])
-    # The message that brought the agent here is the newest one, so its session is the conversation. What the owner
-    # wrote while the angles were being read is no answer to a telling that had not begun.
+    # The newest message brought the agent here; what the owner wrote during the reading answers no telling yet.
     row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
            "cevap": None, **row}
     # A new telling reopens everything that was built on the previous one. The step begun last stays last.
