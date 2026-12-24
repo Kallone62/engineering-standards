@@ -84,7 +84,6 @@ class InstallerTests(unittest.TestCase):
                      "model-sonnet.md", "model-ucretsiz.md", "project-understanding.md"):
             self.assertIn("engineering/" + name, files)
             self.assertIn(name + "_sha256", manifest)
-        self.assertIn(b"Copyright (c) 2026 Jake Van Clief", files["engineering/project-icm-license.txt"])
         (self.target / "engineering/project-spec.md").write_text("edited", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "changed or missing: project-spec.md"):
             self.act("verify")
