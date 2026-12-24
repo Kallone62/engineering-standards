@@ -110,12 +110,14 @@ def choose(texts, message):
 
 
 def read(log):
+    """The whole lines of the record; a cut or foreign line must not stop the next one."""
     rows = []
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else ():
+    for line in log.read_bytes().split(b"\n") if log.is_file() else ():
         try:
-            rows.append(json.loads(line))
-        except ValueError:
-            continue  # A crash can cut the last line.
+            row = json.loads(line)
+            rows.append({**row, "oturum": str(row["oturum"]), "kararlar": [str(mark) for mark in row["kararlar"]]})
+        except (ValueError, TypeError, KeyError):
+            continue
     return rows
 
 
@@ -131,8 +133,9 @@ def append(log, row, chosen=()):
         row["kararlar"] = [mark for mark in chosen if mark not in seen]
         row["tekrar"] = [mark for mark in chosen if mark in seen]
         row["metin"] = "\n".join("- " + chosen[mark] for mark in row["kararlar"])
+        cut = log.is_file() and not log.read_bytes().endswith(b"\n")
         with log.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+            handle.write(("\n" if cut else "") + json.dumps(row, ensure_ascii=False) + "\n")
 
 
 def observe(words, session, stamp, text, ask=choose):

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -121,7 +122,7 @@ class Reminders(unittest.TestCase):
         options = self.popen.call_args.kwargs
         self.assertEqual((options["stdout"], options["stderr"]), (subprocess.DEVNULL, subprocess.DEVNULL))
         if os.name == "nt":
-            self.assertTrue(options["creationflags"] & subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(options["creationflags"], subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
         else:
             self.assertTrue(options["start_new_session"])
 
@@ -176,9 +177,46 @@ class Reminders(unittest.TestCase):
         self.assertNotIn("Karar 1", row["metin"])
         self.assertEqual(self.observe([2], session="99999999")["kararlar"], [MARKS[1]])
 
-    def test_a_cut_line_in_the_record_does_not_stop_the_next(self):
-        reminders.log_path(self.words).write_text('{"oturum": "abc\n', encoding="utf-8")
-        self.assertEqual(self.observe([1])["kararlar"], [MARKS[0]])
+    def test_a_damaged_record_neither_stops_nor_swallows_the_next_line(self):
+        log = reminders.log_path(self.words)
+        for damage in ('{"oturum": "abc', '{"oturum": "abc\n', "123\n", "null", "[1]\n", '{"a": 1}\n', '"söz"\n',
+                       '{"oturum": "abcdef12", "kararlar": 5}\n', '{"oturum": "abcdef12", "kararlar": [[1]]}\n', "\n"):
+            with self.subTest(damage=damage):
+                log.unlink(missing_ok=True)
+                self.observe([1])
+                with log.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(damage)
+                self.observe([1, 2])
+                last = json.loads(log.read_bytes().splitlines()[-1])
+                self.assertEqual((last["kararlar"], last["tekrar"]), ([MARKS[1]], [MARKS[0]]))
+
+    def test_two_that_finish_together_write_one_after_the_other(self):
+        log = reminders.log_path(self.words)
+        with assurance.file_lock(log.with_suffix(".lock")):
+            late = threading.Thread(target=self.observe, args=([1],))
+            late.start()
+            time.sleep(.3)
+            self.assertFalse(log.exists())
+        late.join(timeout=20)
+        self.assertEqual([row["kararlar"] for row in self.rows()], [[MARKS[0]]])
+
+    def test_a_decision_without_its_mark_is_not_offered(self):
+        listed = owner_words.decisions_path(self.words)
+        listed.write_text("- Elle eklendi (3 Mart)\n" + LIST, encoding="utf-8")
+        offered = []
+        reminders.observe(self.words, "abcdef12", "2026-03-03 10:00", MESSAGE, ask=lambda texts, message: offered.extend(texts) or [1])
+        self.assertEqual((len(offered), self.rows()[0]["kararlar"]), (len(MARKS), [MARKS[0]]))
+
+    def test_an_answer_of_the_wrong_shape_is_recorded_as_an_error(self):
+        for ask, name in ((lambda *_: ["bir"], "TypeError"), (lambda *_: {}["ilgili"], "KeyError")):
+            reminders.observe(self.words, "abcdef12", "2026-03-03 10:00", MESSAGE, ask=ask)
+            self.assertEqual((self.rows()[-1]["kararlar"], self.rows()[-1]["hata"].split(":")[0]), ([], name))
+
+    def test_a_codex_turn_delivered_again_is_not_asked_again(self):
+        self.switch_on()
+        self.say(MESSAGE, "codex", turn_id="t1")
+        self.say(MESSAGE, "codex", turn_id="t1")
+        self.assertEqual(self.popen.call_count, 1)
 
     def test_a_failed_call_is_recorded_and_a_failed_start_does_not_stop_the_turn(self):
         def fail(texts, message):
