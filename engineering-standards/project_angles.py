@@ -29,6 +29,8 @@ ANGLES = {
     "sözlük": "işin ana kelimelerinin onun ağzındaki tam anlamı",
     "ses": "metnin kimin ağzından ve hangi tonda olduğu",
 }
+# No project is without these. The guide names them too, under the same test.
+CORE = ("sebep", "olmayacak", "bitti ölçüsü", "kullanan", "teslim")
 ABSENT = "bu işte yok"
 # Only a colon and a reason skip an angle; a description may begin with the same three words.
 ABSENT_LINE = re.compile(ABSENT + r"\s*(?::(.*)|\W*)")
@@ -77,6 +79,9 @@ def fault(repo, name, value, said):
             return f"{name}: {exc}."
         return ""
     if absent:
+        if name in CORE:
+            return (f"{name}: bu açı atlanamaz; projeyi bu açıdan tanımlayan cümleni ve dayandığı kullanıcı sözünü yaz, "
+                    "böyle bir sözü yoksa ona sor.")
         if re.search(r"\bsözü:\s*[\"“]", absent[1] or ""):
             return f"{name}: hem '{ABSENT}' hem kullanıcının sözü yazılmış; yalnız birini bırak."
         return "" if re.search(r"\w", absent[1] or "") else f"{name}: bu işte neden olmadığını yaz."

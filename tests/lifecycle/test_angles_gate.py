@@ -6,7 +6,7 @@ import unittest
 
 import project
 from project_runtime import load
-from project_angles import ANGLES, CURRENT
+from project_angles import ANGLES, CORE, CURRENT
 from project_inputs import UNDERSTAND
 from test_project_roles import only_own_tests
 from tests.lifecycle import test_understanding_gate
@@ -33,6 +33,8 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         listed = re.search(r"^## Açılar\n(.*?)^## ", guide, re.S | re.M)[1]
         self.assertEqual(re.findall(r"^- \*\*(.+?):\*\* (.+)$", listed, re.M), list(ANGLES.items()))
         self.assertEqual(len(ANGLES), 15)
+        self.assertEqual(re.search(r"Atlanamayan açılar: (.+?)\.", listed)[1].split(", "), [*CORE, CURRENT])
+        self.assertLessEqual(set(CORE), set(ANGLES))
 
     def test_the_section_must_be_there_once(self):
         self.decision.write_text("Özet göstersin.\n", encoding="utf-8")
@@ -155,6 +157,15 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         self.assertNotIn("Bu işte yok", self.begin("tahmin"))
         self.decide("Özet göstersin.")
         self.assertNotIn("Bu işte yok", self.begin("anlatim"))
+
+    def test_the_core_angles_cannot_be_left_out(self):
+        for name in CORE:
+            with self.subTest(name=name):
+                self.refused(name + ": bu açı atlanamaz.*kullanıcı sözünü yaz.*ona sor", **{name: "bu işte yok: gerek görmedim"})
+        everything = {name: "bu işte yok: x" for name in ANGLES if name != CURRENT}
+        self.refused(".*".join(name + ": bu açı atlanamaz" for name in ANGLES if name in CORE), **everything)
+        self.decide("Özet göstersin.", **{name: line for name, line in everything.items() if name not in CORE})
+        self.assertIn("Bu işte yok denen açılar: örnek, sınır, uç,", self.begin("anlatim"))
 
     def test_the_current_state_is_looked_up_and_never_asked(self):
         for instead in ("bu işte yok: yeni iş", "bu işte yok: `kararlar/ürün.md`", "bu işte yok `kararlar/ürün.md`", 'Yeni iş. Sözü: "özet gösteren"', "baktım"):
