@@ -257,6 +257,12 @@ class PlainPlan(unittest.TestCase):
         self.assertNotIn("Tek dükkân.", plain)
         self.assertIn("Kullanıcının kararları: kararlar/urun.md.", plain)  # Named even when the job cites no decision itself.
 
+    def test_no_job_may_own_a_decision_or_its_archive(self):
+        for name in ("Kararlar/urun.md", "proje/karar-arsivi/x-urun.md"):
+            self.write("proje/isler/02_rapor.md", SECOND.replace("- `rapor.js`", f"- `rapor.js`\n- `{name}`"))
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Yazar listesinde olamaz: " + name):
+                plan_files.compile_plan(self.repo)
+
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "hassas: evet\nzorluk: zor"))
         plan_files.compile_plan(self.repo)

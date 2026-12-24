@@ -12,7 +12,7 @@ import sys
 
 from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
-from project_inputs import archive_decisions, renew_decisions, researching, write_json
+from project_inputs import ARCHIVE, archive_decisions, renew_decisions, researching, write_json
 from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
                           read_json, registry, saved_paths, sha_file, source_path)
 
@@ -390,6 +390,11 @@ def build(repo, state):
     if not built:
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
+    kept = {name.casefold() for name in decisions}
+    for key, row in rows.items():
+        taken = [name for name in row["sahiplik"] if name.casefold() in kept or name.casefold().startswith(ARCHIVE + "/")]
+        if taken and old.get(key, {}).get("durum") != "tamamlandi":  # A finished job writes nothing any more.
+            raise ValueError(f"{row['spec']}: karar belgesi veya arşivi bir işin Yazar listesinde olamaz: {', '.join(taken)}")
     if researching(state):
         sources = research(plan)[1]
         from_map(repo, state, sources)
