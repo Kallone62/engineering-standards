@@ -469,11 +469,13 @@ class PlanningTurn(policy.ProjectApprovals):
         def cut():
             self.decision.write_text("yarım", encoding="utf-8")
             raise stop
-        for stop in (goal.BudgetExhausted("süre"), goal.TurnInterrupted("kesildi")):
+        # After an interruption the planner's processes may still be writing, so a later text is nobody's for sure either.
+        for stop, later in ((goal.BudgetExhausted("süre"), "oturum dışında"), (goal.TurnInterrupted("kesildi"), "belirsiz")):
             with self.subTest(type(stop).__name__):
                 self.reacted(feedback="Tek satır olsun.", text=None, also=cut)
+                self.decision.write_text("sonradan", encoding="utf-8")
                 self.assertEqual(self.reacted("run", "--confirm-idle", text="tam " + type(stop).__name__), "ready")
-                self.assertEqual(self.times(), ["tur başında", "belirsiz"])
+                self.assertEqual(self.times(), ["tur başında", "belirsiz", later])
 
     def test_raw_feedback_changed_while_no_turn_was_open_is_not_taken_for_the_original(self):
         self.assertEqual(self.start(), "ready")
