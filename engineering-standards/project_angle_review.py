@@ -15,12 +15,12 @@ import owner_words
 import project_angles
 import usage_limits
 from project_inputs import understanding
+from review_session import READER_ORDER, TimedOut
 
 VERDICTS = "acilar_denetim"  # In the owner's record: the accepted requests, and the reason of each refused row.
 CHANGED = "Açılar bölümü geri anlatım onayından sonra değişti; geri anlatım yeniden yapılır. "
 UNREAD = "Açılar bölümünü bağımsız denetçi kabul etmiş değil; geri anlatım yeniden yapılır. "
 SECONDS = 300
-HARNESSES = ("claude", "codex")
 FINE, UNRELATED, UNFOUNDED, WRONG_REASON = "uygun", "ilgisiz", "dayanaksiz", "gecersiz_neden"
 MEANING = {UNRELATED: "söz bu açı hakkında değil", UNFOUNDED: "tanım bu sözden çıkmıyor",
            WRONG_REASON: f"'{project_angles.ABSENT}' nedeni bu projede geçersiz"}
@@ -109,28 +109,36 @@ class AllClosed(ValueError):
         self.opens = opens
 
 
+def read_with(harness, executable, prompt, answer_schema, system):
+    if harness == "codex":
+        return assurance.codex_call(executable, system + "\n\n" + prompt, answer_schema, timeout=SECONDS, tools=False)
+    call = assurance.claude_call if harness == "claude" else assurance.agy_call
+    return call(executable, prompt, answer_schema, timeout=SECONDS, system=system)
+
+
 def ask(repo, prompt, answer_schema, system=SYSTEM):
-    """One fresh session without commands or web: Claude, or Codex while Claude's subscription is full or it is not installed."""
-    closed, resets = [], []
-    for harness in HARNESSES:
+    """One fresh session without commands or web, in the first tool that is installed, open and answers."""
+    closed, resets, failed = [], [], []
+    for harness in READER_ORDER:
         try:
             executable = goal.native_path(harness)
         except (OSError, ValueError):
             closed.append(f"{harness} kurulu değil")
             continue
-        # Codex measures its windows in every session; Claude says that it is full only when it refuses one.
-        reset, started = usage_limits.full_until("codex", repo, 0) if harness == "codex" else 0, time.time()
+        # The others can be asked beforehand; Claude says that it is full only when it refuses a session.
+        reset, started = 0 if harness == "claude" else usage_limits.full_until(harness, repo, 0), time.time()
         if not reset:
             try:
-                if harness == "claude":
-                    return assurance.claude_call(executable, prompt, answer_schema, timeout=SECONDS, system=system)
-                return assurance.codex_call(executable, system + "\n\n" + prompt, answer_schema, timeout=SECONDS, tools=False)
-            except (OSError, ValueError):
+                return read_with(harness, executable, prompt, answer_schema, system)
+            except (OSError, ValueError) as exc:
                 reset = usage_limits.full_until(harness, repo, started)
                 if not reset:
-                    raise
+                    failed.append(exc)
+                    continue
         resets.append((reset, harness))
         closed.append(f"{harness} limiti {time.strftime('%d.%m %H:%M', time.localtime(reset))} açılıyor")
+    if failed:  # A reading that was cut off can be repeated with less text, so that is what the caller must hear.
+        raise next((exc for exc in failed if isinstance(exc, TimedOut)), failed[-1])
     raise AllClosed(closed, min(resets, default=None))
 
 

@@ -18,7 +18,65 @@ CLOSED = ("features.apps=false", "features.plugins=false", "features.browser_use
           "sandbox_workspace_write.exclude_slash_tmp=true")
 
 
+PATHS = {"claude": "claude.exe", "codex": "codex.exe"}
+
+
 class Limits(Desk):
+    def broken(self, folder):
+        raise ValueError("oturum kapalı")
+
+    def test_antigravity_goes_first_and_one_that_is_full_missing_or_broken_gives_way(self):
+        three = {**PATHS, "antigravity": "antigravity.exe"}
+        for hours, paths, steps, asked in (
+                ({}, three, [self.work], ["antigravity"]),
+                ({}, PATHS, [self.work], ["claude"]),
+                ({"antigravity": 1}, three, [self.work], ["claude"]),
+                ({"antigravity": 1, "claude": 1}, three, [self.work], ["codex"]),
+                ({}, three, [self.broken, self.work], ["antigravity", "claude"]),
+                ({}, three, [self.broken, self.broken, self.work], ["antigravity", "claude", "codex"]),
+                ({"claude": 1}, three, [self.broken, self.work], ["antigravity", "codex"]),
+                # A tool that cannot write an acceptable map is no use either, and leaves nothing to the next.
+                ({}, three, [lambda folder: None, lambda folder: None, self.work], ["antigravity", "antigravity", "claude"]),
+                ({}, three, [lambda folder: self.write("AGENTS.md", "x", folder), self.work], ["antigravity", "claude"])):
+            with self.subTest(hours=hours, asked=asked):
+                self.agents.clear()
+                self.state.pop("harita", None)
+                self.full(**hours)
+                self.gather(*steps, paths=paths)
+                self.assertEqual([name for name, _ in self.agents], asked)
+                self.assertIn("harita", self.state)
+
+    def test_when_every_tool_fails_the_reason_is_said_and_nothing_comes(self):
+        self.full()
+        with self.assertRaisesRegex(ValueError, "Araştırma oturumu tamamlanmadı: oturum kapalı"):
+            self.gather(self.broken, self.broken, self.broken, paths={**PATHS, "antigravity": "antigravity.exe"})
+        self.nothing_came()
+
+    def test_antigravity_may_run_the_engine_commands_and_nothing_else(self):
+        fetch = '& "C:/Program Files (x86)/py/python.exe" -B "m.py" "C:/gecici"'
+        with patch.object(research.assurance, "agy_call", return_value={"not": ""}) as call:
+            research.session(("antigravity", "gemini"), "agy", "yönerge", "istek", self.repo, 9, fetch)
+        given = call.call_args.kwargs
+        self.assertEqual((given["system"], given["folder"], given["writes"], given["timeout"]), ("yönerge", self.repo, MAP, 9))
+        allowed = lambda line: not review_session.agy_refusal({"name": "run_command", "args": {"CommandLine": line}}, self.repo, MAP, given["commands"])
+        for rest in (" https://github.com/a/b/archive/HEAD.zip b", ' "https://example.com/a.html" "b/a.html"', " --bak b", " --bak b/src toplam"):
+            self.assertTrue(allowed(fetch + rest), rest)
+        for line in ("whoami", fetch, *(fetch + rest for rest in (
+                " http://a.com b", " https://a.com b; whoami", " https://a.com b | x", " https://a.com/$(whoami) b", " https://a.com `b",
+                " https://a.com (whoami)", " https://a.com b\nwhoami", " --bak b (whoami)", " --bak b & whoami"))):
+            self.assertFalse(allowed(line), line)
+
+    def test_the_sources_can_be_listed_and_searched_with_line_numbers(self):
+        self.write(SOURCES + "/kasa/a.js", "bir\nToplam iki\n")
+        self.write(SOURCES + "/kasa/alt/b.js", "yok\n")
+        with patch("builtins.print") as said:
+            research.look(self.repo, "--bak", "kasa")
+            research.look(self.repo, "--bak", "kasa", "toplam")
+        self.assertEqual([call.args[0] for call in said.call_args_list],
+                         [SOURCES + "/kasa/a.js", SOURCES + "/kasa/alt/b.js", SOURCES + "/kasa/a.js:2: Toplam iki"])
+        with self.assertRaises(ValueError):
+            research.look(self.repo, "--bak", "../../..")
+
     def test_codex_writes_only_in_its_folder_and_leaves_a_record_for_the_limit_reader(self):
         calls = []
 
@@ -60,12 +118,13 @@ class Limits(Desk):
                               ({"claude": 2, "codex": 1}, "codex"), ({"claude": -1}, "claude")):
             with self.subTest(hours):
                 self.full(**hours)
-                self.assertEqual(research.researcher(self.repo, self.state)[0], chosen)
+                self.assertEqual(research.researcher(self.repo, self.state, PATHS)[0], chosen)
         for hours in ({"claude": 1}, {"claude": 2, "codex": 1}):
             self.full(**hours)
             del self.state["orchestrator"]  # The user kept the project on Claude alone.
             with patch.object(research, "note_limit") as noted:
-                self.assertEqual(research.researcher(self.repo, self.state)[0], "claude")
+                self.assertEqual(research.researcher(self.repo, self.state, {**PATHS, "antigravity": "agy.exe"})[0], "claude")
+                self.assertIsNone(research.researcher(self.repo, self.state, PATHS, ["claude"]))
             noted.assert_not_called()
 
         def note(state, harness, repo, since):
@@ -73,7 +132,7 @@ class Limits(Desk):
             return True
         self.full(claude=3)
         with patch.object(research, "note_limit", side_effect=note):  # Codex turns out to be full as well.
-            self.assertEqual(research.researcher(self.repo, self.state)[0], "codex")
+            self.assertEqual(research.researcher(self.repo, self.state, PATHS)[0], "codex")
         self.assertIn("codex", self.state["limitler"])
 
     def test_on_codex_the_result_passes_the_same_checks(self):
@@ -114,7 +173,7 @@ class Limits(Desk):
                 self.gather(*steps)
         self.full()
         with self.assertRaisesRegex(ValueError, "yeniden dener. Araştırmasız") as plain:
-            self.gather(broken)
+            self.gather(broken, broken)
         self.assertNotIn("açılıyor", str(plain.exception))
 
     def test_a_map_that_is_a_link_is_not_followed(self):

@@ -56,7 +56,7 @@ class Desk(unittest.TestCase):
             self.write(name, body, folder)
         self.write(MAP, text, folder)
 
-    def gather(self, *steps):
+    def gather(self, *steps, paths=None):
         """Each step is what one session does in its folder."""
         steps = list(steps)
 
@@ -69,7 +69,7 @@ class Desk(unittest.TestCase):
             steps.pop(0)(folder)
             return {"not": "kısa not"}
         with patch.object(research, "session", side_effect=session):
-            research.gather(self.repo, self.repo, self.state, {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
+            research.gather(self.repo, self.repo, self.state, paths or {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
                             lambda *args: self.stored.append(dict(args[2])))
         self.assertLessEqual(max(self.limits), 30)  # Half of the minute; the plan needs the rest.
         self.assertEqual(steps, [])

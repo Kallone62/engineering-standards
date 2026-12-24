@@ -395,7 +395,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
                 check_tool(state, harness)
-                tool = researcher(repo, state)[0]
+                tool = researcher(repo, state, paths)[0]
                 if state.get("limitler", {}).get(tool, 0) > time.time():
                     print(f"Araştırma {tool.capitalize()} limitini bekliyor.", NO_RESEARCH, flush=True)
                 waited, reason = wait_for_limit(root, repo, state, tool, store)

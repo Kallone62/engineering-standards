@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -73,6 +75,22 @@ class Limits(unittest.TestCase):
         self.assertEqual(usage_limits.full_until("codex", self.repo, 0), self.now + HOUR)
         self.codex(81, self.now + HOUR, "2026-12-22T11")
         self.assertEqual(usage_limits.full_until("codex", self.repo, 0), 0)
+
+    def test_antigravity_is_asked_and_only_a_full_gemini_window_counts(self):
+        def answer(*buckets):
+            rows = [{"id": name, "remaining_fraction": left, "reset_time": "2099-01-01T00:00:00Z"} for name, left in buckets]
+            return json.dumps({"command": {"data": {"groups": [{"buckets": rows}]}}}).encode()
+        opens = datetime(2099, 1, 1, tzinfo=timezone.utc).timestamp()
+        with patch.object(usage_limits.shutil, "which", return_value="agy"), patch.object(usage_limits.subprocess, "run") as run:
+            for said, expected in ((answer(("gemini-weekly", 1), ("gemini-5h", .4)), 0), (answer(("gemini-weekly", 1), ("gemini-5h", 0)), opens),
+                                   (answer(("gemini-5h", 1), ("3p-5h", 0)), 0), (b"", 0), (b'{"command": null}', 0)):
+                run.return_value = subprocess.CompletedProcess([], 0, said, b"")
+                self.assertEqual(usage_limits.full_until("antigravity", self.repo, 0), expected)
+            self.assertNotEqual(run.call_args.kwargs["env"]["USERPROFILE"], str(Path.home()))
+            run.side_effect = subprocess.TimeoutExpired("agy", 1)
+            self.assertEqual(usage_limits.full_until("antigravity", self.repo, 0), 0)
+        with patch.object(usage_limits.shutil, "which", return_value=None):
+            self.assertEqual(usage_limits.full_until("antigravity", self.repo, 0), 0)
 
     def test_a_full_tool_hands_the_job_to_its_equal_but_a_chosen_single_tool_is_kept(self):
         row = {"zorluk": "kolay", "yapan": "sonnet"}
