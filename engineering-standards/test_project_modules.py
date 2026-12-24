@@ -1,16 +1,18 @@
 """How long a source file may be is no rule of the engine; whether the next agent finds its way in it is the reviewer's question."""
 import json
+from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
 import assurance
 import goal
 import goal_roles
-from goal_roles import JOB, REVIEWER, WORKER, asked
+from goal_roles import JOB, REVIEWER, REVIEWER_ONLY, WORKER, asked
 from project_inputs import setup_definition
 from project_plan import queue_rows
 from project_repairs import definition, reconcile
-from review_findings import open_findings
+from review_findings import open_findings, refuse_answers
 from test_project import LOCATIONS, PRODUCT, ProjectRun as Base
 from test_project_roles import only_own_tests
 import test_project_workers
@@ -69,6 +71,41 @@ class ReviewerAnswers(unittest.TestCase):
         exc = self.refused(self.answer("fail", verdict="insufficient", blocking_reason="Test yok."))
         self.assertEqual((exc.verdict, exc.blocking_reason.startswith("Test yok. Cevap hayır")), ("insufficient", True))
 
+    def test_a_question_to_the_orchestrator_is_not_the_finding(self):
+        question = {"criterion": KEY, "lens": "quality", "kind": "question", "description": "Böyle mi istemiştik?", "evidence": "kayıt"}
+        exc = self.refused(self.answer("fail", finding_review={"new": [question], "prior": {}}))
+        self.assertEqual([item["kind"] for item in exc.finding_review["new"]], ["question", "finding"])
+
+    def test_an_answer_that_could_not_be_established_is_no_refusal(self):
+        result = self.review(self.answer("insufficient"))
+        self.assertEqual((result["goal_results"][KEY]["status"], result["finding_review"]["new"]), ("insufficient", []))
+
+    def test_only_a_question_the_goal_asked_can_refuse(self):
+        request, answer = self.request(), self.answer("fail", finding_review={"new": [], "prior": []})
+        del request["goal_review"]["acceptance_criteria"][KEY]  # A goal approved before the question existed.
+        before = json.dumps(answer)
+        refuse_answers(answer, request, asked(REVIEWER))
+        self.assertEqual(json.dumps(answer), before)
+
+    def external(self, **changed):
+        """The approved Python reviewer says no under a passing verdict."""
+        request = self.request()
+        key = assurance.digest(json.dumps(request, sort_keys=True, ensure_ascii=True).encode())
+        reply = {"request_sha256": key, **self.answer("fail", finding_review={"new": [], "prior": []}), **changed}
+        done = subprocess.CompletedProcess([], 0, json.dumps(reply).encode(), b"")
+        with patch.object(assurance, "reviewer_path", return_value=Path("reviewer.py")), \
+                patch.object(assurance.subprocess, "run", return_value=done), self.assertRaises(ValueError) as raised:
+            assurance.review(Path("/urun"), {"reviewer": {"path": "reviewer.py"}}, request)
+        return raised.exception
+
+    def test_a_no_from_an_external_reviewer_refuses_too_but_only_for_this_request(self):
+        exc = self.external()
+        self.assertIsInstance(exc, assurance.ReviewRejected)
+        self.assertEqual([item["criterion"] for item in exc.finding_review["new"]], [KEY])
+        # An answer to another request is not even read.
+        exc = self.external(request_sha256="b" * 64, finding_review="bozuk")
+        self.assertEqual(str(exc), "Independent reviewer did not pass this exact request")
+
     def test_an_ordinary_criterion_still_leaves_an_increment(self):
         answer = self.answer("pass")
         answer["goal_results"]["ozet"]["status"] = "fail"
@@ -109,6 +146,7 @@ class JobBeginning(Base):
             spec = definition(self.repo, row, LOCATIONS)
             self.assertEqual(spec["acceptance_criteria"][KEY], QUESTION)
             self.assertNotIn("dosya_bolme", spec["acceptance_criteria"])
+            self.assertIn(REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.", spec["constraints"])
             self.assertIn(QUESTION, goal.prompt_for({"spec": spec, "history": [], "attempt": "a", "prompt_format": 4, "role": JOB}))
             request = {"required": ["independent"], "project": "/urun", "goal_review": {"finding_protocol": 1, "open_findings": [], **spec}}
             with patch.object(assurance, "claude_call", side_effect=KeyboardInterrupt) as call, self.assertRaises(KeyboardInterrupt):
