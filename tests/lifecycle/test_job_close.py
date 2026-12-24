@@ -86,6 +86,10 @@ class JobClose(LifecycleFixture):
         for text in ("Independent verifier, not author", "Managed goal:", PRIOR_RULES, "v2 yaz", "app.txt v2", "decisions.md"):
             self.assertIn(text, prompt)
         self.assertIn("Alan\\u0131 koru", prompt)
+        # Codex loads a startup file that names the long documents.
+        self.assertIn("do not open further shared principle documents that a startup file names", prompt)
+        self.assertIn("which evidence, independent of the author's word, shows that the required behavior really holds? "
+                      "A check that did not run, was empty or was skipped is no evidence.", prompt)
 
     def test_the_reviewer_of_a_job_reads_no_long_principles(self):
         self.assert_short(self.reviewer_prompt(role="is"))
