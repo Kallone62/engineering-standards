@@ -11,7 +11,7 @@ import time
 import tracemalloc
 import unittest
 from unittest.mock import patch
-from urllib.request import HTTPSHandler
+from urllib.request import AbstractHTTPHandler, HTTPSHandler
 from urllib.response import addinfourl
 import zipfile
 
@@ -331,6 +331,25 @@ class Download(unittest.TestCase):
         self.enterContext(patch.object(research.socket, "getaddrinfo",
                                        side_effect=lambda host, port, **_: [(0, 0, 0, "", (self.names.get(host, "93.184.216.34"), port))]))
         self.said = self.enterContext(patch("builtins.print"))
+
+    def test_a_connection_goes_only_to_an_address_checked_just_now(self):
+        with patch.object(research.socket, "create_connection", return_value="hat") as made:
+            self.assertEqual(research.reach(("ornek.org", 443), 60, None), "hat")
+        made.assert_called_once_with(("93.184.216.34", 443), 60, None)
+        self.names["ornek.org"] = "127.0.0.1"  # The name was pointed elsewhere after the address was first checked.
+        with patch.object(research.socket, "create_connection") as made, \
+                self.assertRaisesRegex(ValueError, "yerel ağ adresi indirilmez: ornek.org"):
+            research.reach(("ornek.org", 443))
+        made.assert_not_called()
+
+        class Link:
+            def __init__(self, host):
+                self.host = host
+        with patch.object(AbstractHTTPHandler, "do_open", side_effect=lambda factory, request: factory("ornek.org")):
+            self.assertIs(research.Pinned().do_open(Link, None)._create_connection, research.reach)
+        with patch.object(research, "build_opener", wraps=research.build_opener) as built:
+            self.get(b"x")
+        self.assertTrue(any(isinstance(handler, research.Pinned) for handler in built.call_args.args))
 
     def answer(self, request):
         self.asked.append(request.full_url)

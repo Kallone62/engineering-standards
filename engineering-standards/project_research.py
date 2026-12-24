@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 import zipfile
 import zlib
 
@@ -37,16 +37,41 @@ WAY_OUT = "Aynı run komutu araştırmayı yeniden dener. " + NO_RESEARCH
 NAT64 = ipaddress.ip_network("64:ff9b::/96")  # The last four bytes are an ordinary address behind a translator.
 
 
+def checked(host, port):
+    """The addresses of a name, refused if any of them leads anywhere but the open web."""
+    found = [place[0] for *_, place in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+    for ip in map(ipaddress.ip_address, found):
+        ip = ipaddress.ip_address(int(ip) & 0xffffffff) if ip in NAT64 else ip
+        if not ip.is_global or ip.is_multicast:
+            raise ValueError(f"yerel ağ adresi indirilmez: {host}")
+    return found
+
+
 def public(address):
     """Refuse an address that leads anywhere but the open web; the certificate then ties the name to its server."""
     parts = urlsplit(address)
     if parts.scheme != "https" or not parts.hostname:
         raise ValueError("yalnız https:// adresi indirilir")
-    for *_, place in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM):
-        ip = ipaddress.ip_address(place[0])
-        ip = ipaddress.ip_address(int(ip) & 0xffffffff) if ip in NAT64 else ip
-        if not ip.is_global or ip.is_multicast:
-            raise ValueError(f"yerel ağ adresi indirilmez: {parts.hostname}")
+    checked(parts.hostname, parts.port or 443)
+
+
+def reach(place, *rest):
+    """Connect to a name through an address checked just now, so the name cannot be pointed elsewhere in between."""
+    for ip in checked(*place):
+        try:
+            return socket.create_connection((ip, place[1]), *rest)
+        except OSError as exc:
+            failed = exc
+    raise failed
+
+
+class Pinned(HTTPSHandler):
+    def do_open(self, connection, request, **options):
+        def pinned(host, **given):
+            link = connection(host, **given)
+            link._create_connection = reach
+            return link
+        return super().do_open(pinned, request, **options)
 
 
 class Redirects(HTTPRedirectHandler):
@@ -105,7 +130,9 @@ def download(folder, address, name):
                 saved.pop(key).unlink(missing_ok=True)
             skipped.append(entry)
     with tempfile.TemporaryFile() as data:
-        with build_opener(Redirects()).open(Request(address, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:
+        # The address comes from the command line on purpose: it is https only, has no query, and every connection
+        # goes to an address checked to be on the open web.
+        with build_opener(Redirects(), Pinned()).open(Request(address, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:  # NOSONAR
             shutil.copyfileobj(response, data)
         if zipfile.is_zipfile(data):
             try:
