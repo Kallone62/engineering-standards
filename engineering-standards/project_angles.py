@@ -6,8 +6,8 @@ owner's own words; an angle that does not apply says why, and the current state 
 import re
 
 import owner_words
-import plan_files
 from project_inputs import project_file, sources
+from project_plan import markdown_heading, markdown_lines
 
 TITLE = "Açılar"
 CURRENT = "güncel durum"
@@ -30,17 +30,45 @@ ANGLES = {
     "ses": "metnin kimin ağzından ve hangi tonda olduğu",
 }
 ABSENT = "bu işte yok"
-ABSENT_LINE = re.compile(ABSENT + r"\b\W*(.*)", re.I)
+# Only a colon and a reason skip an angle; a description may begin with the same three words.
+ABSENT_LINE = re.compile(ABSENT + r"\s*(?::(.*)|\W*)")
 FORMAT = (f"Her açı '## {TITLE}' bölümünde bir satırdır: '- açı: projenin o açıdan tanımı. Sözü: \"kullanıcının birebir sözü\"', "
-          f"'- açı: {ABSENT}: nedeni' veya '- {CURRENT}: `baktığın dosya`'.")
+          f"'- açı: {ABSENT}: nedeni' veya '- {CURRENT}: `baktığın dosya`'. Uzun satır alt satırda "
+          "girintiyle sürer.")
+
+
+def items(text):
+    """The list items of every section with this title. Only indented lines continue an item; code blocks hold none."""
+    found, open_item = [], False
+    for line, outside in markdown_lines(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
+        heading = markdown_heading(line) if outside else None
+        if heading and heading[0] <= 2:
+            if inside := heading[1] == TITLE:
+                found.append([])
+        elif not found or not inside:
+            continue
+        elif outside and (item := re.match(r"[-*] +(.*)", line)):
+            found[-1].append(item[1].strip())
+            open_item = True
+            continue
+        elif outside and open_item and line[:1].isspace() and line.strip():
+            found[-1][-1] += " " + line.strip()
+            continue
+        open_item = False
+    return found
+
+
+def skipped(value):
+    """The match when the line says that the angle does not apply; its first group is the reason."""
+    return ABSENT_LINE.fullmatch(owner_words.plain(value))
 
 
 def fault(repo, name, value, said):
     """What is wrong with one line; empty when it stands on what it claims."""
-    absent = ABSENT_LINE.fullmatch(value)
+    absent = skipped(value)
     if name == CURRENT:
         files = re.findall(r"`([^`]+)`", value)
-        if absent or not files:
+        if owner_words.plain(value).startswith(ABSENT) or not files:
             return f"{name}: kullanıcıya sorulmaz ve atlanmaz; kendin bak, baktığın dosyaların proje içindeki yollarını `yol` biçiminde yaz."
         try:
             for file in files:
@@ -49,8 +77,10 @@ def fault(repo, name, value, said):
             return f"{name}: {exc}."
         return ""
     if absent:
-        return "" if absent[1] else f"{name}: bu işte neden olmadığını yaz."
-    found = re.fullmatch(r"(.*?)\s*\bSözü:\s*[\"“](.*)[\"”]", value)
+        if re.search(r"\bsözü:\s*[\"“]", absent[1] or ""):
+            return f"{name}: hem '{ABSENT}' hem kullanıcının sözü yazılmış; yalnız birini bırak."
+        return "" if re.search(r"\w", absent[1] or "") else f"{name}: bu işte neden olmadığını yaz."
+    found = re.fullmatch(r"(.*?)\s*\bSözü:\s*[\"“](.*)[\"”][\s.…!?,;]*", value)
     if not found:
         return f"{name}: satırın biçimi tanınmadı."
     description, quote = (owner_words.plain(owner_words.without_secrets(text)).strip(" .…!?,;\"'“”") for text in found.groups())
@@ -68,16 +98,17 @@ def fault(repo, name, value, said):
 
 def described(repo, decisions, words):
     """The line of every angle, or a refusal that names everything still to be done."""
-    texts = [re.sub(r"<!--.*?-->", "", item.read_text(encoding="utf-8-sig"), flags=re.S) for item in sources(decisions)]
-    found = [parts[TITLE] for parts in map(plan_files.sections, texts) if TITLE in parts]
+    found = [section for item in sources(decisions) for section in items(item.read_text(encoding="utf-8-sig"))]
     if len(found) != 1:
-        raise ValueError(f"'## {TITLE}' bölümü karar belgelerinin " + ("yalnız birinde olmalı. " if found else "hiçbirinde yok. ")
+        raise ValueError(f"'## {TITLE}' bölümü karar belgelerinin " + ("yalnız birinde ve bir kez olmalı. " if found else "hiçbirinde yok. ")
                          + "Açılar: " + ", ".join(ANGLES) + ". " + FORMAT)
     said = [owner_words.plain(owner_words.typed(text)) for file in words for _, text in owner_words.messages(file)]
     names = {owner_words.plain(name): name for name in ANGLES}
     rows, faults = {}, []
-    for item in plan_files.bullets(found[0]):
+    for item in found[0]:
         label, _, value = item.partition(":")
+        if label.startswith("**"):  # The guide lists the angles in bold; the colon may be inside.
+            label, value = label.strip("*"), value.removeprefix("**")
         name = names.get(owner_words.plain(label))
         if name is None or name in rows:
             faults.append(f"{label}: " + ("tanınmayan açı." if name is None else "birden fazla satır."))
@@ -92,4 +123,4 @@ def described(repo, decisions, words):
 
 
 def absent(rows):
-    return [name for name, value in rows.items() if ABSENT_LINE.fullmatch(value)]
+    return [name for name, value in rows.items() if skipped(value)]

@@ -5,6 +5,7 @@ import re
 import unittest
 
 import project
+from project_runtime import load
 from project_angles import ANGLES, CURRENT
 from project_inputs import UNDERSTAND
 from test_project_roles import only_own_tests
@@ -44,8 +45,41 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         self.decide("Özet göstersin.")
         other = self.decision.with_name("ek.md")
         other.write_text(self.decision.read_text(encoding="utf-8"), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "yalnız birinde olmalı"):
+        with self.assertRaisesRegex(ValueError, "yalnız birinde ve bir kez olmalı"):
             self.begin("anlatim", other)
+        self.decision.write_text(self.decision.read_text(encoding="utf-8") * 2, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "bir kez olmalı"):
+            self.begin("anlatim")
+
+    def test_only_its_own_list_item_describes_an_angle(self):
+        written = lambda: self.decision.read_text(encoding="utf-8")
+        for after in ("\nBu bölüm sohbetten çıktı.\n", "Bitişik not.\n", "\n---\n", "\n### Notlar\nmetin\n", "\n```\n- renk: koyu\n```\n",
+                      "\n    Girintili not.\n", "\n# Diğer\n- madde\n"):
+            with self.subTest(after=after):
+                self.decide("Özet göstersin.")
+                self.decision.write_text(written() + after, encoding="utf-8")
+                self.begin("anlatim")
+        self.decide("Özet göstersin.", ses="bu işte yok:")
+        self.decision.write_text(written() + "\nBu paragraf neden değil.\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "ses: bu işte neden olmadığını yaz"):
+            self.begin("anlatim")
+        self.decide("Özet göstersin.", **{CURRENT: None})
+        self.decision.write_text(written() + "- güncel durum: `kararlar/ürün.md`\n\nNot: `npm run dev` ile çalışır.\n", encoding="utf-8")
+        self.begin("anlatim")
+        self.decide("Özet göstersin.")
+        self.decision.write_text(written().replace("## Açılar\n", "## Açılar\n```\n") + "```\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Eksik açılar: sebep, .*, ses\\."):
+            self.begin("anlatim")
+
+    def test_easy_ways_to_write_a_line_are_accepted(self):
+        for line in ('Sade. Sözü: "özet gösteren".', 'Sade ve\n  kısa. Sözü:\n  "özet\n\tgösteren"', "Sade. Sözü: “özet gösteren”"):
+            with self.subTest(line=line):
+                self.decide("Özet göstersin.", ses=line)
+                self.begin("anlatim")
+        for label in ("**ses:**", "**ses**:"):
+            self.decide("Özet göstersin.", ses="bu işte yok: metin yok")
+            self.decision.write_text(self.decision.read_text(encoding="utf-8").replace("- ses:", "- " + label), encoding="utf-8")
+            self.assertIn("denen açılar: ses.", self.begin("anlatim"))
 
     def test_missing_unknown_and_repeated_angles_are_named(self):
         self.refused("Eksik açılar: sebep, ses\\.", sebep=None, ses=None)
@@ -75,6 +109,26 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         self.understood()
         self.assertTrue(self.init())
 
+    def test_a_quote_with_a_masked_secret_is_still_found(self):
+        self.say("panel şifre: Gizli123 olsun")
+        self.decide("Özet göstersin.", olgu='Paneli o açar. Sözü: "panel şifre: Gizli123 olsun"')
+        self.begin("anlatim")
+
+    def test_the_projects_own_words_count_when_the_conversation_is_elsewhere(self):
+        chat = self.base / "sohbet"
+        chat.mkdir()
+        self.say("yeni proje konuşalım", cwd=chat)
+        self.begin("anlatim", "--conversation", chat)  # Every quote was written in the project folder.
+
+    def test_every_named_conversation_may_answer_the_prototype(self):
+        chat = self.base / "sohbet"
+        chat.mkdir()
+        self.say("yeni proje konuşalım", cwd=chat)
+        self.begin("anlatim", "--conversation", chat)
+        self.understood()  # Told again from the project folder alone.
+        self.assertTrue(self.init())
+        self.assertEqual(set(load(self.root, self.repo)["soz_dosyalari"].values()), {str(self.repo), str(chat)})
+
     def test_words_from_every_named_conversation_count_together(self):
         first, second = self.base / "sohbet", self.base / "öbür"
         for folder, text in ((first, "abi gibi konuşsun"), (second, "yalnız telefondan bakıyorlar")):
@@ -90,6 +144,8 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
     def test_an_angle_that_does_not_apply_needs_a_reason_and_is_said_aloud(self):
         for empty in ("bu işte yok", "bu işte yok: ", "Bu işte yok: ..."):
             self.refused("ses: bu işte neden olmadığını yaz", ses=empty)
+        self.refused("ses: hem 'bu işte yok' hem", ses='bu işte yok: metin yok. Sözü: "uydurma bir söz"')
+        self.refused("ses: bu söz", ses='Bu işte yok edilecek veri olmayacak. Sözü: "uydurma bir söz"')
         self.decide("Özet göstersin.", ses="bu işte yok: gösterilen metin yok", uç="bu işte yok: iç araç")
         shown = self.begin("anlatim")
         self.assertIn("Bu işte yok denen açılar: uç, ses.", shown)
@@ -101,7 +157,7 @@ class AnglesGate(test_understanding_gate.UnderstandingGate):
         self.assertNotIn("Bu işte yok", self.begin("anlatim"))
 
     def test_the_current_state_is_looked_up_and_never_asked(self):
-        for instead in ("bu işte yok: yeni iş", 'Yeni iş. Sözü: "özet gösteren"', "baktım"):
+        for instead in ("bu işte yok: yeni iş", "bu işte yok: `kararlar/ürün.md`", "bu işte yok `kararlar/ürün.md`", 'Yeni iş. Sözü: "özet gösteren"', "baktım"):
             self.refused("güncel durum: kullanıcıya sorulmaz", **{CURRENT: instead})
         (self.repo / "boş.md").write_text(" ", encoding="utf-8")
         for bad in ("yok.md", "boş.md", "kararlar"):
