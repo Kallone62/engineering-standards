@@ -127,7 +127,11 @@ class Reminders(unittest.TestCase):
 
     def test_it_stays_silent_without_the_owners_own_words_or_a_list(self):
         self.switch_on()
-        self.say("evet başla")
+        self.say("zemini açık yap")  # Three words; the measurement began at four.
+        for foreign in ("<system-reminder>\nbaşka bir sistem metni\n</system-reminder>\nbunu yap bakalım şimdi",
+                        "\nAnother Claude session sent a message:\nöteki oturumun uzun sözü",
+                        "önce bunu bir oku\n<pasted_content id=\"a\">\nkapanmamış uzun bir metin"):
+            self.say(foreign)
         self.say("> uzun bir alıntı satırı burada\nevet")
         for start in owner_words.AUTOMATED:
             self.say(start + " bir iki üç dört")
@@ -137,6 +141,13 @@ class Reminders(unittest.TestCase):
         owner_words.decisions_path(self.words).unlink()
         self.say(MESSAGE)
         self.popen.assert_not_called()
+
+    def test_four_words_are_enough_and_a_closed_pasted_text_is_left_out(self):
+        self.switch_on()
+        given = []
+        self.popen.side_effect = lambda argv, stdin, **options: given.append(json.loads(stdin.read())["text"])
+        self.say("<pasted_content id=\"a\">\nyapıştırılan\n</pasted_content id=\"a\">\nbunu özetle bana lütfen")
+        self.assertEqual(given, ["bunu özetle bana lütfen"])
 
     def test_a_list_without_decisions_asks_nobody(self):
         owner_words.decisions_path(self.words).write_text("# Geçerli kararlar\n", encoding="utf-8")

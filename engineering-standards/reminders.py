@@ -20,7 +20,9 @@ import owner_words
 # 45 and 29. Neither reaches the wanted 80% and 90% together, which is why the choice is only recorded.
 MODEL = "sonnet"
 AT_ONCE, BUSY = 2, "atlandı: yoğun"
-SECONDS, FEWEST_WORDS, MOST, EXCERPT = 60, 3, 5, 200
+SECONDS, SHORT, MOST, EXCERPT = 60, 3, 5, 200  # The measured messages all had more than SHORT words.
+# Not the owner's sentence, though the recorder keeps it: text of the host, and what another session sent.
+FOREIGN = ("<system-reminder>", "Another Claude session sent a message:")
 SYSTEM = (
     "Kullanıcı bir ajana mesaj yazdı. Elinde kullanıcının geçerli kararları var. Bir kararı yalnız şu iki durumda getir: mesaj "
     "bu karara ters düşüyorsa, ya da kullanıcı bu kararın konusunda yeni bir şey istiyor, öneriyor veya değiştiriyorsa. Onay, "
@@ -59,8 +61,10 @@ def start(words, harness, payload):
     words is where the message was just recorded, or None when it was not the owner's own."""
     if words is None or not switch_path(words).is_file() or not owner_words.decisions_path(words).is_file():
         return
-    text = owner_words.without_secrets(owner_words.typed(payload["lastUserInput" if harness == "antigravity" else "prompt"]))
-    if len(text.split()) < FEWEST_WORDS:
+    message = payload["lastUserInput" if harness == "antigravity" else "prompt"]
+    text = owner_words.without_secrets(owner_words.typed(message))
+    # Without its closing mark nobody can tell where a pasted text ends and the owner's words begin.
+    if len(text.split()) <= SHORT or message.lstrip().startswith(FOREIGN) or "<pasted_content" in text:
         return
     session = str(payload.get("conversationId" if harness == "antigravity" else "session_id") or "")[:8]
     with place(words.parent) as free:
