@@ -177,6 +177,10 @@ class Reading(plain.PlainPlan):
             (self.repo / f"proje/isler/{name}.md").unlink()
         self.assertEqual(review.words_reached(self.repo, self.repo, self.state, {}, None), (True, 0))
         self.reader.assert_not_called()
+        self.state["soz_denetimi"] = {"girdi": "x", "ulasmayan": []}  # A project that was read once cannot leave by losing its files.
+        (self.repo / "proje/PLAN.md").unlink()
+        with self.assertRaisesRegex(ValueError, "sonuç vermedi: Eksik proje dosyası: proje/PLAN.md"):
+            review.words_reached(self.repo, self.repo, self.state, {}, None)
 
     def test_a_word_left_out_in_free_text_does_not_take_its_document_along(self):
         self.write("proje/PLAN.md", plain.PLAN + "## Kapsam dışı\nTek kişi kullanıyor.\n- \"Hesap açılmaz.\" bir iş istemiyor.\n- `Hesap`: açılmaz\n")
@@ -287,9 +291,9 @@ class PlanningTurn(policy.ProjectApprovals):
         self.words.side_effect = lambda *args: self.lost()
         self.assertEqual(self.start("revise", "--feedback", self.write("geri.md", "Uzun olsun.\n")), "blocked")
         self.assertEqual(self.turns, ["plan"] * 3)
-        self.answers(self.words.return_value)
+        self.answers(self.lost(), self.lost(), self.words.return_value)  # The owner's words give the planner all its turns again.
         self.assertEqual(self.start("revise", "--feedback", self.write("geri.md", "Tek satır olsun.\n")), "ready")
-        self.assertIn("kullanıcı yeni söz ekledi: geri.md dosyasını oku", self.told)
+        self.assertEqual(self.turns[3:], ["plan"] * 3 + ["iş"] * 2)
 
     def test_a_planning_turn_that_is_not_finished_takes_no_new_feedback(self):
         def cut(root, repo, native, deadline):
