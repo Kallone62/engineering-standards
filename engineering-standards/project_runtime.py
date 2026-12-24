@@ -76,7 +76,7 @@ def setup_review_evidence(root, repo, binding):
                  for name, texts in earlier.items()}
         evidence["previous_decisions"] = {name: texts for name, texts in shown.items() if texts}
     if state.get("tur_disi"):
-        evidence["changed_outside_turn"] = state["tur_disi"]
+        evidence["changed_outside_turn"] = [*state["tur_disi"]]
     paths = record_paths(repo, record)
     rows, _ = queue_rows(repo, record)
     evidence["system_decisions_verified"] = {

@@ -90,6 +90,14 @@ def sha_file(path, *, prefix=None):
     return digest.hexdigest()
 
 
+def digest_as(path, known):
+    """The digest of a text file, or the known one when only its line ends differ: Git rewrites those on a checkout."""
+    data = path.read_bytes()
+    lines = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    same = (hashlib.sha256(lines.replace(b"\n", end)).hexdigest() for end in (b"\n", b"\r\n", b"\r"))
+    return known if known in same else hashlib.sha256(data).hexdigest()
+
+
 def registry(repo):
     value = read_json(repo, QUEUE)
     if not isinstance(value, dict):
@@ -138,7 +146,7 @@ def decision_rows(repo, *, verify=True, record=None):
         if key in seen:
             raise ValueError(f"Yinelenen karar yolu: {row['path']}")
         seen.add(key)
-        if verify and (not path.is_file() or sha_file(path) != row["sha256"]):
+        if verify and (not path.is_file() or digest_as(path, row["sha256"]) != row["sha256"]):
             stale.append(row["path"])
     if stale:
         raise StaleDecisions("Kararlar değişti, revise gerekir: " + ", ".join(stale))

@@ -14,7 +14,7 @@ import owner_words
 import project_angle_review
 from plan_files import JOBS, PLAN, QUESTIONS, files, split
 from project_escalation import SETUP, wait_for_limit
-from project_inputs import deciding, is_raw, remember
+from project_inputs import deciding, remember
 from project_plan import decision_rows, markdown_heading, markdown_lines, nonempty, path_in, read
 from review_session import TimedOut
 
@@ -200,7 +200,7 @@ def unread_plan(root, repo, state):
     return native if waits else None
 
 
-def replan_unread(root, repo, state, native, name, store):
+def replan_unread(root, repo, state, native, names, store):
     """The owner changes a plan nobody could read, or one that keeps losing words, instead of waiting for a verdict."""
     for turn in native["history"]:
         turn.pop("kayip_soz", None)  # The owner's new words earn the planner its full number of turns.
@@ -208,12 +208,13 @@ def replan_unread(root, repo, state, native, name, store):
     state["inputs"] = goal.json_hash(decisions)
     task = ""
     if deciding(state):
-        setup, raw = state["setup"], is_raw(next(row for row in decisions if row["path"] == name), state.get("tepkiler", []))
-        setup["kararlar"] = remember(repo, state, decisions, name)
-        if raw:
-            setup["tepkiler"] = [*dict.fromkeys([*setup["tepkiler"], name])]
-        task = "yeni sözleri karar belgesine de ekle, " if raw else "kullanıcının oraya yazdığı yeni sözleri koru, "
-    send_back(root, repo, state, native, f"Plan kabul edilmeden kullanıcı yeni söz ekledi: {name} dosyasını oku, "
+        setup = state["setup"]
+        setup["kararlar"] = remember(repo, state, decisions, names)
+        raw = [row["path"] for row in setup["kararlar"] if row["ham"] and row["path"] in names]
+        setup["tepkiler"] = [*dict.fromkeys([*setup["tepkiler"], *raw])]
+        task = (("ham geri bildirimdeki yeni sözleri karar belgesine de ekle, " if raw else "")
+                + ("kullanıcının karar belgesine yazdığı yeni sözleri koru, " if len(raw) < len(names) else ""))
+    send_back(root, repo, state, native, f"Plan kabul edilmeden kullanıcı yeni söz ekledi: {', '.join(names)} dosyasını oku, "
               + task + "planı ona göre güncelle ve project.py plan çalıştır.", "paused", store)
 
 

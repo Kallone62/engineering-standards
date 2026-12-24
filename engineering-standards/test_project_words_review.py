@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import subprocess
 import time
 import unittest
 from unittest.mock import patch
@@ -357,7 +358,7 @@ class PlanningTurn(policy.ProjectApprovals):
         self.assertEqual(self.evidence[0]["previous_decisions"], {name: [{"arsiv": kept.relative_to(self.repo).as_posix(), "zaman": "tur başında"}]})
         self.assertIn("ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?", self.definition["constraints"][0])
         criterion = self.definition["acceptance_criteria"][project_inputs.FEEDBACK_CRITERION]
-        for part in ("project_setup.feedback bu turda gelen bütün", "dosyasının kendisi sayılmaz", "önceki hâllerinin", "kendi başlığı altında", "belgenin tamamını gösteren"):
+        for part in ("project_setup.feedback bu turda gelen bütün", "dosyasının kendisi sayılmaz", "önceki hâllerinin", "'kullanıcı verdi' hâl", "kendi başlığı altında", "belgenin tamamını gösteren"):
             self.assertIn(part, criterion)
         rows = {row["path"]: row["sha256"] for row in registry(self.repo)["kararlar"]}
         self.assertEqual((len(rows), rows[name]), (2, sha_file(self.decision)))  # The raw feedback stays a decision of its own.
@@ -452,7 +453,7 @@ class PlanningTurn(policy.ProjectApprovals):
         self.decision.write_bytes(mine)
         self.answers(self.words.return_value)
         self.assertEqual(self.reacted("revise", "--feedback", self.decision), "ready")
-        self.assertIn("kullanıcının oraya yazdığı yeni sözleri koru", self.told)
+        self.assertIn("kullanıcının karar belgesine yazdığı yeni sözleri koru", self.told)
         self.assertIn(mine, self.archive())
         self.assertEqual(len(self.evidence[-1]["feedback"]), 1)  # The decision itself is no raw feedback.
         self.assertEqual(self.times(), ["tur başında", "oturum dışında"])
@@ -490,6 +491,137 @@ class PlanningTurn(policy.ProjectApprovals):
         path.write_text("Yeşil olsun.\n", encoding="utf-8")
         self.assertEqual(self.reacted("revise", "--feedback", path), "ready")  # Given again by name, it is a new reaction.
         self.assertEqual(self.evidence[-1]["feedback"], ["geri.md"])
+
+    def two_raw_files(self):
+        self.assertEqual(self.start(), "ready")
+        for number in "ab":
+            self.assertEqual(self.reacted("revise", "--feedback-text", number + " sözü.", text=number), "ready")
+        return self.raw(1), self.raw(2)
+
+    def test_several_raw_files_the_owner_changed_are_given_back_together(self):
+        first, second = self.two_raw_files()
+        first.unlink()
+        second.write_text("b düzeltildi.\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Geri bildirim dosyası yok: .*aynı adla yeniden yaz"):
+            self.reacted("revise", "--feedback", first)
+        with self.assertRaises(ValueError) as told:
+            self.reacted("revise", "--feedback", second)
+        names = [path.relative_to(self.repo).as_posix() for path in (first, second)]
+        self.assertIn(f'değişmiş veya silinmiş: {names[0]}.', str(told.exception))
+        self.assertIn(f'`revise --feedback "{second}" "{names[0]}"`', str(told.exception))  # The command that works, whole.
+        self.assertIn(f"Silinen: {names[0]}; önce aynı adla yeniden yaz", str(told.exception))
+        first.write_text("a yeniden.\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "değişmiş veya silinmiş: " + ", ".join(names)):
+            self.reacted("revise", "--feedback-text", "c sözü.")
+        self.assertEqual(self.reacted("revise", "--feedback", second, first), "ready")
+        self.assertEqual(self.evidence[-1]["feedback"], names)
+        self.assertIn(", ".join(reversed(names)), self.definition["objective"])
+        self.assertEqual(self.reacted("revise", "--feedback-text", "c sözü.", text="c"), "ready")
+
+    def test_line_ends_that_git_rewrote_change_nothing(self):
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=d", "-c", "user.email=d@d.test", *args], cwd=self.repo, check=True, capture_output=True)
+        self.decision.write_bytes(self.decision.read_bytes().replace(b"\r\n", b"\n"))
+        self.understood(self.decision)
+        first, second = self.two_raw_files()
+        git("init", "-q")
+        git("config", "core.autocrlf", "true")
+        git("add", "-A", "-f")
+        git("commit", "-qm", "x")
+
+        def checkout():
+            for path in (first, second, self.decision, *(self.repo / project_inputs.ARCHIVE).iterdir()):
+                path.unlink()
+                git("checkout", "--", path.relative_to(self.repo).as_posix())
+        before = registry(self.repo)["kararlar"]
+        checkout()
+        self.assertIn(b"\r\n", first.read_bytes())
+        self.assertEqual(self.start("run"), "ready")
+        with redirect_stdout(StringIO()):
+            self.assertEqual(project.check_command(self.repo, True, load(self.root, self.repo)), 0)
+        # The same while the planner's session is open, for the plan and for the evidence.
+        self.assertEqual(self.reacted("revise", "--feedback-text", "c sözü.", text=None, also=checkout), "ready")
+        self.assertEqual(registry(self.repo)["kararlar"][:3], before)
+        self.assertEqual(self.evidence[-1]["previous_decisions"], {})
+        self.assertNotIn("changed_outside_turn", self.evidence[-1])
+        for path, ends in ((first, b"\r"), (second, b"\n")):
+            path.write_bytes(path.read_bytes().replace(b"\r\n", ends))
+        self.assertEqual(self.reacted("revise", "--feedback-text", "d sözü.", text="d"), "ready")
+        first.write_bytes(first.read_bytes() + b"ek")
+        with self.assertRaisesRegex(ValueError, "tur dışında değişmiş"):
+            self.reacted()
+
+    def test_a_deleted_decision_is_told_plainly_and_leaves_no_trace(self):
+        self.assertEqual(self.start(), "ready")
+        text = self.decision.read_bytes()
+        self.decision.unlink()
+        with patch("builtins.print", wraps=print) as told, self.assertRaisesRegex(ValueError, "Karar belgesi silinmiş: .*Aynı adla yeniden yaz"):
+            self.reacted()
+        self.assertNotIn("bu hâliyle alındı", str(told.call_args_list))
+        self.assertNotIn("tur_disi", load(self.root, self.repo))
+        self.decision.write_bytes(text)
+        self.answers(*[TimedOut("timed out")] * 3)
+        self.assertEqual(self.reacted(text=None, also=self.decision.unlink), "blocked")
+        self.assertRegex(self.reason(), "Karar belgesi silinmiş")
+        self.decision.write_bytes(text)
+        self.assertEqual(self.reacted("run", text="yeni"), "blocked")  # Planned, but not read yet.
+        for path in (self.decision, self.raw()):
+            before = path.read_bytes()
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "Karar dosyası silinmiş: .*proje/karar-arsivi/"):
+                self.reacted()
+            self.assertIn(before, self.archive())
+            path.write_bytes(before)
+
+    def test_a_revision_that_broke_off_neither_hides_nor_invents_a_change(self):
+        self.assertEqual(self.start(), "ready")
+        before = self.decision.read_bytes()
+        for restored in (False, True):
+            with self.subTest(restored=restored):
+                self.decision.write_text(f"Elle değişti {restored}.\n", encoding="utf-8")
+                with patch.object(project, "remember", side_effect=OSError("çöktü")), self.assertRaisesRegex(OSError, "çöktü"):
+                    self.reacted()
+                if restored:
+                    self.decision.write_bytes(before)
+                self.assertEqual(self.reacted(text="son"), "ready")
+                self.assertEqual(self.evidence[-1].get("changed_outside_turn"), None if restored else [policy.fixtures.DECISION])
+                before = self.decision.read_bytes()
+
+    def test_an_open_turn_calls_nothing_changed_outside_it(self):
+        self.assertEqual(self.start(), "ready")
+        self.answers(*[TimedOut("timed out")] * 3)
+        self.assertEqual(self.reacted(), "blocked")
+        self.decision.write_text("Kullanıcı düzeltti.\n", encoding="utf-8")
+        self.answers(self.words.return_value)
+        self.assertEqual(self.reacted(text="son"), "ready")
+        self.assertNotIn("changed_outside_turn", self.evidence[-1])
+        self.assertEqual(self.times(), ["tur başında", "planlama oturumunda", "oturum dışında"])
+
+    def test_a_refused_attempt_and_a_dead_engine_leave_their_texts_marked(self):
+        self.assertEqual(self.start(), "ready")
+        drafts = ["bir", "iki"]
+
+        def refused(root, repo, native, deadline):
+            if not self.is_setup_attempt(native):
+                return self.receipt(native)
+            self.decision.write_text(drafts.pop(0), encoding="utf-8")
+            self.planned(root, repo, native, deadline)
+            self.evidence = [project.setup_review_evidence(root, repo, native)]
+            return self.receipt(native, completed=not drafts)
+        with patch.object(goal.time, "sleep"):
+            self.assertEqual(self.command("revise", "--feedback-text", "Kısa olsun.", attempt=refused)[0], "ready")
+        self.assertEqual(self.times(), ["tur başında", "planlama oturumunda"])
+
+        class Dead(BaseException):
+            pass
+
+        def die():
+            self.decision.write_text("yarım", encoding="utf-8")
+            raise Dead
+        with self.assertRaises(Dead):
+            self.reacted(text=None, also=die)
+        self.assertEqual(self.reacted("run", "--confirm-idle", text="son"), "ready")
+        self.assertEqual(self.times(), ["tur başında", "belirsiz"])
 
     def test_a_decision_changed_while_no_turn_was_open_is_taken_in_the_open(self):
         self.assertEqual(self.start(), "ready")
