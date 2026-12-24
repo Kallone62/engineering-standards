@@ -81,6 +81,18 @@ class Lanes(unittest.TestCase):
         self.assertEqual(self.calls, ["0-limit", "1-good"])
         self.assert_project_untouched()
 
+    def test_a_name_longer_than_windows_allows_reaches_the_worker(self):
+        name = "/".join(("k" * 120, "m" * 120 + ".txt"))
+        long = lambda folder: Path(("\\\\?\\" if os.name == "nt" else "") + str(Path(folder) / name))
+        long(self.repo).parent.mkdir()
+        long(self.repo).write_text("uzun")
+        self.git("-c", "core.longpaths=true", "add", ".")
+        self.git("commit", "-qm", "uzun")
+        result = self.run_task("good")
+        self.assertEqual(result["status"], "review")
+        self.assertEqual(long(result["worktree"]).read_text(), "uzun")
+        workers.close(self.root, result["id"])
+
     def test_silent_lane_is_left_quickly_and_rests(self):
         started = time.monotonic()
         self.run_task("silent", "good")

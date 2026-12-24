@@ -30,11 +30,12 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
                    "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
-                   "project_orchestrator.py", "project_review.py", "plan_files.py",
+                   "project_orchestrator.py", "project_research.py", "project_review.py", "project_modules.py", "project_angles.py",
+                   "project_angle_review.py", "plan_files.py",
                    "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")
-LATER_GUIDES = ("project-understanding.md",
+LATER_GUIDES = ("project-understanding.md", "project-research.md",
                 *("model-" + name + ".md" for name in ("astra", "opus", "sol", "sonnet", "ucretsiz")))
 
 
@@ -68,7 +69,11 @@ def export_runtime(repo,revision,folder,deadline=None):
                                         "engineering-standards/project_workers.py",
                                         "engineering-standards/project_escalation.py",
                                         "engineering-standards/project_orchestrator.py",
-                                        "engineering-standards/project_review.py"}
+                                        "engineering-standards/project_research.py",
+                                        "engineering-standards/project_review.py",
+                                        "engineering-standards/project_angles.py",
+                                        "engineering-standards/project_angle_review.py",
+                                        "engineering-standards/project_modules.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
     if optional & method_modules and not method_modules <= optional:

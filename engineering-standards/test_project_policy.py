@@ -12,9 +12,13 @@ import goal_cli
 from hook_runtime import configured_checks
 import lifecycle as life
 import project
+import project_escalation
+import project_research
+import project_runtime
 from project_inputs import write_json
 from project_plan import QUEUE, document, registry, sha_file
 from project_policy import CHECKS, config_hash
+import test_plan_files as plain
 import test_project as fixtures
 
 REAL_NATIVE_PATH = goal.native_path
@@ -35,6 +39,8 @@ class ProjectApprovals(fixtures.ProjectFixture):
         stack.enter_context(patch.object(life, "git", return_value=QUEUE.encode() + b"\0"))
         stack.enter_context(patch.object(life, "prepare_submissions"))
         stack.enter_context(patch.object(life, "fingerprint", side_effect=self.version))
+        self.researches = []
+        stack.enter_context(patch.object(project_research, "session", side_effect=self.researched))
 
     def approved_policy(self, root, repo):
         approved = life.policy(root, repo)["checks_sha256"]
@@ -44,7 +50,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
     def args(self, action="init", harness="codex"):
         argv = [action, "--harness", harness, "--minutes", "2"]
         if action == "init":
-            argv.extend(["--decisions", *map(str, self.decisions)])
+            argv.extend(["--no-research", "--decisions", *map(str, self.decisions)])
             if harness == "codex":
                 argv.extend(["--reviewer", str(self.reviewer)])
         elif action == "revise":
@@ -88,6 +94,229 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(product["receipt"]["nonce"], "f" * 64)
         self.assertEqual(product["receipt"]["review_sha256"], "e" * 64)
         self.assertEqual(product["policy_sha256"], config_hash(self.repo))
+
+    def command(self, *argv, attempt=None, harness="claude"):
+        """The user's command with fake agents; says how it ended and with which tools each session was opened."""
+        desks, output = [], StringIO()
+
+        def run(root, repo, native, deadline):
+            desks.append((self.is_setup_attempt(native), native["desk"]["araclar"]))
+            return (attempt or self.planned)(root, repo, native, deadline)
+        with patch.object(goal, "run_attempt", side_effect=run), redirect_stdout(output):
+            project.execute(self.root, self.repo, project.parser().parse_args(
+                [argv[0], *(("--harness", harness) if harness else ()), "--minutes", "2", *map(str, argv[1:])]), time.monotonic())
+        return self.status_report(output.getvalue())["status"], desks
+
+    def researched(self, agent, executable, system, prompt, folder, timeout, fetch):
+        self.researches.append(prompt)
+        for name, text in plain.DOWNLOADED.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_text(text, encoding="utf-8")
+        (folder / "proje/HARITA.md").write_bytes(plain.MAP.encode())
+        return {"not": ""}
+
+    def planned(self, root, repo, native, deadline):
+        """An orchestrator that studies two sources and lets the engine compile its plan, as its instructions say."""
+        if self.is_setup_attempt(native):
+            asked = "arastirma" in native["spec"]["acceptance_criteria"]
+            self.assertEqual(asked, "## Araştırma" in native["spec"]["constraints"][0])
+            self.write("proje/PLAN.md", plain.PLAN.split("## Kontroller")[0] + "## Kontroller\n- Açılıyor: `python ac.py`\n"
+                       + (plain.SOURCES if asked else ""))
+            self.write("proje/isler/01_ozet.md", (plain.SECOND + plain.EXCERPT).replace("02_rapor", "01_ozet").replace("once: 01_prototip", "once:").replace(
+                "zorluk: kolay", "zorluk: zor\nkararlar: " + ", ".join(row["path"] for row in registry(repo)["kararlar"])))
+            plain.plan_files.compile_plan(repo, project.load(root, repo))
+        return self.receipt(native)
+
+    def init_command(self, *extra, **options):
+        return self.command("init", "--decisions", self.decision, "--reviewer", self.reviewer, *extra, **options)
+
+    def test_a_new_project_is_researched_planned_and_finished_by_default(self):
+        status, desks = self.init_command()
+        self.assertEqual((status, [(setup, "web" in tools) for setup, tools in desks]), ("ready", [(True, False), (False, False), (False, False)]))
+        self.assertEqual(len(self.researches), 1)
+        for entry in json.loads((self.repo / "proje/uretilen/sistem-kararlari.json").read_text(encoding="utf-8")):
+            self.assertEqual(entry["elenen_secenekler"], plain.REJECTED)
+
+    def test_a_planning_turn_ends_with_the_choice_it_started_with(self):
+        approve, stops = project.drive.__globals__["approve_product"], [goal.BudgetExhausted("süre bitti")]
+
+        def once(*args):
+            if stops:
+                raise stops.pop()
+            return approve(*args)
+        with patch.object(project_runtime, "approve_product", side_effect=once):
+            self.assertEqual(self.init_command("--no-research")[0], "budget_exhausted")
+            self.assertIsNotNone(project.load(self.root, self.repo)["setup"])
+            status, desks = self.command("run", "--research")
+        self.assertEqual((status, [setup for setup, _ in desks]), ("ready", [False, False]))
+        feedback = self.write("geri.md", "Bir satır daha.\n")
+        status, desks = self.command("revise", "--feedback", feedback)
+        self.assertEqual((status, desks[0][0], "web" in desks[0][1], len(self.researches)), ("ready", True, False, 1))
+
+    def test_a_revision_uses_the_map_it_has_and_researches_again_only_without_one(self):
+        self.assertEqual(self.init_command()[0], "ready")
+        for number, count in ((1, 1), (2, 2)):
+            if number == 2:
+                (self.repo / "proje/HARITA.md").unlink()  # How the user asks for a new look.
+            feedback = self.write(f"geri{number}.md", f"{number}. satır daha.\n")
+            self.assertEqual(self.command("revise", "--feedback", feedback)[0], "ready")
+            self.assertEqual(len(self.researches), count)
+
+    def test_without_a_usable_map_nobody_plans_until_the_user_switches_research_off(self):
+        for broken in (ValueError("oturum kapandı"), lambda *args: {"not": "bir şey bulamadım"}):
+            with patch.object(project_research, "session", side_effect=broken), \
+                    patch.object(project_research, "note_limit", return_value=False):
+                status, desks = self.init_command() if isinstance(broken, ValueError) else self.command("run")
+            self.assertEqual((status, desks), ("blocked", []))
+            self.assertIn("--no-research", project.load(self.root, self.repo)["last"]["reason"])
+        self.assertFalse((self.repo / "proje/HARITA.md").exists())
+
+        def without(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+            return self.receipt(native)
+        self.assertEqual(self.command("run", "--no-research", attempt=without)[0], "ready")
+        self.assertEqual(self.researches, [])
+
+    def test_a_research_session_cut_off_by_its_limit_waits_and_is_opened_again(self):
+        waits, answers = [], [ValueError("limit"), None]
+
+        def session(*args):
+            answer = answers.pop(0)
+            if answer:
+                raise answer
+            return self.researched(*args)
+
+        def note(state, harness, repo, since):
+            state.setdefault("limitler", {})[harness] = time.time() + 600
+            return True
+
+        def wait(root, repo, state, tool, store):
+            full = state.get("limitler", {}).pop(tool, 0) > time.time()
+            waits.append((tool, full))
+            return (1000 if full else 0), ""
+        left = []
+        real = project_runtime.gather
+        with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
+                patch.object(project_runtime, "wait_for_limit", side_effect=wait), \
+                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[4]), real(*args))):
+            self.assertEqual(self.init_command()[0], "ready")
+        self.assertEqual(waits[:2], [("claude", False), ("claude", True)])
+        self.assertEqual((answers, len(self.researches), round(left[1] - left[0])), ([], 1, 1000))  # The wait is not the user's budget.
+
+    def test_research_waits_only_when_both_are_full_and_codex_alone_is_told_the_way_out(self):
+        waits = []
+
+        def wait(root, repo, state, tool, store):
+            waits.append(tool)
+            return 0, "bekliyor"
+        with patch.object(project_runtime, "wait_for_limit", side_effect=wait):
+            self.assertEqual(self.init_command(harness="codex"), ("blocked", []))
+            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "Codex yalnız Claude doluyken.*yalnız codex.*--no-research")
+            state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600, "codex": time.time() + 7200}}
+            for first in ("claude", "codex"):  # The one that opens first.
+                state["limitler"][first] = time.time() + 1800
+                with patch.object(project_research, "note_limit", return_value=True), redirect_stdout(StringIO()) as said:
+                    stopped = project.drive(self.root, self.repo, state, "claude", time.monotonic() + 60)
+                self.assertRegex(said.getvalue(), f"{first.capitalize()} limitini bekliyor.*run --no-research")
+                self.assertEqual((stopped["status"], waits.pop(), waits, self.researches), ("paused", first, [], []))
+                state["limitler"][first] = time.time() + 3600
+
+    def test_a_research_session_cut_off_by_claude_goes_on_with_codex_without_waiting(self):
+        used = []
+
+        def session(agent, *rest):
+            used.append(agent)
+            if agent[0] == "claude":
+                raise ValueError("limit")
+            return self.researched(agent, *rest)
+
+        def note(state, harness, repo, since):
+            if harness == "claude":
+                state.setdefault("limitler", {})[harness] = time.time() + 600
+            return harness == "claude"
+        with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
+                patch.object(project_runtime, "wait_for_limit", return_value=(0, "")) as wait:
+            self.assertEqual(self.command("init", "--decisions", self.decision, "--reviewer", self.reviewer, "--orchestrator", "opus",
+                                          harness=None)[0], "ready")
+        self.assertEqual(used, [("claude", "sonnet"), ("codex", "gpt-6.2-sol")])
+        self.assertEqual([call.args[3] for call in wait.call_args_list[:2]], ["claude", "codex"])
+
+    def test_a_map_that_came_with_git_is_replaced_once_and_locks_nothing(self):
+        self.write("proje/HARITA.md", plain.MAP + "- `https://site.org/eski`: eski\n")
+        self.assertEqual(self.init_command()[0], "ready")
+        self.assertEqual(len(self.researches), 1)
+        self.assertEqual((self.repo / "proje/HARITA.md").read_bytes(), plain.MAP.encode())
+        self.assertIn("site.org/eski", (self.repo / "proje/HARITA.onceki.md").read_text(encoding="utf-8"))
+
+    def test_a_map_that_does_not_hold_in_the_project_stops_the_turn_after_one_session(self):
+        for number in (1, 2):  # Each run of the user may try once.
+            with patch.object(plain.plan_files, "mapped", side_effect=ValueError("harita geçmedi")):
+                status, desks = self.init_command() if number == 1 else self.command("run")
+            self.assertEqual((status, desks, len(self.researches)), ("blocked", [], number))
+            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "harita geçmedi.*--no-research")
+
+    def test_other_letters_in_the_users_folder_open_no_second_session(self):
+        (self.repo / "Proje").mkdir(exist_ok=True)
+        self.assertEqual((self.init_command()[0], len(self.researches)), ("ready", 1))
+
+    def test_a_limit_that_opens_too_late_stops_the_turn_before_the_research(self):
+        with patch.object(project_runtime, "wait_for_limit", return_value=(0, "claude limiti cuma açılıyor")):
+            self.assertEqual(self.init_command(), ("paused", []))
+        self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "cuma.*run --no-research")
+        self.assertEqual(self.researches, [])
+        self.assertEqual(self.command("run")[0], "ready")
+
+    def test_switched_off_during_a_turn_it_stays_off_until_the_next_one(self):
+        def broken(*args):
+            raise goal.BudgetExhausted("süre bitti")
+        self.assertEqual(self.init_command(attempt=broken)[0], "budget_exhausted")
+
+        def without(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                self.make_plan()
+            return self.receipt(native)
+        with patch.object(project_runtime, "approve_product", side_effect=broken):
+            self.assertEqual(self.command("run", "--no-research", attempt=without)[0], "budget_exhausted")
+        self.assertIsNotNone(project.load(self.root, self.repo)["setup"])
+        status, desks = self.command("run", "--research", attempt=without)
+        self.assertEqual((status, [setup for setup, _ in desks if setup]), ("ready", []))
+        self.assertIs(project.load(self.root, self.repo)["research"], True)
+
+    def test_the_reviewer_is_told_whether_research_is_still_asked(self):
+        seen = []
+
+        def attempt(root, repo, native, deadline):
+            row = self.planned(root, repo, native, deadline)
+            if self.is_setup_attempt(native):
+                for choice in (True, False, None):
+                    state = project.load(root, repo)
+                    state["research"] = choice
+                    if choice is None:
+                        del state["research"]
+                    project.store(root, repo, state)
+                    seen.append(project.setup_review_evidence(root, repo, native).get("research_required", "yok"))
+                project.store(root, repo, {**state, "research": True})
+            return row
+        self.assertEqual(self.init_command(attempt=attempt)[0], "ready")
+        self.assertEqual(seen, [True, False, "yok"])
+
+    def test_a_turn_the_engine_opens_asks_for_research_too(self):
+        self.init_command()
+        for choice, asked in ((True, True), (False, False)):
+            state = {**project.load(self.root, self.repo), "research": choice}
+            project_escalation.replan(self.root, self.repo, state, "codex", "stuck_job", "Yeniden planla.", project.store)
+            self.assertEqual("arastirma" in state["setup"]["definition"]["acceptance_criteria"], asked)
+
+    def test_a_project_with_older_records_is_refused_before_a_turn_is_spent(self):
+        self.assertEqual(self.invoke(self.attempt)[0], 0)
+        feedback = self.write("geri.md", "Bir satır daha.\n")
+        with self.assertRaisesRegex(ValueError, "eski plan biçiminde.*--no-research"):
+            self.command("revise", "--feedback", feedback, "--research")
+        state = project.load(self.root, self.repo)
+        self.assertIsNone(state["setup"])
+        project_escalation.replan(self.root, self.repo, state, "codex", "stuck_job", "Yeniden planla.", project.store)
+        self.assertNotIn("arastirma", state["setup"]["definition"]["acceptance_criteria"])
 
     def test_completion_claim_without_receipt_does_not_approve_product_checks(self):
         def forged(root, repo, native, deadline):
@@ -221,7 +450,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(self.calls, [])
 
     def test_explicit_executable_reaches_worker(self):
-        args = project.parser().parse_args(["init", "--decisions", str(self.decision), "--minutes", "2",
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(self.decision), "--minutes", "2",
                                             "--harness", "codex", "--executable", str(self.native_executable),
                                             "--reviewer", str(self.reviewer)])
         self.native_executable.chmod(0o755)
@@ -271,7 +500,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(len(self.calls), 1)
 
     def test_missing_native_codex_for_default_reviewer_explains_the_option(self):
-        args = project.parser().parse_args(["init", "--decisions", str(self.decision),
+        args = project.parser().parse_args(["init", "--no-research", "--decisions", str(self.decision),
                                            "--harness", "codex", "--minutes", "2"])
         output = StringIO()
         with patch.object(goal, "native_path", side_effect=ValueError("Native CLI not found: codex")), \

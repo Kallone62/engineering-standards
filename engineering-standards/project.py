@@ -15,13 +15,14 @@ import plan_files
 from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review"):
+               "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
+               "project_angles", "project_angle_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import (accepted_understanding, begin_understanding, close_understanding, existing_files, prepare_inputs,
-                            require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
+from project_inputs import (RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
+                            prepare_inputs, require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
-from project_plan import (CHECK_ERROR, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
+from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 from project_review import MODES
@@ -90,6 +91,9 @@ def parser():
         command.add_argument("--review-mode", choices=MODES,
                              help="Bağımsız denetçiye giden işler: hiçbiri, ekran ve hassas işler ile son denetim "
                                   "(varsayılan orta), hepsi. Seçim korunur")
+        command.add_argument("--research", action=argparse.BooleanOptionalAction, default=None,
+                             help="Plandan önce ayrı bir ajan açık kaynak çözümleri araştırır; plan onun haritası olmadan kabul edilmez. Yeni projede açık, "
+                                  "önceden kurulmuş projede kapalı. Seçim korunur")
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
@@ -117,8 +121,9 @@ def execute(root, repo, args, started):
     if args.action == "check":
         return check_command(repo, args.lifecycle, load(root, repo))
     if args.action == "plan":
-        print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo)))
-        return check_command(repo, True, load(root, repo))
+        state = load(root, repo)
+        print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo, state)))
+        return check_command(repo, True, state)
     if args.action == "status":
         state = load(root, repo)
         print(json.dumps(snapshot(repo, state), ensure_ascii=True, indent=2))
@@ -133,8 +138,11 @@ def execute(root, repo, args, started):
         return 0
     if args.action == "understand":
         if args.move == "begin":
-            begin_understanding(root, repo, args.step, args.decisions, args.conversation)
+            absent = begin_understanding(root, repo, args.step, args.decisions, args.conversation)
             print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
+            if absent:
+                print("Bu işte yok denen açılar: " + ", ".join(absent) + ". Geri anlatımda bunları nedenleriyle kullanıcıya söyle; "
+                      "fark etmeden bir açı atlanmış olmasın.")
         else:
             level = close_understanding(root, repo, args.step, args.answer, args.files)
             print(f"{args.step} adımı " + {
@@ -148,6 +156,9 @@ def execute(root, repo, args, started):
     if args.at:
         waiting = load(root, repo)
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
+            if args.research is not None:
+                with goal.lock(root, repo):
+                    store(root, repo, {**load(root, repo), "research": args.research})
             require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
@@ -181,6 +192,13 @@ def execute(root, repo, args, started):
         if args.review_mode:
             state["review_mode"] = args.review_mode
             store(root, repo, state)  # A run that stops early must not lose the user's choice.
+        if args.research is not None:
+            state["research"] = args.research
+            if pending and not args.research:
+                pending["arastirma_kapandi"] = True  # Switching it on again reaches the next planning turn.
+            store(root, repo, state)
+        elif args.action == "init" and not state["plan"] and not pending:
+            state.setdefault("research", True)
         if args.executable:
             state.setdefault("executables", {})[harness] = args.executable
         if args.action == "init":
@@ -195,18 +213,25 @@ def execute(root, repo, args, started):
                 baseline = existing_files(repo)
                 if any(name.casefold() == QUEUE.casefold() for name in baseline):
                     raise ValueError(f"Mevcut proje kayıt dosyası korunuyor: {QUEUE}")
+                baseline.pop(MAP, None)  # The engine's own file: Git may bring it here without the sources it shows.
                 state["original_files"] = baseline
                 store(root, repo, state)
-            definition = prepare_inputs(repo, "init", args.decisions, half=state.get("yarim_onay"))
+            definition = prepare_inputs(repo, "init", args.decisions, half=state.get("yarim_onay"),
+                                        # A setup that has started keeps its own text; the engine follows the new choice.
+                                        research=RESEARCH_CRITERION in pending["definition"]["acceptance_criteria"]
+                                        if pending else state["research"])
         elif args.action == "revise":
             if not state["plan"]:
                 raise ValueError("Geri bildirimden önce kurulumu tamamla")
             if pending:
                 raise ValueError("Bekleyen revizyon var. run ile sürdür.")
+            if state.get("research") and registry(repo).get("plan_ozeti") is None:
+                raise ValueError("Bu proje eski plan biçiminde; planlamada araştırma onda denetlenemez. Aynı revise komutunu "
+                                 "--no-research ile çalıştır.")
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
-            definition = prepare_inputs(repo, "revise", [source])
+            definition = prepare_inputs(repo, "revise", [source], research=state.get("research"))
         else:
             if not pending and not state["plan"]:
                 raise ValueError("Önce init ile bir proje başlat")

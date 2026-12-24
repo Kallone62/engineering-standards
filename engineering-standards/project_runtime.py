@@ -11,13 +11,15 @@ import owner_words
 from clean_session import with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
-from project_inputs import existing_files, verify_existing, write_json
+from project_inputs import existing_files, researching, verify_existing, write_json
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
+from project_modules import measure
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
+from project_research import NO_RESEARCH, check_tool, due, gather, researcher
 from project_workers import draft
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -66,6 +68,8 @@ def setup_review_evidence(root, repo, binding):
     evidence["system_decisions_verified"] = {
         "entries": system_decisions(repo, paths, rows, decisions, state),
         "path": paths["sistem_kararlari"]}
+    if "research" in state:
+        evidence["research_required"] = researching(state)
     if action == "init":
         baseline = state["original_files"]
         if not isinstance(baseline, dict):
@@ -230,6 +234,7 @@ def snapshot(repo, state):
             "acik_sorular": opened,
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
+            "arastirma": "acik" if state.get("research") else "kapali",
             "denetim_modu": mode(state), "denetlenmeyen_isler": unreviewed_jobs(state),
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
@@ -388,6 +393,17 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             goal.time_left(deadline)
             if setup["action"] == "init":
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
+            if due(repo, state):
+                check_tool(state, harness)
+                tool = researcher(repo, state)[0]
+                if state.get("limitler", {}).get(tool, 0) > time.time():
+                    print(f"Araştırma {tool.capitalize()} limitini bekliyor.", NO_RESEARCH, flush=True)
+                waited, reason = wait_for_limit(root, repo, state, tool, store)
+                deadline += waited
+                if reason:
+                    return stop_status(root, repo, state, deadline, "paused", f"{reason} {NO_RESEARCH}")
+                gather(root, repo, state, paths, deadline, store)
+                continue  # Without a map the subscription was full: its equal goes on, or wait again.
         else:
             rows, final, opened = sync_plan(root, repo, state)
             if follow_wake(root, repo, state, rows, harness, paths, deadline, store):
@@ -425,6 +441,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
+                if "satirlar" not in native:  # The job's own beginning, before a free model writes its draft.
+                    native.update(measure(repo))
+                    goal.store(root, repo, native)
                 draft(root, repo, state, rows[key], native, deadline, store)
             waited, reason = wait_for_limit(root, repo, state, tool, store)
             deadline += waited

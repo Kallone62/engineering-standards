@@ -23,7 +23,7 @@ Neden bu işler ve bu sıra: bir iki cümle.
 
 Kontroller motorun her işten sonra çalıştırdığı ürün komutlarıdır. Küçük tut: hazır test aracı varsa onu kullan, yoksa prototipin açıldığını ve ana işini yaptığını sınayan tek kısa kontrol yaz; dosyasını bu oturumda oluştur. Ölçeceği parça henüz yoksa bunu yazıp geçsin. Kapsam dışı yalnız gerekirse yazılır. Durum bölümünü son denetim ekler.
 
-## proje/isler/01_prototip.md
+$research## proje/isler/01_prototip.md
 
 ```
 ---
@@ -43,6 +43,8 @@ Ne istendiği ve özellikle neyin istenmediği.
 - `kararlar/urun.md`: Görünüş
 ## Yazar
 - `public/index.html`
+- `public/stil.css`
+- `public/uygulama.js`
 ## Bitti
 - ölçülebilir sonuç
 ## Göster
@@ -51,7 +53,7 @@ Ne istendiği ve özellikle neyin istenmediği.
 - duzelt: kullanıcının göreceği sonuç
 ```
 
-Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
+Dosya adı işin kimliğidir. once, önce bitmesi gereken işlerin kimlikleridir. zorluk kolay, orta veya zor. Yalnız istisnada: yapan (zor işte astra, opus; diğerlerinde sol, sonnet), dusunme (low, medium, high, xhigh), denetim (tam), araclar, skiller. Varsayılan yeterse araclar alanını yazma: kod yazana context7, ekran işine ve ekranlı üründe son denetime playwright kendiliğinden açılır. İşi yapan ajan web'e çıkamaz; işin dayandığı dış bilgi (tarih, fiyat, mevzuat, bir servisin adresi ve alanları) iş dosyasına yazılır. $desk Yazar listesine testleri de yaz; aynı dosya iki işte olamaz. Göster yalnız kullanıcının bakacağı işte bulunur; motor sonraki işleri onun cevabına kadar bekletir. Cevap gelince dosyanın başına `yanit: devam` yaz.
 
 **Ekran.** Kullanıcının göreceği veya dokunacağı bir şey yapan her işe `ekran: evet`, diğerlerine `ekran: hayir` yaz; yazılmazsa plan derlenmez. Ekran işinde Kullanıcının sözleri bölümü, görünüş ve kullanım sözlerinin durduğu karar dosyasını ve bölüm başlığını gösterir; birden çok satır olabilir, başlık yazılmazsa dosyanın tamamı alınır. Kullanıcının örnek görsellerini de `yol` ile ekle. Motor bu sözleri işi yapana ve denetçiye aynen verir, playwright'ı açar ve şunu ölçüt yapar: ekran telefon ve bilgisayar genişliğinde, ürünün dillerinde açıldı, görüntüsüne bakıldı, bu sözlerle karşılaştırıldı. Bunları özetleme, Bitti'ye yeniden yazma. Bu bölüm yalnız ekran işinde bulunur.
 
@@ -62,6 +64,7 @@ Kullanıcıya sorulacak başka bir ürün tercihi varsa proje/sorular/ad.md aç:
 ## İşleri bölmek
 
 - Üç gerçek iş yedi hayalî işten iyidir. Bir model işi baştan sona bitirip sınayabiliyorsa bölme. Her iş tek sorumluluk taşısın, çıktısı sonrakinin girdisi olsun. Ürünü ilerletmeyen temizlik işi açma.
+- Kaynak kod dosyası en çok $limit olur; daha uzun eski dosya büyüyemez, motor iş kapanırken sayar. İşleri, bir işin dosyaları bu sınırın içinde kalacak biçimde böl. Ekleme var olan dosyayı sınırın üstüne çıkaracaksa önce sorumluluğa göre ayırt, çıkacak dosyaları Yazar listesine yaz. Ekranlı prototipte HTML, CSS ve betiği baştan ayrı dosyalar olarak Yazar listesine yaz.
 - İlk iş prototiptir: kullanıcının yönü görebileceği en küçük bütün ürün. Görünüş ve kapsam kaba kalabilir; sonradan değiştirmesi pahalı temel (ör. verinin nasıl tutulduğu) baştan doğru kurulur. İnce kurallar ve ağır doğrulama sonraki işlerdedir.
 - Çalışacağı bilinmeyen servis veya yönteme dayanan üründe onu önce en küçük denemeyle sına. Kullanıcının yalnız görünüşe bakacağı yerde gerçeğe benzeyen örnek veri kullan ve Göster'de bunu söyle.
 - Prototipin yönünü değiştirecek ve cevabı kararlarda olmayan ürün tercihi varsa en önemlilerini, en çok üç tane sor. Yoksa soru açma. Teknik seçimi kendin yap.

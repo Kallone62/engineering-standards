@@ -2,7 +2,7 @@
   "schema": 2,
   "documents": {
     "ai-muhendislik-ilkeleri.md": "ba3ac61131917509a92bd9acf8febcc2e1a1d800a8ac897e35dc95ad7032c115",
-    "kod-muhendisligi-ilkeleri.md": "d65fff07d871490dcff71ae7c7867a87f5918bff89a23f02232bed473e18a6b8",
+    "kod-muhendisligi-ilkeleri.md": "2d032e37695e3dda8dfe2b964dc2b05d5ed2c55bd1368fbbac638ebada06d9aa",
     "gorev-ajani-ilkeleri.md": "20fae9ac8cff209bb2b87c1c31497c7015c415e331d5c561f93fc13783819ca5"
   },
   "cards": [
@@ -124,7 +124,7 @@
     [
       "research-records.md",
       "kod-muhendisligi-ilkeleri.md",
-      "Araştırma kayıtları ve lisans"
+      "Araştırma kayıtları"
     ],
     [
       "system-quality.md",

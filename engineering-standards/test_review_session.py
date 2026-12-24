@@ -25,11 +25,12 @@ class ClaudeSession(unittest.TestCase):
             finally:
                 self.run_call = run.call_args
 
-    def test_reads_only_the_project_without_commands_or_hooks(self):
+    def test_reads_only_the_project_and_the_web_without_commands_or_hooks(self):
         self.assertEqual(self.call(reply({"structured_output": {"fixture": "pass"}}), project="/proje", timeout=9),
                          {"fixture": "pass"})
         argv = self.run_call.args[0]
-        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob,WebSearch,WebFetch")
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "WebSearch,WebFetch")
         self.assertEqual(argv[argv.index("--add-dir") + 1], "/proje")
         self.assertIn("--restricted", argv)
         self.assertIn("--strict-mcp-config", argv)
@@ -45,12 +46,27 @@ class ClaudeSession(unittest.TestCase):
         argv = self.run_call.args[0]
         self.assertEqual(argv[argv.index("--tools") + 1], "")
         self.assertNotIn("--add-dir", argv)
+        self.assertNotIn("--allowedTools", argv)
 
     def test_failure_timeout_or_free_text_is_not_evidence(self):
         for answer in (reply({"structured_output": {"fixture": "pass"}}, 1), reply({"result": "pass"}),
                        subprocess.TimeoutExpired(["claude"], 1)):
             with self.subTest(answer=answer), self.assertRaises(ValueError):
                 self.call(answer)
+
+
+class CodexSession(unittest.TestCase):
+    def test_only_a_call_without_tools_closes_the_commands_and_the_web(self):
+        def answer(argv, **_):
+            Path(argv[argv.index("--output-last-message") + 1]).write_text('{"fixture": "pass"}', encoding="utf-8")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        for tools in (True, False):
+            with patch.object(review_session.subprocess, "run", side_effect=answer) as run:
+                review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA, tools=tools)
+            for closed in ('web_search="disabled"', *(f"features.{name}=false" for name in review_session.CODEX_TOOLS)):
+                self.assertEqual(closed in run.call_args.args[0], not tools)
+            self.assertIn("read-only", run.call_args.args[0])
+        self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
 
 
 class ClaudeReviewer(unittest.TestCase):

@@ -15,7 +15,7 @@ import tempfile
 
 from hook_runtime import verify_runtime_module
 
-for _module in ("review_findings", "review_session"):
+for _module in ("review_findings", "clean_session", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import PRIOR_RULES, ReviewRejected, normalize, rejection, response_schema
 from review_session import KINDS, claude_call, codex_call, review_notes

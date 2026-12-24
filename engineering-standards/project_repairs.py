@@ -5,10 +5,11 @@ import re
 
 import goal
 from goal_roles import REVIEWER_ONLY
-from project_inputs import REVIEW, RISK, template, write_json, write_once
+from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
+from project_modules import RULE, SPLIT
 from project_orchestrator import RECORD, record_path
-from project_plan import QUEUE, decision_rows, document, path_in, read, read_json, registry
+from project_plan import QUEUE, decision_rows, document, given_source, path_in, read, read_json, registry
 
 # These agents know only their own job. Audits compare the whole product with the decisions.
 JOB_KINDS = ("urun", "duzeltme")
@@ -75,6 +76,8 @@ def job_desk(repo, state, key, rows):
     """The chosen tools, and for a product job which files are its own and which belong to another job."""
     row = rows.get(key)
     result = desk(repo, row, rows if row else {})
+    if row is None and researching(state):  # The research session looked at the web for this planner.
+        result["websiz"] = True
     if row and row.get("tur", "urun") in JOB_KINDS:
         result["kayit"] = record_path(state["paths"], key)
     if row:
@@ -125,8 +128,10 @@ def job_definition(repo, row, locations, spec, contract):
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
+            *given_source(row),
             *words,
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
+            RULE,
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
             REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.",
@@ -140,6 +145,7 @@ def job_definition(repo, row, locations, spec, contract):
             **spec["acceptance_criteria"], **seen,
             "project_lifecycle": "İş sözleşmesi güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
+            "dosya_bolme": SPLIT,
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 
