@@ -8,6 +8,7 @@ import owner_words
 from project_inputs import begin_understanding, close_understanding, write_json
 from project_plan import sha_file
 from project_angles import ANGLES, CURRENT, TITLE
+import project_angle_review
 
 
 def angles_section(quote, file, **lines):
@@ -15,6 +16,14 @@ def angles_section(quote, file, **lines):
     rows = {name: f"Bu projede {name} belli. Sözü: \"{quote}\"" for name in ANGLES}
     rows = {**rows, CURRENT: f"`{file}`", **lines}
     return f"\n## {TITLE}\n" + "".join(f"- {name}: {line}\n" for name, line in rows.items() if line is not None)
+
+
+def angle_reader(**refused):
+    """The independent reader without a model: accepts every angle but the named ones, given as verdict and reason."""
+    def answer(repo, prompt, schema):
+        names = schema["properties"]["hukumler"]["items"]["properties"]["aci"]["enum"]
+        return {"hukumler": [dict(zip(("aci", "hukum", "gerekce"), (name, *refused.get(name, ("uygun", ""))))) for name in names]}
+    return patch.object(project_angle_review, "ask", side_effect=answer)
 
 
 class ProjectTestSupport:
@@ -35,6 +44,7 @@ class ProjectTestSupport:
         words.parent.mkdir(exist_ok=True)
         # Real words are never kept for a project in the temporary directory, where this fixture lives.
         self.enterContext(patch.object(owner_words, "words_path", return_value=words))
+        self.enterContext(angle_reader())
         message = "\n## 2026-01-01 10:00 · claude · abcdef12\n\nonaylıyorum\n"
         words.write_text(message.replace("onaylıyorum", "özet göstersin bana"), encoding="utf-8")
         if f"## {TITLE}" not in decisions[0].read_text(encoding="utf-8"):

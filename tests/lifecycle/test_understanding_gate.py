@@ -14,7 +14,7 @@ import project
 from project_inputs import decisions_digest, write_json
 from project_plan import registry
 from project_runtime import load
-from test_project_support import angles_section
+from test_project_support import angle_reader, angles_section
 
 
 class UnderstandingGate(unittest.TestCase):
@@ -37,6 +37,7 @@ class UnderstandingGate(unittest.TestCase):
                        patch.object(project.life, "vault_path")):
             change.start()
             self.addCleanup(change.stop)
+        self.reader = self.enterContext(angle_reader())
         self.say("özet gösteren bir şey yapalım")  # The message that brings the agent here.
 
     def decide(self, text, **lines):

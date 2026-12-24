@@ -95,7 +95,6 @@ UNDERSTAND = {
              "`project.py understand close --step ornek --answer \"<son mesajı, aynen>\"`",
 }
 NO_WORDS = "Geçici klasörde kullanıcının sözleri kaydedilmez. Projeyi ve konuşmayı kalıcı bir klasöre taşı."
-ANGLES_CHANGED = "Açılar bölümü geri anlatım onayından sonra değişti; geri anlatım yeniden yapılır. "
 
 
 def understanding(root, repo):
@@ -105,14 +104,6 @@ def understanding(root, repo):
         raise ValueError(NO_WORDS)
     path = words.with_suffix(".anlama.json")
     return path, json.loads(read_text(path)) if path.is_file() else {}
-
-
-def angle_rows(root, repo, record, paths):
-    """The angles as the decisions describe them, checked against the owner's words; with the hash the telling keeps."""
-    import project_angles  # It checks files with this module, which loads first.
-    own = owner_words.words_path(root, "claude", {"cwd": str(repo)})
-    rows = project_angles.described(repo, paths, {own, *map(Path, record.get("konusmalar", []))})
-    return project_angles.absent(rows), goal.json_hash(rows)
 
 
 def begin_understanding(root, repo, step, paths, conversation=None):
@@ -137,21 +128,22 @@ def begin_understanding(root, repo, step, paths, conversation=None):
         # Kept even when the step is refused below: the owner's words may be spread over several conversations.
         record["konusmalar"] = [*record.get("konusmalar", []), str(words)]
         life.save(path, record)
-    # The message that brought the agent here is the newest one, so its session is the conversation.
-    row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
-           "cevap": None}
-    absent = []
+    absent, row = [], {}
     if step != "ornek":
-        absent, angles = angle_rows(root, repo, record, paths)
+        import project_angle_review as angles  # It needs the runtime, which loads this module first.
+        row = {"kararlar": [str(p.absolute()) for p in paths], "ozet": decisions_digest(paths)}
         if step == "anlatim":
-            row["acilar"] = angles
-        elif angles != record["anlatim"].get("acilar"):
-            raise ValueError(ANGLES_CHANGED + "Sıradaki: " + UNDERSTAND["anlatim"])
-        row.update(kararlar=[str(p.absolute()) for p in paths], ozet=decisions_digest(paths))
+            absent, row["acilar"] = angles.require(root, repo, path, record, paths)
+        elif gap := angles.gap(root, repo, angles.load(root, repo), record, paths):
+            raise ValueError(gap + "Sıradaki: " + UNDERSTAND["anlatim"])
+    # The message that brought the agent here is the newest one, so its session is the conversation. What the owner
+    # wrote while the angles were being read is no answer to a telling that had not begun.
+    row = {"sozler": str(words), "klasor": str(conversation), "oturum": earlier[-1][0], "basla": owner_words.size(words),
+           "cevap": None, **row}
     # A new telling reopens everything that was built on the previous one. The step begun last stays last.
-    kept = {k: v for k, v in record.items() if (k == "konusmalar" if step == "anlatim" else k != step)}
+    kept = {k: v for k, v in record.items() if (k in ("konusmalar", "acilar_denetim") if step == "anlatim" else k != step)}
     life.save(path, {**kept, step: row})
-    return absent if step == "anlatim" else []
+    return absent
 
 
 def project_file(repo, name, what):
@@ -234,10 +226,11 @@ def understanding_gap(root, repo, state, decisions=None):
         return ("Kullanıcının bu cevaplarıyla başka bir proje kuruldu. Yeni proje için adımları baştan al: "
                 + UNDERSTAND["anlatim"])
     telling = record.get("anlatim", {})
-    told, retell = telling.get("cevap") and "acilar" in telling, False
-    if told and decisions is not None:
+    told, retell = telling.get("cevap") and "acilar" in telling, ""
+    if told:
+        import project_angle_review  # It needs the runtime, which loads this module first.
         try:
-            retell = angle_rows(root, repo, record, decisions)[1] != telling["acilar"]
+            retell = project_angle_review.gap(root, repo, state, record, decisions)
         except ValueError as exc:
             return str(exc)
     guess = record.get("tahmin", {})
@@ -249,7 +242,7 @@ def understanding_gap(root, repo, state, decisions=None):
     if not missing:
         return ""
     return ("Kullanıcıyı anlama adımları tamamlanmadan proje kurulmaz. "
-            + (ANGLES_CHANGED if retell else "")
+            + retell
             + ("Kararlar tahmin sınavından sonra değişti. " if changed else "")
             + "Eksik: " + ", ".join(missing) + ". Sıradaki: " + UNDERSTAND[missing[0]])
 

@@ -16,7 +16,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review",
-               "project_angles"):
+               "project_angles", "project_angle_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (accepted_understanding, begin_understanding, close_understanding, existing_files, prepare_inputs,
@@ -151,6 +151,7 @@ def execute(root, repo, args, started):
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
         waiting = load(root, repo)
+        waiting["review_mode"] = args.review_mode or waiting.get("review_mode")
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)

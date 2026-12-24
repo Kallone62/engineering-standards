@@ -34,6 +34,7 @@ CORE = ("sebep", "olmayacak", "bitti ölçüsü", "kullanan", "teslim")
 ABSENT = "bu işte yok"
 # Only a colon and a reason skip an angle; a description may begin with the same three words.
 ABSENT_LINE = re.compile(ABSENT + r"\s*(?::(.*)|\W*)")
+QUOTED = re.compile(r"(.*?)\s*\bSözü:\s*[\"“](.*)[\"”][\s.…!?,;]*")
 FORMAT = (f"Her açı '## {TITLE}' bölümünde bir satırdır: '- açı: projenin o açıdan tanımı. Sözü: \"kullanıcının birebir sözü\"', "
           f"'- açı: {ABSENT}: nedeni' veya '- {CURRENT}: `baktığın dosya`'. Satır girintisiz '- ' ile başlar, "
           "uzunsa alt satırda girintiyle sürer.")
@@ -65,7 +66,20 @@ def skipped(value):
     return ABSENT_LINE.fullmatch(owner_words.plain(value))
 
 
-def fault(repo, name, value, said):
+def bare(text):
+    """A description or a quote as it is compared."""
+    return owner_words.plain(owner_words.without_secrets(text)).strip(" .…!?,;\"'“”")
+
+
+def said(message):
+    return owner_words.plain(owner_words.typed(message))
+
+
+def stands_in(quote, text):
+    return re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", text)
+
+
+def fault(repo, name, value, texts):
     """What is wrong with one line; empty when it stands on what it claims."""
     absent = skipped(value)
     if name == CURRENT:
@@ -85,17 +99,17 @@ def fault(repo, name, value, said):
         if re.search(r"\bsözü:\s*[\"“]", absent[1] or ""):
             return f"{name}: hem '{ABSENT}' hem kullanıcının sözü yazılmış; yalnız birini bırak."
         return "" if re.search(r"\w", absent[1] or "") else f"{name}: bu işte neden olmadığını yaz."
-    found = re.fullmatch(r"(.*?)\s*\bSözü:\s*[\"“](.*)[\"”][\s.…!?,;]*", value)
+    found = QUOTED.fullmatch(value)
     if not found:
         return f"{name}: satırın biçimi tanınmadı."
-    description, quote = (owner_words.plain(owner_words.without_secrets(text)).strip(" .…!?,;\"'“”") for text in found.groups())
+    description, quote = map(bare, found.groups())
     if not re.search(r"\w", description):
         return f"{name}: projeyi bu açıdan tanımlayan kendi cümleni yaz."
     if description == quote:
         return f"{name}: tanım, kullanıcının sözünün kopyası; bu proje için ne demek olduğunu kendi cümlenle yaz."
     if len(re.findall(r"\S*\w\S*", quote)) < 2:
         return f"{name}: alıntı en az iki kelime olmalı."
-    if not any(re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", text) for text in said):
+    if not any(stands_in(quote, text) for text in texts):
         return (f"{name}: bu söz kullanıcının mesajlarında yok. Birebir sözünü yaz; başka bir klasörde açılmış oturumda söylediyse "
                 "adımı `--conversation <o klasör>` ile başlat, hiç söylemediyse ona sor.")
     return ""
@@ -107,7 +121,7 @@ def described(repo, decisions, words):
     if len(found) != 1:
         raise ValueError(f"'## {TITLE}' bölümü karar belgelerinin " + ("yalnız birinde ve bir kez olmalı. " if found else "hiçbirinde yok. ")
                          + "Açılar: " + ", ".join(ANGLES) + ". " + FORMAT)
-    said = [owner_words.plain(owner_words.typed(text)) for file in words for _, text in owner_words.messages(file)]
+    texts = [said(text) for file in words for _, text in owner_words.messages(file)]
     names = {owner_words.plain(name): name for name in ANGLES}
     rows, faults = {}, []
     for item in found[0]:
@@ -119,7 +133,7 @@ def described(repo, decisions, words):
             faults.append(f"{label}: " + ("tanınmayan açı." if name is None else "birden fazla satır."))
             continue
         rows[name] = value.strip()
-        faults.append(fault(repo, name, rows[name], said))
+        faults.append(fault(repo, name, rows[name], texts))
     if missing := [name for name in ANGLES if name not in rows]:
         faults.insert(0, "Eksik açılar: " + ", ".join(missing) + ".")
     if faults := [text for text in faults if text]:

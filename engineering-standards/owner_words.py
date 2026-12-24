@@ -140,11 +140,15 @@ def size(words):
     return words.stat().st_size if words.is_file() else 0
 
 
-def messages(words, start=0):
-    """The owner's messages after this point, exactly as recorded, each with the session it was written in."""
+def dated_messages(words, start=0):
+    """The owner's messages after this point, exactly as recorded, each with its time and the session it was written in."""
     said = words.read_bytes()[start:].decode("utf-8") if words.is_file() else ""
-    parts = re.split(r"^## \d{4}-\d\d-\d\d \d\d:\d\d · ([^·\n]+ · [^·\n]*?)(?: · .*)?\n", said, flags=re.M)[1:]
-    return [(session.strip(), text.strip()) for session, text in zip(parts[::2], parts[1::2])]
+    parts = re.split(r"^## (\d{4}-\d\d-\d\d \d\d:\d\d) · ([^·\n]+ · [^·\n]*?)(?: · .*)?\n", said, flags=re.M)[1:]
+    return [(stamp, session.strip(), text.strip()) for stamp, session, text in zip(parts[::3], parts[1::3], parts[2::3])]
+
+
+def messages(words, start=0):
+    return [(session, text) for _, session, text in dated_messages(words, start)]
 
 
 def wrote_since(marks):
