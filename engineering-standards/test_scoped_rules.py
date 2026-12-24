@@ -61,7 +61,7 @@ class ScopedRuleTests(unittest.TestCase):
     def test_task_profiles_cover_material_requirements(self):
         run("install", self.root, self.source)
         required = {
-            "@research": ("| Karşılaştırma boyutu |", "| Lisans ve maliyet |",
+            "@research": ("| Karşılaştırma boyutu |", "| Maliyet |",
                           "Araştırma sonucunda sisteme uygun", "| Seçim ve birleştirme |",
                           "Bir parçayı kullanmanın uygun yolları", "Gizli anahtarları ve müşteri verilerini"),
             "@architecture": ("### Modülerlik ve yeniden kullanılabilirlik", "### Kod bütünlüğü ve sadeliği",
@@ -139,7 +139,7 @@ class ScopedRuleTests(unittest.TestCase):
             self.assertNotIn(h.read_text(path), worker)
         path = folder / "source-comparison.md"
         text = h.read_text(path)
-        path.write_text(text.replace("| Lisans ve maliyet |", "| Eksik |"), encoding="utf-8")
+        path.write_text(text.replace("| Maliyet |", "| Eksik |"), encoding="utf-8")
         with self.assertRaises(ValueError):
             h.selected_rules(self.root, ["@research"])
         full = "\n\n".join(h.read_text(self.root / "engineering" / name) for name in h.NAMES[:2])
@@ -152,7 +152,7 @@ class ScopedRuleTests(unittest.TestCase):
         path = self.source / "rules" / "source-comparison.md"
         original = h.read_text(path)
         line = next(line for line in original.splitlines(keepends=True)
-                    if line.startswith("| Lisans ve maliyet |"))
+                    if line.startswith("| Maliyet |"))
         for edited in (original.replace(line, "", 1), original.replace(line, line * 2, 1)):
             path.write_text(edited, encoding="utf-8")
             docs = {name: h.read_text(self.source / name) for name in h.NAMES}
