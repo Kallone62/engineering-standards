@@ -6,12 +6,14 @@ from . import storage as _storage
 from . import state_machine as _state_machine
 from . import gates as _gates
 import owner_words as _owner_words
+import reminders as _reminders
 import write_guard as _write_guard
 
 
 def dispatch(root, harness, event, payload, vault=None):
     if event in ("UserPromptSubmit", "PreInvocation"):
-        _owner_words.record(root, harness, payload)  # Every project, registered or not.
+        words = _owner_words.record(root, harness, payload)  # Every project, registered or not.
+        _reminders.start(words, harness, payload)
     selected = _state_machine.scope(harness, payload)
     if selected is None:
         if event == "Stop":

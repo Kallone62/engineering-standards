@@ -58,7 +58,7 @@ def export_runtime(repo,revision,folder,deadline=None):
     desk_modules = ("engineering-standards/clean_session.py", "engineering-standards/hook_config.py",
                     "engineering-standards/session_watch.py", "engineering-standards/usage_limits.py",
                     "engineering-standards/write_guard.py", "engineering-standards/friction.py",
-                    "engineering-standards/decisions.py")
+                    "engineering-standards/decisions.py", "engineering-standards/reminders.py")
     roles_module = "engineering-standards/goal_roles.py"
     worker_module = "engineering-standards/goal_worker.py"
     suite_module = "engineering-standards/suite_paths.py"
