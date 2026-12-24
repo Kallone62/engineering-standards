@@ -146,8 +146,8 @@ Motor her oturumu rolüyle açar. Hook o role ait bağlamı verir:
 |---|---|
 | Orkestratör (kurulum, yeniden planlama) | Üç ortak belgenin tamamı, kararlar, proje kayıtları |
 | İşi yapan | Görev Ajanı İlkeleri, kendi hedefi ve iş sözleşmesi; diğer iki ortak belge verilmez |
-| İşin denetçisi | Hedefin tamamı, kanıtlar, Görev Ajanı İlkeleri ve test kuralları |
-| Ara ve son denetim | Orkestratörle aynı geniş görünüm; bütün kararlar |
+| Bağımsız denetçi (kurulum, iş, ara ve son denetim) | Hedefin tamamı, kanıtlar, kendi kısa yönergesi ve Görev Ajanı İlkeleri; diğer iki ortak belge ve onlardan alınan kural kartları verilmez |
+| Ara ve son denetimi yapan | Orkestratörle aynı geniş görünüm; bütün kararlar |
 
 - Orkestratör iş sözleşmesini kısa yazar: neyi ve neden, ne isteniyor, ne istenmiyor. Yöntemi işi yapan seçer. Ürünün görünüşünü belirleyen iş tasarım kararının tamamını okur.
 - İşi yapan, yaptığını ve düşüncesini kendisi yazar. Kayıt devir belgesinin yanındaki `is-kayitlari/` klasöründe, işin adıyla durur. 2500 harfi geçen kaydı kapanış denetimi yazanına bir kez kısalttırır; uyarı ürün kontrollerinin sonucuyla birlikte gelir, ikinci kez engellemez. Uzun kalan kayıt projeyi durdurmaz, olduğu gibi sonrakine geçer.
