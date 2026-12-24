@@ -262,11 +262,11 @@ def read_map(base):
                 wrong.append(f"başlık bir kaynak adresi değil: {line}")
             elif section != UNFIT:
                 missing.setdefault(section, {"yerel dosya gösteren madde"})
-                shown.add(section)
         elif section == UNFIT and (found := re.fullmatch(r"- `([^`]+)` *: *\S.*", line)) and origin(found[1]):
             missing.setdefault(origin(found[1]), set())
         elif section in missing and (found := MAP_ENTRY.fullmatch(line.rstrip())):
             missing[section].discard("yerel dosya gösteren madde")
+            shown.add(section)
             if not found[1].startswith(SOURCES + "/"):
                 wrong.append(f"{SOURCES}/ dışında yol: {found[1]}")
             elif not (path := source_path(base, found[1])) or not path.is_file():

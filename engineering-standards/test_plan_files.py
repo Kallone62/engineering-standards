@@ -433,6 +433,8 @@ class PlainPlan(unittest.TestCase):
                 plan_files.read_map(self.repo)
         path.write_text(MAP.replace("toplam.js:2", "toplam.js:1-2"), encoding="utf-8")
         self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": True, "github.com/baska/defter": True, "site.org/belge": False})
+        path.write_text(MAP + "## https://site.org/belge\n", encoding="utf-8")  # A heading with no file under it downloads nothing.
+        self.assertIs(plan_files.read_map(self.repo)["site.org/belge"], False)
 
     def test_a_job_may_not_keep_pointing_at_a_source_that_new_research_removed(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)  # Names nothing the second job points at.
