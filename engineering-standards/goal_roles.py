@@ -12,6 +12,29 @@ from write_guard import FILES_ENV
 
 ROLE_ENV = "ENGINEERING_GOAL_ROLE"
 JOB = "is"
+PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER = (
+    "planlayan", "orkestrator", "arastirmaci", "isci", "denetci", "aci_denetcisi")
+# The only list of the questions each role looks at its work with; a new one is one line here. The reviewer's are
+# acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back.
+QUESTIONS = (
+    ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
+)
+LOOK = "Bitirmeden şu sorulara cevap ver; cevabı hayır olanı düzelt, düzeltemediğini {} yaz:"
+TOLD = {PLANNER: LOOK.format("PLAN.md'ye düz cümleyle"), RESEARCHER: LOOK.format("not alanına"), WORKER: LOOK.format("kaydına"),
+        ORCHESTRATOR: "Karar verirken şu sorulara bak, cevabını nedende söyle:",
+        ANGLE_REVIEWER: "Tanım taşıyan her satırda şu sorulara da bak; cevabı hayır olan satırın hükmü dayanaksiz olur:"}
+
+
+def asked(role, skip=()):
+    return {key: text for key, roles, text in QUESTIONS if role in roles and key not in skip}
+
+
+def heard(role, skip=()):
+    """The questions of a role as its prompt carries them; nothing when it has none."""
+    texts = asked(role, skip).values()
+    return "\n" + TOLD[role] + "".join("\n- " + text for text in texts) if texts else ""
+
+
 # Constraints with this opening speak to the reviewer, who receives the whole goal.
 REVIEWER_ONLY = "Bağımsız inceleme:"
 GOAL_ACTIONS = (
@@ -41,7 +64,8 @@ JOB_INSTRUCTIONS = (
     "kaydına yaz ve sürdür. Denetçi de yanılabilir: bulgusu yanlışsa veya çözümü bu işte mümkün değilse işi ona uydurma, "
     "kaydına 'İtiraz:' diye başlayıp kanıtını yaz; yeni bir denetçi bakar. Bu oturumda sana cevap verecek kimse yok: başka talimatlardaki durup sorma ve ana ajan "
     "maddeleri burada geçerli değil. İşi yap, sına ve kendi kaydını yaz. Commit veya yayın yapma; kapıları, izinleri ve "
-    "kabul ölçütlerini değiştirme. Kapanış hook'unun istediğini tamamla. İşini ayrı bir denetçi değerlendirir.")
+    "kabul ölçütlerini değiştirme. Kapanış hook'unun istediğini tamamla. İşini ayrı bir denetçi değerlendirir."
+    + heard(WORKER))
 
 
 def environment(state):

@@ -14,7 +14,6 @@ from goal_roles import JOB
 from project_inputs import existing_files, researching, verify_existing, write_json
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
-from project_modules import measure
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
@@ -442,9 +441,6 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if not verify_completion(native, job):
             if key != SETUP:
                 rows, _, _ = sync_plan(root, repo, state)
-                if "satirlar" not in native:  # The job's own beginning, before a free model writes its draft.
-                    native.update(measure(repo))
-                    goal.store(root, repo, native)
                 draft(root, repo, state, rows[key], native, deadline, store)
             waited, reason = wait_for_limit(root, repo, state, tool, store)
             deadline += waited

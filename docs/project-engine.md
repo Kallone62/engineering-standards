@@ -226,22 +226,19 @@ python "$engine/project.py" init --decisions ./kararlar --no-research --minutes 
 - Eski biçimli projede (`plan_ozeti` olmayan kayıt) araştırma denetlenemez; `revise` bunu tur açmadan söyler.
 - Motor haritanın ve planın biçimine, yolların varlığına bakar; kaynağın söyleneni gerçekten içerip içermediğine plan denetçisi indirilen kopyadan ya da web'den bakar.
 
-### Ürünün kaynak dosyaları küçük kalır
+### Her rol işine sorularla bakar
 
-Bir işin penceresini en çok dosya okumak doldurur. Küçük dosya, kullanıcının sözlerine yer bırakır. Kural motorun kendi deposuna değil, ürettiği ürünlere uygulanır.
+Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar. Bütün sorular `goal_roles.py` içindeki `QUESTIONS` listesindedir: kimlik, soran roller, soru. Yeni soru tek satırla eklenir ve o rolün oturumlarına kendiliğinden gider.
 
-| İş başlarken dosya | Kapanıştaki sınırı |
-|---|---|
-| Yoktu veya sınırın altındaydı | 500 satır ve 30.000 karakter |
-| Bir ölçüde sınırdan büyüktü | O ölçüde işin başındaki boyu; küçülebilir, büyüyemez |
-| Yeni, ama bu işte başka bir dosya kayboldu (ad değiştirme, taşıma) | Kaybolan dosyanın eski boyu, en az genel sınır; her kaybolan dosya yalnız bir yeni dosyaya sayılır, büyükten küçüğe |
+| Rol | Soruyu nerede görür | Cevabı nereye gider |
+|---|---|---|
+| İşi denetleyen | Ürün ve düzeltme işlerinin kabul ölçütleri arasında | Her soruya kanıtıyla `goal_results` içinde |
 
-- Motor dosyaları her işin başında, ücretsiz model taslağını yazmadan önce ölçer. Aynı iş kaç oturum sürerse sürsün ölçü değişmez. Sonraki iş yeniden ölçer; küçülen dosyanın sınırı da böylece düşer.
-- Kapanış denetimi ürün, düzeltme, ara denetim ve son denetim işlerinde ve her denetim modunda aynıdır; ücretsiz modelin işi de aynı kapıdan geçer. Yeni dosyalara ve işin yazabileceği dosyalara bakılır; iş sürerken başkasının büyüttüğü dosya işi açık tutmaz. Sınır aşılırsa iş kapanmaz; ajana dosya, aşılan ölçü ve sınırı söylenir. Düzeltme işi büyük dosyayı küçültmek zorunda değildir, yalnız büyütemez.
-- Dosya boyu hatası üç tur üst üste gelir ve toplam aşım bu turların ilkindekinden küçülmezse iş takılmış sayılır ve [yükselir](#her-işin-modeli-ve-takılan-iş). Bilinen sınır: yeniden planlama yeni hedef açar, yeni hedef dosyaları o anki boyuyla ölçer. Takılan işte büyümüş dosya böylece kabul edilmiş olur; projenin sonsuza dek kilitlenmesini önleyen çıkış budur.
-- Sayılan: kod ve ekran dosyaları (`project_modules.py` içindeki `SOURCE`), testler dahil, boş satır ve yorumlarla birlikte. Sayılmayan: Git'in yok saydığı dosyalar, `proje/`, `engineering-state/`, `node_modules/`, `vendor/`, `third_party/`, `dist/`, `build/`, `migrations/`, `.min.*`, `.d.ts`, ilk beş satırında bir yorumda `@generated` veya büyük harfle `DO NOT EDIT` yazan üretilmiş dosyalar, veri, kilit, görsel ve Markdown dosyaları. İşin başında ölçülmüş dosya sonradan yok sayılsa veya bu işareti alsa da ölçülür.
-- Sınırı tutturmak için bölmek yasaktır. Denetçi `dosya_bolme` ölçütünde, bir özelliği değiştirmek için okunması gereken dosya ve satırın gerçekten azalıp azalmadığına bakar; yalnız satır taşıyan bölmeyi reddeder. Denetçiye gitmeyen işte bu soruyu kimse sormaz. Motor yalnız en kaba belirtiyi yakalar: sınırın beşte dördüne ulaşmış bir dosyanın yanına, planda adı geçmeyen `panel_part2.js` veya `panel-parça-2.js` gibi numaralı devam dosyası açılması.
-- Eski projeler kilitlenmez: var olan büyük dosya olduğu gibi kalabilir. Güncellemeden önce başlamış iş kayıtlı hedefiyle sürer; dosyaları güncellemeden sonraki ilk oturumunun başında ölçülür. Bitmiş işler yeniden açılmaz.
+- İşi yapan, denetçinin sorularını kendi hedefindeki ölçütlerde baştan görür; ücretsiz model de.
+- Denetçinin cevabı evetse ölçüt geçer, hayırsa kalır. Kanıtı boş cevap kabul edilmez. "Hayır" kanıtıyla bulgu olur ve genel hükmü olumlu olsa da işi geri döndürür; işi yapan bulguyu aynı oturumda ve sonraki turda görür. Açık kalan bulgu takılma kuralına girer.
+- Denetçiye gitmeyen işte bu sorulara kimse cevap vermez; işi yapan yine görür.
+- Dosya uzunluğu için sayı sınırı yoktur. Denetçi, bir sonraki ajanın işin dokunduğu kodda aradığını rahatça bulup değiştirebileceğine bakar.
+- Güncellemeden önce başlamış iş kayıtlı hedefiyle sürer. Bitmiş işler yeniden açılmaz.
 
 ### Ekran işi kullanıcının kendi sözleriyle yapılır
 

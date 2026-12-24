@@ -4,10 +4,9 @@ from pathlib import PurePosixPath
 import re
 
 import goal
-from goal_roles import REVIEWER_ONLY
+from goal_roles import REVIEWER, REVIEWER_ONLY, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
-from project_modules import RULE, SPLIT
 from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, document, given_source, path_in, read, read_json, registry
 
@@ -131,7 +130,6 @@ def job_definition(repo, row, locations, spec, contract):
             *given_source(row),
             *words,
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
-            RULE,
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
             REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.",
@@ -145,7 +143,7 @@ def job_definition(repo, row, locations, spec, contract):
             **spec["acceptance_criteria"], **seen,
             "project_lifecycle": "İş sözleşmesi güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
-            "dosya_bolme": SPLIT,
+            **asked(REVIEWER),
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 

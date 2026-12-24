@@ -114,8 +114,6 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         value.pop("mechanical_evidence", None)
         value.pop("rejected_review", None)
         value.pop("failed_checks", None)
-        value.pop("dosya_boyu", None)
-        value.pop("dosya_asimi", None)
         standards = documents(root)
         if not value.get("recall_ok"):
             raise ValueError("Memory retrieval was not verified")
@@ -178,15 +176,10 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if value.get("goal_binding") is not None:
             import goal
             from project_orchestrator import long_note
-            from project_modules import outgrown
             from project_review import missing_looks
             job = goal.load(root, repo)
             if unseen := missing_looks(repo, job):
                 failures.append(unseen)
-            long, over = outgrown(repo, job)
-            if long:
-                value.update(dosya_boyu=long, dosya_asimi=over)
-                failures.append(long)
             if not continued and (told := long_note(repo, job)):
                 value["long_note"] = True
                 failures.append(told)
