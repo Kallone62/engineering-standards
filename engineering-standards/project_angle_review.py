@@ -13,8 +13,6 @@ import lifecycle as life
 import owner_words
 import project_angles
 import usage_limits
-from project_review import mode
-from project_runtime import load
 
 VERDICTS = "acilar_denetim"  # In the owner's record: for each hash of the rows, the angles that were refused.
 CHANGED = "Açılar bölümü geri anlatım onayından sonra değişti; geri anlatım yeniden yapılır. "
@@ -127,27 +125,21 @@ def described(root, repo, record, paths):
     return project_angles.described(repo, paths, words), words
 
 
-def approved(state, record, digest):
-    return mode(state) == "kapali" or record.get(VERDICTS, {}).get(digest) == {}
-
-
-def gap(root, repo, state, record, paths=None):
+def gap(root, repo, record, paths=None):
     """Why the approved telling does not hold for these angles; empty when it does. This never opens a session."""
     told = record["anlatim"].get("acilar")
     if paths is not None and goal.json_hash(described(root, repo, record, paths)[0]) != told:
         return CHANGED
-    return "" if approved(state, record, told) else UNREAD
+    return "" if record.get(VERDICTS, {}).get(told) == {} else UNREAD
 
 
 def require(root, repo, path, record, paths):
     """Refuse the telling until the reader accepts every angle; return the absent angles and the hash of the rows.
 
-    The same rows are read once, whatever the verdict was."""
+    The same rows are read once, whatever the verdict was. The review mode is about jobs and does not reach here:
+    the agent that wrote the angles could choose it."""
     rows, words = described(root, repo, record, paths)
     digest = goal.json_hash(rows)
-    done = project_angles.absent(rows), digest
-    if approved(load(root, repo), record, digest):
-        return done
     found = record.get(VERDICTS, {}).get(digest)
     if found is None:
         sent = request(rows, words)
@@ -165,4 +157,4 @@ def require(root, repo, path, record, paths):
                          + " ".join(f"{name}: {text}." for name, text in found.items())
                          + " Bu açılar için kullanıcının daha ilgili birebir sözünü yaz, yoksa ona sor; tanımı sözün söylediğiyle "
                            "sınırla. Bölüm değişmeden aynı hüküm geçerlidir.")
-    return done
+    return project_angles.absent(rows), digest

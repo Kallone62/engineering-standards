@@ -6,7 +6,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-import project
 import project_angle_review as review
 from project_angles import ANGLES, CURRENT
 from project_runtime import load
@@ -148,21 +147,21 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
         with self.assertRaisesRegex(ValueError, "yazdığı bir mesaj yok"):
             self.close("anlatim", "onaylıyorum")
 
-    def test_the_closed_mode_opens_no_session_and_leaves_no_verdict(self):
+    def test_the_closed_mode_does_not_skip_the_reader(self):
         self.choose_mode("kapali")
+        self.reading(ses=("ilgisiz", "Başka konu."))
+        self.refused("ses: söz bu açı hakkında değil")
+        self.reader.assert_called_once()
+        self.reading()
+        self.decide("Özet göstersin.", ses='Resmi. Sözü: "özet gösteren"')
         self.understood()
-        self.assertTrue(self.init())
-        self.reader.assert_not_called()
-        self.assertNotIn("acilar_denetim", self.record())
-
-    def test_a_telling_made_in_the_closed_mode_is_not_enough_for_another_mode(self):
-        self.choose_mode("kapali")
-        self.understood()
-        with patch.object(project.time, "sleep", side_effect=AssertionError("waited")):
-            with self.assertRaisesRegex(ValueError, "denetçi kabul etmiş değil"):
-                self.init("--at", "03:00", "--review-mode", "orta")
+        self.reader.assert_called_once()
+        record = self.record()
+        self.record_path().write_text(json.dumps({**record, "acilar_denetim": {}}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "denetçi kabul etmiş değil"):
-            self.init("--review-mode", "orta")
+            self.init("--review-mode", "kapali")
+        self.record_path().write_text(json.dumps(record), encoding="utf-8")
+        self.assertTrue(self.init("--review-mode", "kapali"))
 
 
 class ReaderSession(unittest.TestCase):

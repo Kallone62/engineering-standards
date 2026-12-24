@@ -130,11 +130,11 @@ def begin_understanding(root, repo, step, paths, conversation=None):
         life.save(path, record)
     absent, row = [], {}
     if step != "ornek":
-        import project_angle_review as angles  # It needs the runtime, which loads this module first.
+        import project_angle_review as angles  # It checks files with this module, which loads first.
         row = {"kararlar": [str(p.absolute()) for p in paths], "ozet": decisions_digest(paths)}
         if step == "anlatim":
             absent, row["acilar"] = angles.require(root, repo, path, record, paths)
-        elif gap := angles.gap(root, repo, angles.load(root, repo), record, paths):
+        elif gap := angles.gap(root, repo, record, paths):
             raise ValueError(gap + "Sıradaki: " + UNDERSTAND["anlatim"])
     # The message that brought the agent here is the newest one, so its session is the conversation. What the owner
     # wrote while the angles were being read is no answer to a telling that had not begun.
@@ -228,9 +228,9 @@ def understanding_gap(root, repo, state, decisions=None):
     telling = record.get("anlatim", {})
     told, retell = telling.get("cevap") and "acilar" in telling, ""
     if told:
-        import project_angle_review  # It needs the runtime, which loads this module first.
+        import project_angle_review  # It checks files with this module, which loads first.
         try:
-            retell = project_angle_review.gap(root, repo, state, record, decisions)
+            retell = project_angle_review.gap(root, repo, record, decisions)
         except ValueError as exc:
             return str(exc)
     guess = record.get("tahmin", {})

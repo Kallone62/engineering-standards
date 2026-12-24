@@ -151,7 +151,6 @@ def execute(root, repo, args, started):
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
         waiting = load(root, repo)
-        waiting["review_mode"] = args.review_mode or waiting.get("review_mode")
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
