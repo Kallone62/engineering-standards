@@ -132,7 +132,7 @@ class Update(policy.ProjectApprovals):
         self.assertFalse((self.repo / PAGE).exists())
         # A reaction to a product that was never finished opens no update either.
         state = {"release_version": None, "setup": None}
-        project_versions.open_update(self.repo, state)
+        project_versions.open_update(self.root, self.repo, state)
         self.assertNotIn("guncelleme", state)
 
     def test_an_update_is_not_ready_until_the_owner_has_compared_and_accepted(self):
@@ -163,7 +163,7 @@ class Update(policy.ProjectApprovals):
         self.assertEqual((self.state()["last"]["status"], "guncelleme" in self.state()), ("ready", False))
         self.run_command("run", "--minutes", "5")
         self.assertEqual((self.state()["last"]["status"], len(self.seen)), ("ready", seen))
-        with self.assertRaisesRegex(ValueError, "bekleyen bir güncelleme yok"):
+        with self.assertRaisesRegex(ValueError, "Geri alınacak bir güncelleme yok"):
             self.run_command("rollback", "--answer", "tamam")
 
     def test_a_no_opens_a_new_turn_that_is_still_compared_with_the_first_old_state(self):
@@ -288,6 +288,153 @@ class Update(policy.ProjectApprovals):
             self.run_command("rollback", "--answer", "eskiye dön")
         self.assertEqual(self.files(), updated)
 
+    def test_the_same_reason_holds_for_the_next_turn_of_the_same_update(self):
+        self.finished()
+        self.makes, self.comparison = (), "- yok: yalnız iç düzenleme\n"
+        self.revise()
+        self.revise("Olmadı.")
+        self.assertEqual((self.compiled, self.state()["last"]["status"]), (0, "owner_question"), self.said)
+
+    def unfinished(self, wreck=lambda: None):
+        """An update whose job died in the middle, after it had written something."""
+        self.finished()
+        before = self.files(), self.state()
+
+        def die(root, repo, native, deadline):
+            if self.is_setup_attempt(native):
+                return self.attempt(root, repo, native, deadline)
+            self.write("yarim.py", "yarım\n")
+            wreck()
+            raise KeyboardInterrupt
+        output = StringIO()
+        with patch.object(goal, "run_attempt", side_effect=die), redirect_stdout(output), redirect_stderr(output):
+            project.execute(self.root, self.repo, project.parser().parse_args(["revise", "--minutes", "5", "--feedback-text", "Kısa."]), time.monotonic())
+        self.assertIn("rollback --answer", output.getvalue())
+        self.assertFalse(project_versions.waiting(self.state()))
+        return before
+
+    def test_an_update_can_be_taken_back_before_it_is_finished(self):
+        self.write("ayar.txt", "eski\n")
+        files, state = self.unfinished(lambda: self.write("ayar.txt", "elle\n"))
+        with self.assertRaisesRegex(ValueError, "güncelleme açıldıktan sonra.*Önce ona sor"):
+            self.run_command("rollback", "--answer", "onaylıyorum", "--confirm-idle")
+        self.says("eskiye dön")
+        with self.assertRaisesRegex(ValueError, "--confirm-idle"):  # Its session may still be writing.
+            self.run_command("rollback", "--answer", "eskiye dön")
+        self.assertIn("yarim.py", self.files())
+        printed = self.run_command("rollback", "--answer", "eskiye dön", "--confirm-idle")
+        self.assertIn("ayar.txt, yarim.py.", printed)
+        self.assertEqual(self.files(), files)
+        after = self.state()
+        self.assertEqual({key: after[key] for key in state if key != "remaining_seconds"}, {key: state[key] for key in state if key != "remaining_seconds"})
+        self.assertEqual(self.git("show", printed.split("silinmedi: ")[1].split()[0] + ":yarim.py"), "yarım")
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+        self.revise("Yeniden.")
+        self.assertEqual(self.state()["last"]["status"], "owner_question", self.state()["last"])
+
+    def test_a_blocked_no_turn_is_taken_back_to_the_first_old_state(self):
+        self.finished()
+        before = self.files()
+        self.revise()
+        self.comparison = "- eski ile yeni\n"
+        self.revise("Olmadı.")
+        self.assertEqual(self.state()["last"]["status"], "blocked")
+        self.write("proje/PLAN.md", "bozuk")
+        self.write(policy.QUEUE, "{bozuk")  # Even a plan nobody can read any more.
+        self.back()
+        self.assertEqual(self.files(), before)
+        self.assertEqual(project.owner_words.round_note(self.root, self.repo), "")
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+
+    def test_a_goal_of_someone_else_is_not_closed(self):
+        self.unfinished()
+        native = goal.load(self.root, self.repo)
+        goal.store(self.root, self.repo, {**native, "goal_id": "9" * 64})
+        self.says("eskiye dön")
+        with self.assertRaisesRegex(ValueError, "Başka bir Goal Engine hedefi"):
+            self.run_command("rollback", "--answer", "eskiye dön", "--confirm-idle")
+        self.assertIn("yarim.py", self.files())
+
+    def test_a_crowded_folder_does_not_hide_the_file_that_matters(self):
+        names = [f"dist/a{number}.js" for number in range(40)] + ["veri.db", "data/x.db"]
+        self.assertEqual(project_versions.names_in(names), "data/x.db, dist/ (40 dosya), veri.db")
+        self.assertEqual(project_versions.names_in({"değişti": ["dist/veri.db"], "eklendi": names[:40]}), "dist/veri.db (değişti), dist/ (40 dosya, eklendi)")
+        deep = [f"paket/dist/{number}.js" for number in range(9)] + ["paket/veri.db"]
+        self.assertEqual(project_versions.names_in(deep), "paket/dist/ (9 dosya), paket/veri.db")
+        self.assertEqual(len(project_versions.told([f"{number}.txt" for number in range(50)])), 50)
+
+    def test_names_of_secrets_in_any_letters(self):
+        for name in (".ENV.local", "a/Credentials.JSON", "x/credentials", ".git-credentials", "secrets.yml", "token.json", "service_account-1.json",
+                     "client_secret_9.json", "p-firebase-adminsdk-x.json", "id_ecdsa", "id_rsa", "ID_ED25519", "a.JKS", "b.P12", "c.pfx", ".dev.vars"):
+            self.assertTrue(project_versions.secret(name), name)
+        for name in ("env.py", "token.py", "keyboard.js", "credentials.md"):
+            self.assertFalse(project_versions.secret(name), name)
+
+    def test_folders_of_tools_are_not_told_but_never_deleted_unseen(self):
+        self.write(".gitignore", "node_modules/\nara/\n")
+        for name in ("node_modules/a.js", "ara/.cache/b.js", "ara/c.txt"):
+            self.write(name, "v1\n")
+        shown = self.updated(lambda: (self.write("node_modules/a.js", "v2\n"), self.write(".gitignore", "\n")))
+        self.assertNotIn("node_modules/a.js (", shown)
+        with self.assertRaisesRegex(ValueError, "silinecekti: ara/.cache/b.js, ara/c.txt, node_modules/a.js"):
+            self.back()
+        self.assertEqual(self.held("node_modules/a.js"), ["v2\n"])
+
+    def test_a_deleted_ignored_file_is_told_and_one_the_old_state_holds_is_not(self):
+        self.write(".gitignore", "*.db\n")
+        self.write("a.db", "1\n")
+        self.write("b.txt", "1\n")
+        self.updated(lambda: ((self.repo / "a.db").rename(self.root / "a.db"), self.write(".gitignore", "*.db\nb.txt\n")))
+        self.assertEqual(project_versions.not_restored(self.repo, self.state()["guncelleme"]), {"silindi": ["a.db"]})
+
+    @unittest.skipUnless(policy.os.name == "nt", "Only Windows knows a file in any letters.")
+    def test_a_name_that_changed_only_its_letters_goes_back(self):
+        self.write("OKU.md", "eski\n")
+        self.write("Ayni.md", "ayni\n")
+        self.finished()
+        self.also = lambda: ((self.repo / "OKU.md").rename(self.repo / "Oku.md"), self.write("Oku.md", "yeni\n"),
+                             (self.repo / "Ayni.md").rename(self.repo / "AYNI.md"))
+        self.revise()
+        self.back()
+        self.assertEqual(self.held("OKU.md"), ["eski\n"])
+        self.assertTrue({"OKU.md", "Ayni.md"} <= {path.name for path in self.repo.iterdir()})
+
+    def test_a_read_only_file_is_called_what_it_is(self):
+        self.write("kilit.txt", "eski\n")
+        self.updated(lambda: self.write("kilit.txt", "yeni\n"))
+        (self.repo / "kilit.txt").chmod(0o444)
+        real = project_versions.os.replace
+
+        def refuse(source, target):
+            if Path(target).name == "kilit.txt":
+                raise PermissionError(13, "x")
+            real(source, target)
+        with patch.object(project_versions.os, "replace", side_effect=refuse), \
+                self.assertRaisesRegex(ValueError, r"kilit.txt \(salt okunur\)"):
+            self.back()
+        (self.repo / "kilit.txt").chmod(0o644)
+        self.run_command("rollback", "--answer", "eskiye dön")
+        self.assertEqual(self.held("kilit.txt"), ["eski\n"])
+
+    def test_a_linked_folder_is_refused_in_plain_words(self):
+        with patch.object(project_versions, "checked_path", side_effect=ValueError("Linked")), \
+                self.assertRaisesRegex(ValueError, "a/b.txt: bu yol bağlantılı"):
+            project_versions.file_in(self.repo, "a/b.txt")
+
+    def test_a_quoted_message_counts_without_its_quote(self):
+        self.updated()
+        self.says("> eskiye mi dönelim?")
+        with self.assertRaisesRegex(ValueError, "Önce ona sor"):  # Nothing of their own.
+            self.run_command("accept", "--answer", "> eskiye mi dönelim?")
+        message = "> eskiye mi dönelim?\n\nhayır, tamam"
+        self.says(message)
+        with self.assertRaisesRegex(ValueError, "son mesajın tamamı değil"):
+            self.run_command("rollback", "--answer", "eskiye mi dönelim?")
+        self.run_command("accept", "--answer", message)
+        self.assertEqual(self.state()["last"]["status"], "ready")
+
     def test_an_answer_is_the_whole_last_message_written_after_the_page(self):
         self.finished()
         self.says("tamam süper")
@@ -327,6 +474,21 @@ class Update(policy.ProjectApprovals):
         with self.assertRaisesRegex(ValueError, "saklanmayan dosya var: veri.json"):
             self.back()
         self.assertEqual(self.held("veri.json", ".gitignore"), ["sonradan girilen\n", "veri.json\n"])
+        (self.repo / "veri.json").rename(self.root / "veri.json")
+        self.back()
+        self.assertEqual(self.held("veri.json", ".gitignore"), ["eski\n", None])
+
+    def test_a_tracked_file_the_owner_used_or_deleted_after_the_page_goes_back_once_moved(self):
+        for name in ("veri.json", "sabit.txt"):
+            self.write(name, "eski\n")
+        self.updated(lambda: self.write("veri.json", "yeni\n"))
+        self.write("veri.json", "denerken girilen\n")
+        with self.assertRaisesRegex(ValueError, "başlamadı.*saklanmayan dosya var: veri.json"):
+            self.back()
+        for name in ("veri.json", "sabit.txt"):
+            (self.repo / name).rename(self.root / name)
+        self.back()
+        self.assertEqual(self.held("veri.json", "sabit.txt"), ["eski\n", "eski\n"])
 
     def test_files_an_update_hides_from_git_do_not_stop_going_back(self):
         self.updated(lambda: (self.write(".gitignore", "uret/\nnode_modules/\n"), self.write("uret/a.txt", "a"), self.write("node_modules/b.js", "b")))
@@ -390,12 +552,16 @@ class Update(policy.ProjectApprovals):
             return refuse
         with patch.object(project_versions.os, "replace", held("acik.txt")(replace)), \
                 patch.object(project_versions.Path, "unlink", held("fazla.txt")(unlink)), \
-                self.assertRaisesRegex(ValueError, r"yarım kaldı.*fazla.txt \(kullanımda\), acik.txt \(kullanımda\)"):
+                self.assertRaisesRegex(ValueError, r"yarım kaldı.*fazla.txt \(başka bir programda açık olabilir\), acik.txt \(başka"):
             self.back()
         self.assertEqual(self.held("acik.txt", "fazla.txt", "urun2.py"), ["yeni\n", "x\n", None])
         for command in (("run", "--minutes", "5"), ("revise", "--feedback-text", "devam"), ("accept", "--answer", "eskiye dön")):
             with self.assertRaisesRegex(ValueError, "yarım kaldı. Önce onu bitir"):
                 self.run_command(*command)
+        self.write("acik.txt", "arada yazılan\n")
+        with self.assertRaisesRegex(ValueError, "^Eskiye dönüş yarım kaldı; .*saklanmayan dosya var: acik.txt"):
+            self.run_command("rollback", "--answer", "eskiye dön")
+        (self.repo / "acik.txt").rename(self.root / "acik.txt")
         self.says("dosyayı kapattım")  # The decision was already made; it is not asked again.
         self.run_command("rollback", "--answer", "eskiye dön")
         self.assertEqual((self.files(), "guncelleme" in self.state()), (before, False))
@@ -457,7 +623,7 @@ class Update(policy.ProjectApprovals):
         self.run_command("accept", "--answer", "tamam")
         self.revise("Başlık kırmızı olsun.")
         self.assertEqual((self.compiled, self.state()["last"]["status"]), (1, "blocked"))
-        self.assertIn("önceki turdan aynen kalmış", self.said)
+        self.assertIn("önceki güncellemeden aynen kalmış", self.said)
 
     def test_the_page_escapes_every_text_and_says_which_old_side_was_made_now(self):
         name = "a'&b.dat"
@@ -494,7 +660,7 @@ class Update(policy.ProjectApprovals):
             with self.subTest(comparison):
                 self.comparison = comparison
                 state = self.state()
-                project_versions.open_update(self.repo, state)
+                project_versions.open_update(self.root, self.repo, state)
                 state["setup"] = {"action": "revise", "definition": {"acceptance_criteria": {}}}
                 self.write("proje/PLAN.md", plain.PLAN + (f"## Karşılaştırma\n{comparison}" if comparison else ""))
                 self.write("proje/isler/01_is.md", JOB.format(policy.fixtures.DECISION, "01_is", "iş 1", f"- `{OLD}`\n- `{NEW}`"))

@@ -25,7 +25,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
-from project_versions import accept, open_update, refuse_half_way, roll_back, summary
+from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
@@ -101,9 +101,10 @@ def parser():
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
     for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
-                          ("rollback", "Kullanıcı eskiye dönmeyi istedi: güncellemenin tamamını geri al")):
-        commands.add_parser(name, help=meaning).add_argument(
-            "--answer", required=True, help="Kullanıcının karşılaştırmadan sonra yazdığı son mesajın tamamı, aynen")
+                          ("rollback", "Kullanıcı eskiye dönmeyi istedi: bitmiş ya da yarım güncellemenin tamamını geri al")):
+        decision = commands.add_parser(name, help=meaning)
+        decision.add_argument("--answer", required=True, help="Kullanıcının karşılaştırmadan sonra yazdığı son mesajın tamamı, aynen")
+    decision.add_argument("--confirm-idle", action="store_true", help="Yarım kalan oturumun kapandığı doğrulandı")
     understand = commands.add_parser("understand", help="Kurulumdan önce kullanıcıyı anlama adımları: "
                                                         "geri anlatım ve onay, tahmin sınavı, örnek")
     moves = understand.add_subparsers(dest="move", required=True)
@@ -145,12 +146,12 @@ def execute(root, repo, args, started):
     if args.action in ("accept", "rollback"):
         with goal.lock(root, repo):
             state = load(root, repo)
-            restore_publish(root, repo, state)
             if args.action == "accept":
+                restore_publish(root, repo, state)
                 accept(root, repo, state, args.answer, store)
                 print("Kullanıcı güncellemeyi onayladı.\n" + ready_summary(repo, load(root, repo)))
                 return 0
-            print(roll_back(root, repo, state, args.answer, store))
+            print(roll_back(root, repo, state, args.answer, store, args.confirm_idle))
         return check_command(repo, True, load(root, repo))
     if args.action == "understand":
         if args.move == "begin":
@@ -249,7 +250,7 @@ def execute(root, repo, args, started):
             rows = decision_rows(repo, verify=False)
             check_feedback(repo, rows, args.feedback or [])
             retire_parked_jobs(root, repo, state)
-            open_update(repo, state)  # After the jobs are retired: what is kept must not name a goal that is gone.
+            open_update(root, repo, state)  # After the jobs are retired: what is kept must not name a goal that is gone.
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             refuse_missing(repo, state)
             if not deciding(state):  # An open turn remembers every text itself.
@@ -303,6 +304,9 @@ def execute(root, repo, args, started):
             if update := summary(repo, state):
                 owner_words.owe_round(root, repo, state["release_version"])  # Its answer is looked for in what they write from now on.
             print(update or round_summary(repo, state))
+        if hint := way_back(load(root, repo)):
+            print(hint)
+        if result["status"] == "owner_question":
             return OWNER_QUESTION
         return 0 if result["status"] in ("ready", "paused") else CHECK_ERROR
 

@@ -4,7 +4,7 @@ The product before the update is kept as a commit on no branch, together with th
 update's jobs are done the engine only checks that both sides of the comparison exist, shows them on one page and waits
 for one answer to the whole update. It goes back only when the owner says so, and never touches a branch or the index.
 """
-from fnmatch import fnmatch
+from fnmatch import fnmatchcase
 from html import escape
 import json
 import os
@@ -33,9 +33,10 @@ KEEP = "refs/project-engine/"
 # What the owner chose, or what was used up, during the update does not go back with it.
 KEPT = ("harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds")
 TEXT_LIMIT = 200_000
-SHOWN = 30
-SECRET = (".env*", "*.env", "ayarlar.yerel.json", "*credentials*.json", "*service-account*.json", "*.pem", "*.key", "*.p12", "*.pfx",
-          "id_rsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
+FEW = 5  # So many changed files of one folder are named one by one; more are told as the folder and their number.
+SECRET = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", "credentials", ".git-credentials", "*credentials*.json", "secrets.*",
+          "token.json", "*service-account*.json", "*service_account*.json", "client_secret*.json", "*adminsdk*.json", "*.pem", "*.key",
+          "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
 # Tools write these again by themselves; their files would only hide the ones that matter.
 REMADE = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", ".next", ".cache", ".vite"}
 HASHED = 16 * 1024 * 1024  # A larger file is known by its size and its time.
@@ -59,14 +60,22 @@ def listed(repo, *options):
 
 def secret(name):
     """Names that usually hold a key or a password; what they say never enters a commit of the engine."""
-    return any(fnmatch(PurePosixPath(name).name.casefold(), form) for form in SECRET)
+    return any(fnmatchcase(PurePosixPath(name).name.casefold(), form) for form in SECRET)
+
+
+def file_in(repo, name):
+    try:
+        return checked_path(repo, name)
+    except ValueError as exc:
+        raise ValueError(f"{name}: bu yol bağlantılı (symlink veya junction) bir klasörden geçiyor; motor böyle bir dosyaya dokunmaz. "
+                         "Bağlantıyı kaldırıp yinele.") from exc
 
 
 def on_disk(repo, names, keep_bytes=False):
     """What each of these files says now, as Git's mode and identity of its exact bytes; an absent one is left out."""
     found, plain = {}, []
     for name in names:
-        path = checked_path(repo, name)
+        path = file_in(repo, name)
         if path.is_symlink():
             found[name] = ("120000", git(repo, "hash-object", *(["-w"] if keep_bytes else []), "--stdin", data=os.fsencode(os.readlink(path))))
         elif path.is_file():
@@ -110,12 +119,6 @@ def entries(repo, commit):
     return {os.fsdecode(name): (head.split()[0].decode(), head.split()[2].decode()) for head, _, name in rows}
 
 
-def under(folder):
-    for place, folders, names in os.walk(folder):
-        folders[:] = [name for name in folders if name not in REMADE]
-        yield from (Path(place) / name for name in names)
-
-
 def look(path):
     if not path.is_file():
         return None
@@ -124,53 +127,82 @@ def look(path):
 
 
 def unsaved(repo):
-    """The files the snapshots leave out (ignored, secret, or of a repository inside this one), with what they say now.
+    """The files the snapshots leave out (ignored, secret, or of a repository inside this one), with what they say now, and
+    the folders of tools, whose files are not looked at.
 
     The finishing loop looks at such files too (project_loop_outside.py); when both are on one branch, one look is enough."""
     names = [*listed(repo, "--others", "--ignored", "--exclude-standard", "--directory"),
              *(name for name in listed(repo, "--cached", "--others", "--exclude-standard") if secret(name) or (repo / name).is_dir())]
-    paths = (path for name in names if Path(name).name not in REMADE
-             for path in (under(repo / name) if (repo / name).is_dir() else [repo / name]))
-    return {path.relative_to(repo).as_posix(): look(path) for path in paths if path.is_file()}
+    files, remade = {}, set()
+    for name in names:
+        top = repo / name
+        if REMADE.intersection(Path(name).parts):
+            remade.add(name)
+        elif top.is_file():
+            files[name] = look(top)
+        for place, folders, inside in os.walk(top) if top.is_dir() and name not in remade else ():
+            remade |= {(Path(place) / folder).relative_to(repo).as_posix() + "/" for folder in folders if folder in REMADE}
+            folders[:] = [folder for folder in folders if folder not in REMADE]
+            files.update({path.relative_to(repo).as_posix(): look(path) for path in (Path(place) / file for file in inside) if path.is_file()})
+    return files, sorted(remade)
 
 
 def not_restored(repo, mark):
-    """The files that changed since the update began and that going back cannot bring back."""
-    before, saved, found = mark["disarida"], entries(repo, mark["eski"]), []
-    for name in sorted({*before, *unsaved(repo)}):
+    """The files that changed since the update began and that going back cannot bring back, by what happened to them."""
+    before, saved, found = mark["disarida"], entries(repo, mark["eski"]), {}
+    for name in sorted({*before, *unsaved(repo)[0]}):
         if name not in saved and (current := look(repo / name)) != before.get(name):
-            found.append(f"{name} ({'silindi' if current is None else 'değişti' if name in before else 'eklendi'})")
+            found.setdefault("silindi" if current is None else "değişti" if name in before else "eklendi", []).append(name)
     return found
 
 
 def unowned(repo, mark):
     """Files that changed during the update although they belong to no job and are not the engine's: perhaps the owner's work."""
-    record, old, new = registry(repo), entries(repo, mark["eski"]), entries(repo, mark["yeni"])
-    rows = {row["id"]: row for row in record["sira"]}
-    own = {name.casefold() for name in (
-        QUEUE, CHECKS, PLAN, MAP, *(folder + "/" for folder in (JOBS, QUESTIONS, MADE, ARCHIVE, FEEDBACK_FOLDER, IMPORTED_DECISIONS)),
-        *(row["path"] for row in record["kararlar"]), *(name for pair in comparison(repo)[0] for name in pair[:2]),
-        *(name for key in rows for name in writable(record["kayitlar"], key, rows)))}
+    old, new = entries(repo, mark["eski"]), entries(repo, mark["yeni"])
+    own = [QUEUE, CHECKS, PLAN, MAP, *(folder + "/" for folder in (JOBS, QUESTIONS, MADE, ARCHIVE, FEEDBACK_FOLDER, IMPORTED_DECISIONS))]
+    try:
+        record = registry(repo)
+        rows = {row["id"]: row for row in record["sira"]}
+        own += [*(row["path"] for row in record["kararlar"]), *(name for pair in comparison(repo)[0] for name in pair[:2]),
+                *(name for key in rows for name in writable(record["kayitlar"], key, rows))]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # A plan left half written names no owner; then every file is told, and none is passed over.
+    own = {name.casefold() for name in own}
     return sorted(name for name in {*old, *new} if old.get(name) != new.get(name) and not belongs(name, own))
 
 
-def names_in(found):
-    return ", ".join(found[:SHOWN]) + (f" ve {len(found) - SHOWN} dosya daha" if len(found) > SHOWN else "")
+def told(names, kind="", folder=""):
+    """The files by name; a crowded folder as one, so that it does not hide the single files beside it."""
+    inside, lines = {}, []
+    for name in names:
+        first, slash, _ = name[len(folder):].partition("/")
+        inside.setdefault(folder + first + slash, []).append(name)
+    if folder and len(inside) > FEW:
+        return [f"{folder} ({len(names)} dosya{', ' + kind if kind else ''})"]
+    for name, group in sorted(inside.items()):
+        lines += (told(group, kind, name) if len(group) > FEW else [item + (f" ({kind})" if kind else "") for item in sorted(group)])
+    return lines
+
+
+def names_in(names):
+    return ", ".join(told(names) if not isinstance(names, dict) else [line for kind, group in names.items() for line in told(group, kind)])
 
 
 def section(repo):
     return sections(read(repo, PLAN)).get(COMPARISON, "") if path_in(repo, PLAN).is_file() else ""
 
 
-def open_update(repo, state):
+def open_update(root, repo, state):
     """A reaction to a finished product opens an update; a reaction to the comparison goes on with the same one."""
     mark = state.get("guncelleme")
     if mark:
         if mark.pop("yeni", None):  # What the owner has already seen is no longer the new side.
-            mark.update(zaman=time.time(), bolum=section(repo))
+            mark["zaman"] = time.time()
     elif (state.get("teslim_edildi") or state["release_version"] is not None) and not state["setup"]:
+        files, remade = unsaved(repo)
         state["guncelleme"] = {"eski": keep(repo, now(repo)), "dal_ucu": goal.goal_base(repo), "zaman": time.time(),
-                               "bolum": section(repo), "disarida": unsaved(repo), "durum": json.loads(json.dumps(state))}
+                               "bolum": section(repo), "disarida": files, "bakilmayan": remade, "basla": owner_words.written(root, repo),
+                               "durum": json.loads(json.dumps(state))}
 
 
 def gaps(repo, pairs, mark):
@@ -202,7 +234,7 @@ def check_plan(repo, record, state):
     if wrong:
         raise ValueError(wrong)
     if section(repo) == state["guncelleme"]["bolum"]:
-        raise ValueError(f"{PLAN}: {COMPARISON} bölümü önceki turdan aynen kalmış. Onu bu tur için yeniden yaz.")
+        raise ValueError(f"{PLAN}: {COMPARISON} bölümü önceki güncellemeden aynen kalmış. Onu bu güncelleme için yeniden yaz.")
     rows = [row for row in record["sira"] if row.get("tur", "urun") == "urun"]
     for pair in pairs:
         old, new, _ = pair
@@ -297,7 +329,14 @@ def summary(repo, state):
         f'- tamam: {engine} accept --answer "<son mesajının tamamı, aynen>"',
         f"- olmadı: neyi beğenmediğini kendi sözüyle bir .md dosyasına yaz, {engine} revise --feedback <dosya>",
         f'- eskiye dön: {engine} rollback --answer "<son mesajının tamamı, aynen>"',
-        "Cevabı onun yerine verme; o söylemeden eskiye dönme."])
+        "Cevabı onun yerine verme; o söylemeden eskiye dönme. Son mesajı kararı açıkça söylemiyorsa komutu çalıştırma, yeniden sor."])
+
+
+def way_back(state):
+    """An update that is not finished can be taken back too; empty when none is open."""
+    return ("Kullanıcı isterse güncelleme bitmeden de tamamı geri alınır; yalnız o söylerse: "
+            f'python "{(RUNTIME / "project.py").as_posix()}" rollback --answer "<son mesajının tamamı, aynen>"'
+            if state.get("guncelleme") and not waiting(state) else "")
 
 
 def awaited(state):
@@ -322,37 +361,54 @@ def refuse_half_way(state):
         raise ValueError("Eskiye dönüş yarım kaldı. Önce onu bitir: aynı rollback komutunu yeniden çalıştır.")
 
 
+def one_spelling(old, new):
+    """Windows knows a file in any letters: the new state in the names of the old one, and which names those stand for."""
+    if os.name != "nt":
+        return new, {}
+    spelled = {name.casefold(): name for name in old}
+    respelled = {spelled[name.casefold()]: name for name in new if name not in old and name.casefold() in spelled}
+    return {**{name: row for name, row in new.items() if name not in respelled.values()},
+            **{name: new[other] for name, other in respelled.items()}}, respelled
+
+
 def to_restore(repo, mark):
     """The files that still have to go back, and what they said; refuses before anything is touched.
 
     A file is deleted or written over only if its very bytes are kept in the new snapshot, and only if it was not already
     lying there, unsaved, when the update began."""
-    old, new = entries(repo, mark["eski"]), entries(repo, mark["yeni"])
-    if os.name == "nt":  # Two spellings of one file.
-        spelled = {name.casefold() for name in old}
-        new = {name: row for name, row in new.items() if name in old or name.casefold() not in spelled}
+    old = entries(repo, mark["eski"])
+    new, _ = one_spelling(old, entries(repo, mark["yeni"]))
     current = on_disk(repo, {*old, *new})
     todo = {name: old.get(name) for name in {*old, *new} if current.get(name) != old.get(name)}
-    foreign = {name for name in todo if current.get(name) != new.get(name)}
-    unkept = {name for name in todo if name in mark["disarida"] and name in current}
-    if not mark.get("geri_aliniyor"):  # Halfway back, the old .gitignore may show files the update had hidden; they stay.
+    foreign = {name for name in todo if name in current and current[name] != new.get(name)}
+    unkept = {name for name in todo if name in current and (name in mark["disarida"] or any(
+        name.startswith(folder) for folder in mark["bakilmayan"]))}
+    half = mark.get("geri_aliniyor")
+    if not half:  # Halfway back, the old .gitignore may show files the update had hidden; they stay.
         known = {name.casefold() for name in (*old, *new)}
         foreign |= {name for name in listed(repo, "--cached", "--others", "--exclude-standard")
                     if name.casefold() not in known and not secret(name) and (repo / name).is_file()}
+    stopped = "Eskiye dönüş yarım kaldı" if half else "Geri alma başlamadı"
     if foreign:
-        raise ValueError("Geri alma başlamadı; karşılaştırmadan sonra değişen ve hiçbir yerde saklanmayan dosya var: "
-                         f"{names_in(sorted(foreign))}. Kullanıcının verisi olabilir: proje klasörünün dışına taşı, sonra aynı komutu yinele.")
+        raise ValueError(f"{stopped}; sonradan değişen ve hiçbir yerde saklanmayan dosya var: "
+                         f"{names_in(foreign)}. Kullanıcının verisi olabilir: proje klasörünün dışına taşı, sonra aynı komutu yinele.")
     if unkept:
-        raise ValueError("Geri alma başlamadı; güncellemeden önce Git'in yok saydığı, güncellemeyle izlenmeye başlanan dosya silinecekti: "
-                         f"{names_in(sorted(unkept))}. Proje klasörünün dışına taşı, aynı komutu yinele, sonra geri koy.")
+        raise ValueError(f"{stopped}; güncellemeden önce Git'in yok saydığı, güncellemeyle izlenmeye başlanan dosya silinecekti: "
+                         f"{names_in(unkept)}. Proje klasörünün dışına taşı, aynı komutu yinele, sonra geri koy.")
     return todo
 
 
-def put_back(repo, todo):
-    """Every file that can go back does; one that is open elsewhere is named, and the same command goes on with it."""
+def reason(path, exc):
+    if path.exists() and not os.access(path, os.W_OK):
+        return "salt okunur"
+    return "başka bir programda açık olabilir" if isinstance(exc, PermissionError) else exc.strerror or str(exc)
+
+
+def put_back(repo, todo, respelled):
+    """Every file that can go back does; one that cannot is named with the reason, and the same command goes on with it."""
     failed = []
     for name, row in sorted(todo.items(), key=lambda item: item[1] is not None):  # Deletions make room first.
-        path = checked_path(repo, name)
+        path = file_in(repo, name)
         try:
             if row is None:
                 path.unlink(missing_ok=True)
@@ -372,42 +428,72 @@ def put_back(repo, todo):
                     whole.chmod(0o755 if row[0] == "100755" else 0o644)
                 os.replace(whole, path)
         except OSError as exc:
-            failed.append(f"{name} ({exc.strerror or exc})")
+            failed.append(f"{name} ({reason(path, exc)})")
+    for name, other in respelled.items():
+        try:
+            if (repo / other).is_file():
+                os.rename(repo / other, repo / name)
+        except OSError as exc:
+            failed.append(f"{name} ({reason(repo / name, exc)})")
     if failed:
-        raise ValueError(f"Eskiye dönüş yarım kaldı. Şu dosyalar değiştirilemedi, başka bir programda açık olabilir: {names_in(failed)}. "
-                         "Kapatıp aynı rollback komutunu yeniden çalıştır; kaldığı yerden sürer.")
+        raise ValueError(f"Eskiye dönüş yarım kaldı. Şu dosyalar değiştirilemedi: {', '.join(failed)}. "
+                         "Nedenini giderip aynı rollback komutunu yeniden çalıştır; kaldığı yerden sürer.")
 
 
-def roll_back(root, repo, state, answer, store):
-    """Undo the whole update: the files, the owner's decisions with their archive, and the engine's record of them.
+def left_session(root, repo, state, confirm_idle):
+    """The job or planning goal an unfinished update leaves behind, closed for good; refuses while it may still be writing."""
+    if not goal.state_path(root, repo).exists():
+        return None
+    native = goal.load(root, repo)
+    if native["status"] in goal.TERMINAL:
+        return None
+    if native["goal_id"] not in [job["goal_id"] for job in state["jobs"].values()]:
+        raise ValueError("Başka bir Goal Engine hedefi çalışıyor. Önce onu güvenli biçimde kapat; geri alma başlamadı.")
+    goal.recover(native, confirm_idle)
+    native["status"] = "abandoned"
+    return native
+
+
+def roll_back(root, repo, state, answer, store, confirm_idle=False):
+    """Undo the whole update, finished or not: the files, the owner's decisions with their archive, and the engine's record.
 
     Returns what the owner is told."""
-    mark = awaited(state)
-    old, new, before = mark["eski"], mark["yeni"], mark["durum"]
+    mark = state.get("guncelleme")
+    if not mark:
+        raise ValueError("Geri alınacak bir güncelleme yok.")
     if goal.goal_base(repo) != mark["dal_ucu"]:
         born = mark["dal_ucu"] != NO_BASE_COMMIT
         added = git(repo, "log", "--oneline", "-20", f"{mark['dal_ucu']}..HEAD" if born else "HEAD").replace("\n", "; ")
         raise ValueError(f"Güncelleme başladıktan sonra dal değişmiş; geri alma başlamadı. Dala giren commit'ler: {added or 'yok, dal ucu geriye alınmış'}. "
                          "Bunlar yayınlanmadıysa ve kullanıcı isterse `git " + (f"reset --soft {mark['dal_ucu']}" if born else "update-ref -d HEAD")
                          + "` dal ucunu dosyalara dokunmadan geri alır; sonra aynı rollback komutunu yinele. Yayınlandıysa bunu yapma, "
-                         f"kullanıcıya sor. Eski dosyalar {KEEP}{old}, yeniler {KEEP}{new} altında duruyor.")
-    checks = entries(repo, old).get(CHECKS) != entries(repo, new).get(CHECKS)
-    if checks != (before["managed_policy"] != state["managed_policy"]) or checks and not before["managed_policy"]:
+                         f"kullanıcıya sor. Eski dosyalar {KEEP}{mark['eski']} altında duruyor.")
+    session = left_session(root, repo, state, confirm_idle)
+    if not mark.get("geri_aliniyor"):  # The owner has already decided about one that broke off.
+        shown = waiting(state)
+        mark["soz"] = owner_words.decided(root, repo, answer, None if shown else mark["basla"])
+        if not shown:
+            mark["yeni"] = keep(repo, now(repo))  # Nobody was shown this state, so all of it is kept as it was left.
+    old, new, before = mark["eski"], mark["yeni"], mark["durum"]
+    checks, approved = entries(repo, old).get(CHECKS) != entries(repo, new).get(CHECKS), policy_hash(root, repo)
+    engine = (before["managed_policy"], state["managed_policy"], (state["approval_pending"] or {}).get("policy_sha256"))
+    if (not before["managed_policy"] or approved not in engine) if checks else before["managed_policy"] != state["managed_policy"]:
         raise ValueError(f"Güncelleme sırasında {CHECKS} motorun dışında değişmiş; onaylı kontroller geri alınamaz, geri alma başlamadı.")
     todo = to_restore(repo, mark)
-    if not mark.get("geri_aliniyor"):  # The owner has already decided about one that broke off.
-        owner_words.close_round(root, repo, answer, whole=True)
+    if not mark.get("geri_aliniyor"):
         # Said while the plan of the update is still there to tell whose files they are.
         mark.update(geri_aliniyor=True, geri_gelmeyen=not_restored(repo, mark), sahipsiz=unowned(repo, mark))
         store(root, repo, state)
-    put_back(repo, todo)
+    if session:
+        goal.store(root, repo, session)
+    put_back(repo, todo, one_spelling(entries(repo, old), entries(repo, new))[1])
     if left := to_restore(repo, mark):
-        raise ValueError(f"Dosyalar eski hâliyle eşleşmiyor: {names_in(sorted(left))}. Eski hâl {KEEP}{old} altında duruyor; aynı komutu yinele.")
+        raise ValueError(f"Dosyalar eski hâliyle eşleşmiyor: {names_in([*left])}. Eski hâl {KEEP}{old} altında duruyor; aynı komutu yinele.")
     if checks and policy_hash(root, repo) != before["managed_policy"]:
         # These very checks were approved before the update. Their reviewer may have been updated since; run renews it.
         configured_checks(repo, before["managed_policy"])
         life.save(life.policy_path(root, repo), {"project": str(repo), "checks_sha256": before["managed_policy"]})
-    owner_words.answered(root, repo, before["release_version"])
+    owner_words.answered(root, repo, before["release_version"], mark["soz"])
     store(root, repo, {**before, **{key: state[key] for key in KEPT if key in state}})
     lost, others = mark["geri_gelmeyen"], mark["sahipsiz"]
     return "\n".join([
