@@ -18,6 +18,7 @@ from project_inputs import setup_definition
 import project_orchestrator
 import project_research
 import project_runtime
+import project_words_review
 from project_orchestrator import record_path
 from project_plan import queue_rows, registry
 from project_runtime import load, snapshot
@@ -98,6 +99,7 @@ class RoleQuestions(unittest.TestCase):
         self.carries(worker, goal_roles.WORKER, goal_roles.REVIEWER)  # It knows what its work will be looked at with.
         self.carries(self.research_prompt(), goal_roles.RESEARCHER)
         self.carries(project_angle_review.SYSTEM, goal_roles.ANGLE_REVIEWER)
+        self.carries(project_words_review.SYSTEM, goal_roles.WORDS_REVIEWER)
         self.carries(setup_definition("init", None, research=True)["constraints"][0], goal_roles.PLANNER)
         for told in (project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM):
             self.carries(told, goal_roles.ORCHESTRATOR)

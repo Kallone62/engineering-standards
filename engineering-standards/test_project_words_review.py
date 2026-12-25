@@ -95,6 +95,26 @@ class Reading(plain.PlainPlan):
         self.assertEqual(self.lost(), found)
         self.reader.assert_called_once()  # The same plan is not read again.
 
+    def test_what_the_reader_cannot_tell_apart_is_told_and_refuses_nothing(self):
+        self.reading({**answer(), review.UNCLEAR: ["Koyu ve sakin dursun"]})
+        said = StringIO()
+        with redirect_stdout(said):
+            self.assertEqual(review.lost_words(self.repo, self.state), [])
+        self.assertIn("- Koyu ve sakin dursun", said.getvalue())
+        self.assertEqual(self.state["soz_denetimi"][review.UNCLEAR], ["Koyu ve sakin dursun"])
+        self.assertIn(review.UNCLEAR, self.reader.call_args.args[2]["required"])
+        with patch.object(project_runtime, "path_in", return_value=self.repo / "yok"):
+            shown = project_runtime.snapshot(self.repo, {**load(self.repo / "kok", self.repo), "soz_denetimi": self.state["soz_denetimi"]})
+        self.assertEqual(shown["ayirt_edilemeyen_sozler"], ["Koyu ve sakin dursun"])
+        for bad in (None, "metin", 7, [1, None], {"a": 1}):  # It only informs: a bad one stops nothing.
+            self.state.clear()
+            self.reading({**answer(), review.UNCLEAR: bad})
+            self.assertEqual((self.lost(), self.state["soz_denetimi"][review.UNCLEAR]), ([], []))
+        self.two_papers()  # Read one by one, what every reading could not tell apart is kept.
+        self.reading(TimedOut("timed out"), {**answer(), review.UNCLEAR: ["a"]}, {"sozler": [], review.UNCLEAR: ["b"]})
+        self.assertEqual(self.lost(), [])
+        self.assertEqual(self.state["soz_denetimi"][review.UNCLEAR], ["a", "b"])
+
     def test_line_ends_spacing_and_marks_do_not_make_a_quote_false(self):
         self.decide(plain.DECISIONS + "> Akşam **kasayı**\r\n>  kapatırken\n> özet İSTİYORUM, tek satır.\n")
         self.reading(answer({**LOST, "soz": "akşam kasayı kapatırken\nözet istiyorum,  tek satır"}))

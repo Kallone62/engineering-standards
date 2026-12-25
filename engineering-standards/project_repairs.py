@@ -8,7 +8,7 @@ from goal_roles import REVIEWER, REVIEWER_ONLY, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
 from project_orchestrator import RECORD, record_path
-from project_plan import QUEUE, decision_rows, document, given_source, path_in, read, read_json, registry
+from project_plan import QUEUE, decision_rows, decisions_at, document, given_source, path_in, read, read_json, registry
 
 # These agents know only their own job. Audits compare the whole product with the decisions.
 JOB_KINDS = ("urun", "duzeltme")
@@ -129,6 +129,7 @@ def job_definition(repo, row, locations, spec, contract):
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
             *words,
+            decisions_at(repo, row),
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
@@ -141,7 +142,7 @@ def job_definition(repo, row, locations, spec, contract):
         ],
         "acceptance_criteria": {
             **spec["acceptance_criteria"], **seen,
-            "project_lifecycle": "İş sözleşmesi güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
+            "project_lifecycle": "İş sözleşmesi, içindeki kullanıcı sözleriyle birlikte, güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
             **asked(REVIEWER),
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
