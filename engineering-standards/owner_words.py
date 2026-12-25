@@ -41,8 +41,9 @@ SECRETS = (
     # A plain word has neither a digit nor mixed letters; a file path has slashes but no +, = or capital letters.
     re.compile(r"(?<=(?i:bearer) )(?=[\w.~+/=\-]{12})(?=[\w.~+/=\-]*(?:\d|[a-z][A-Z]))"
                r"(?:(?![\w.~+=\-]*/)|(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d))[\w.~+/=\-]*[\w~+/=\-]", re.A),
-    # The user name and password in a connection address; "host:80;" before a mail address is only a port.
-    re.compile(r"(?<=://)[^\s/?#\"'`,<>:]*:(?!\d{1,5}[;)\]}|])[^\s/?#\"'`,<>]+(?=@)"),
+    # The user name and password in a connection address. Up to five digits and then a sign are a port, as in
+    # "localhost:3000, ali@ornek.com"; a password such as "12345)x" is taken for one and stays.
+    re.compile(r"(?<=://)[^\s/:]*:(?!\d{1,5}(?:[^\w@]|$))[^\s/]+(?=@)"),
     re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
 )
 

@@ -106,6 +106,8 @@ class OwnerWords(unittest.TestCase):
                            ("smtp://ben@gmail.com:Gizli123@smtp.gmail.com", "smtp://[gizli]@smtp.gmail.com"),
                            ("mongodb+srv://u:p%40ss@host/db", "mongodb+srv://[gizli]@host/db"),
                            ("https://user:tok_abc123XYZ@github.com/a/b.git", "https://[gizli]@github.com/a/b.git"),
+                           ("postgres://u:Pa,ss1234@h/db", "postgres://[gizli]@h/db"), ("x://u:p'a\"s#s?1@h", "x://[gizli]@h"),
+                           ("x://ali@sunucu:Gizli123@h", "x://[gizli]@h"), ("x://u:123456@h", "x://[gizli]@h"),
                            ("ftp://ali:12345@h", "ftp://[gizli]@h"), ("ftp://ali:80abc@h", "ftp://[gizli]@h")):
             with self.subTest(said):
                 self.assertEqual(owner_words.without_secrets(f"şu {said} olsun"), f"şu {kept} olsun")
@@ -117,7 +119,10 @@ class OwnerWords(unittest.TestCase):
                      "C:/Users/ali/proje/dosya.py", "commit " + "0123abcd" * 5, "550e8400-e29b-41d4-a716-446655440000",
                      '{"url":"http://host:80","mail":"ali@ornek.com"}', "http://example.com:8080?to=ali@ornek.com",
                      "http://localhost:3000,admin@ornek.com", "http://localhost:3000;admin@ornek.com", "bkz http://h:80#bolum@2",
-                     "[site](http://localhost:3000)ali@ornek.com", "<http://h:80>ali@ornek.com", "http://h/a:b@c", "http://h/ali@b:c@d",
+                     "[site](http://localhost:3000)ali@ornek.com", "<http://h:80>ali@ornek.com",
+                     "http://localhost:3000(admin@ornek.com)", "http://localhost:3000-ali@x.com", "http://localhost:3000.ali@x.com",
+                     "http://localhost:3000’de:ali@x.com", "http://localhost:3000→ali@x.com", "http://localhost:3000&cc=ali@x.com",
+                     "**http://localhost:3000**ali@x.com", "http://ali@h:80;b@c", "http://localhost:3000", "http://h/a:b@c", "http://h/ali@b:c@d",
                      "https://github.com/a/b/issues/3", "http://localhost:3000/a@b", "ssh://git@github.com:22/a", "ali@example.com"):
             with self.subTest(text):
                 self.assertEqual(owner_words.without_secrets(text), text)
