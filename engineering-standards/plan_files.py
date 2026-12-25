@@ -22,7 +22,7 @@ TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
 FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
-RESEARCH, EXCERPT = "Araştırma", "Kaynak"
+RESEARCH, EXCERPT, COMPARISON = "Araştırma", "Kaynak", "Karşılaştırma"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
 ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[^\W\d][\w-]*)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
 RAW_FILES = "raw.githubusercontent.com"
@@ -366,6 +366,25 @@ def studied_sources(plan, state):
     return None
 
 
+def comparison(repo):
+    """What the owner will see side by side after an update: the old file, the new file and the input both were made from;
+    or why nothing can be shown. The last part says what is wrong with the section."""
+    plan = sections(read(repo, PLAN)) if path_in(repo, PLAN).is_file() else {}
+    pairs, reason, wrong = [], "", []
+    for item in bullets(plan.get(COMPARISON, "")):
+        if found := re.fullmatch(r"`([^`]+)` *\| *`([^`]+)` *\| *(\S.*)", item):
+            pairs.append([*found.groups()])
+        elif found := re.fullmatch(r"yok *: *(\S.*)", item, re.I):
+            reason = found[1]
+        else:
+            wrong.append(item)
+    if wrong or bool(pairs) == bool(reason):
+        return pairs, reason, (f"{PLAN}: bu tur bitmiş ürünün güncellemesi; '## {COMPARISON}' bölümünde ya '- `eski dosya` | `yeni dosya` | "
+                               "aynı girdi' satırları ya da tek '- yok: neden' satırı olmalı."
+                               + (f" Okunamayan: {'; '.join(wrong)}" if wrong else ""))
+    return pairs, reason, ""
+
+
 def digest(repo):
     """The plan without its status section, which the audit fills in at the end."""
     plan = sections(read(repo, PLAN))
@@ -510,6 +529,9 @@ def verify(repo, record, state=None):
         sources = research(sections(read(repo, PLAN)))[1]
         from_map(repo, state, sources)
         handed_out(repo, sources, record["sira"])
+    if (state or {}).get("guncelleme") and state.get("setup"):
+        from project_versions import check_plan  # It builds on this module.
+        check_plan(repo, record, state)
     rows = {row["spec"]: row for row in record["sira"]}
     for name in files(repo, JOBS):
         labels, text = split(repo, name)

@@ -185,6 +185,41 @@ def fully_approved(message):
     return plain(message).strip(" .…!,\"'“”„‘’«»") in map(plain, FULL_APPROVAL)
 
 
+def written(root, repo):
+    """How much the owner has written so far; a later decision is looked for after this point."""
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    return size(words) if words else 0
+
+
+def answered(root, repo, version, answer):
+    """The owner went back to this version. Its own telling stays as it was; that of the version they left is over."""
+    path = round_path(root, repo)
+    if path is not None and path.is_file() and (row := json.loads(path.read_text(encoding="utf-8")))["surum"] != version:
+        _storage.save(path, {**row, "surum": version, "cevap": answer})
+
+
+def decided(root, repo, answer, since, shown):
+    """The answer, if it is the whole of the owner's last message after this point: the page that was shown, or the start
+    of the turn. A part of a message may say the opposite of the whole."""
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    if words is None:
+        raise ValueError("Kullanıcının sözleri bu projede kaydedilmemiş; kararı doğrulanamıyor.")
+    wrote = messages(words, since)
+    last = typed(wrote[-1][1]) if wrote else ""
+    if not last or plain(typed(without_secrets(answer))) != plain(last):
+        raise ValueError("Bu söz, kullanıcının " + ("karşılaştırma gösterildikten" if shown else "güncelleme açıldıktan")
+                         + " sonra yazdığı son mesajın tamamı değil. "
+                         + (f"Son mesajı: {json.dumps(last[:200], ensure_ascii=False)}. Kararını açıkça söylemiyorsa yeniden sor."
+                            if last else "Önce ona sor."))
+    return last
+
+
+def close(root, repo, said):
+    """The owner's answer, already found among their words, closes the round of the finished product."""
+    path = round_path(root, repo)
+    _storage.save(path, {**json.loads(path.read_text(encoding="utf-8")), "cevap": said})
+
+
 def close_round(root, repo, answer):
     """Only the owner's own words, written after the product was finished, close the round."""
     path = round_path(root, repo)

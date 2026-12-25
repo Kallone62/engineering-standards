@@ -250,6 +250,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 
 - Kurulumda, işlerde ve denetimlerde çalışan oturum `Bağımsız inceleme:` ile başlayan sınırları, denetçisi de `Planlayana:` ile başlayanı görmez.
 - İşi yapan, denetçinin ölçüt olan sorularını kendi hedefindeki ölçütlerde baştan görür; ücretsiz model de.
+- `surum_farki` yalnız bir güncellemenin karşılaştırmasını üreten işin ve onun düzeltmesinin ölçütüdür; başka iş, planlayan ve ücretsiz model onu görmez. Güncelleme kapanınca kimseye verilmez.
 - Ölçüt yalnız iyi cevabı "evet" olan sorudur. "Güvenmeyi engelleyen bir şey var mı" gibi sorular ölçüt olsaydı kusurlu işi geçirirdi; onlar açık uçlu sorulur ve cevapları tek başına reddetmez.
 - Denetçinin cevabı evetse ölçüt geçer, hayırsa kalır. Kanıtı boş cevap kabul edilmez. "Hayır" kanıtıyla bulgu olur ve genel hükmü olumlu olsa da işi geri döndürür; işi yapan bulguyu aynı oturumda ve sonraki turda görür. Açık kalan bulgu takılma kuralına girer.
 - Denetçiye gitmeyen işte bu sorulara kimse cevap vermez; işi yapan yine görür.
@@ -306,6 +307,29 @@ Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalı
 `standart` işlerde mevcut onaylı kontroller ve [modun gerektirdiği](#bağımsız-denetimin-üç-modu) bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
 Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve kullanıcının ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
+
+### Güncelleme: eski ve yeni yan yana
+
+Bitmiş bir ürüne verilen tepki (`revise`) bir güncelleme açar (`project_versions.py`). Güncelleme, kullanıcı eski ve yeni sonucu yan yana görüp cevap vermeden bitmiş sayılmaz. Yeni üründe ve prototip turunda karşılaştırma yoktur.
+
+- **İşaret.** `revise` açılırken motor dosyaların o anki hâlini hiçbir dalda olmayan bir commit olarak `refs/project-engine/` altında, kendi kaydıyla birlikte saklar. Dala commit atmaz; kullanıcının dalına, index'ine ve geçmişine dokunmaz. "Olmadı" ile açılan yeni turda işaret aynı kalır.
+- **Kanıt.** Planlayan PLAN.md'nin `## Karşılaştırma` bölümüne eski sonucun dosyasını, yeni sonucun dosyasını ve ikisinin üretildiği aynı girdiyi yazar: ekranda iki görüntü, otomasyonda iki çıktı. Dosyaları üretmek işin görevidir. Motor iki tarafın bulunduğunu, yeninin bu turda üretildiğini ve önceden duran eskinin değişmediğini hem işin hem turun kapanışında denetler; eksikse kapanmaz. Gösterilecek sonuç yoksa `- yok: neden` yazılır ve kullanıcıya bu nedenle yine sorulur. Yeni güncellemede bölüm yeniden yazılır; onaylanmış önceki güncellemedekiyle aynıysa plan reddedilir. "Olmadı" turunda aynı kalabilir. Eski sonuç güncellemeden önce yoktuysa sayfa "bu turda üretildi" der. Eski plan biçimindeki projede (`plan_ozeti` yok) bölüm istenmez, soru yine sorulur.
+- **Soru.** İşler ve son denetim bitince motor `proje/uretilen/karsilastirma.html` sayfasını yazar, `owner_question` ile durur ve güncellemenin tamamı için tek soru sorar:
+
+```bash
+python "$engine/project.py" accept --answer "<son mesajının tamamı>"      # tamam
+python "$engine/project.py" revise --feedback olmadi.md          # olmadı: beğenmediği yeni bir tepkidir, tur sürer
+python "$engine/project.py" rollback --answer "<son mesajının tamamı>"    # eskiye dön
+```
+
+`accept` ve `rollback` yalnız kullanıcının sayfa hazır olduktan sonra yazdığı son mesajın tamamını kabul eder; mesajın bir parçası yetmez. Aynı söz ürünün anlatılmasını da kapatır.
+
+- **Geri alma** yalnız bu komutla olur. Güncelleme bitmeden de çalışır (tur durmuş, takılmış ya da "olmadı" turu sürüyorken): söz, son `revise` çağrısından sonraki son mesajın tamamıdır; turu açan mesaj sayılmaz. Motor geri alınacak sahipsiz değişiklikleri önceden adıyla yazar; yarım kalmış oturum varsa `--confirm-idle` ister ve o hedefi kapatır. Dosyaları bayt bayt, karar belgelerini, tepki arşivini, onaylı kontrolleri ve motorun kaydını işaretli hâle döndürür; güncellenmiş hâl `refs/project-engine/` altında kalır.
+  - İçeriği yeni işarette birebir durmayan ya da güncellemeden önce Git'in yok saydığı bir dosyayı silecek veya üstüne yazacaksa başlamaz ve dosyayı adıyla söyler. Güncelleme açıldıktan sonra dala commit girdiyse de başlamaz ve çıkış yolunu yazar.
+  - Açık bir dosya yüzünden yarıda kalırsa kalan dosyayı nedeniyle söyler; aynı komut kaldığı yerden sürer. O bitene kadar `run`, `revise` ve `accept` çalışmaz.
+  - Onaylı kontroller yalnız onayı motor verdiyse kendiliğinden geri döner. Güncelleme sırasında motorun dışında onaylandılarsa geri alma başlamaz, soruda da nedeni ve yolu yazar. Kontrol dosyası `revise` öncesinde de onaysızsa o hâliyle döner; motorun güncellemede verdiği onay da geri gider, `run` dosyayı yine reddeder. Kullanıcının elle verdiği onay korunur.
+  - Git'in yok saydığı dosyalar ve gizli adlar (`.env*`, `*.env`, `*credentials*.json`, `*.pem`, `*.key` gibi; kaynak ve belge uzantıları dışında bütün `secrets.*` ve `credentials.*`; tam liste `project_versions.py` içinde) saklanmaz ve geri gelmez. Bunlardan değişenler, bir de hiçbir işin dosyası olmayan değişiklikler, soruda ve geri alma çıktısında adıyla yazılır. `node_modules` gibi yeniden üretilen klasörlere bakılmaz.
+  - `revise` öncesinde elle değiştirilmiş karar belgesi o hâliyle kalır; motor o belge için yeniden `revise` ister.
 
 ## Kaynaklar
 

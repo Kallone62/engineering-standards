@@ -9,7 +9,7 @@ import assurance
 import goal
 import goal_roles
 import project_workers
-from goal_roles import JOB, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, WORKER, asked
+from goal_roles import COMPARE_QUESTION, JOB, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, WORKER, asked
 from project_inputs import setup_definition
 from project_plan import queue_rows
 from project_repairs import definition, reconcile
@@ -154,16 +154,17 @@ class JobBeginning(Base):
                 assurance.codex_review("claude", request, "a" * 64, kind="claude")
             prompt = json.dumps(json.loads(call.call_args.args[1].split("\nReview scope: ")[1].split("\nRequest data: ")[0]), ensure_ascii=False)
             self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in prompt},
-                             asked(REVIEWER, (SCREEN_QUESTION,)).keys() | asked(REVIEWER_VIEW, (PRODUCT_QUESTION,)).keys())
+                             asked(REVIEWER, (SCREEN_QUESTION, COMPARE_QUESTION)).keys() | asked(REVIEWER_VIEW, (PRODUCT_QUESTION,)).keys())
 
 
 @only_own_tests
 class Draft(test_project_workers.WorkerDrafts):
     def test_a_free_model_knows_the_questions_before_it_writes(self):
         self.assertEqual(self.run_queue(self.plan())["status"], "ready")
-        for question in (*asked(REVIEWER, (SCREEN_QUESTION,)).values(), *asked(WORKER).values()):
+        for question in (*asked(REVIEWER, (SCREEN_QUESTION, COMPARE_QUESTION)).values(), *asked(WORKER).values()):
             self.assertIn(question, self.tasks[0])
         self.assertNotIn(asked(REVIEWER)[SCREEN_QUESTION], self.tasks[0])  # It never makes a screen.
+        self.assertNotIn(asked(REVIEWER)[COMPARE_QUESTION], self.tasks[0])  # Nor the two results of an update.
 
     def test_a_free_model_is_not_told_what_speaks_to_the_reviewer(self):
         self.plan()
