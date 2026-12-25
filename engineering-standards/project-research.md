@@ -14,7 +14,7 @@ $fetch https://github.com/<sahip>/<depo>/archive/HEAD.zip <depo>
 $fetch https://raw.githubusercontent.com/<sahip>/<depo>/HEAD/<yol> <depo>/<yol>
 ```
 
-Harita tam bu biçimdedir, en az iki ayrı kaynak, bunlardan en az biri indirilmiş. Her madde tek satırdır, başka satır yazma:
+Harita tam bu biçimdedir, en az bir kaynak indirilmiş. Her madde tek satırdır, başka satır yazma:
 
 ```
 # Kaynak haritası

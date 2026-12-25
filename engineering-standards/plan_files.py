@@ -237,9 +237,8 @@ def research(plan):
         else:
             taken.append(f"{name}: {found[4]}")
             sources[source] = found[1].strip()
-    if len(sources) < 2:
-        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, {len(sources)} var. Aynı deponun "
-                         f"dosyaları tek kaynaktır. {SOURCE_FORM}")
+    if not sources:
+        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde okunan hiçbir kaynak yok. {SOURCE_FORM}")
     if bool(taken) == nothing:
         raise ValueError(f"{PLAN}: {RESEARCH} bölümünde ya en az bir kaynak 'alındı' olmalı ya da hiçbirinden bir şey "
                          "alınmadıysa '- hiçbiri: neden sıfırdan yazıldığı' satırı bulunmalı; ikisi birlikte olmaz.")
@@ -273,8 +272,6 @@ def read_map(base):
         elif not line.startswith("# "):
             wrong.append(f"okunamayan satır: {line[:200]}")
     wrong += [f"{source}: eksik {', '.join(sorted(parts))}" for source, parts in missing.items() if parts]
-    if len(missing) < 2:
-        wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
     if not shown:
         wrong.append("indirilen hiçbir kaynak gösterilmiyor")
     if wrong:
@@ -308,6 +305,18 @@ def addresses(text):
     return {origin(address.rstrip(".,;:!?*_)")) for address in found} | {origin(address) for address in found}
 
 
+LICENCE = re.compile(r"\b(?:MIT|ISC|CC0|Unlicense|(?:Apache|BSD|MPL|[AL]?GPL)(?:[- ]?v?[\d.]+)?(?:-Clause)?)\b(?:[ -](?:lisans\w*|[Ll]icen[sc]e))?")
+
+
+def says_why(line):
+    """Whether a line has words of its own besides an address, a file, a licence and the label before them."""
+    if line.lstrip().startswith((">", "#")) or re.match(r"(?:[-*] +)?dosya *:[^`]*$", line, re.I):
+        return False
+    text = re.sub(r"`[^`]*`|\[[^\]]*\]\(https?://\S*|https?://\S+", " ", line)
+    text = LICENCE.sub(" ", text)
+    return bool(re.search(r"[^\W\d_]", text)) and not re.search(r":[\W_]*$", text)
+
+
 def check_excerpt(name, text, wanted):
     """A job that builds on someone's code holds what it needs of it, or says where in the project it was saved."""
     lines = list(markdown_lines(need(name, sections(text), EXCERPT)))
@@ -318,8 +327,8 @@ def check_excerpt(name, text, wanted):
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
         missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
-    if len(re.findall(r"^(?:[-*] +)?neden *: *\S", prose, re.I | re.M)) < len(wanted):
-        missing.append("neden alındığı (her kaynak için 'neden: ...' satırı)")
+    if not any(map(says_why, prose.splitlines())):
+        missing.append("neden alındığı (kendi sözünle; adres, dosya yolu ve kod nedeni söylemez)")
     if missing:
         raise ValueError(f"{name}: '## {EXCERPT}' bölümünde eksik: {'; '.join(missing)}.")
 

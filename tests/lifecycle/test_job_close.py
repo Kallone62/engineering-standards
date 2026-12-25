@@ -7,7 +7,7 @@ from unittest.mock import patch
 import zlib
 
 import goal
-from goal_roles import REVIEWER, asked
+from goal_roles import COMPARE_QUESTION, REVIEWER, SCREEN_QUESTION, asked
 from install import NAMES
 import lifecycle as life
 from project_inputs import existing_files
@@ -231,8 +231,9 @@ class JobClose(LifecycleFixture):
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
     def test_a_question_answered_no_sends_the_job_back_until_the_answer_is_yes(self):
-        key, question = next(iter(asked(REVIEWER).items()))
-        self.prepare({key: question})
+        questions = asked(REVIEWER, (SCREEN_QUESTION, COMPARE_QUESTION))
+        (key, question), = questions.items()
+        self.prepare(questions)
         self.assertIn(question, self.payload["prompt"])  # The worker knows it from the start.
         reviewer = self.root / "reviewer.py"
         real = life.assurance.review

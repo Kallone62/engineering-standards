@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import goal
-from goal_roles import REVIEWER, asked
+from goal_roles import REVIEWER, asked, constraints_for
 import lifecycle as life
 from lifecycle import review_evidence, storage
 import plan_files
@@ -348,6 +348,35 @@ class Update(policy.ProjectApprovals):
         self.run_command("run", "--minutes", "5")
         self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
 
+    def forge_checks(self):
+        path = self.repo / policy.CHECKS
+        path.write_text(path.read_text(encoding="utf-8").replace("ac1.py", "sahte.py").replace("ac2.py", "sahte.py"), encoding="utf-8")
+
+    def test_checks_changed_without_approval_go_back_to_the_ones_the_engine_approved(self):
+        self.finished()
+        before, approved = self.files(), policy_hash(self.root, self.repo)
+        self.also = self.forge_checks
+        self.revise()
+        self.assertEqual(self.state()["last"]["status"], "blocked", self.state()["last"])
+        self.assertIn(b"sahte.py", self.files()[policy.CHECKS])
+        self.back()
+        self.assertEqual(self.files(), before)
+        self.assertEqual((policy_hash(self.root, self.repo), config_hash(self.repo)), (approved, approved))
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+
+    def test_checks_the_engine_does_not_manage_are_left_to_the_owner(self):
+        self.finished()
+        project.store(self.root, self.repo, {**self.state(), "managed_policy": None})
+        self.also = self.forge_checks
+        self.revise()
+        updated, approved = self.files(), policy_hash(self.root, self.repo)
+        self.assertIn(b"sahte.py", updated[policy.CHECKS])
+        with self.assertRaisesRegex(ValueError, "motorun dışında değişmiş.*geri alma başlamadı"):
+            self.back()
+        self.assertEqual((self.files(), policy_hash(self.root, self.repo)), (updated, approved))
+        self.assertNotIn("geri_aliniyor", self.state()["guncelleme"])
+
     def test_a_goal_of_someone_else_is_not_closed(self):
         self.unfinished()
         native = goal.load(self.root, self.repo)
@@ -679,6 +708,12 @@ class Update(policy.ProjectApprovals):
         self.assertNotIn("surum_farki", first["acceptance_criteria"])
         self.assertEqual(second["acceptance_criteria"]["surum_farki"], asked(REVIEWER)["surum_farki"])
         self.assertIn(f"eski: {OLD}, yeni: {NEW}, aynı girdi: {GIVEN}", "\n".join(second["constraints"]))
+        question = asked(REVIEWER)["surum_farki"]
+        for role, spec, told in (("is", first, False), ("is", second, True), (None, self.definition, False)):
+            native = {"role": role, "desk": {}, "spec": spec, "history": [], "attempt": "a", "prompt_format": 4}
+            reviewed = json.dumps([constraints_for(native, reviewer=True), spec["acceptance_criteria"]], ensure_ascii=False)
+            self.assertEqual((question in goal.prompt_for(native), question in reviewed), (told, told))
+        self.assertNotIn(question, project_workers.task_text(self.repo, rows["02_is"], "kayit.md"))
         self.assertNotIn("karsilastirma", job_desk(self.repo, state, "01_is", rows))
         repair = {"id": "duzeltme-1", "tur": "duzeltme", "depends_on": ["02_is"], "sahiplik": ["kanit.md"]}
         desk = job_desk(self.repo, state, "duzeltme-1", {**rows, "duzeltme-1": repair})

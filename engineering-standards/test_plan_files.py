@@ -302,15 +302,14 @@ class PlainPlan(unittest.TestCase):
         repo = "- `https://github.com/ornek/kasa` | `src/a.js` | alındı: x\n"
         other = "- `https://gitlab.com/baska/defter` | `README` | alınmadı: y\n"
         example = project_inputs.RESEARCH.split("```\n")[1]
-        missing, few, unread = "bölümü bulunamadı; başlık satırı tam olarak '## Araştırma'", "en az iki ayrı kaynak gerekli, ", "okunamayan satır"
+        missing, few, unread = "bölümü bulunamadı; başlık satırı tam olarak '## Araştırma'", "okunan hiçbir kaynak yok", "okunamayan satır"
         for text, said in (
                 ("", missing), ("## araştırma\n" + repo + other, missing), ("### Araştırma\n" + repo + other, missing),
                 ("## Araştırma:\n" + repo + other, missing), (example, unread),
-                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", few + "0 var"),
-                ("## Araştırma\n" + (repo + other).replace("- `", "1. `"), few + "0 var.*Her kaynak ayrı satırda: '- `https"),
+                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", few),
+                ("## Araştırma\n" + (repo + other).replace("- `", "1. `"), few + ".*Her kaynak ayrı satırda: '- `https"),
                 ("## Araştırma\n- Araştırdım, uygun bir şey yok.\n", unread),
-                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", few + "0 var"),
-                ("## Araştırma\n" + repo, few + "1 var"),
+                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", few),
                 ("## Araştırma\n" + repo + other.replace("`README`", "` `"), unread),
                 ("## Araştırma\n" + repo + other.replace(": y", ":"), unread),
                 ("## Araştırma\n" + repo.replace("alındı", "alınmadı") + other, "'- hiçbiri: neden"),
@@ -319,6 +318,15 @@ class PlainPlan(unittest.TestCase):
             with self.subTest(text), self.assertRaisesRegex(ValueError, said):
                 plan_files.compile_plan(self.repo, PLANNING)
         self.assertFalse((self.repo / "proje/uretilen").exists())
+
+    def test_how_many_sources_were_read_is_no_rule(self):
+        one = MAP.split("## https://github.com/baska")[0]
+        (self.repo / "proje/HARITA.md").write_bytes(one.encode())
+        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": True})
+        self.write("proje/PLAN.md", PLAN + SOURCES.split("- `https://github.com/baska")[0])
+        state = {**PLANNING, "harita": sha256(one.encode()).hexdigest()}
+        plan_files.compile_plan(self.repo, state)
+        check(self.repo, state=state, setup=True)
 
     def test_one_source_is_counted_once_and_two_repositories_are_two(self):
         same = (("https://github.com/ornek/kasa", "http://www.GitHub.com/Ornek/KASA/", "https://github.com/ornek/kasa.git",
@@ -373,6 +381,11 @@ class PlainPlan(unittest.TestCase):
                  "bölümünde eksik: kaynağın adresi \\(https://github.com/ornek/kasa\\)\\.$"),
                 (FIRST.replace(code, ""), "bölümünde eksik: alınan kısım[^;]*$"), (FIRST.replace(code, "```js\n\n```\n"), "eksik: alınan kısım"),
                 (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "- neden:"), "bölümünde eksik: neden alındığı"),
+                (FIRST.replace("- neden: kuruş yuvarlaması kaymasın\n", ""), "bölümünde eksik: neden alındığı"),
+                (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "### Kuruş yuvarlaması kaymasın"), "bölümünde eksik: neden alındığı"),
+                (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "> Kuruş yuvarlaması kaymasın."), "bölümünde eksik: neden alındığı"),
+                (FIRST.replace(code, "- dosya: `proje/.kaynaklar/kasa/src/toplam.js`\n").replace("- neden: kuruş yuvarlaması kaymasın\n", ""),
+                 "bölümünde eksik: neden alındığı"),
                 (FIRST.replace(code, "dosya: `proje/.kaynaklar/yok.js`\n"), "altında bulunamadı: proje/.kaynaklar/yok.js"),
                 (FIRST.replace(code, "dosya: proje/kaynaklar/toplam.js\n"), "altında bulunamadı: proje/kaynaklar/toplam.js"),
                 (FIRST.replace(code, "dosya: kararlar/urun.md\n"), "altında bulunamadı: kararlar/urun.md"),
@@ -388,8 +401,23 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/isler/01_prototip.md", FIRST)
         self.write("proje/PLAN.md", PLAN + SOURCES.replace("alınmadı: sürekli açık sunucu istiyor", "alındı: gün sonu özeti"))
         self.write("proje/isler/01_prototip.md", FIRST.replace("(MIT)", "(MIT), https://github.com/baska/defter"))
-        with self.assertRaisesRegex(ValueError, "alınan kısım.*neden alındığı"):  # Two sources, one excerpt.
+        with self.assertRaisesRegex(ValueError, "bölümünde eksik: alınan kısım"):  # Two sources, one excerpt.
             plan_files.compile_plan(self.repo, PLANNING)
+
+    def test_why_a_part_was_taken_may_be_said_in_any_words(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        self.write("proje/isler/01_prototip.md", FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "Kuruş yuvarlaması kaymasın diye alındı."))
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertIn("kaymasın diye alındı.", check(self.repo, state=PLANNING, setup=True)[0]["01_prototip"]["kaynak"])
+
+    def test_a_label_an_address_or_a_heading_says_no_reason(self):
+        for line in ("**neden:**", "1. neden:", "- **Neden alındığı:**", "Adres:", "Alınan kısım:", "Adres: https://github.com/a/b (MIT)",
+                     "[kasa](https://github.com/a/b)", "https://github.com/a/b dosya: `proje/.kaynaklar/a.js`", "dosya: proje/.kaynaklar/a b.js",
+                     "Lisans: Apache-2.0", "### Kuruş yuvarlaması için", "> Kuruş yuvarlaması için", ""):
+            self.assertFalse(plan_files.says_why(line), line)
+        for line in ("https://github.com/a/b kuruş yuvarlaması kaymasın diye alındı", "**neden:** kuruş yuvarlaması", "1. neden: yuvarlama",
+                     "`https://github.com/a/b` (MIT): yuvarlama hatasını önlüyor", "MIT lisanslı ve yuvarlamayı doğru yapıyor"):
+            self.assertTrue(plan_files.says_why(line), line)
 
     def test_a_whole_file_may_be_taken_in_the_job_or_saved_in_the_project(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)
@@ -464,7 +492,6 @@ class PlainPlan(unittest.TestCase):
                 (MAP.replace(entry, "`disarida.js:1`"), "proje/.kaynaklar/ dışında yol: disarida.js"),
                 (MAP.replace(entry, "`proje/.kaynaklar/../../disarida.js`"), "Geçersiz proje yolu"),
                 (MAP.replace("- " + entry, "Bunu al: " + entry), "okunamayan satır: Bunu al.*eksik yerel dosya gösteren madde"),
-                (MAP.split("## https://github.com/baska")[0], "en az iki ayrı kaynak gerekli, 1 var"),
                 (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil")):
             path.write_text(text, encoding="utf-8")
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
@@ -577,7 +604,7 @@ class PlainPlan(unittest.TestCase):
         self.assertIn("Uyarı: Araştırma bölümü okunamadığı için kararlara işlenmedi.", said.getvalue())
         check(self.repo, state=between)
         self.assertEqual(self.made("sistem-kararlari.json"), entries)
-        with self.assertRaisesRegex(ValueError, "0 var"):
+        with self.assertRaisesRegex(ValueError, "okunan hiçbir kaynak yok"):
             check(self.repo, state=PLANNING)
         self.write("proje/PLAN.md", PLAN + SOURCES)
         plan_files.compile_plan(self.repo, between)

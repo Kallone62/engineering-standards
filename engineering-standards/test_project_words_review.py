@@ -360,7 +360,7 @@ class PlanningTurn(policy.ProjectApprovals):
         self.assertRegex(kept.name, r"^\d{4}-\d\d-\d\d-[0-9a-f]{8}-" + self.decision.name + "$")
         self.assertEqual(kept.read_bytes(), before)
         self.assertEqual(self.evidence[0]["previous_decisions"], {name: [{"arsiv": kept.relative_to(self.repo).as_posix(), "zaman": "tur başında"}]})
-        self.assertIn("ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?", self.definition["constraints"][0])
+        self.assertIn("ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?", self.definition["constraints"][1])
         criterion = self.definition["acceptance_criteria"][project_inputs.FEEDBACK_CRITERION]
         for part in ("project_setup.feedback bu turda gelen bütün", "dosyasının kendisi sayılmaz", "önceki hâllerinin", "'kullanıcı verdi' hâl", "kendi başlığı altında", "belgenin tamamını gösteren"):
             self.assertIn(part, criterion)

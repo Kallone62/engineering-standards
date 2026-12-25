@@ -157,6 +157,7 @@ def binding(root, repo, harness, prompt):
 
 
 def review_request(root, repo, binding_value, *, turn=None):
+    """The goal as its reviewer sees it at the end of a turn; without one, as whoever works on it does."""
     state = load(root, repo)
     if (state.get("status") != "running"
             or binding_value != {"goal_id": state["goal_id"], "attempt": state.get("attempt"),
@@ -164,6 +165,7 @@ def review_request(root, repo, binding_value, *, turn=None):
             or state["approved_sha256"] != approval(root, repo)):
         raise ValueError("Goal authority or attempt changed during execution")
     return {**binding_value, **state["spec"], "finding_protocol": 1,
+            "constraints": goal_roles.constraints_for(state, reviewer=turn is not None),
             "open_findings": open_findings([*state["history"], *turn_history(turn or {})]),
             "review_base_commit": state.get("review_base_commit")}
 

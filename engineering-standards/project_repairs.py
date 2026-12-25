@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 import re
 
 import goal
-from goal_roles import REVIEWER, REVIEWER_ONLY, asked
+from goal_roles import COMPARE_QUESTION, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
 from plan_files import comparison
@@ -131,7 +131,7 @@ def screen_terms(repo, row, record):
         f"yanıtla. {shots}/ altındaki görüntüleri ve örnek görselleri aç, kendi gözünle bak. Ürünü tarayıcıda açamazsın; neyi "
         "göremediğini findings alanına açıkça yaz. Görüntü dosyaları var ama araçların onları göstermiyorsa 'Görüntülere "
         "bakamadım' diye yaz ve koddan değerlendir; bu tek başına ret veya insufficient nedeni değildir. Görüntü hiç yoksa "
-        "ölçüt karşılanmamıştır.",
+        f"ölçüt karşılanmamıştır. {SCREEN_QUESTION} ölçütünde de aynısı geçerlidir.",
     ], {"ekran_goruldu": (
         "Ekran telefon (390) ve bilgisayar (1440) genişliğinde, ürünün her dilinde tarayıcıda gerçekten açıldı, görüntüsüne "
         f"bakıldı ve kullanıcının kendi sözleriyle karşılaştırıldı; ekran bu sözlere uyuyor. Görüntüler {shots}/ altında.")}
@@ -163,12 +163,13 @@ def job_definition(repo, row, locations, spec, contract):
             "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "
             "yaptırır, sonra senin işini sürdürür. Sırayı ve bulgu sicilini değiştirme.",
             REVIEW,
+            *as_constraint(REVIEWER_VIEW, (PRODUCT_QUESTION,)),
         ],
         "acceptance_criteria": {
             **spec["acceptance_criteria"], **seen,
             "project_lifecycle": "İş sözleşmesi, içindeki kullanıcı sözleriyle birlikte, güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
-            **asked(REVIEWER, () if pairs else ("surum_farki",)),
+            **asked(REVIEWER, [key for key, on in ((SCREEN_QUESTION, row.get("ekran")), (COMPARE_QUESTION, pairs)) if not on]),
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 
@@ -197,7 +198,7 @@ def definition(repo, row, locations):
             *spec["constraints"],
             f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
             f"Kullanıcı soruları {locations['sorular']}. Kayıt {QUEUE}.",
-            RISK, REVIEW, *final,
+            RISK, REVIEW, *as_constraint(REVIEWER_VIEW, () if row.get("tur") == "son-denetim" else (PRODUCT_QUESTION,)), *final,
             (f"Ürün sonucunu veya sonraki işleri etkileyen teknik seçimlerini gerekçeleriyle "
              f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."
              if "sistem_kararlari" in locations else
