@@ -70,7 +70,7 @@
   <!-- context -->
   <text class="head" x="435" y="278" text-anchor="middle">BAĞLAM (CONTEXT)</text>
   <rect class="soft" x="360" y="290" width="150" height="130" rx="8"/>
-  <text class="name" x="435" y="340" text-anchor="middle">Metin</text>
+  <text class="name" x="435" y="340" text-anchor="middle">Metin (token)</text>
   <text class="note" x="435" y="364" text-anchor="middle">modelin aldığı</text>
   <text class="note" x="435" y="384" text-anchor="middle">tek şey</text>
 
