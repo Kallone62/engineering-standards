@@ -1,4 +1,5 @@
 """Let a free worker lane do an ordinary job; the main agent opens only if the gate rejects it."""
+from fnmatch import fnmatchcase
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,24 @@ ORDINARY = ("kolay", "orta")
 # One customer name per line. It lives beside the engine, outside every repository and every update.
 CUSTOMERS = "customer-projects.txt"
 # These never reach an outside provider, even when the project forgot to ignore them.
-PRIVATE = (":(glob)**/.env*", ":(glob)**/ayarlar.yerel.json")
+# These are file names in any folder, and letter case does not count.
+DATA = ("json", "yaml", "yml", "toml", "env", "ini", "txt", "csv", "enc")
+CODE = ("py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue",
+        "svelte", "md", "mdx", "rst", "html", "css")
+SECRET_NAMES = ("secrets", "secret", "credentials", ".secrets")  # Private with any ending except source code and documents.
+PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "credentials", "*credentials*.json",
+           "secrets", "secret", ".secrets", ".secret", *(name + ".*" for name in SECRET_NAMES),
+           *("*secrets*." + end for end in ("json", "yaml", "yml", "toml", "env")), "gcp-key*.json", "*-key.json", "keys.json",
+           "local.settings.json", "appsettings.json", "appsettings.*.json", "local.properties",
+           *("env." + end for end in ("production", "prod", "staging", "local")), "token.json", "service_account*.json", "service-account*.json",
+           "serviceaccount*.json", "client_secret*.json", "*adminsdk*.json", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+           "*.pem", "*.key", "*.p8", "*.jks", "*.keystore", "*.p12", "*.pfx", "*.ppk", "*.tfstate*", "*.tfvars", "kubeconfig",
+           ".npmrc", ".yarnrc.yml", ".pypirc", ".netrc", ".pgpass", ".htpasswd")
+# A template only of a data file: "www.example.com.key" is a real key.
+NOT_PRIVATE = (".env.example", ".env.sample", ".env.template", ".env.dist", "id_*.pub",
+               *(f"*.{kind}.{end}" for kind in ("example", "sample", "template") for end in DATA),
+               *(f"{name}.{part}{end}" for name in SECRET_NAMES for part in ("", "*.") for end in CODE))
+PRIVATE_FOLDERS = {"secrets", ".envs", ".env.d", ".env-files", ".kube"}
 IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-engine@localhost",
             "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
 
@@ -39,6 +57,14 @@ def kept_private(root, repo, state):
     return "müşteri projesi" if any(name in text for name in names) else ""
 
 
+def is_private(name):
+    *folders, name = name.lower().split("/")
+    if PRIVATE_FOLDERS & set(folders) or [*folders[-1:], name] == [".docker", "config.json"]:
+        return True
+    return (any(fnmatchcase(name, pattern) for pattern in PRIVATE)
+            and not any(fnmatchcase(name, pattern) for pattern in NOT_PRIVATE))
+
+
 def sources_of(row):
     """The downloaded files this job was given."""
     return [name for name in saved_paths(row.get("kaynak", "")) if name.startswith(SOURCES + "/")]
@@ -51,15 +77,16 @@ def capture_tree(repo, sources=()):
     with tempfile.TemporaryDirectory() as folder:
         env = {**os.environ, **IDENTITY, "GIT_INDEX_FILE": str(Path(folder) / "index")}
 
-        def git(*args, check=True):
-            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], env=env, check=check,
-                                  capture_output=True, text=True, encoding="utf-8").stdout.strip()
+        def git(*args, check=True, given=None):
+            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], env=env, check=check, input=given,
+                                  capture_output=True, text=True, encoding="utf-8", errors="surrogateescape").stdout.rstrip("\n")
 
         head = git("rev-parse", "--verify", "--quiet", "HEAD", check=False)
         if head:
             git("read-tree", head)
         git("add", "-A")
-        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
+        git("update-index", "-z", "--force-remove", "--stdin",
+            given="".join(name + "\0" for name in git("ls-files", "-z").split("\0") if name and is_private(name)))
         if sources:
             git("add", "-f", "--", *(":(literal)" + name for name in sources))
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
@@ -90,6 +117,8 @@ def take(repo, before, record):
     """Bring in only the files this job owns, unless someone changed them meanwhile."""
     tree = Path(record["worktree"])
     names = [name for name in before if name in record["changed"]]
+    if any(map(is_private, names)):  # The lane never saw the real file.
+        raise ValueError("Taslak alınamadı, gizli adlı dosya içeriyor")
     after = {name: digest(tree / name) for name in names}
     for name in names:
         if (after[name] is None and (tree / name).exists()) or digest(path_in(repo, name)) not in (before[name], after[name]):
@@ -125,7 +154,7 @@ def draft(root, repo, state, row, native, deadline, store):
         if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
-        reason = kept_private(root, repo, state)
+        reason = "gizli adlı dosya yazacak" if any(map(is_private, row["sahiplik"])) else kept_private(root, repo, state)
         if reason:
             print("Ücretsiz taslak kapalı:", row["id"], "-", reason, flush=True)
             return

@@ -34,19 +34,37 @@ FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "<cross-session-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
              "This is an app-generated request")
+NAMED = r"(?i:(?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)"
 SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
     re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}"),
-    re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
+    re.compile("(" + NAMED + r")([^\s\"',;]{6,})"),
+)
+# These run on what the rules above left, so they can only hide more, never less.
+LATER = (
+    # The rest of a bearer token with +, / or =. One with a slash may be a file path, unless it has + or =, or a capital
+    # letter and a digit. A name such as "token=" is no part of a token.
+    re.compile(r"(?<=(?i:bearer) )(?:\[gizli\]|(?=[\w.~+/=\-]{12})(?:(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d)))"
+               r"(?![\w.~+/=\-]*" + NAMED + r")[\w.~+/=\-]*", re.A),
+    # The user name and password in a connection address. Up to five digits and then a sign are a port, as in
+    # "localhost:3000, ali@ornek.com"; a password such as "12345)x" is taken for one and stays.
+    # A quotation mark, comma or bracket before the colon ends the address.
+    re.compile(r"(?<=://)[^\s/:\"',<>(){}\[\]]*:(?!\d{1,5}[^\w@])[^\s/]+(?=@)"),
 )
 
 
 def without_secrets(text):
     for pattern in SECRETS[:-1]:
         text = pattern.sub("[gizli]", text)
-    return SECRETS[-1].sub(r"\1[gizli]", text)
+    return hide_rest(SECRETS[-1].sub(r"\1[gizli]", text))
+
+
+def hide_rest(text):
+    for pattern in LATER:
+        text = pattern.sub("[gizli]", text)
+    return text
 
 
 def words_path(root, harness, payload):

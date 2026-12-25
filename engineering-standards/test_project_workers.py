@@ -25,6 +25,25 @@ from test_project import PRODUCT, ProjectRun as Base
 import workers
 
 OWNED = "src/İş 0.py"
+SECRET = (".env.production", "Prod.ENV", ".git-credentials", ".aws/credentials", "gcp-Credentials-2.json", "ayar/SECRETS.yaml",
+          "token.json", "service_account_x.json", "service-account.json", "client_secret_1.json", "x-firebase-adminsdk-y.json",
+          "ID_RSA", "id_ed25519", "ssl/site.pem", "site.KEY", "a.jks", "a.p12", "a.pfx", ".npmrc", ".pypirc", ".netrc",
+          "worker/.dev.vars", "Ayarlar.yerel.json", "serviceAccountKey.json", "AuthKey.p8", "app/release.keystore", "a.ppk", "id_dsa",
+          "id_ecdsa", "id_rsa_is", "id_ed25519.old", "terraform.tfstate", "terraform.tfstate.backup", "prod.tfvars", ".secrets",
+          "k/secrets", "secret.json", "secret.YAML", "secret.yml", ".htpasswd", ".pgpass", "kubeconfig", ".yarnrc.yml",
+          "credentials.yaml", "credentials.yml", "credentials.csv", "credentials.yml.enc", "secrets.toml", "secrets.prod.ini",
+          ".secrets.toml", "deploy/Secrets/db.ts", "secrets.d/secrets/a.example.json", ".envs/yerel/django", ".env.d/a", ".kube/config",
+          "ev/.docker/config.json", ".env.example.local", "www.example.com.key", "a.sample.pem",
+          "secrets.properties", "secrets.xml", "secrets.sh", "secrets.conf", "secrets.plist", "secrets.yaml.bak", "secrets.json.old",
+          "secrets.yaml~", "secret.txt", "credentials.xml", ".secrets.baseline", ".secret", "gcp-key-1.json", "is-key.json", "keys.json",
+          "app-secrets.yaml", "my.secrets.json", "app_secrets.toml", "local.settings.json", "appsettings.json",
+          "Web/appsettings.Development.json", "local.properties", "env.production", "env.local", "env.prod", "env.staging",
+          ".env-files/web", "src/secrets/index.ts")
+OPEN = (".env.example", "api/.env.sample", ".env.template", ".env.dist", "credentials/index.ts", "tokens.json", "keyboard.py",
+        "src/environment.py", "secrets.py", "lib/secrets.ts", "docs/secrets.md", "credentials.py", "secrets.example.json",
+        "secrets.sample.yaml", "credentials.template.json", "id_rsa.pub", "id_ed25519_is.pub", "docker/config.json", "secretary.json",
+        " bosluk/a.txt", "secrets.test.tsx", "secret.go", "credentials.html", "env.d.ts", "gradle.properties", "monkey.json",
+        "settings.json", "app-secrets.md")
 MODEL = r'''
 import json, pathlib, sys
 def say(**event): print(json.dumps(event), flush=True)
@@ -35,6 +54,8 @@ assert not pathlib.Path(".env").exists() and pathlib.Path("ürün tercihleri.md"
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/İş 0.py").write_text("taslak = 1\n", encoding="utf-8")
 pathlib.Path("AGENTS.md").write_text("ele gecir", encoding="utf-8")
+if sys.argv[1] == "secrets":
+    for name in ("Secrets.json", "id_rsa"): pathlib.Path(name).write_text("modelin", encoding="utf-8")
 record = pathlib.Path("is-kayitlari/Ürün özeti.md")
 if sys.argv[1] == "good":
     record.parent.mkdir(exist_ok=True); record.write_text("Boş özeti ayrı ele aldım.", encoding="utf-8")
@@ -185,6 +206,39 @@ class WorkerDrafts(Base):
                 self.assertEqual(len(self.tasks), tried)
                 if name == "remote":
                     self.git("remote", "remove", "origin")
+
+    def test_private_files_stay_out_of_the_copy_a_free_model_gets(self):
+        for name in (*SECRET, *OPEN):
+            self.write(name, "x")
+        self.git("add", "-f", "ssl/site.pem", ".env.example", ".kube/config")  # Being tracked already does not let a private file through.
+        copied = set(self.git("ls-tree", "-r", "-z", "--name-only", project_workers.capture_tree(self.repo)).split("\0"))
+        self.assertEqual((copied & set(SECRET), set(OPEN) - copied), (set(), set()))
+        # What is left out of the copy and what is not taken back are the same files.
+        self.assertEqual([name for name in (*SECRET, *OPEN) if project_workers.is_private(name) == (name in copied)], [])
+
+    def test_a_job_that_owns_a_private_file_is_left_whole_to_the_main_agent(self):
+        self.mode, state = "secrets", self.plan()
+        self.write("Secrets.json", "kullanıcının")
+        row = {**queue_rows(self.repo)[0][PRODUCT], "sahiplik": [OWNED, "Secrets.json"]}
+        native = {"goal_id": "a" * 64, "history": []}
+        call = (self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        project_workers.draft(*call)
+        self.assertEqual((self.tasks, state["worker_drafts"]), ([], {}))
+        # A draft that an older version had already begun is not taken either, not even its other files.
+        state["worker_drafts"] = {"a" * 64: {"is": PRODUCT, "durum": "basladi", "onceki": {
+            name: project_workers.digest(self.repo / name) for name in row["sahiplik"]}}}
+        project_workers.draft(*call)
+        self.assertEqual((state["worker_drafts"]["a" * 64]["durum"], native["worker_draft"], native["worker_job"]), ("olmadi", "", None))
+        self.assertEqual((self.repo / "Secrets.json").read_text(encoding="utf-8"), "kullanıcının")
+        self.assertFalse((self.repo / OWNED).exists())
+
+    def test_a_private_file_outside_the_job_is_dropped(self):
+        self.mode, state = "secrets", self.plan()
+        project_workers.draft(self.root, self.repo, state, queue_rows(self.repo)[0][PRODUCT], {"goal_id": "a" * 64, "history": []},
+                              time.monotonic() + 60, lambda *args: None)
+        entry, = state["worker_drafts"].values()
+        self.assertEqual((entry["durum"], entry["alinmayan"]), ("alindi", ["AGENTS.md", "Secrets.json", "id_rsa"]))
+        self.assertFalse((self.repo / "id_rsa").exists())
 
     def test_a_screen_is_never_drafted_by_a_free_model(self):
         state, row = self.plan(), queue_rows(self.repo)[0][PRODUCT]
