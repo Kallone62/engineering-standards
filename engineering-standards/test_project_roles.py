@@ -132,7 +132,13 @@ class RoleQuestions(unittest.TestCase):
         for research in (True, False):
             planner = self.sides(setup_definition("init", None, research=research))[0]
             self.assertEqual(told in planner, research)
+            self.assertNotIn("harita sorusu", self.sides(setup_definition("init", None, research=research))[1])
             self.assertEqual("harita sorusu" in planner or "Haritayı" in planner, research)
+
+    def test_only_the_planner_is_told_what_the_answer_about_a_reaction_leads_to(self):
+        planner, reviewer = self.sides(setup_definition("revise", "geri.md", writes=True))
+        self.assertIn("tepki sorusunun cevabı hayırsa eksik sözü belgeye ekle", planner)
+        self.assertNotIn("tepki sorusu", reviewer)
 
     def test_a_role_without_questions_adds_no_empty_constraint(self):
         with patch.object(goal_roles, "QUESTIONS", ()):
@@ -374,11 +380,17 @@ class Orchestrated(test_project.ProjectRun):
     def test_the_question_about_the_plan_comes_with_the_decisions_it_is_measured_by(self):
         self.install_plan()
         rows, state = queue_rows(self.repo)[0], load(self.root, self.repo)
+        other = {"path": "baska.md", "sha256": "x"}
+        self.write("baska.md", "Rengi koyu olsun.\n")
+        rows[PRODUCT]["karar_atiflari"] = [DECISION]
+        every = [*project_orchestrator.decision_rows(self.repo, verify=False), other]
+        self.enterContext(patch.object(project_orchestrator, "decision_rows", return_value=every))
         for count, shown in ((0, False), (2, True)):
             state.update(yon_sayaci=count, uyanis={"is": PRODUCT, "sorular": []})
             project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9)
             text = self.wake.call_args.args[2]
             self.assertEqual(f"[{DECISION}]\nÜrün özet göstersin." in text, shown)
+            self.assertEqual("[baska.md]\nRengi koyu olsun." in text, shown)  # Also those this job does not cite.
             self.assertNotIn("Denetçinin sorusu", text)
 
     def test_wake_up_may_read_the_project_but_not_write_run_or_browse(self):

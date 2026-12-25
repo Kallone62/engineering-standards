@@ -382,6 +382,7 @@ class PlainPlan(unittest.TestCase):
                 (FIRST.replace(code, ""), "bölümünde eksik: alınan kısım[^;]*$"), (FIRST.replace(code, "```js\n\n```\n"), "eksik: alınan kısım"),
                 (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "- neden:"), "bölümünde eksik: neden alındığı"),
                 (FIRST.replace("- neden: kuruş yuvarlaması kaymasın\n", ""), "bölümünde eksik: neden alındığı"),
+                (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "### Kuruş yuvarlaması kaymasın"), "bölümünde eksik: neden alındığı"),
                 (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "> Kuruş yuvarlaması kaymasın."), "bölümünde eksik: neden alındığı"),
                 (FIRST.replace(code, "- dosya: `proje/.kaynaklar/kasa/src/toplam.js`\n").replace("- neden: kuruş yuvarlaması kaymasın\n", ""),
                  "bölümünde eksik: neden alındığı"),
@@ -408,6 +409,15 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/isler/01_prototip.md", FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "Kuruş yuvarlaması kaymasın diye alındı."))
         plan_files.compile_plan(self.repo, PLANNING)
         self.assertIn("kaymasın diye alındı.", check(self.repo, state=PLANNING, setup=True)[0]["01_prototip"]["kaynak"])
+
+    def test_a_label_an_address_or_a_heading_says_no_reason(self):
+        for line in ("**neden:**", "1. neden:", "- **Neden alındığı:**", "Adres:", "Alınan kısım:", "Adres: https://github.com/a/b (MIT)",
+                     "[kasa](https://github.com/a/b)", "https://github.com/a/b dosya: `proje/.kaynaklar/a.js`", "dosya: proje/.kaynaklar/a b.js",
+                     "Lisans: Apache-2.0", "### Kuruş yuvarlaması için", "> Kuruş yuvarlaması için", ""):
+            self.assertFalse(plan_files.says_why(line), line)
+        for line in ("https://github.com/a/b kuruş yuvarlaması kaymasın diye alındı", "**neden:** kuruş yuvarlaması", "1. neden: yuvarlama",
+                     "`https://github.com/a/b` (MIT): yuvarlama hatasını önlüyor", "MIT lisanslı ve yuvarlamayı doğru yapıyor"):
+            self.assertTrue(plan_files.says_why(line), line)
 
     def test_a_whole_file_may_be_taken_in_the_job_or_saved_in_the_project(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)

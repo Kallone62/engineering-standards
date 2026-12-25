@@ -8,6 +8,7 @@ from unittest.mock import patch
 import assurance
 import goal
 import goal_roles
+import project_workers
 from goal_roles import JOB, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, WORKER, asked
 from project_inputs import setup_definition
 from project_plan import queue_rows
@@ -163,6 +164,15 @@ class Draft(test_project_workers.WorkerDrafts):
         for question in (*asked(REVIEWER, (SCREEN_QUESTION,)).values(), *asked(WORKER).values()):
             self.assertIn(question, self.tasks[0])
         self.assertNotIn(asked(REVIEWER)[SCREEN_QUESTION], self.tasks[0])  # It never makes a screen.
+
+    def test_a_free_model_is_not_told_what_speaks_to_the_reviewer(self):
+        self.plan()
+        row = queue_rows(self.repo)[0][PRODUCT]
+        target = {"objective": "x", "constraints": [REVIEWER_ONLY + " gizli", "Açık sınır"], "acceptance_criteria": {"a": "b"}}
+        with patch.object(project_workers, "read_json", return_value=target):
+            text = project_workers.task_text(self.repo, row, "kayit.md")
+        self.assertIn("- Açık sınır", text)
+        self.assertNotIn("gizli", text)
 
 
 del Base
