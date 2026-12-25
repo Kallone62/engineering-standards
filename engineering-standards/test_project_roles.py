@@ -101,6 +101,7 @@ class RoleQuestions(unittest.TestCase):
         self.carries(project_angle_review.SYSTEM, goal_roles.ANGLE_REVIEWER)
         self.carries(project_words_review.SYSTEM, goal_roles.WORDS_REVIEWER)
         self.carries(setup_definition("revise", "geri.md", research=True, writes=True)["constraints"][0], goal_roles.PLANNER)
+        self.carries(setup_definition("init", None, research=True)["constraints"][0], goal_roles.PLANNER)
         for told in (project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM):
             self.carries(told, goal_roles.ORCHESTRATOR)
         self.assertNotIn("harita_yeter", goal_roles.asked(goal_roles.PLANNER, ("harita_yeter",)))
