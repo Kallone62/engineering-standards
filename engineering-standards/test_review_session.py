@@ -43,6 +43,13 @@ class ClaudeSession(unittest.TestCase):
         self.assertEqual(self.run_call.kwargs["timeout"], 9)
         self.assertNotEqual(self.run_call.kwargs["cwd"], Path("/proje"))
 
+    def test_tools_given_with_a_project_leave_the_web_out(self):
+        self.call(reply({"structured_output": {"fixture": "pass"}}), project="/proje", tools="Read,Grep,Glob")
+        argv = self.run_call.args[0]
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(argv[argv.index("--add-dir") + 1], "/proje")
+        self.assertNotIn("--allowedTools", argv)
+
     def test_no_project_means_no_tools(self):
         self.call(reply({"structured_output": {"fixture": "pass"}}))
         argv = self.run_call.args[0]
@@ -59,15 +66,20 @@ class ClaudeSession(unittest.TestCase):
 
 
 class CodexSession(unittest.TestCase):
-    def test_only_a_call_without_tools_closes_the_commands_and_the_web(self):
+    def test_only_a_call_without_tools_closes_the_commands_and_only_the_approved_one_keeps_the_web(self):
         def answer(argv, **_):
             Path(argv[argv.index("--output-last-message") + 1]).write_text('{"fixture": "pass"}', encoding="utf-8")
             return subprocess.CompletedProcess(argv, 0, b"", b"")
-        for tools in (True, False):
+        for tools in (True, "read", False):
             with patch.object(review_session.subprocess, "run", side_effect=answer) as run:
                 review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA, tools=tools)
             for closed in ('web_search="disabled"', *(f"features.{name}=false" for name in review_session.CODEX_TOOLS)):
-                self.assertEqual(closed in run.call_args.args[0], not tools)
+                expected = tools != "read" if closed == "features.shell_tool=false" else True
+                self.assertEqual(closed in run.call_args.args[0], tools is not True and expected)
+            # The user's own "allow" rules would run a command outside the sandbox, and it needs no secret variables.
+            for kept_out in ("--ignore-rules", "shell_environment_policy.ignore_default_excludes=false",
+                             'shell_environment_policy.exclude=["*PASSWORD*"]'):
+                self.assertEqual(kept_out in run.call_args.args[0], tools == "read")
             self.assertIn("read-only", run.call_args.args[0])
         self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
 
