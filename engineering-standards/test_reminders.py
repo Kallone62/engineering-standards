@@ -339,6 +339,8 @@ class Reminders(unittest.TestCase):
         while not self.rows() and time.monotonic() < deadline:
             time.sleep(.05)
         self.assertEqual([(row["kararlar"], row["hata"]) for row in self.rows()], [([MARKS[1]], None)])
+        while list(self.temporary.iterdir()) and time.monotonic() < deadline:  # The worker clears its folder after it wrote the row.
+            time.sleep(.05)
         self.assertEqual(list(self.temporary.iterdir()), [])
 
     def test_without_a_working_module_the_words_are_kept_and_the_turn_goes_on(self):
