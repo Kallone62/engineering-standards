@@ -18,19 +18,19 @@ Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme h
 
 ## Temel fikir
 
-![LLM, bağlam ve araçlar: LLM donmuş ağırlıklardan ve onların nasıl ateşleneceğini ayarlayan algoritmadan oluşur; aldığı tek şey metindir; bilebilir mi, bulabilir mi, görebilir mi soruları araçların metne açtığı üç yoldur](docs/baglam-ve-uc-soru.svg)
+![LLM, bağlam ve araçlar: bağlam donmuş ağırlıklardan geçer, algoritma sonraki kelimeyi seçer ve seçilen bağlama geri eklenir; bilebilir mi, bulabilir mi, görebilir mi soruları araçların bağlama açtığı üç yoldur](docs/baglam-ve-uc-soru.svg)
 
-Bir modelde üç şey var:
+Bir ajana iş verdiğimde olan şey şu:
 
-1. **Ağırlıklar.** Donmuş bir nöron ağı. Modelin bildiği her şey burada durur ve iş sırasında değişmez.
-2. **Algoritma.** Nöronların nasıl ateşleneceğini ayarlayan tetikleyici: temperature gibi parametreler ve kaynakların nasıl kullanılacağını belirleyen katmanlar.
-3. **Metin.** Modelin aldığı tek şey. Hangi nöronların ateşleneceğini önündeki metin belirler.
+1. **Ağırlıklar.** Donmuş bir nöron ağı. Modelin bildiği her şey burada durur ve iş sırasında değişmez. Bağlam bu ağdan geçer; hangi nöronların ateşleneceğini bağlam belirler.
+2. **Algoritma.** Ağın ürettiği olasılıklardan sonraki kelimeyi seçer: temperature gibi parametreler. Kaynakların nasıl kullanılacağını belirleyen katmanlar da buradadır. Seçilen kelime bağlama geri eklenir ve döngü sürer.
+3. **Bağlam.** Modelin aldığı tek şey.
 
-Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız metin aldığı için bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
+Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız bağlamındakini aldığı için bilmesi, bulması ve görmesi gereken her şey önce oraya girmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
 
 - **Bilebilir mi?** Ağırlıklarda zaten bildiği çok şey var. Benim yazdığım eksik olanı verir ve doğru nöronları uyandırır.
-- **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği metne eklenir.
-- **Görebilir mi?** Model göremez. Bir görseli, ekranı ya da sonucu arada ayrı bir araç metne çevirir; model ancak o zaman görür.
+- **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği bağlama eklenir.
+- **Görebilir mi?** Model kendiliğinden bakamaz. Bir araç ekranı, görseli ya da sonucu bağlama koyar; orada görsel de metin gibi sayıya döner.
 
 Amacım, kafamdaki ürünün şekliyle modelin o anda ateşlenen nöronlarının aynı şeyi göstermesi.
 
