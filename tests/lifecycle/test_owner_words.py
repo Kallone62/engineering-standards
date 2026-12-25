@@ -133,7 +133,9 @@ class OwnerWords(unittest.TestCase):
                      "[site](http://localhost:3000)ali@ornek.com", "<http://h:80>ali@ornek.com",
                      "http://localhost:3000(admin@ornek.com)", "http://localhost:3000-ali@x.com", "http://localhost:3000.ali@x.com",
                      "http://localhost:3000’de:ali@x.com", "http://localhost:3000→ali@x.com", "http://localhost:3000&cc=ali@x.com",
-                     "**http://localhost:3000**ali@x.com", "http://ali@h:80;b@c", "http://localhost:3000", "http://h/a:b@c", "http://h/ali@b:c@d",
+                     "**http://localhost:3000**ali@x.com", "http://ali@h:80;b@c", "http://localhost:3000",
+                     '{"url":"http://host","mail":"ali@ornek.com"}', "[site](http://host):ali@ornek.com", "<http://host>:ali@x.com",
+                     "'http://host':ali@x.com", "http://a,b:ali@x.com", "{http://host}:ali@x.com", "[http://host]:ali@x.com", "http://h/a:b@c", "http://h/ali@b:c@d",
                      "https://github.com/a/b/issues/3", "http://localhost:3000/a@b", "ssh://git@github.com:22/a", "ali@example.com"):
             with self.subTest(text):
                 self.assertEqual(owner_words.without_secrets(text), text)
