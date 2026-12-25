@@ -27,6 +27,10 @@ class Limits(Desk):
     def broken(self, folder):
         raise ValueError("oturum kapalı")
 
+    def test_research_asks_neon_and_the_readers_keep_helium(self):
+        self.assertEqual(research.LANES["antigravity"], ("antigravity", "gemini-4-neon-high"))
+        self.assertEqual(review_session.AGY_MODEL, "gemini-helium-high")
+
     def test_antigravity_goes_first_and_one_that_is_full_missing_or_broken_gives_way(self):
         three = {**PATHS, "antigravity": "antigravity.exe"}
         for hours, paths, steps, asked in (

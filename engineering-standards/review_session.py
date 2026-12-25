@@ -19,6 +19,7 @@ RESEARCH_ORDER = ("antigravity", "claude", "codex")
 READER_ORDER = ("claude", "codex", "antigravity")
 CLAUDE_MODEL = "sonnet"
 AGY_MODEL = "gemini-helium-high"  # Every Antigravity plan has it.
+AGY_RESEARCH_MODEL = "gemini-4-neon-high"  # Only research uses it; a plan without it gives way to the next tool.
 # In a folder of its own Codex may write there and nowhere else, not even in the shared temporary folder. The user's
 # connectors, plugins, screen, command permissions and secret environment variables stay out.
 CODEX_FOLDER = ("--ignore-rules", *(part for option in (
