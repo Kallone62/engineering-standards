@@ -231,6 +231,32 @@ class PlainPlan(unittest.TestCase):
         self.assertNotIn("ekran", project_repairs.job_desk(self.repo, {"paths": locations}, "son-denetim", rows))
         self.assertEqual((repair["ekran"], repair["sozler"]), (True, [["kararlar/urun.md", "Görünüş"]]))
 
+    def test_a_job_gets_its_own_words_and_only_the_place_of_the_decisions(self):
+        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: `kasa.js`.", 'Onun sözü: "Tek dükkân."'))
+        plan_files.compile_plan(self.repo)
+        rows, *_ = check(self.repo, setup=True)
+        locations = registry(self.repo)["kayitlar"]
+        for name, own, others in (("01_prototip", WORDS, ("Tek dükkân.", "Hesap açılmaz.")), ("02_rapor", "Tek dükkân.", (WORDS, "Hesap açılmaz."))):
+            for text in ("\n".join(project_repairs.definition(self.repo, rows[name], locations)["constraints"]),
+                         *([project_workers.task_text(self.repo, rows[name], "kayit.md")] if name == "02_rapor" else [])):
+                with self.subTest(name=name):
+                    self.assertIn(own, text)
+                    self.assertIn("Kullanıcının kararları: kararlar/urun.md. Bu işe düşen kısmı bu mesajda; gerekirse oku.", text)
+                    self.assertFalse([word for word in others if word in text])
+
+    def test_a_job_planned_before_without_the_owners_words_loses_nothing(self):
+        """Its file names a whole document: a screen still gets the text, another job still reads it where its file says."""
+        self.write("proje/isler/01_prototip.md", FIRST.replace("`kararlar/urun.md`: Görünüş", "`kararlar/urun.md`"))
+        self.write("proje/isler/02_rapor.md", SECOND.replace("Oku: `kasa.js`.", "Oku: `kararlar/urun.md`."))
+        plan_files.compile_plan(self.repo)
+        rows, *_ = check(self.repo, state={"done": {}, "setup": None, "sistem_kararlari": []})
+        screen, plain = ("\n".join(project_repairs.definition(self.repo, rows[name], registry(self.repo)["kayitlar"])["constraints"])
+                         for name in ("01_prototip", "02_rapor"))
+        self.assertIn(DECISIONS.strip(), screen)
+        self.assertIn("Oku: `kararlar/urun.md`.", plain)
+        self.assertNotIn("Tek dükkân.", plain)
+        self.assertIn("Kullanıcının kararları: kararlar/urun.md.", plain)  # Named even when the job cites no decision itself.
+
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "hassas: evet\nzorluk: zor"))
         plan_files.compile_plan(self.repo)

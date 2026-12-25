@@ -71,7 +71,7 @@ class Desk(unittest.TestCase):
         with patch.object(research, "session", side_effect=session):
             research.gather(self.repo, self.repo, self.state, paths or {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
                             lambda *args: self.stored.append(dict(args[2])), self.failed)
-        self.assertLessEqual(max(self.limits), 30)  # Half of the minute; the plan needs the rest.
+        self.assertLess(max(self.limits), 30.001)  # Half of the minute; the plan needs the rest. A clock that stood still rounds a hair above.
         self.assertEqual(steps, [])
 
     def nothing_came(self):

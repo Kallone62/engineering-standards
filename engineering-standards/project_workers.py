@@ -10,7 +10,7 @@ import goal
 from clean_session import DOCS, chosen
 from goal_roles import REVIEWER, WORKER, asked, heard
 from project_orchestrator import RECORD, record_path
-from project_plan import SOURCES, decision_rows, document, given_source, path_in, read_json, saved_paths, sha_file
+from project_plan import SOURCES, decision_rows, decisions_at, document, given_source, path_in, read_json, saved_paths, sha_file
 import workers
 
 ORDINARY = ("kolay", "orta")
@@ -67,9 +67,8 @@ def capture_tree(repo, sources=()):
 
 def task_text(repo, row, record):
     target = read_json(repo, row["hedef"])
-    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip(), *given_source(row)]
-    if row.get("karar_atiflari"):
-        lines.append("İlgili kararlar: " + ", ".join(row["karar_atiflari"]))
+    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip(), *given_source(row),
+             decisions_at(repo, row)]
     if target["constraints"]:
         lines += ["", "Sınırlar:", *("- " + item for item in target["constraints"])]
     for name, path in chosen(row)[0].items():  # A free model sees only its own copy of the project.
