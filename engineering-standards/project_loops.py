@@ -224,6 +224,12 @@ class Loop:
         if reason := busy(self.repo):
             raise stop(reason)
 
+    def require_sound(self):
+        """Over a product that does not hold by itself no correction would, and the worker would work for nothing."""
+        if broken := failing(self.root, self.repo):
+            raise stop(f"Ürünün kontrolleri şu an geçmiyor: {'; '.join(broken.values())}. Döngü bu hâlde işçi çalıştırmaz; önce onu düzelt ve "
+                       "kaydet (commit et).")
+
     def deliver(self, message, *, key=""):
         """Bring the difference of the copy into the product as one commit. Returns why it did not hold, if so.
 
@@ -335,10 +341,12 @@ class Loop:
             if hook:  # The check may have written too.
                 self.keep(copies.follow_hook(self.root, self.repo, told))
             if not reason:
-                print(f"{ALTERED}: {listed(other)}; {STILL_GOOD}.", flush=True)
+                print(f"{ALTERED}: {listed(other)}; {STILL_GOOD}. {LOOK}.", flush=True)
                 self.note(degisik=sorted({*self.loop["degisik"], *other}), **({"is": {**self.loop["is"], "elle": told["elle"]}} if job else {}))
                 other = []
             text += f" ({reason})"
+            if job and other:  # The finding says it too, whenever the loop ends.
+                self.note(**{"is": {**self.loop["is"], "elle": ". ".join(filter(None, (told["elle"], text)))}})
         self.note(aktarim=None)
         if other:
             raise copies.Altered(text + "." + AGAIN)
@@ -384,7 +392,7 @@ class Loop:
             others = []
         back = {name: old for name, (old, _) in told["dosyalar"].items() if name not in (*others, *theirs) and copies.digest(self.repo / name) != old}
         # What the user made of the other files may need these.
-        kept = copies.set_aside(self.root, self.repo, told, [name for name in back if name not in saved]) if theirs and not whole else {}
+        kept = copies.set_aside(self.root, self.repo, told, [name for name in back if name not in saved]) if (theirs or others) and not whole else {}
         self.note(saklanan={**self.loop["saklanan"], **kept})
         if failed := copies.restore(self.root, self.repo, told, [*others, *theirs]):
             raise stop("Denenen düzeltme üründen tam geri alınamadı: " + listed(f"{name} ({why})" for name, why in failed.items())
@@ -393,20 +401,22 @@ class Loop:
                   farkli=sorted({*self.loop["farkli"], *along, *mine} - {*others, *theirs}))
         if unread:
             raise unread
+        again = (" Denemenin öteki dosyaları eski hâline döndü. Ürün şu an çalışmıyor olabilir. Seninkiler onlara dayanıyorsa önce denenen hâllerini "
+                 "buradan geri koy: " + listed(f"{name}{'' if back[name] else ' (yeni dosyaydı)'} → {place}" for name, place in kept.items())
+                 + "; sonra hepsine bak ve doğru hâlleriyle kaydet (commit et)." if kept else "")
         if others:
             raise copies.Touched(others, f"Şu dosyalar motorun yazdığından sonra değişmiş: {listed(others)}. Olduğu gibi bırakıldılar; içlerinde "
-                                         "denenen düzeltmeden parçalar olabilir. Dosyalara bak, istediğin hâliyle kaydet (commit et).")
+                                         "denenen düzeltmeden parçalar olabilir."
+                                 + (again or " Dosyalara bak, istediğin hâliyle kaydet (commit et)."))
         added = follows(self.repo, told["uc"]) if along or theirs else True
-        mixed = (f" Şu dosyalarda senin değişikliğinle birlikte denenen düzeltmeden parçalar olabilir; dokunmadım: {listed(theirs)}." if theirs else "") + (
-            " Denemenin öteki dosyaları eski hâline döndü. Seninkiler onlara dayanıyorsa denenen hâllerini buradan geri koy: "
-            + listed(f"{name}{'' if back[name] else ' (yeni dosyaydı)'} → {place}" for name, place in kept.items()) + "." if kept else "")
+        mixed = (f" Şu dosyalarda senin değişikliğinle birlikte denenen düzeltmeden parçalar olabilir; dokunmadım: {listed(theirs)}." if theirs else "")
         if along:
             raise copies.Touched([*along, *theirs], ("Düzeltme denenirken attığın commit" if added else "Düzeltme denenirken projenin geçmişini "
                                         "değiştirdin; son commit") + f" denemeyi de içine almış: {listed(along)}. Klasördeki dosyalar denemeden "
-                                        "önceki hâline döndürüldü, ama commit'in içinde deneme duruyor. Dosyalara bak ve doğru hâlleriyle yeniden "
-                                        "kaydet (commit et)." + mixed)
+                                        "önceki hâline döndürüldü, ama commit'in içinde deneme duruyor." + mixed
+                                 + (again or " Dosyalara bak ve doğru hâlleriyle yeniden kaydet (commit et)."))
         if theirs:
-            raise copies.Touched(theirs, "Düzeltme denenirken " + ("commit attın." if added else "projenin geçmişini değiştirdin.") + mixed
+            raise copies.Touched(theirs, "Düzeltme denenirken " + ("commit attın." if added else "projenin geçmişini değiştirdin.") + mixed + again
                                  + " Düzeltme senin yeni hâlinin üstünde yeniden denenecek.")
 
     def recover(self):
@@ -698,6 +708,7 @@ HALTS = {"interrupted": "İşçi oturumu yarıda kesildi", "budget_exhausted": "
 
 ALTERED = "Commit'e giren hâl denediğimden farklıydı (bir kanca ya da sen değiştirdin)"
 STILL_GOOD = "kontroller bu hâlde de geçti"
+LOOK = "Commit'e senin yarım kaydın girmiş olabilir; bak"
 
 
 def unmended(loop):
@@ -733,10 +744,10 @@ def summary(state, loop):
         lines += ["", "DİKKAT: Son düzeltme ürüne kaydedildi (commit edildi) ve dosyaların doğru, ama sürüm kaydı kilitli olduğu için hazırlık "
                   "alanı eski kaldı. Kilidi kaldırıp yeni bir döngü açana ya da yeniden project.py loop --close verene dek bu projede commit atma; "
                   "yoksa commit'in düzeltmeyi geri alabilir."]
-    add("Motorun yazdığından sonra değişen dosyalar; olduğu gibi duruyorlar, içlerinde denenen düzeltmeden parçalar olabilir", loop["yerinde"])
+    add("Ürün şu an çalışmıyor olabilir. Motorun yazdığından sonra değişen dosyalar; olduğu gibi duruyorlar, içlerinde denenen düzeltmeden parçalar olabilir", loop["yerinde"])
     add("Düzeltme denenirken commit attın ya da projenin geçmişini değiştirdin. Şu dosyaların klasördeki hâli denemeden önceki hâl ve son commit'le aynı değil; "
         "bak ve doğru hâlini kaydet (commit et)", loop["farkli"])
-    add(f"{ALTERED}; {STILL_GOOD}", loop["degisik"])
+    add(f"{ALTERED}; {STILL_GOOD}. {LOOK}", loop["degisik"])
     if loop["sonuc"] == "kapatildi" and not (half or loop["yerinde"] or loop["farkli"] or loop["teslim"]):
         lines += ["", "Yarım kalan iş yalnız kopyadaydı; ürün klasöründe ondan bir şey yok."]
     if loop["sonuc"] == "kapatildi":
@@ -777,6 +788,7 @@ def start(root, repo, state, name, deadline):
             run.recover()
             run.require_place()
             run.renew_reviewer()
+            run.require_sound()
         return "bitti", "", run.close(run.go(chosen))
     except Halt as exc:
         status, reason = exc.status, str(exc)
