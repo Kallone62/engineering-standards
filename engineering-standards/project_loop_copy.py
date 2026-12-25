@@ -27,13 +27,15 @@ from project_workers import is_private
 NAME = re.compile(r"(urun-\d+|yedek-[0-9a-f]+|fark-\w+)")
 OWN_STATE = ("dongu", "donguler", "kopyalar", "publish", "approval_pending")  # The product's, not the copy's.
 
+JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT; the stat module names it on Windows only.
+
 
 def linked(path):
     """A symbolic link or a Windows junction: what lies behind it is somewhere else."""
     if os.path.islink(path):
         return True
     try:  # os.path.isjunction came with Python 3.12; the tag itself is older.
-        return getattr(os.lstat(path), "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == JUNCTION
     except (OSError, ValueError):
         return False
 
