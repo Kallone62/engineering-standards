@@ -198,7 +198,7 @@ class UnderstandingGate(unittest.TestCase):
     def test_a_half_approved_project_waits_at_a_prototype_even_with_one_job(self):
         state = self.install("bi yap bakalım", "onaylıyorum")
         self.assertEqual(state["yarim_onay"], {"anlatim": "bi yap bakalım"})
-        told = state["setup"]["definition"]["constraints"][1:]
+        told = [text for text in state["setup"]["definition"]["constraints"] if "kesin onay vermedi, sözü" in text]
         self.assertEqual(len(told), 1)
         self.assertIn('sözü şuydu: "bi yap bakalım"', told[0])
         self.begin("anlatim")  # The owner's record moves on; the installed project keeps what it was told.
@@ -221,7 +221,7 @@ class UnderstandingGate(unittest.TestCase):
     def test_a_fully_approved_project_keeps_the_existing_rule(self):
         state = self.install("tam olarak bu", "onaylıyorum")
         self.assertEqual(state["yarim_onay"], {})
-        self.assertEqual(len(state["setup"]["definition"]["constraints"]), 1)
+        self.assertNotIn("kesin onay vermedi, sözü", "\n".join(state["setup"]["definition"]["constraints"]))
         self.assertEqual(self.plan("01_ozet"), "")
         self.assertIn("Birden çok ürün işi", self.plan("01_ozet", "02_ek"))
         self.assertEqual(len(registry(self.repo)["sira"]), 3)

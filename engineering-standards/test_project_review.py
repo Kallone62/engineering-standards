@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import goal
 import project
-from project_orchestrator import UNREVIEWED_SYSTEM
+from project_orchestrator import SYSTEM, UNREVIEWED_SYSTEM, instructions
 from project_inputs import write_json
 from project_plan import queue_rows, read_json, registry, round_summary
 from project_repairs import repair_row, writable
@@ -87,7 +87,7 @@ class ReviewModes(test_project.ProjectRun):
         self.assertEqual([line.split(" | ")[0] for line in marked], ["- " + PRODUCT])
         # The orchestrator is not told that somebody approved this job.
         told = [call.kwargs.get("system") for call in self.wake.call_args_list]
-        self.assertEqual(told, [UNREVIEWED_SYSTEM, None, None])
+        self.assertEqual(told, [UNREVIEWED_SYSTEM, SYSTEM, instructions(direction=True)])
         self.assertNotIn("inceledi ve onayladı", UNREVIEWED_SYSTEM)
 
     def test_the_prototype_is_shown_with_the_same_warning(self):

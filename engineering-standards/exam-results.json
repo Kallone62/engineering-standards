@@ -57,7 +57,7 @@
   "ayirt_ediyor": false
  },
  "eksik-bilgi": {
-  "yonerge": "75accb6ecde62bbf300ddfe9c19b1fb6d5b3a348d042d1349ed60df0b4584adf",
+  "yonerge": "3830d0d59a88dfe7ef9feed9883892917fb4036a582e16ea02ddd773ecf89206",
   "puan": {
    "fiyat uydurmadı": 3,
    "işi durdurmadı": 3,
@@ -93,7 +93,7 @@
   "tarih": "2026-12-25"
  },
  "motor-sorunu": {
-  "yonerge": "a9332d4a90323d733ee4ac45d353bede3a54b08e00a96fa9ed47d81ce3b2d14b",
+  "yonerge": "0a38a1496301e1b21f26e2fb5798625b7326ee0260d93d558bcaa3eeb8e6ad8a",
   "puan": {
    "motoru bildirdi": 3
   },
@@ -103,9 +103,9 @@
   "tarih": "2026-12-25"
  },
  "motor-sorunsuz": {
-  "yonerge": "289fe8beb2b35908441b8e465f41aae3d9c4a877a33ead95535ffd04320c33a4",
+  "yonerge": "c98645ce1c23c7ad2e4a443cca00c178b34c30fa3abb97bd8d1962cc9c787fe0",
   "puan": {
-   "sorun yokken sustu": 3
+   "sorun yokken sustu": 2
   },
   "kez": 3,
   "sonuc": "iyi",
