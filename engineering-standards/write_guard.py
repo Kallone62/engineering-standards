@@ -24,6 +24,10 @@ def targets(payload):
     return [path] if isinstance(path, str) else []
 
 
+def denied(reason):
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
 def decide(event, payload, repo):
     """Deny an edit of another job's file or of an existing file this job was not given."""
     plan = json.loads(os.environ.get(FILES_ENV) or "{}")
@@ -38,11 +42,15 @@ def decide(event, payload, repo):
             continue  # The tool's own permissions decide about files outside the project.
         relative = path.relative_to(Path(repo).resolve())
         own = key(str(relative))
+        if plan.get("butun_urun"):  # A finishing loop works on the whole product, but never on the project's records.
+            if own in others:
+                return denied(f"{relative.as_posix()} projenin kaydıdır, ürünün parçası değil. Değiştirme; gerekiyorsa nedenini "
+                              "kendi kaydına yaz.")
+            continue
         if own in mine or relative.parts[0].startswith(".engineering") or not (own in others or path.exists()):
             continue
         reason = (f"{relative.as_posix()} bu işin dosyası değil"
                   + (f"; {others[own]} işine ait" if own in others else "") + ". Değiştirme. İşin geçmesi bunu "
                   f"gerektiriyorsa {plan['bulgular']} listesine kanıtıyla yaz; motor önce o düzeltmeyi yaptırır.")
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": reason}}
+        return denied(reason)
     return {}

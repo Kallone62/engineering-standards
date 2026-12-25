@@ -104,7 +104,7 @@ def question(name, key, labels, text, targets):
     body = "\n".join(line for line in text.splitlines() if not re.match(r"[-*] ", line)).strip()
     if len(options) < 2 or not body:
         raise ValueError(f"{name}: soruyu yaz, ardından en az iki seçeneği '- ad: kullanıcının göreceği sonuç' biçiminde ver.")
-    return {"id": key, "hedefler": targets, "engelleyici": True, "soru": body, "secenekler": options,
+    return {"id": key, "hedefler": targets, "engelleyici": labels.get("engelleyici", "").replace("ı", "i") != "hayir", "soru": body, "secenekler": options,
             "yanit": labels.get("yanit")}
 
 

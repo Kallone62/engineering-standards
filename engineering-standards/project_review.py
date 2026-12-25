@@ -12,6 +12,7 @@ from project_plan import DIGEST, matches, path_in
 
 MODES = ("kapali", "orta", "max")
 UNREVIEWED = "denetlenmedi"
+NO_PICTURE = "Ekran görüntüsü eksik"
 WIDTHS = (("telefon (390)", 320, 480), ("bilgisayar (1440)", 1024, 3840))
 
 
@@ -59,7 +60,7 @@ def missing_looks(repo, native):
             gaps.append(f"{name} genişliğinde görüntü yok")
         elif max(times) < changed:
             gaps.append(f"{name} görüntüsü işin dosyalarındaki son değişiklikten eski")
-    return (f"Ekran görüntüsü eksik ({screen['klasor']}): {'; '.join(gaps)}. Ekranı playwright ile yeniden aç, PNG olarak "
+    return (f"{NO_PICTURE} ({screen['klasor']}): {'; '.join(gaps)}. Ekranı playwright ile yeniden aç, PNG olarak "
             "kaydet ve bak" if gaps else "")
 
 

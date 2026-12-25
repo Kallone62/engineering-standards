@@ -95,14 +95,14 @@ def message(repo, rows, state, wake):
     return "\n".join(text)
 
 
-def ask(agent, executable, text, timeout, system=SYSTEM, *, project):
+def ask(agent, executable, text, timeout, system=SYSTEM, *, project, schema=SCHEMA):
     """One short answer from a fresh session without hooks. It may read the project, but nothing asks it to."""
     harness, model = agent
     text += f"\n\nProje dosyaları okunabilir durumda: {project}"
     if harness == "codex":
         # The approved reviewer uses the same isolated read-only call.
-        return assurance.codex_call(executable, system + "\n\n" + text, SCHEMA, timeout=timeout, tools="read")
-    return assurance.claude_call(executable, text, SCHEMA, timeout=timeout, model=model, system=system, project=project,
+        return assurance.codex_call(executable, system + "\n\n" + text, schema, timeout=timeout, tools="read")
+    return assurance.claude_call(executable, text, schema, timeout=timeout, model=model, system=system, project=project,
                                  tools="Read,Grep,Glob")
 
 
