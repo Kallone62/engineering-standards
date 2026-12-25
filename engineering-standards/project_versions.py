@@ -33,11 +33,13 @@ KEEP = "refs/project-engine/"
 KEPT = ("harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds")
 TEXT_LIMIT = 200_000
 FEW = 5  # So many changed files of one folder are named one by one; more are told as the folder and their number.
-SECRET = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", "credentials", ".git-credentials", "*credentials*.json",
+SECRET = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "*credentials*.json",
           "token.json", "*service-account*.json", "*service_account*.json", "client_secret*.json", "*adminsdk*.json", "*.pem", "*.key",
-          "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc",
-          # Only as data: a program may have a source file of the same name.
-          *(f"{name}.{kind}" for name in ("secrets", "credentials") for kind in ("json", "yaml", "yml", "toml", "ini", "txt", "env", "enc", "csv")))
+          "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
+# Every file of these names is a secret but the ones a program or its documents are written in.
+SECRET_NAMES = ("secrets", "credentials")
+WRITTEN = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue", "svelte",
+           "md", "mdx", "rst", "html", "css"}
 # Tools write these again by themselves; their files would only hide the ones that matter.
 REMADE = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", ".next", ".cache", ".vite"}
 HASHED = 16 * 1024 * 1024  # A larger file is known by its size and its time.
@@ -61,7 +63,9 @@ def listed(repo, *options):
 
 def secret(name):
     """Names that usually hold a key or a password; what they say never enters a commit of the engine."""
-    return any(fnmatchcase(PurePosixPath(name).name.casefold(), form) for form in SECRET)
+    last = PurePosixPath(name).name.casefold()
+    parts = last.split(".")
+    return parts[0] in SECRET_NAMES and parts[-1] not in WRITTEN or any(fnmatchcase(last, form) for form in SECRET)
 
 
 def file_in(repo, name):
@@ -207,7 +211,7 @@ def open_update(root, repo, state):
         files, remade = unsaved(repo)
         state["guncelleme"] = {"eski": keep(repo, now(repo)), "dal_ucu": goal.goal_base(repo), "zaman": time.time(),
                                "bolum": section(repo), "disarida": files, "bakilmayan": remade, "basla": owner_words.written(root, repo),
-                               "durum": json.loads(json.dumps(state))}
+                               "onay": policy_hash(root, repo), "durum": json.loads(json.dumps(state))}
 
 
 def gaps(repo, pairs, mark):
@@ -323,13 +327,16 @@ def checks_gap(root, repo, state, new):
     old, approved = entries(repo, mark["eski"]).get(CHECKS), policy_hash(root, repo)
     if old == entries(repo, new).get(CHECKS) and managed == state["managed_policy"]:
         return ""
-    if old and approved == life.sha(run(repo, "cat-file", "blob", old[1]).replace(b"\r\n", b"\n")):
+    digest = life.sha(run(repo, "cat-file", "blob", old[1]).replace(b"\r\n", b"\n")) if old else None
+    if old and approved == digest:
         return ""
     if managed and approved and approved in (managed, state["managed_policy"], (state["approval_pending"] or {}).get("policy_sha256")):
         return ""
     why = ("kontroller güncelleme sırasında motorun dışında onaylanmış" if managed else
            f"{CHECKS} güncellemede değişmiş ve bu projede onayını motor yönetmiyor")
-    return (f"{why}. Önce kullanıcıya sor; isterse eski dosyayı geri koy (içeriği: `git show {KEEP}{mark['eski']}:{CHECKS}`), "
+    return (f"{why}. Önce kullanıcıya sor, kendin onaylama. Eski dosya güncellemeden önce "
+            + ("onaylıydı" if digest and digest == mark["onay"] else "de onaysızdı, bunu ona söyle")
+            + f"; isterse onu geri koy (içeriği: `git show {KEEP}{mark['eski']}:{CHECKS}`), "
             f'`python "{(RUNTIME / "lifecycle.py").as_posix()}" enable --approve-checks` ile onayla, sonra rollback komutunu çalıştır.')
 
 
@@ -538,9 +545,10 @@ def roll_back(root, repo, state, answer, store, confirm_idle=False):
     if left := to_restore(repo, mark):
         raise ValueError(f"Dosyalar eski hâliyle eşleşmiyor: {names_in([*left])}. Eski hâl {KEEP}{old} altında duruyor; aynı komutu yinele.")
     managed = before["managed_policy"]
-    changed = managed != state["managed_policy"] or entries(repo, old).get(CHECKS) != entries(repo, new).get(CHECKS)
-    if managed and changed and policy_hash(root, repo) not in (managed, config_hash(repo)):
-        # The approval the engine had given before. A file that was already wrong then is not approved by this: run refuses it.
+    given = (state["managed_policy"], (state["approval_pending"] or {}).get("policy_sha256"))
+    if managed and policy_hash(root, repo) in given:
+        # What the engine approved during the update ends with it, even if the old file happens to say the same; an approval
+        # the owner gave by hand stays. A file that was already wrong before is not approved by this: run refuses it.
         life.save(life.policy_path(root, repo), {"project": str(repo), "checks_sha256": managed})
     unapproved = bool(managed) and config_hash(repo) != policy_hash(root, repo)
     owner_words.answered(root, repo, before["release_version"], mark["soz"])

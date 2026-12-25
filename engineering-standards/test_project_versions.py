@@ -312,13 +312,14 @@ class Update(policy.ProjectApprovals):
         with patch.object(goal, "run_attempt", side_effect=die), redirect_stdout(output), redirect_stderr(output):
             project.execute(self.root, self.repo, project.parser().parse_args(["revise", "--minutes", "5", "--feedback-text", "Kısa."]), time.monotonic())
         self.printed = output.getvalue()
-        self.assertIn("rollback --answer", self.printed)
+        self.assertIn("bitmeden de", self.printed)
         self.assertFalse(project_versions.waiting(self.state()))
         return before
 
     def test_an_update_can_be_taken_back_before_it_is_finished(self):
         self.write("ayar.txt", "eski\n")
         files, state = self.unfinished(lambda: self.write("ayar.txt", "elle\n"))
+        self.assertIn("rollback --answer", self.printed)
         self.assertRegex(self.printed, "geri alınır: ayar.txt, yarim.py")  # Told before the owner decides.
         self.assertIn("--confirm-idle", self.printed)
         with self.assertRaisesRegex(ValueError, "güncelleme açıldıktan sonra.*Önce ona sor"):
@@ -382,7 +383,7 @@ class Update(policy.ProjectApprovals):
         updated, approved = self.files(), policy_hash(self.root, self.repo)
         self.assertIn(b"sahte.py", updated[policy.CHECKS])
         refs = self.git("for-each-ref")
-        with self.assertRaisesRegex(ValueError, "başlamadı.*onayını motor yönetmiyor.*enable --approve-checks"):
+        with self.assertRaisesRegex(ValueError, "başlamadı.*onayını motor yönetmiyor.*sor, kendin onaylama.*güncellemeden önce onaylıydı.*enable --approve-checks"):
             self.back()
         self.assertEqual((self.files(), policy_hash(self.root, self.repo)), (updated, approved))
         self.assertNotIn("geri_aliniyor", self.state()["guncelleme"])
@@ -396,6 +397,16 @@ class Update(policy.ProjectApprovals):
         old = self.state()["guncelleme"]["eski"]
         (self.repo / policy.CHECKS).write_bytes(project_versions.run(self.repo, "show", f"{old}:{policy.CHECKS}"))
         self.approve()
+
+    def test_the_refusal_says_that_the_old_checks_were_not_approved_either(self):
+        self.finished()
+        project.store(self.root, self.repo, {**self.state(), "managed_policy": None})
+        good = (self.repo / policy.CHECKS).read_bytes()
+        self.forge_checks()
+        self.revise()
+        (self.repo / policy.CHECKS).write_bytes(good)
+        with self.assertRaisesRegex(ValueError, "sor, kendin onaylama.*güncellemeden önce de onaysızdı"):
+            self.back()
 
     def test_unmanaged_checks_that_were_never_approved_anew_simply_go_back(self):
         self.finished()
@@ -483,6 +494,54 @@ class Update(policy.ProjectApprovals):
         self.old_checks_by_hand()  # The engine never approved these, but now the owner has.
         self.assertNotIn("onaysızdı", self.back())
         self.assertEqual(policy_hash(self.root, self.repo), config_hash(self.repo))
+
+    def test_an_approval_the_update_gave_does_not_outlive_it(self):
+        self.finished()
+        good, approved = (self.repo / policy.CHECKS).read_bytes(), policy_hash(self.root, self.repo)
+        early = good.replace(b"ac1.py", b"ac2.py")  # Unapproved now, and word for word what the update will have approved.
+        (self.repo / policy.CHECKS).write_bytes(early)
+        self.revise()
+        self.assertEqual(self.state()["last"]["status"], "blocked", self.state()["last"])
+        (self.repo / policy.CHECKS).write_bytes(good)
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual((self.state()["last"]["status"], (self.repo / policy.CHECKS).read_bytes()), ("owner_question", early))
+        self.assertIn("güncellemeden önce de onaysızdı", self.back())
+        self.assertEqual((policy_hash(self.root, self.repo), (self.repo / policy.CHECKS).read_bytes()), (approved, early))
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "blocked")
+        (self.repo / policy.CHECKS).write_bytes(good)
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+
+    def test_the_hint_says_why_an_early_way_back_is_closed_or_could_not_be_read(self):
+        self.unfinished(lambda: (self.forge_checks(), self.approve()))
+        self.assertRegex(self.printed, "bitmeden de geri alınabilir, ama şimdi çalışmaz; .*motorun dışında onaylanmış")
+        with patch.object(project_versions, "now", side_effect=ValueError("okunmadı")):
+            self.assertIn("şu an okunamadı: okunmadı", project_versions.way_back(self.root, self.repo, self.state()))
+
+    def test_the_answer_is_kept_even_when_nothing_was_owed_yet(self):
+        self.updated()
+        path = project.owner_words.round_path(self.root, self.repo)
+        path.rename(path.with_suffix(".eski"))
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["cevap"], "tamam")
+
+    def test_an_empty_folder_in_the_place_of_a_file_makes_room(self):
+        self.write("b", "eski\n")
+        self.updated(lambda: ((self.repo / "b").rename(self.root / "b"), (self.repo / "b").mkdir()))
+        self.back()
+        self.assertEqual(self.held("b"), ["eski\n"])
+
+    def test_a_free_model_may_draft_the_same_job_again_once_the_update_is_closed(self):
+        self.updated()
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        state, record = self.state(), registry(self.repo)
+        row = next(row for row in record["sira"] if row["id"] == "02_is")
+        with patch.object(project_workers, "kept_private", return_value="sınama") as reached, redirect_stdout(StringIO()):
+            project_workers.draft(self.root, self.repo, state, {**row, "zorluk": "kolay"}, {"goal_id": "x" * 64, "history": []}, 0, None)
+        reached.assert_called_once()
 
     def test_an_approval_cut_off_in_the_middle_is_still_the_engines_own(self):
         self.updated()
@@ -584,9 +643,10 @@ class Update(policy.ProjectApprovals):
         self.assertFalse([spec for spec in seen if "surum_farki" in spec["acceptance_criteria"]])
 
     def test_source_code_is_no_secret_and_a_secret_left_behind_is_a_warning(self):
-        for name in ("secrets.py", "secrets.ts", "a/credentials.go", "secrets.md"):
+        for name in ("secrets.py", "secrets.d.ts", "a/credentials.go", "secrets.md", "Credentials.TSX", "secrets.css", "secretsanta.xml"):
             self.assertFalse(project_versions.secret(name), name)
-        for name in ("secrets.json", "secrets.yaml", "Secrets.TOML", "credentials.ini", "credentials.csv", "secrets.env", "secrets.enc"):
+        for name in ("secrets.json", "secrets.yaml", "Secrets.TOML", "credentials.ini", "credentials.csv", "secrets.env", "secrets.enc",
+                     "secrets.properties", "secrets.xml", "secrets.tfvars", "secrets.local.json", "a/secrets.prod.yaml", "credentials.xml", "secrets"):
             self.assertTrue(project_versions.secret(name), name)
         self.write("secrets.py", "eski\n")
         self.write("secrets.yml", "eski\n")
