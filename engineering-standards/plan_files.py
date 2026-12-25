@@ -315,6 +315,11 @@ def check_excerpt(name, text, wanted):
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
         missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
+    # Said in any words, but on a line of its own: neither the address, the saved file nor the code tells why.
+    if not any(re.search(r"\w", re.sub(r"^(?:[-*] +)?neden *:", "", line, flags=re.I)) for line in prose.splitlines()
+               if not addresses(line) - {""} and not saved_paths(line) and not line.lstrip().startswith((">", "#"))
+               and not re.match(r"(?:[-*] +)?dosya *:", line, re.I)):
+        missing.append("neden alındığı (adresten ve koddan ayrı bir satırda, kendi sözünle)")
     if missing:
         raise ValueError(f"{name}: '## {EXCERPT}' bölümünde eksik: {'; '.join(missing)}.")
 
@@ -327,7 +332,7 @@ def handed_out(repo, sources, rows):
     lost = [address for source, address in sources.items() if address and not any(source in row for row in given.values())]
     if lost:
         raise ValueError(f"{PLAN}: 'alındı' denen kaynak hiçbir işe verilmemiş: {', '.join(lost)}. Parçayı yazacak işin {JOBS} "
-                         f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini ve alınacak kısmı yaz.")
+                         f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini, alınacak kısmı ve nedenini yaz.")
     finished = {row["spec"] for row in rows if row.get("durum") == "tamamlandi"}
     for name in sorted(given.keys() - finished):
         # Research may have replaced the sources of a job whose plan no longer names them.
