@@ -216,19 +216,29 @@ class WorkerDrafts(Base):
         # What is left out of the copy and what is not taken back are the same files.
         self.assertEqual([name for name in (*SECRET, *OPEN) if project_workers.is_private(name) == (name in copied)], [])
 
-    def test_a_private_file_a_free_model_wrote_never_reaches_the_project(self):
+    def test_a_job_that_owns_a_private_file_is_left_whole_to_the_main_agent(self):
         self.mode, state = "secrets", self.plan()
         self.write("Secrets.json", "kullanıcının")
-        row = {**queue_rows(self.repo)[0][PRODUCT], "sahiplik": [OWNED, "Secrets.json"]}  # Even when the job owns it.
+        row = {**queue_rows(self.repo)[0][PRODUCT], "sahiplik": [OWNED, "Secrets.json"]}
         native = {"goal_id": "a" * 64, "history": []}
-        project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
-        self.assertIn("were dropped: AGENTS.md, id_rsa.", native["worker_draft"])
-        self.assertIn("private by their names: Secrets.json.", native["worker_draft"])
+        call = (self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        project_workers.draft(*call)
+        self.assertEqual((self.tasks, state["worker_drafts"]), ([], {}))
+        # A draft that an older version had already begun is not taken either, not even its other files.
+        state["worker_drafts"] = {"a" * 64: {"is": PRODUCT, "durum": "basladi", "onceki": {
+            name: project_workers.digest(self.repo / name) for name in row["sahiplik"]}}}
+        project_workers.draft(*call)
+        self.assertEqual((state["worker_drafts"]["a" * 64]["durum"], native["worker_draft"], native["worker_job"]), ("olmadi", "", None))
         self.assertEqual((self.repo / "Secrets.json").read_text(encoding="utf-8"), "kullanıcının")
-        self.assertFalse((self.repo / "id_rsa").exists())
+        self.assertFalse((self.repo / OWNED).exists())
+
+    def test_a_private_file_outside_the_job_is_dropped(self):
+        self.mode, state = "secrets", self.plan()
+        project_workers.draft(self.root, self.repo, state, queue_rows(self.repo)[0][PRODUCT], {"goal_id": "a" * 64, "history": []},
+                              time.monotonic() + 60, lambda *args: None)
         entry, = state["worker_drafts"].values()
         self.assertEqual((entry["durum"], entry["alinmayan"]), ("alindi", ["AGENTS.md", "Secrets.json", "id_rsa"]))
-        self.assertIn(OWNED, entry["dosyalar"])
+        self.assertFalse((self.repo / "id_rsa").exists())
 
     def test_a_screen_is_never_drafted_by_a_free_model(self):
         state, row = self.plan(), queue_rows(self.repo)[0][PRODUCT]

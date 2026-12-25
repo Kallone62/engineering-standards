@@ -114,11 +114,11 @@ def digest(path):
 
 
 def take(repo, before, record):
-    """Bring in only the files this job owns, unless someone changed them meanwhile.
-
-    A private one is never taken: the lane worked without seeing the real file."""
+    """Bring in only the files this job owns, unless someone changed them meanwhile."""
     tree = Path(record["worktree"])
-    names = [name for name in before if name in record["changed"] and not is_private(name)]
+    names = [name for name in before if name in record["changed"]]
+    if any(map(is_private, names)):  # The lane never saw the real file.
+        raise ValueError("Taslak alınamadı, gizli adlı dosya içeriyor")
     after = {name: digest(tree / name) for name in names}
     for name in names:
         if (after[name] is None and (tree / name).exists()) or digest(path_in(repo, name)) not in (before[name], after[name]):
@@ -139,12 +139,8 @@ def note(entry):
     text = (f"\nThe free model {entry['model']} already wrote these files for this goal: " + ", ".join(entry["dosyalar"])
             + ". They have not been accepted; any check or review evidence is above. Keep what is correct, "
             "repair what is not, run the checks and finish the remaining criteria yourself.")
-    private = [name for name in entry["alinmayan"] if name in entry["onceki"] and is_private(name)]
-    if outside := [name for name in entry["alinmayan"] if name not in private]:
-        text += " Its changes outside the job's own files were dropped: " + ", ".join(outside) + "."
-    if private:
-        text += (" These files of the job were not taken, because they are private by their names: " + ", ".join(private)
-                 + ". The free model never saw the real ones; write them yourself.")
+    if entry["alinmayan"]:
+        text += " Its changes outside the job's own files were dropped: " + ", ".join(entry["alinmayan"]) + "."
     return text
 
 
@@ -158,7 +154,7 @@ def draft(root, repo, state, row, native, deadline, store):
         if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]):
             return
-        reason = kept_private(root, repo, state)
+        reason = "gizli adlı dosya yazacak" if any(map(is_private, row["sahiplik"])) else kept_private(root, repo, state)
         if reason:
             print("Ücretsiz taslak kapalı:", row["id"], "-", reason, flush=True)
             return
