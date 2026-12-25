@@ -16,6 +16,24 @@ Sistemin aynı kodu daha yavaş yazması veya biraz daha az performanslı kod ü
 
 Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme hem işletim maliyetini ve zamanını azaltmak hedeflenir. Bu depo genel kullanım için otonom mühendislik altyapısını dağıtır; bu altyapının kendi Ar-Ge ve sürüm kabulüne özgü kurallar dağıtım kapsamı dışındadır.
 
+## Temel fikir
+
+![LLM, bağlam ve araçlar: bağlam donmuş ağırlıklardan geçer, algoritma sonraki kelimeyi seçer ve seçilen bağlama geri eklenir; bilebilir mi, bulabilir mi, görebilir mi soruları araçların bağlama açtığı üç yoldur](docs/baglam-ve-uc-soru.svg)
+
+Bir ajana iş verdiğimde olan şey şu:
+
+1. **Ağırlıklar.** Donmuş bir nöron ağı. Modelin bildiği her şey burada durur ve iş sırasında değişmez. Bağlam bu ağdan geçer; hangi nöronların ateşleneceğini bağlam belirler.
+2. **Algoritma.** Ağın ürettiği olasılıklardan sonraki kelimeyi seçer: temperature gibi parametreler. Kaynakların nasıl kullanılacağını belirleyen katmanlar da buradadır. Seçilen kelime bağlama geri eklenir ve döngü sürer.
+3. **Bağlam.** Modelin aldığı tek şey; içindeki her şey metindir.
+
+Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız metin (token) aldığı için bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
+
+- **Bilebilir mi?** Kendi bildikleri o anda donmuş nöronlardan ibaret. Sunduğumla doğru nöronları uyandırarak beni anlamasını sağlarım ve donuk aklında bilemeyeceği şeyleri ona veririm. Sunduğumun doğru nöronu uyandıracağının garantisi yok.
+- **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği bağlama eklenir.
+- **Görebilir mi?** Model kendiliğinden bakamaz. Bir araç ekranı, görseli ya da sonucu bağlama koyar; bağlamda her şey metindir.
+
+Amacım, kafamdaki ürünün şekliyle modelin o anda ateşlenen nöronlarının aynı şeyi göstermesi.
+
 ## İlkeler
 
 - [AI mühendislik ilkeleri](docs/ai-muhendislik-ilkeleri.md)
