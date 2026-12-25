@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Kararlardan proje kurulumu, doğrulanmış hedef sırası ve otomatik düzeltme."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
@@ -56,6 +57,19 @@ def check_command(repo, lifecycle_check=False, state=None):
             return OWNER_QUESTION
     print("Proje sözleşmesi geçerli.")
     return 0
+
+
+@contextmanager
+def engine_lock(root, repo):
+    lock = goal.lock(root, repo)
+    try:
+        lock.__enter__()
+    except (PermissionError, BlockingIOError) as exc:
+        raise OSError("Motor şu an çalışıyor; bitince yeniden dene.") from exc
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def start_time(text):
@@ -144,7 +158,7 @@ def execute(root, repo, args, started):
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
         return 0
     if args.action in ("accept", "rollback"):
-        with goal.lock(root, repo):
+        with engine_lock(root, repo):
             state = load(root, repo)
             if args.action == "accept":
                 restore_publish(root, repo, state)
@@ -174,7 +188,7 @@ def execute(root, repo, args, started):
         waiting = load(root, repo)
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             if args.research is not None:
-                with goal.lock(root, repo):
+                with engine_lock(root, repo):
                     store(root, repo, {**load(root, repo), "research": args.research})
             require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
@@ -188,7 +202,7 @@ def execute(root, repo, args, started):
                              "ve özel depoya Git/GitHub erişimini doğrulayın. Yerel değişiklikleri "
                              "koruyarak bildirilen sorunu giderip aynı komutu yeniden çalıştırın. "
                              + sync.get("reason", "Makbuz eksik"))
-    with goal.lock(root, repo):
+    with engine_lock(root, repo):
         state = load(root, repo)
         refuse_half_way(state)
         restore_publish(root, repo, state)
@@ -301,10 +315,10 @@ def execute(root, repo, args, started):
             owner_words.owe_round(root, repo, load(root, repo)["release_version"])
         if result["status"] == "owner_question":
             state = load(root, repo)
-            if update := summary(repo, state):
+            if update := summary(root, repo, state):
                 owner_words.owe_round(root, repo, state["release_version"])  # Its answer is looked for in what they write from now on.
             print(update or round_summary(repo, state))
-        if hint := way_back(load(root, repo)):
+        if hint := way_back(root, repo, load(root, repo)):
             print(hint)
         if result["status"] == "owner_question":
             return OWNER_QUESTION

@@ -250,7 +250,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 
 - Kurulumda, işlerde ve denetimlerde çalışan oturum `Bağımsız inceleme:` ile başlayan sınırları, denetçisi de `Planlayana:` ile başlayanı görmez.
 - İşi yapan, denetçinin ölçüt olan sorularını kendi hedefindeki ölçütlerde baştan görür; ücretsiz model de.
-- `surum_farki` yalnız bir güncellemenin karşılaştırmasını üreten işin ve onun düzeltmesinin ölçütüdür; başka iş, planlayan ve ücretsiz model onu görmez.
+- `surum_farki` yalnız bir güncellemenin karşılaştırmasını üreten işin ve onun düzeltmesinin ölçütüdür; başka iş, planlayan ve ücretsiz model onu görmez. Güncelleme kapanınca kimseye verilmez.
 - Ölçüt yalnız iyi cevabı "evet" olan sorudur. "Güvenmeyi engelleyen bir şey var mı" gibi sorular ölçüt olsaydı kusurlu işi geçirirdi; onlar açık uçlu sorulur ve cevapları tek başına reddetmez.
 - Denetçinin cevabı evetse ölçüt geçer, hayırsa kalır. Kanıtı boş cevap kabul edilmez. "Hayır" kanıtıyla bulgu olur ve genel hükmü olumlu olsa da işi geri döndürür; işi yapan bulguyu aynı oturumda ve sonraki turda görür. Açık kalan bulgu takılma kuralına girer.
 - Denetçiye gitmeyen işte bu sorulara kimse cevap vermez; işi yapan yine görür.
@@ -324,10 +324,11 @@ python "$engine/project.py" rollback --answer "<son mesajının tamamı>"    # e
 
 `accept` ve `rollback` yalnız kullanıcının sayfa hazır olduktan sonra yazdığı son mesajın tamamını kabul eder; mesajın bir parçası yetmez. Aynı söz ürünün anlatılmasını da kapatır.
 
-- **Geri alma** yalnız bu komutla olur. Güncelleme bitmeden de çalışır (tur durmuş, takılmış ya da "olmadı" turu sürüyorken): söz, güncelleme açıldıktan sonraki son mesajın tamamıdır; yarım kalmış oturum varsa `--confirm-idle` ister ve o hedefi kapatır. Dosyaları bayt bayt, karar belgelerini, tepki arşivini, onaylı kontrolleri ve motorun kaydını işaretli hâle döndürür; güncellenmiş hâl `refs/project-engine/` altında kalır.
+- **Geri alma** yalnız bu komutla olur. Güncelleme bitmeden de çalışır (tur durmuş, takılmış ya da "olmadı" turu sürüyorken): söz, son `revise` çağrısından sonraki son mesajın tamamıdır; turu açan mesaj sayılmaz. Motor geri alınacak sahipsiz değişiklikleri önceden adıyla yazar; yarım kalmış oturum varsa `--confirm-idle` ister ve o hedefi kapatır. Dosyaları bayt bayt, karar belgelerini, tepki arşivini, onaylı kontrolleri ve motorun kaydını işaretli hâle döndürür; güncellenmiş hâl `refs/project-engine/` altında kalır.
   - İçeriği yeni işarette birebir durmayan ya da güncellemeden önce Git'in yok saydığı bir dosyayı silecek veya üstüne yazacaksa başlamaz ve dosyayı adıyla söyler. Güncelleme açıldıktan sonra dala commit girdiyse de başlamaz ve çıkış yolunu yazar.
   - Açık bir dosya yüzünden yarıda kalırsa kalan dosyayı nedeniyle söyler; aynı komut kaldığı yerden sürer. O bitene kadar `run`, `revise` ve `accept` çalışmaz.
-  - Git'in yok saydığı dosyalar ve gizli adlar (`.env*`, `*.env`, `*credentials*.json`, `*.pem`, `*.key` gibi; tam liste `project_versions.py` içindeki `SECRET`) saklanmaz ve geri gelmez. Bunlardan değişenler, bir de hiçbir işin dosyası olmayan değişiklikler, soruda ve geri alma çıktısında adıyla yazılır. `node_modules` gibi yeniden üretilen klasörlere bakılmaz.
+  - Onaylı kontroller yalnız onayı motor verdiyse kendiliğinden geri döner. Güncelleme sırasında motorun dışında onaylandılarsa geri alma başlamaz, soruda da nedeni ve yolu yazar. Kontrol dosyası `revise` öncesinde de onaysızsa o hâliyle döner; `run` onu yine reddeder.
+  - Git'in yok saydığı dosyalar ve gizli adlar (`.env*`, `*.env`, `*credentials*.json`, `secrets.yml`, `*.pem`, `*.key` gibi; tam liste `project_versions.py` içindeki `SECRET`) saklanmaz ve geri gelmez. Bunlardan değişenler, bir de hiçbir işin dosyası olmayan değişiklikler, soruda ve geri alma çıktısında adıyla yazılır. `node_modules` gibi yeniden üretilen klasörlere bakılmaz.
   - `revise` öncesinde elle değiştirilmiş karar belgesi o hâliyle kalır; motor o belge için yeniden `revise` ister.
 
 ## Kaynaklar

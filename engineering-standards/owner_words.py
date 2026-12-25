@@ -180,33 +180,35 @@ def answered(root, repo, version, answer):
         _storage.save(path, {**row, "surum": version, "cevap": answer})
 
 
-def decided(root, repo, answer, since=None):
-    """The answer, if it is the whole of the owner's last message after this point, or after the finished product was shown.
-
-    A part of a message may say the opposite of the whole."""
-    path, words = round_path(root, repo), words_path(root, "claude", {"cwd": str(repo)})
-    if words is None or since is None and not path.is_file():
+def decided(root, repo, answer, since, shown):
+    """The answer, if it is the whole of the owner's last message after this point: the page that was shown, or the start
+    of the turn. A part of a message may say the opposite of the whole."""
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    if words is None:
         raise ValueError("Kullanıcının sözleri bu projede kaydedilmemiş; kararı doğrulanamıyor.")
-    wrote = messages(words, json.loads(path.read_text(encoding="utf-8"))["basla"] if since is None else since)
+    wrote = messages(words, since)
     last = typed(wrote[-1][1]) if wrote else ""
     if not last or plain(typed(without_secrets(answer))) != plain(last):
-        raise ValueError("Bu söz, kullanıcının " + ("karşılaştırma gösterildikten" if since is None else "güncelleme açıldıktan")
+        raise ValueError("Bu söz, kullanıcının " + ("karşılaştırma gösterildikten" if shown else "güncelleme açıldıktan")
                          + " sonra yazdığı son mesajın tamamı değil. "
                          + (f"Son mesajı: {json.dumps(last[:200], ensure_ascii=False)}. Kararını açıkça söylemiyorsa yeniden sor."
                             if last else "Önce ona sor."))
     return last
 
 
-def close_round(root, repo, answer, whole=False):
+def close(root, repo, said):
+    """The owner's answer, already found among their words, closes the round of the finished product."""
+    path = round_path(root, repo)
+    _storage.save(path, {**json.loads(path.read_text(encoding="utf-8")), "cevap": said})
+
+
+def close_round(root, repo, answer):
     """Only the owner's own words, written after the product was finished, close the round."""
     path = round_path(root, repo)
     if path is None or not path.is_file():
         raise ValueError("Anlatılmayı bekleyen biten ürün yok")
     row = json.loads(path.read_text(encoding="utf-8"))
     words = words_path(root, "claude", {"cwd": str(repo)})
-    if whole:
-        _storage.save(path, {**row, "cevap": decided(root, repo, answer)})
-        return
     said = typed(words.read_bytes()[row["basla"]:].decode("utf-8"), ("## ", ">", "<!--")) if words.is_file() else ""
     answer = " ".join(without_secrets(answer).split())
     if not answer or answer not in said:

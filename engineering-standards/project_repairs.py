@@ -137,11 +137,11 @@ def screen_terms(repo, row, record):
         f"bakıldı ve kullanıcının kendi sözleriyle karşılaştırıldı; ekran bu sözlere uyuyor. Görüntüler {shots}/ altında.")}
 
 
-def job_definition(repo, row, locations, spec, contract):
+def job_definition(repo, row, locations, spec, contract, compare):
     """Everything one job agent needs, once: its contract in full and where its own record goes."""
     record = record_path(locations, row["id"])
     words, seen = screen_terms(repo, row, record)
-    pairs = pairs_of(repo, row, locations)
+    pairs = pairs_of(repo, row, locations) if compare else []
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
@@ -173,11 +173,12 @@ def job_definition(repo, row, locations, spec, contract):
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 
-def definition(repo, row, locations):
+def definition(repo, row, locations, *, compare=False):
+    """compare says that an update is open; its comparison stays in the plan long after the owner has accepted it."""
     spec = goal.spec(read_json(repo, row["hedef"]))
     contract = row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")
     if row.get("tur", "urun") in JOB_KINDS:
-        return job_definition(repo, row, locations, spec, contract)
+        return job_definition(repo, row, locations, spec, contract, compare)
     criteria = dict(spec["acceptance_criteria"])
     criteria["project_lifecycle"] = (
         f"İş sözleşmesi {contract} ve kabul ölçütleri güncel kanıtlarla tamamlandı. "

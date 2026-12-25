@@ -15,6 +15,7 @@ from lifecycle import review_evidence, storage
 import plan_files
 import project
 import project_inputs
+import project_runtime
 from project_plan import registry
 from project_policy import config_hash, policy_hash
 from project_repairs import definition, job_desk
@@ -148,6 +149,7 @@ class Update(policy.ProjectApprovals):
         for text in ("accept --answer", "revise --feedback", "rollback --answer", f"{GIVEN}: {OLD} | {NEW}", str(self.repo / PAGE)):
             self.assertIn(text, shown)
         self.assertNotIn("Ürün hazır", shown)
+        self.assertNotIn("güncelleme bitmeden", shown)  # The page already offers the way back.
         page = (self.repo / PAGE).read_text(encoding="utf-8")
         for text in (f"{OLD} 2", f"{NEW} 2", "kış kampanyası &lt;1&gt;", "<figcaption>Eski", "<figcaption>Yeni"):
             self.assertIn(text, page)
@@ -309,18 +311,23 @@ class Update(policy.ProjectApprovals):
         output = StringIO()
         with patch.object(goal, "run_attempt", side_effect=die), redirect_stdout(output), redirect_stderr(output):
             project.execute(self.root, self.repo, project.parser().parse_args(["revise", "--minutes", "5", "--feedback-text", "Kısa."]), time.monotonic())
-        self.assertIn("rollback --answer", output.getvalue())
+        self.printed = output.getvalue()
+        self.assertIn("rollback --answer", self.printed)
         self.assertFalse(project_versions.waiting(self.state()))
         return before
 
     def test_an_update_can_be_taken_back_before_it_is_finished(self):
         self.write("ayar.txt", "eski\n")
         files, state = self.unfinished(lambda: self.write("ayar.txt", "elle\n"))
+        self.assertRegex(self.printed, "geri alınır: ayar.txt, yarim.py")  # Told before the owner decides.
+        self.assertIn("--confirm-idle", self.printed)
         with self.assertRaisesRegex(ValueError, "güncelleme açıldıktan sonra.*Önce ona sor"):
             self.run_command("rollback", "--answer", "onaylıyorum", "--confirm-idle")
         self.says("eskiye dön")
-        with self.assertRaisesRegex(ValueError, "--confirm-idle"):  # Its session may still be writing.
+        refs = self.git("for-each-ref")
+        with self.assertRaisesRegex(ValueError, "Yarım kalan oturum.*--confirm-idle"):  # Its session may still be writing.
             self.run_command("rollback", "--answer", "eskiye dön")
+        self.assertEqual(self.git("for-each-ref"), refs)
         self.assertIn("yarim.py", self.files())
         printed = self.run_command("rollback", "--answer", "eskiye dön", "--confirm-idle")
         self.assertIn("ayar.txt, yarim.py.", printed)
@@ -328,6 +335,7 @@ class Update(policy.ProjectApprovals):
         after = self.state()
         self.assertEqual({key: after[key] for key in state if key != "remaining_seconds"}, {key: state[key] for key in state if key != "remaining_seconds"})
         self.assertEqual(self.git("show", printed.split("silinmedi: ")[1].split()[0] + ":yarim.py"), "yarım")
+        self.assertNotEqual(project.owner_words.round_note(self.root, self.repo), "")  # The old version itself was never told.
         self.run_command("run", "--minutes", "5")
         self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
         self.revise("Yeniden.")
@@ -370,12 +378,246 @@ class Update(policy.ProjectApprovals):
         project.store(self.root, self.repo, {**self.state(), "managed_policy": None})
         self.also = self.forge_checks
         self.revise()
+        self.approve()  # The owner's own approval of the new checks.
         updated, approved = self.files(), policy_hash(self.root, self.repo)
         self.assertIn(b"sahte.py", updated[policy.CHECKS])
-        with self.assertRaisesRegex(ValueError, "motorun dışında değişmiş.*geri alma başlamadı"):
+        refs = self.git("for-each-ref")
+        with self.assertRaisesRegex(ValueError, "başlamadı.*onayını motor yönetmiyor.*enable --approve-checks"):
             self.back()
         self.assertEqual((self.files(), policy_hash(self.root, self.repo)), (updated, approved))
         self.assertNotIn("geri_aliniyor", self.state()["guncelleme"])
+        self.assertEqual(self.git("for-each-ref"), refs)  # A refusal leaves nothing behind.
+        self.old_checks_by_hand()  # As the message says.
+        self.back()
+        self.assertEqual(self.state()["managed_policy"], None)
+        self.assertEqual(policy_hash(self.root, self.repo), config_hash(self.repo))
+
+    def old_checks_by_hand(self):
+        old = self.state()["guncelleme"]["eski"]
+        (self.repo / policy.CHECKS).write_bytes(project_versions.run(self.repo, "show", f"{old}:{policy.CHECKS}"))
+        self.approve()
+
+    def test_unmanaged_checks_that_were_never_approved_anew_simply_go_back(self):
+        self.finished()
+        project.store(self.root, self.repo, {**self.state(), "managed_policy": None})
+        before, approved = self.files(), policy_hash(self.root, self.repo)
+        self.also = self.forge_checks
+        self.revise()
+        self.back()
+        self.assertEqual((self.files(), policy_hash(self.root, self.repo), config_hash(self.repo)), (before, approved, approved))
+
+    def approve(self):
+        life.save(life.policy_path(self.root, self.repo), {"project": str(self.repo), "checks_sha256": config_hash(self.repo)})
+
+    def test_checks_approved_by_someone_else_are_not_overruled_and_the_page_says_so(self):
+        self.updated()
+        self.forge_checks()
+        self.approve()
+        shown = project_versions.summary(self.root, self.repo, self.state())
+        self.assertRegex(shown, "- eskiye dön: şimdi çalışmaz.*motorun dışında onaylanmış")
+        self.assertNotIn("rollback --answer", shown)
+        updated = self.files()
+        with self.assertRaisesRegex(ValueError, "motorun dışında onaylanmış.*enable --approve-checks"):
+            self.back()
+        self.assertEqual(self.files(), updated)
+        self.old_checks_by_hand()
+        self.back()
+        self.assertEqual(self.state()["managed_policy"], policy_hash(self.root, self.repo))
+
+    def test_checks_git_ignores_go_back_with_their_approval(self):
+        self.write(".gitignore", "engineering/\n")
+        self.finished()
+        before, approved = self.files(), policy_hash(self.root, self.repo)
+        shown = self.revise()
+        self.assertNotIn("checks.json", shown)
+        self.back()
+        self.assertEqual((self.files(), policy_hash(self.root, self.repo)), (before, approved))
+
+    def test_old_checks_under_the_new_approval_get_their_own_approval_back(self):
+        self.finished()
+        checks, approved = (self.repo / policy.CHECKS).read_bytes(), policy_hash(self.root, self.repo)
+
+        def put_old_checks():
+            (self.repo / policy.CHECKS).write_bytes(checks)
+        self.also = put_old_checks
+        self.revise()
+        engine = policy_hash(self.root, self.repo)
+        self.assertNotEqual(engine, approved)
+        life.save(life.policy_path(self.root, self.repo), {"project": str(self.repo), "checks_sha256": "f" * 64})
+        with self.assertRaisesRegex(ValueError, "motorun dışında onaylanmış"):  # The same file, but an approval nobody here gave.
+            self.back()
+        life.save(life.policy_path(self.root, self.repo), {"project": str(self.repo), "checks_sha256": engine})
+        self.back()
+        self.assertEqual((policy_hash(self.root, self.repo), config_hash(self.repo)), (approved, approved))
+
+    def test_checks_that_were_already_wrong_before_the_update_do_not_lock_the_way_back(self):
+        self.finished()
+        good, approved = (self.repo / policy.CHECKS).read_bytes(), policy_hash(self.root, self.repo)
+        self.forge_checks()
+        before = self.files()
+        self.revise()
+        self.assertEqual(self.state()["last"]["status"], "blocked", self.state()["last"])
+        (self.repo / policy.CHECKS).write_bytes(good)
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "owner_question", self.state()["last"])
+        self.die_at_the_last_step()
+        self.assertEqual(policy_hash(self.root, self.repo), approved)
+        self.assertIn("güncellemeden önce de onaysızdı", self.run_command("rollback", "--answer", "eskiye dön"))
+        forged = {name: data for name, data in self.files().items() if name == policy.CHECKS}
+        self.assertEqual(forged, {policy.CHECKS: before[policy.CHECKS]})
+        self.assertEqual((policy_hash(self.root, self.repo), "guncelleme" in self.state()), (approved, False))
+        self.run_command("run", "--minutes", "5")  # The weak checks are not approved by going back to them.
+        self.assertEqual(self.state()["last"]["status"], "blocked")
+        self.assertIn("not approved", self.state()["last"]["reason"])
+        (self.repo / policy.CHECKS).write_bytes(good)
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+
+    def test_old_checks_the_owner_approved_by_hand_stay_approved(self):
+        self.finished()
+        good = (self.repo / policy.CHECKS).read_bytes()
+        self.forge_checks()
+        self.revise()
+        (self.repo / policy.CHECKS).write_bytes(good)
+        self.run_command("run", "--minutes", "5")
+        self.old_checks_by_hand()  # The engine never approved these, but now the owner has.
+        self.assertNotIn("onaysızdı", self.back())
+        self.assertEqual(policy_hash(self.root, self.repo), config_hash(self.repo))
+
+    def test_an_approval_cut_off_in_the_middle_is_still_the_engines_own(self):
+        self.updated()
+        state = self.state()
+        project.store(self.root, self.repo, {**state, "managed_policy": state["guncelleme"]["durum"]["managed_policy"],
+                                             "approval_pending": {"policy_sha256": state["managed_policy"]}})
+        self.back()
+        self.assertEqual(policy_hash(self.root, self.repo), config_hash(self.repo))
+
+    def die_at_the_last_step(self):
+        """Everything is back, and the engine dies before its own record is."""
+        real = project.store
+        self.says("eskiye dön")
+
+        def store(root, repo, state):
+            if "guncelleme" not in state:
+                raise KeyboardInterrupt
+            real(root, repo, state)
+        with patch.object(project, "store", side_effect=store), self.assertRaises(KeyboardInterrupt):
+            self.run_command("rollback", "--answer", "eskiye dön")
+
+    def test_a_rollback_that_broke_off_at_its_very_last_step_is_finished(self):
+        self.finished()
+        before = self.files()
+        self.revise()
+        self.die_at_the_last_step()
+        self.run_command("rollback", "--answer", "eskiye dön")
+        self.assertEqual((self.files(), "guncelleme" in self.state()), (before, False))
+
+    def test_the_message_that_opened_a_turn_is_never_an_answer(self):
+        said = "Olmadı, eskiye dönmeyelim ama renk koyu olsun"
+        self.finished()
+        self.revise()
+        self.says(said)
+        with patch.object(project, "drive", return_value={"status": "paused", "reason": ""}):
+            self.revise(said)
+        with self.assertRaisesRegex(ValueError, "Önce ona sor"):
+            self.run_command("rollback", "--answer", said)
+        self.assertIn("guncelleme", self.state())
+
+    def test_only_words_after_the_page_answer_even_when_the_engine_died_right_after_it(self):
+        self.finished()
+        self.says("Kısa olsun")
+        self.also = lambda: self.says("eskiye dön")
+        with patch.object(project.owner_words, "owe_round", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.revise("Kısa olsun")
+        self.assertTrue(project_versions.waiting(self.state()))
+        for command in ("accept", "rollback"):
+            with self.assertRaisesRegex(ValueError, "karşılaştırma gösterildikten sonra.*Önce ona sor"):
+                self.run_command(command, "--answer", "eskiye dön")
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        self.assertEqual((self.state()["last"]["status"], project.owner_words.round_note(self.root, self.repo)), ("ready", ""))
+
+    def test_without_any_record_of_the_owners_words_nothing_is_decided(self):
+        self.updated()
+        with patch.object(project.owner_words, "words_path", return_value=None):
+            for command in ("accept", "rollback"):
+                with self.assertRaisesRegex(ValueError, "sözleri bu projede kaydedilmemiş"):
+                    self.run_command(command, "--answer", "eskiye dön")
+
+    def test_what_the_owner_chose_during_the_update_stays(self):
+        self.updated()
+        project.store(self.root, self.repo, {**self.state(), "review_mode": "max", "workers": False, "remaining_seconds": 7})
+        self.back()
+        state = self.state()
+        self.assertEqual((state["review_mode"], state["workers"], state["remaining_seconds"]), ("max", False, 7))
+
+    def test_records_left_half_published_do_not_stop_going_back(self):
+        self.finished()
+        before = self.files()
+        self.revise()
+        project.store(self.root, self.repo, {**self.state(), "publish": {"old_record": 1, "record": 2, "old_findings": 1, "findings": 2,
+                                                                         "findings_path": "proje/uretilen/bulgular.json"}})
+        self.back()
+        self.assertEqual(self.files(), before)
+
+    def test_the_comparison_is_asked_only_while_an_update_is_open(self):
+        self.updated()
+        record = registry(self.repo)
+        row = next(row for row in record["sira"] if row["id"] == "02_is")
+        closed = json.dumps(definition(self.repo, row, record["kayitlar"]), ensure_ascii=False)
+        self.assertNotIn(asked(REVIEWER)["surum_farki"], closed)
+        self.assertNotIn("kapanışta denetler:", closed)
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        seen = []
+        real = project_runtime.definition
+
+        def watched(*args, **options):
+            seen.append(real(*args, **options))
+            return seen[-1]
+        state = self.state()
+        del state["done"]["02_is"]
+        project.store(self.root, self.repo, {**state, "release_version": None})
+        with patch.object(project_runtime, "definition", side_effect=watched):
+            self.run_command("run", "--minutes", "5")
+        self.assertIn("iş 2", [spec["objective"] for spec in seen])
+        self.assertFalse([spec for spec in seen if "surum_farki" in spec["acceptance_criteria"]])
+
+    def test_source_code_is_no_secret_and_a_secret_left_behind_is_a_warning(self):
+        for name in ("secrets.py", "secrets.ts", "a/credentials.go", "secrets.md"):
+            self.assertFalse(project_versions.secret(name), name)
+        for name in ("secrets.json", "secrets.yaml", "Secrets.TOML", "credentials.ini", "credentials.csv", "secrets.env", "secrets.enc"):
+            self.assertTrue(project_versions.secret(name), name)
+        self.write("secrets.py", "eski\n")
+        self.write("secrets.yml", "eski\n")
+        self.updated(lambda: (self.write("secrets.py", "yeni\n"), self.write("secrets.yml", "yeni\n")))
+        self.assertRegex(self.back(), "yarı eski yarı yeni.*kontrol et: secrets.yml")
+        self.assertEqual(self.held("secrets.py", "secrets.yml"), ["eski\n", "yeni\n"])
+
+    def test_a_folder_in_the_place_of_a_file_is_called_what_it_is(self):
+        self.write(".gitignore", "*.gizle\n")
+        self.write("b", "eski\n")
+        self.finished()
+        self.also = lambda: ((self.repo / "b").rename(self.root / "b"), self.write("b/kalan.gizle", "x"), self.write("b/yeni.txt", "x"))
+        self.revise()
+        with self.assertRaisesRegex(ValueError, r"b \(yerinde boş olmayan bir klasör var\)"):
+            self.back()
+        (self.repo / "b").rename(self.root / "b-klasoru")
+        self.run_command("rollback", "--answer", "eskiye dön")
+        self.assertEqual(self.held("b"), ["eski\n"])
+
+    def test_a_plan_record_with_a_number_for_a_path_still_goes_back(self):
+        files, _ = self.unfinished(lambda: self.write(policy.QUEUE, json.dumps({"kararlar": [{"path": 5}], "sira": []})))
+        self.says("eskiye dön")
+        self.run_command("rollback", "--answer", "eskiye dön", "--confirm-idle")
+        self.assertEqual(self.files(), files)
+
+    def test_a_running_engine_is_named_in_plain_words(self):
+        self.updated()
+        with goal.lock(self.root, self.repo):
+            for command in (("rollback", "--answer", "x"), ("accept", "--answer", "x"), ("run", "--minutes", "5")):
+                with self.assertRaisesRegex(OSError, "^Motor şu an çalışıyor; bitince yeniden dene.$"):
+                    self.run_command(*command)
 
     def test_a_goal_of_someone_else_is_not_closed(self):
         self.unfinished()
@@ -704,7 +946,7 @@ class Update(policy.ProjectApprovals):
         self.revise()
         record, state = registry(self.repo), self.state()
         rows = {row["id"]: row for row in record["sira"]}
-        first, second = (definition(self.repo, rows[name], record["kayitlar"]) for name in ("01_is", "02_is"))
+        first, second = (definition(self.repo, rows[name], record["kayitlar"], compare=True) for name in ("01_is", "02_is"))
         self.assertNotIn("surum_farki", first["acceptance_criteria"])
         self.assertEqual(second["acceptance_criteria"]["surum_farki"], asked(REVIEWER)["surum_farki"])
         self.assertIn(f"eski: {OLD}, yeni: {NEW}, aynı girdi: {GIVEN}", "\n".join(second["constraints"]))

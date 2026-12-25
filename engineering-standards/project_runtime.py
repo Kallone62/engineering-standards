@@ -455,11 +455,11 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                     raise ValueError("Sıra veya açık bulgular doğrulanmış tamamlanma bekliyor")
                 goal.time_left(deadline)
                 if state.get("guncelleme"):
-                    return stop_status(root, repo, state, deadline, "owner_question", present(repo, state))
+                    return stop_status(root, repo, state, deadline, "owner_question", present(root, repo, state))
                 return stop_status(root, repo, state, deadline, "ready")
             goal.time_left(deadline)
             approved_product_checks(root, repo)
-            spec = with_choices(repo, with_notes(definition(repo, rows[key], state["paths"]), state, key), rows[key], rows)
+            spec = with_choices(repo, with_notes(definition(repo, rows[key], state["paths"], compare=bool(state.get("guncelleme"))), state, key), rows[key], rows)
         tool, model = pick_agent(repo, state, key, {} if key == SETUP else rows[key], harness)
         native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]

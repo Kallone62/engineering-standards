@@ -125,7 +125,7 @@ def draft(root, repo, state, row, native, deadline, store):
         # The user rejected a free model's screen and liked the same words done by Opus.
         if (row.get("ekran") or row.get("zorluk") not in ORDINARY or row.get("tur", "urun") != "urun"
                 or not row.get("sahiplik") or set(row.get("araclar", [])) - {DOCS} or native["history"]
-                or pairs_of(repo, row, state["paths"])):  # It runs nothing, so it cannot make the two results.
+                or state.get("guncelleme") and pairs_of(repo, row, state["paths"])):  # It runs nothing, so it cannot make the two results.
             return
         reason = kept_private(root, repo, state)
         if reason:
