@@ -19,8 +19,8 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_angles", "project_angle_review", "project_words_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import (RESEARCH_CRITERION, accepted_understanding, begin_understanding, close_understanding, existing_files,
-                            prepare_inputs, require_understanding, save_feedback_text, understanding_gap, use_understanding, verify_existing)
+from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
+                            deciding, existing_files, feedback_name, note_feedback, prepare_inputs, refuse_missing, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -37,7 +37,7 @@ def check_command(repo, lifecycle_check=False, state=None):
             verify_existing(repo, state["original_files"])
         _, _, opened, found, intake, _ = check(repo, state=state)
         proposals(registry(repo))
-        if state is not None and state["inputs"] and goal.json_hash(decision_rows(repo)) != state["inputs"]:
+        if state is not None and state["inputs"] and not same_decisions(decision_rows(repo), state):
             raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
         if not lifecycle_check and intake.keys() - found.keys():
             raise ValueError("Bağlı düzeltme hedefi bekleyen bulgu: " + ", ".join(
@@ -72,7 +72,7 @@ def parser():
     init.add_argument("--reviewer", type=Path, help="Bağımsız inceleyici executable veya adaptörü")
     revise = commands.add_parser("revise")
     feedback = revise.add_mutually_exclusive_group(required=True)
-    feedback.add_argument("--feedback", type=Path)
+    feedback.add_argument("--feedback", type=Path, nargs="+", metavar="DOSYA")
     feedback.add_argument("--feedback-text")
     runner = commands.add_parser("run")
     for command in (init, runner, revise):
@@ -230,12 +230,25 @@ def execute(root, repo, args, started):
             if state.get("research") and registry(repo).get("plan_ozeti") is None:
                 raise ValueError("Bu proje eski plan biçiminde; planlamada araştırma onda denetlenemez. Aynı revise komutunu "
                                  "--no-research ile çalıştır.")
+            rows = decision_rows(repo, verify=False)
+            check_feedback(repo, rows, args.feedback or [])
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
-            source = args.feedback if args.feedback is not None else save_feedback_text(repo, args.feedback_text)
-            definition = prepare_inputs(repo, "revise", [source], research=state.get("research"))
+            refuse_missing(repo, state)
+            if not deciding(state):  # An open turn remembers every text itself.
+                changed = changed_outside(repo, state, rows, [path.resolve() for path in args.feedback or ()])
+                state["tur_disi"] = changed
+                if changed:
+                    print(f"Tur dışında değişmiş karar belgesi bu hâliyle alındı: {', '.join(changed)}. Sen değiştirmediysen "
+                          "tur bitince belgeyi düzeltip `revise --feedback <o belge>` ile ver.", flush=True)
+            given = args.feedback or [save_feedback_text(repo, args.feedback_text)]
+            for path in given:
+                note_feedback(repo, state, rows, path.resolve())
+            store(root, repo, state)  # The records change next; a stop in between must not forget whose words these are.
+            definition = prepare_inputs(repo, "revise", given, research=state.get("research"), raw=state.get("tepkiler", []))
+            names = [feedback_name(repo, decision_rows(repo), path.resolve()) for path in given]
             if unread:  # The same planning goal goes on with the owner's new words.
-                replan_unread(root, repo, state, unread, source.resolve(), store)
+                replan_unread(root, repo, state, unread, names, store)
                 definition = pending["definition"]
         else:
             if not pending and not state["plan"]:
@@ -246,6 +259,9 @@ def execute(root, repo, args, started):
                 raise ValueError("Bekleyen kurulumun girdileri değiştirilemez")
             reviewer = str(args.reviewer.absolute()) if args.action == "init" and args.reviewer else None
             setup = pending or {"action": args.action, "definition": definition}
+            if not pending and FEEDBACK_CRITERION in definition["acceptance_criteria"]:
+                setup["kararlar"] = remember(repo, state, decision_rows(repo))
+                setup["tepkiler"] = [row["path"] for row in setup["kararlar"] if row["ham"] and row["path"] in names]
             if "owner_call" not in setup or (reviewer is not None and reviewer != setup.get("reviewer")):
                 setup["owner_call"] = {"id": secrets.token_hex(16), "action": args.action,
                                        "harness": harness, "orchestrator": chosen, "minutes": args.minutes,
