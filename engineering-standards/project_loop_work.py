@@ -9,6 +9,7 @@ from hook_runtime import configured_checks
 from plan_files import browser_tools
 from project_escalation import out_of_limit, pick_agent, wait_for_limit
 from project_loop_audit import HARD, Halt
+from project_loop_copy import unseen
 from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, decisions_at, path_in, queue_rows, record_paths, registry, sha_file
 from project_policy import CHECKS
@@ -126,7 +127,8 @@ def work(run, key, record, findings, asked_owner):
         native.update(status="paused", reason="", remaining_seconds=goal.time_left(run.deadline), model=model, role=JOB, desk=place,
                       review=needed(state, key, REPAIR), review_closed=mode(state) == "kapali")
         goal.store(root, repo, native)
-        native = goal.run(root, repo, native, started=started, stop=given_up)
+        with unseen(run.repo):
+            native = goal.run(root, repo, native, started=started, stop=given_up)
         if out_of_limit(root, repo, state, native, started, run.store):
             continue
         job.update(status=native["status"], reason=native.get("reason", ""))

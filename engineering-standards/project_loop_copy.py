@@ -3,10 +3,12 @@
 The copy is a clone outside the product's folder. It holds what Git follows and nothing else: no data, no secrets, and no
 way to push. Only the difference of its files is looked at; whatever else a worker does in there goes away with it.
 """
+from contextlib import contextmanager
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -14,14 +16,20 @@ import tempfile
 
 import goal
 import lifecycle as life
-from project_loop_git import commit, dirty, git, head, listed, packed, parts, stop
+from project_loop_git import commit, git, head, listed, packed, parts, stop, sync
 from project_plan import path_in, sha_file
 from project_policy import CHECKS
 from project_runtime import journal_path, store
 from write_guard import private
 
-NAME = re.compile(r"urun-\d+")
+NAME = re.compile(r"(urun-\d+|yedek-[0-9a-f]+|fark-\w+)")
+UNTRACK = "kayıttan çıkar"  # Git is to forget the file; it stays where it is.
 OWN_STATE = ("dongu", "donguler", "kopyalar", "publish", "approval_pending")  # The product's, not the copy's.
+
+
+def linked(path):
+    """A symbolic link or a Windows junction: what lies behind it is somewhere else."""
+    return os.path.islink(path) or getattr(os.path, "isjunction", os.path.islink)(path)
 
 
 def area(root, repo):
@@ -30,11 +38,11 @@ def area(root, repo):
     return folder.resolve()
 
 
-def discard(root, repo, place):
-    """Delete a copy this engine made, with the engine's records about it. False when a program still holds it."""
+def delete(root, repo, place):
+    """Delete a folder this engine made in its own area; anything else is refused."""
     place = Path(place)
-    if place.parent != area(root, repo) or not NAME.fullmatch(place.name) or place.is_symlink():
-        raise ValueError(f"Motorun kurduğu kopya olmayan klasör silinmez: {place}")
+    if place.parent != area(root, repo) or not NAME.fullmatch(place.name) or linked(place):
+        raise ValueError(f"Motorun kurduğu klasör olmayan bir yer silinmez: {place}")
 
     def writable(function, path, _):  # Git writes its own files read-only.
         os.chmod(path, stat.S_IWRITE)
@@ -44,22 +52,58 @@ def discard(root, repo, place):
             shutil.rmtree(place, onerror=writable)
     except OSError:
         return False
+    return True
+
+
+def discard(root, repo, place):
+    """Delete a copy, with the engine's records about it. False when a program still holds it."""
+    place = Path(place)
+    if not delete(root, repo, place):
+        return False
     active = goal.state_path(root, place)
     for path in (life.policy_path(root, place), journal_path(root, place), active, active.with_suffix(".pause")):
         path.unlink(missing_ok=True)
     return True
 
 
+def clean(root, repo):
+    """Working folders left by an engine that was killed."""
+    for place in area(root, repo).glob("fark-*"):
+        delete(root, repo, place)
+
+
 def clone(root, repo, place):
-    """A copy of the last commit that shares nothing with the product and does not know where it is."""
+    """A copy of the last commit and what led to it. It shares nothing with the product, holds nothing the user has set
+    aside, and does not know where it came from."""
     ends = git(repo, "config", "--get", "core.autocrlf", accept=(0, 1)).strip()
-    git(place.parent, "clone", "--quiet", "--no-hardlinks", "-c", "core.longpaths=true", *(("-c", "core.autocrlf=" + ends) if ends else ()),
-        str(repo), str(place))
+    git(place.parent, "clone", "--quiet", "--no-local", "--single-branch", "--no-tags", "-c", "core.longpaths=true",
+        *(("-c", "core.autocrlf=" + ends) if ends else ()), str(repo), str(place))
     git(place, "remote", "remove", "origin")
+    shutil.rmtree(place / ".git/logs", ignore_errors=True)
+    (place / ".git/FETCH_HEAD").unlink(missing_ok=True)
     rules = (repo / git(repo, "rev-parse", "--git-path", "info/exclude").strip())
     if rules.is_file():
         (place / ".git/info").mkdir(exist_ok=True)
         shutil.copyfile(rules, place / ".git/info/exclude")
+
+
+@contextmanager
+def unseen(repo):
+    """The surroundings of a session that is not to be told where the product is."""
+    posix = repo.as_posix()
+    forms = {posix.casefold(), str(repo).casefold(), *(["/" + posix[0].casefold() + posix[2:].casefold()] if posix[1:2] == ":" else [])}
+    before = dict(os.environ)
+    for name, value in before.items():
+        kept = [part for part in value.split(os.pathsep) if not any(form in part.casefold() for form in forms)]
+        if name.upper() in ("PWD", "OLDPWD") or not kept:
+            del os.environ[name]
+        elif len(kept) < len(value.split(os.pathsep)):
+            os.environ[name] = os.pathsep.join(kept)
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            os.environ[name] = value
 
 
 def approved(repo):
@@ -79,6 +123,7 @@ def approve(root, repo, place, state, checks=None):
     path.write_text(text, encoding="utf-8", newline="\n")
     if git(place, "status", "--porcelain", "--ignored", "--", CHECKS).strip():
         commit(place, "Kopya hazırlandı", [CHECKS])
+        sync(place, [CHECKS])
     life.enable(root, place, approve=True)
     own = {**{key: value for key, value in state.items() if key not in OWN_STATE}, "project": str(place), "jobs": {}, "approvals": [],
            "publish": None, "approval_pending": None, "managed_policy": life.policy(root, place)["checks_sha256"]}
@@ -86,11 +131,18 @@ def approve(root, repo, place, state, checks=None):
     return own
 
 
+def tree(repo, commit_):
+    """The files of a commit: name to mode and content."""
+    rows = (row.partition("\t") for row in parts(git(repo, "ls-tree", "-r", "-z", commit_)))
+    return {name: (told.split()[0], told.split()[2]) for told, _, name in rows}
+
+
 def difference(repo, base, place):
     """What the files of the copy say otherwise than this commit of the product: rows of (name, new mode, old content).
 
     Git compares them with the product's settings and an index of its own, so commits, branches and stashes of the copy do
     not count, and what it writes for that is thrown away again."""
+    ignored = ("ls-files", "--cached", "--ignored", "--exclude-standard", "-z")
     with tempfile.TemporaryDirectory(dir=place.parent, prefix="fark-") as folder:
         objects = Path(folder) / "objects"
         objects.mkdir()
@@ -99,47 +151,84 @@ def difference(repo, base, place):
                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str((repo / git(repo, "rev-parse", "--git-path", "objects").strip()).resolve())}
         git(place, "read-tree", base, env=env)
         git(place, "add", "-A", env=env)
-        tree = git(place, "write-tree", env=env).strip()
-        raw = parts(git(place, "diff-tree", "-r", "-z", "--no-renames", "--raw", base, tree, env=env))
-    rows = []
-    for told, name in zip(raw[::2], raw[1::2]):
-        _, mode, old, _, _ = told.split(" ")
-        if not name.startswith(".engineering-submissions/") and name != CHECKS:  # The engine's own.
-            rows.append((name, mode, old if old.strip("0") else ""))
-    return rows
+        raw = parts(git(place, "diff-index", "--cached", "-z", "--no-renames", "--raw", base, env=env))
+        # A file Git follows although a new rule ignores it: the correction means Git to forget it.
+        forgotten = {*parts(git(place, *ignored, env=env))} - {*parts(git(repo, *ignored))}
+    held = tree(repo, base)
+    rows = {name: (name, told.split(" ")[1], held[name][1] if name in held else "") for told, name in zip(raw[::2], raw[1::2])}
+    rows.update({name: (name, UNTRACK, held[name][1]) for name in forgotten if name in held})
+    for name, mode in marks(repo, place).items():
+        if name in rows and rows[name][1].startswith("100"):
+            rows[name] = (name, mode, rows[name][2])
+        elif name in held and name not in rows and held[name][0] != mode:
+            rows[name] = (name, mode, held[name][1])
+    # The engine's own files are no part of a correction.
+    return [row for name, row in sorted(rows.items()) if not name.startswith(".engineering-submissions/") and name != CHECKS]
 
 
-def sort(repo, rows):
+def marks(repo, place):
+    """Which files the worker marked as programs, where the file system itself has no such mark."""
+    if git(repo, "config", "--get", "core.fileMode", accept=(0, 1)).strip() != "false":
+        return {}
+    try:
+        rows = parts(git(place, "ls-files", "--stage", "-z"))
+    except ValueError:
+        return {}  # The worker's own Git may be in any state.
+    return {row.partition("\t")[2]: row.split()[0] for row in rows if row.startswith("100")}
+
+
+def above(name):
+    return [folder.as_posix() for folder in PurePosixPath(name).parents][:-1]
+
+
+def sort(repo, place, rows):
     """Which rows may enter the product, and why the others may not."""
-    refused = {}
-    for name, mode, _ in rows:
+    refused, gone = {}, {name for name, mode, _ in rows if mode == "000000"}
+    for name, mode, old in rows:
         if any(part.casefold() == ".git" for part in name.split("/")):
             refused[name] = "sürüm kaydının iç dosyası"
         elif private(name):
             refused[name] = "gizli dosya"
-        elif mode not in ("100644", "100755", "000000"):
+        elif mode not in ("100644", "100755", "000000", UNTRACK) or linked(place / name):
             refused[name] = "bağ ya da iç içe proje"
-        elif not (repo / name).parent.resolve().is_relative_to(repo.resolve()):
-            refused[name] = "proje klasörünün dışı"
+        elif any(linked(base / folder) for base in (repo, place) for folder in above(name)):
+            refused[name] = "başka bir yere bağlı klasörün içinde"
+        elif not old and (repo / name).is_dir() and any(
+                (Path(folder) / file).relative_to(repo).as_posix() not in gone for folder, _, files in os.walk(repo / name) for file in files):
+            refused[name] = "aynı adlı klasörde başka dosyaların var"
     if new := [name for name, _, old in rows if not old and name not in refused]:
-        for name in parts(git(repo, "check-ignore", "--no-index", "--stdin", "-z", given=packed(new), accept=(0, 1))):
+        for name in parts(git(repo, "check-ignore", "--stdin", "-z", given=packed(new), accept=(0, 1))):
             refused[name] = "projende sürüm kaydına alınmayan bir yer"
     return [row for row in rows if row[0] not in refused], refused
 
 
+def loosened(repo, place, rows):
+    """The ignore rules a correction takes away or turns round. New ones may be added; the old ones keep their order."""
+    def rules(text):
+        return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    found = []
+    for name, mode, old in rows:
+        if PurePosixPath(name).name == ".gitignore":
+            before = rules(git(repo, "cat-file", "blob", old)) if old else []
+            after = rules((place / name).read_text(encoding="utf-8", errors="surrogateescape")) if mode != "000000" else []
+            left = iter(after)
+            if not all(rule in left for rule in before) or sum(rule.startswith("!") for rule in after) > sum(rule.startswith("!") for rule in before):
+                found.append(name)
+    return found
+
+
 def changed_by_user(repo, base, rows):
     """The files of these rows that the product no longer holds as the copy began with them."""
-    names = {name for name, _, _ in rows}
-    found = {name for name, _, old in rows if not old and os.path.lexists(repo / name)}
+    gone = {name for name, mode, _ in rows if mode == "000000"}
+    found = {name for name, _, old in rows if not old and os.path.lexists(repo / name) and not (repo / name).is_dir()}
+    found |= {folder for name, _, _ in rows for folder in above(name) if (repo / folder).is_file() and folder not in gone}
     found |= {name for name, _, old in rows if old and not (repo / name).is_file()}
     there = [(name, old) for name, _, old in rows if old and name not in found]
     # The same content may lie there with other line ends, or be kept in Git with them.
     for options in ((), ("--no-filters",)):
         there = [(name, old) for name, old in there if git(repo, "hash-object", *options, "--", name).strip() != old]
     found |= {name for name, _ in there}
-    found |= names & {*parts(git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z", base))}
-    # Git was told not to look at these, so a commit would leave the correction out.
-    found |= names & {row[2:] for row in parts(git(repo, "ls-files", "-v", "-z")) if row[0].islower() or row[0] == "S"}
+    found |= {name for name, _, _ in rows} & {*parts(git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z", base))}
     return sorted(found)
 
 
@@ -147,66 +236,145 @@ def digest(path):
     return sha_file(path) if path.is_file() else None
 
 
-def plan(repo, place, rows):
+def plan(root, repo, place, rows, message):
     """What is about to be written, noted before the first file changes: old and new content, and the folders that come with it."""
-    folders = {folder.relative_to(repo).as_posix() for name, _, _ in rows for folder in (repo / name).parents
-               if folder.is_relative_to(repo) and not folder.exists()}
-    return {"uc": head(repo), "yedek": str(place.parent / "yedek"), "klasorler": sorted(folders, reverse=True),
-            "dosyalar": {name: [digest(repo / name), None if mode == "000000" else digest(place / name)] for name, mode, _ in rows}}
+    token = secrets.token_hex(6)
+    folders = {folder for name, mode, _ in rows if mode not in ("000000", UNTRACK) for folder in above(name) if not (repo / folder).is_dir()}
+    return {"uc": head(repo), "ileti": message, "isaret": token, "yedek": str(area(root, repo) / f"yedek-{token}"), "hazir": False,
+            "kaydedildi": False, "klasorler": sorted(folders, reverse=True), "cikan": [name for name, mode, _ in rows if mode == UNTRACK],
+            "bit": {name: mode for name, mode, _ in rows if mode.startswith("100")},
+            "dosyalar": {name: [digest(repo / name), None if mode == "000000" else digest(place / name)]
+                         for name, mode, _ in rows if mode != UNTRACK}}
 
 
-def write(repo, place, told):
+def backup(root, repo, told):
     kept = Path(told["yedek"])
-    shutil.rmtree(kept, ignore_errors=True)
-    for name, (old, _) in told["dosyalar"].items():
-        if old:
-            (kept / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(repo / name, kept / name)
-    for name, (_, new) in told["dosyalar"].items():
-        if new is None:
-            (repo / name).unlink()
-    for name, (_, new) in told["dosyalar"].items():
-        if new is not None:
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(place / name, repo / name)
+    if kept.parent != area(root, repo) or not NAME.fullmatch(kept.name) or linked(kept):
+        raise ValueError(f"Motorun kurduğu klasör olmayan bir yer yedek sayılmaz: {kept}")
+    return kept
 
 
-def restore(repo, told):
-    """Put back what `write` changed. Returns the files somebody else has changed since; those stay as they are."""
-    kept, left = Path(told["yedek"]), []
-    now = {name: digest(repo / name) for name in told["dosyalar"]}
+def put(source, target, told):
+    """Bring a file to its place whole or not at all."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    passing = target.with_name("." + told["isaret"])
+    try:
+        shutil.copy2(source, passing)
+        os.replace(passing, target)
+    finally:
+        passing.unlink(missing_ok=True)
+
+
+def write(root, repo, place, told, only=None):
+    """Put the correction into the product: first what goes, with the folders it leaves empty, then what comes."""
+    kept = backup(root, repo, told)
+    if only is None:
+        for name, (old, _) in told["dosyalar"].items():
+            if old:
+                (kept / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(repo / name, kept / name)
     for name, (old, new) in told["dosyalar"].items():
-        if now[name] not in (old, new):
-            left.append(name)
-        elif now[name] != old and old is None:
-            (repo / name).unlink()
-    for name, (old, _) in told["dosyalar"].items():
-        if old and name not in left and now[name] != old:
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(kept / name, repo / name)
-    git(repo, "reset", "--quiet", accept=(0, 1, 128), names=[*told["dosyalar"]])
+        if new is None and (only is None or name in only):
+            (repo / name).unlink(missing_ok=True)
+            for folder in above(name):
+                try:
+                    (repo / folder).rmdir()
+                except OSError:
+                    break  # Something else is in it.
+    for name, (_, new) in told["dosyalar"].items():
+        if new is not None and (only is None or name in only):
+            put(place / name, repo / name, told)
+            if os.name != "nt":
+                (repo / name).chmod(0o755 if told["bit"].get(name) == "100755" else 0o644)
+
+
+def set_aside(root, repo, told, names):
+    """Keep what these files say now where nobody deletes it: it may be the user's."""
+    kept = area(root, repo) / "saklanan" / told["isaret"]
+    for name in names:
+        (kept / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(repo / name, kept / name)
+    return {name: str(kept / name) for name in names}
+
+
+def strange(repo, told):
+    """The files that say something neither the product nor the correction said: somebody wrote them meanwhile."""
+    return [name for name, known in told["dosyalar"].items() if digest(repo / name) not in (*known, None)]
+
+
+def restore(root, repo, told, leave=()):
+    """Put back what `write` changed, without Git. Returns why a file could not be put back, by name.
+
+    The backup stays as long as one file is missing."""
+    kept, failed = backup(root, repo, told), {}
+    files = {name: old for name, (old, _) in told["dosyalar"].items() if name not in leave}
+
+    def tried(name, step):
+        try:
+            step()
+        except OSError as exc:
+            failed[name] = exc.strerror or str(exc)
+    for folder in {(repo / name).parent for name in files}:
+        tried(folder.name, lambda folder=folder: (folder / ("." + told["isaret"])).unlink(missing_ok=True) if folder.is_dir() else None)
+    for name, old in files.items():
+        if old is None and (repo / name).is_file():
+            tried(name, (repo / name).unlink)
     for folder in told["klasorler"]:
         try:
             (repo / folder).rmdir()
         except OSError:
             pass  # Not empty, or never made.
-    forget(told)
-    return left
+    for name, old in files.items():
+        if old and digest(repo / name) != old:
+            tried(name, lambda name=name: put(kept / name, repo / name, told))
+    if not failed:
+        delete(root, repo, kept)
+    return failed
 
 
-def forget(told):
-    shutil.rmtree(told["yedek"], ignore_errors=True)
+def half_done(repo, told):
+    """The files of an unfinished delivery that do not say what they said before."""
+    return [name for name, (old, _) in told["dosyalar"].items() if digest(repo / name) != old]
 
 
-def committed(repo, told):
-    """Whether these files are in the product's history already: the engine was cut off right after its commit."""
-    return head(repo) != told["uc"] and all(digest(repo / name) == new for name, (_, new) in told["dosyalar"].items()) and not (
-        {*told["dosyalar"]} & {*dirty(repo)})
+def made(repo, told):
+    """The engine's commit of this delivery, found again after a cut: its message on the commit it was to follow."""
+    for row in parts(git(repo, "log", "-z", "--format=%H%n%P%n%s", f"{told['uc']}..HEAD")):
+        sha, parent, subject = row.split("\n", 2)
+        if parent == told["uc"] and subject == told["ileti"]:
+            return sha
+    return ""
+
+
+def taken_along(repo, told):
+    """The files of the attempt that a commit of the user has taken in meanwhile."""
+    if head(repo) == told["uc"]:
+        return []
+    names = [name for name, (old, new) in told["dosyalar"].items() if old != new]
+    return sorted({*names} & {*parts(git(repo, "diff", "--name-only", "--no-renames", "-z", told["uc"], "HEAD"))})
+
+
+def finish(root, repo, told):
+    """After the commit: the index follows it, and what a hook left otherwise in the files is set aside."""
+    names = [*told["dosyalar"], *told["cikan"]]
+    sync(repo, names)
+    left = [name for name in parts(git(repo, "diff", "--name-only", "--no-renames", "-z")) if name in told["dosyalar"] and (repo / name).is_file()]
+    kept = set_aside(root, repo, told, left)
+    if left:
+        git(repo, "checkout", "--quiet", "HEAD", names=left)
+    delete(root, repo, backup(root, repo, told))
+    return kept
 
 
 def require_untouched(repo, base, rows):
     if touched := changed_by_user(repo, base, rows):
-        error = stop(f"Düzeltme şu dosyaları değiştirecekti ama sen de değiştirmişsin: {listed(touched)}. Dosyalarına dokunulmadı. Kendi "
-                     "değişikliğini kaydet (commit et); düzeltme senin son hâlinin üstünde yeniden yapılır.")
-        error.touched = touched
-        raise error
+        raise Touched(touched, f"Düzeltme şu dosyalara yazacaktı ama bu arada sen de değiştirmişsin: {listed(touched)}. Dosyalarına dokunulmadı. "
+                               "Kendi değişikliğini kaydet (commit et); düzeltme senin son hâlinin üstünde yeniden yapılır.")
+
+
+class Touched(ValueError):
+    """The user has changed files a correction needs; it starts again from what they made of them."""
+
+    def __init__(self, names, text):
+        super().__init__(str(stop(text)))
+        self.names = names

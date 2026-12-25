@@ -12,6 +12,7 @@ import owner_words
 from goal_roles import LOOP_AUDITOR, LOOP_SCOUT, heard
 from project_escalation import AGENTS, EQUALS, note_limit, pick_agent, wait_for_limit
 from project_inputs import template
+from project_loop_copy import unseen
 from project_plan import nonempty, string_list
 import project_orchestrator
 
@@ -100,8 +101,10 @@ def look(run, system, sent, schema, read):
             raise Halt("paused", reason)
         left, started = goal.time_left(run.deadline), time.time()
         try:
-            return read(project_orchestrator.ask(agent, run.paths[agent[0]], json.dumps(sent, ensure_ascii=False, indent=1), left,
-                                                 system, project=run.copy, schema=schema))
+            with unseen(run.repo):
+                said = project_orchestrator.ask(agent, run.paths[agent[0]], json.dumps(sent, ensure_ascii=False, indent=1), left, system,
+                                                project=run.copy, schema=schema)
+            return read(said)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             goal.time_left(run.deadline)
             if not note_limit(run.state, agent[0], run.repo, started):

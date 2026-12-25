@@ -131,8 +131,8 @@ def run_loop(root, repo, state, args, started):
         print(project_loops.summary(state, project_loops.close(root, repo, state)))
         return 0
     status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60)
-    print(json.dumps({"status": status, "reason": reason}, ensure_ascii=True))
     if ended is None:
+        print("Döngü duraklatıldı: " if status == "paused" else "Döngü durdu: ", reason, sep="")
         return 0 if status == "paused" else CHECK_ERROR
     print(project_loops.summary(state, ended))
     if any(row["durum"] == project_loops.ASKED for row in ended["bulgular"].values()):

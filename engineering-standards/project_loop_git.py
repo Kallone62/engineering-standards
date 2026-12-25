@@ -1,6 +1,8 @@
 """The few things a finishing loop asks of Git, with failures told in plain words."""
 import os
+from pathlib import Path
 import subprocess
+import tempfile
 
 from project_workers import IDENTITY
 
@@ -57,14 +59,34 @@ def dirty(repo):
     return sorted(entry[3:] for entry in parts(git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")))
 
 
-def unfinished(repo):
-    """Whether a merge or the like is half done in the project; a commit now would become part of it."""
+def busy(repo):
+    """Why no commit can be made in the project now; empty when one can."""
     place = repo / git(repo, "rev-parse", "--git-dir").strip()
-    return any((place / name).exists() for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"))
+    if any((place / name).exists() for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")):
+        return "Projede yarım kalmış bir birleştirme var. Önce onu bitir ya da iptal et."
+    if (place / "index.lock").exists():
+        return (f"Projenin sürüm kaydını başka bir program kullanıyor ya da yarım bırakmış. O programı kapat; hiçbiri açık değilse "
+                f"{(place / 'index.lock').as_posix()} dosyasını sil.")
+    return ""
 
 
-def commit(repo, message, names):
-    """Commit exactly these files; whatever else the user has prepared stays as it is."""
-    git(repo, "add", "-A", "-f", names=names)
-    if {*names} & {*parts(git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z"))}:  # Line ends alone are no change.
-        git(repo, "commit", "--quiet", "--only", "-m", message, names=names)
+def commit(repo, message, names, *, gone=(), modes=None):
+    """Commit exactly these files, and take the gone ones out, through an index of its own.
+
+    So nothing is left prepared when the commit is refused, and what the user has prepared stays theirs. `sync` follows."""
+    with tempfile.TemporaryDirectory(prefix="fark-") as folder:
+        env = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        git(repo, "read-tree", "HEAD", env=env)
+        if gone:
+            git(repo, "rm", "--cached", "--quiet", "--ignore-unmatch", names=gone, env=env)
+        if names:
+            git(repo, "add", "-f", names=names, env=env)
+        for name, mode in (modes or {}).items():
+            git(repo, "update-index", "--chmod=" + ("+x" if mode == "100755" else "-x"), "--", name, env=env)
+        if git(repo, "diff", "--cached", "--name-only", "-z", "HEAD", env=env):  # Line ends alone are no change.
+            git(repo, "commit", "--quiet", "-m", message, env=env)
+
+
+def sync(repo, names):
+    """Let the user's own index follow the last commit in these files."""
+    git(repo, "reset", "--quiet", names=names)

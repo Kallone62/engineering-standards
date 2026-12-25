@@ -322,25 +322,30 @@ python "$engine/project.py" loop --close
 1. Motor ürünün son commit'inden, ürün klasörünün dışında ayrı bir kopya kurar. Kopyada yalnız git'in izlediği dosyalar vardır: `.env`, veritabanı, yok sayılan hiçbir şey yoktur; ürüne geri gönderecek bağlantısı da yoktur. Herkes bu kopyada çalışır.
 2. Bir ajan kopyaya bakıp o ürüne özel soruları çıkarır; bunlar profilin sabit sorularına eklenir. Her soru, yalnız okuyan ayrı bir denetime gider.
 3. Bulguların hepsi tek işçiye verilir. İşçi kopyada düzeltir. Kontroller tutmazsa iki kez daha dener.
-4. Tutan düzeltmeyi motor ürüne tek commit olarak aktarır. Tutmayan düzeltme ürünün geçmişine hiç girmez; kopya atılır ve yenisi kurulur. Birden çok bulgu birlikte denendiyse sonra tek tek denenir, yalnız ürünü bozan bulgu geride kalır.
+4. Kopyada elenmeyen düzeltmeyi motor ürüne yazar, ürünün kendisinde dener ve tutarsa tek commit olarak kaydeder. Tutmayan düzeltme ürünün geçmişine hiç girmez; kopya atılır ve yenisi kurulur. Birden çok bulgu birlikte denendiyse sonra tek tek denenir, yalnız ürünü bozan bulgu geride kalır.
 5. Gidermek görünüşü ya da davranışı değiştirecekse işçi yapmaz: soru, projenin soru kaydına hiçbir işi bekletmeyen bir soru olarak yazılır ve döngü sürer. Kullanıcı yapılmasını isterse `revise --feedback-text` ile yazar.
 6. Denetimler yeniden bakar. Düzeltilecek bulgu kalmayınca döngü biter ve bulunanı, düzeltileni, sorulanı ve düzeltilemeyeni söyler. Aynı bulgu üç denetimde çıkarsa döngü durur.
 
-**Kontroller nerede koşar.** Döngü açılırken kontroller bir kez kopyada denenir. Hepsi geçerse her düzeltme yalnız kopyada denenir ve bozuk bir düzeltme ürüne hiç değmez. Kopyada olmayan bir şey (paket, `.env`, veri) isteyen kontrol varsa bütün kontroller üründe koşar: motor farkı commit etmeden ürüne yazar, dener, tutarsa commit eder, tutmazsa yalnız kendi yazdığı dosyaları eski içeriğine döndürür. Hangisinin geçerli olduğu açılışta söylenir.
+**Kontroller nerede koşar.** Kopyadaki kontrol ön elemedir: kopyada geçmeyen düzeltme ürüne hiç değmez. Kopyada elenemeyen düzeltme kısa süre ürüne yazılır ve commit'ten önce bütün kontroller ürünün kendisinde koşar; tutmazsa dosyalar yedekten geri döner. Kopyada baştan çalışmayan kontrol (paket, `.env` ya da veri istiyorsa) orada atlanır; adı açılışta söylenir.
+
+**Düzeltme denenirken bu projede commit atma, aynı dosyaları kaydetme.** Öteki dosyalarda çalışmak serbesttir. Yine de olursa motor kendi commit'ini atmaz ve ne olduğunu söyler: kaydettiğin dosya kaydettiğin hâlde kalır ya da `saklanan` klasörüne alınır ve yeri yazılır; attığın commit denemeyi içine almışsa hangi dosyaları yeniden kaydetmen gerektiği söylenir.
 
 **Ürüne aktarma.** Ürüne yalnız motor yazar:
 
-- Yalnız işçinin değiştirdiği dosyalar aktarılır. İşçinin kopyada attığı commit'lere, dallara ve `stash`'lere bakılmaz.
-- Kullanıcı aynı dosyayı bu arada değiştirdiyse aktarma durur ve dosyayı söyler. Kullanıcı kendi değişikliğini commit edip aynı komutu verince düzeltme onun üstünde yeniden yapılır. Öteki dosyalarda çalışmak serbesttir.
-- Gizli adlı dosya (`.env*`; `.env.example`, `.env.sample`, `.env.template` dışında), projede yok sayılan yol, git'in iç dosyaları, bağlar ve proje dışına çıkan yollar aktarılmaz; özet adlarını yazar.
-- Projenin kayıtlarını (kararlar, iş dosyaları, plan) değiştiren düzeltme ile kullanıcının yok sayılan verisini git'e açan düzeltme (örneğin silinen bir `.gitignore` satırı) kabul edilmez.
-- Projenin kendi commit kuralı (hook) commit'i reddederse dosyalar eski hâline döner ve döngü nedenini söyleyip durur.
+- Yalnız işçinin değiştirdiği dosyalar aktarılır. İşçinin kopyada attığı commit'lere, dallara ve `stash`'lere bakılmaz; kopyada kullanıcının `stash`'i de yoktur.
+- Dosyalar tek hamlede yerine konur, yarım dosya kalmaz. Eski hâlleri yedeklenir; yedek, bütün dosyalar geri dönmeden silinmez.
+- Kullanıcı aynı dosyayı düzeltme hazırlanırken değiştirdiyse aktarma durur ve dosyayı söyler. Kendi değişikliğini commit edip aynı komutu verince düzeltme onun üstünde yeniden yapılır.
+- Kontrolün ya da commit kancasının kendisi dosya yazıyorsa tutmayan düzeltmeyle birlikte o da geri alınır. Geçen kontrol dosyayı düzelttiyse motor bir kez daha dener; aynı sonucu yazan programdır ve commit o hâliyle atılır.
+- Gizli adlı dosya (`.env*`; `.env.example`, `.env.sample`, `.env.template` dışında), projede yok sayılan yol, git'in iç dosyaları, bağlar ve bağlı klasörlerin içi aktarılmaz; özet adlarını ve düzeltmenin bu yüzden eksik olabileceğini yazar.
+- Düzeltme ancak kullanıcının yapabileceği bir şey istiyorsa (izlenen gizli dosyayı git'ten çıkarmak gibi) bulgu "giderildi" sayılmaz; özet "Bunu kendin yapmalısın" diye söyler.
+- Projenin kayıtlarını (kararlar, iş dosyaları, plan) değiştiren ve `.gitignore` kuralı silen ya da daraltan düzeltme kabul edilmez; kural eklenebilir.
+- Projenin kendi commit kancası commit'i reddederse dosyalar eski hâline döner ve döngü nedenini söyleyip durur.
 
 **Başlama, durma, kapatma.**
 
 - Döngü yalnız `run` ile bitmiş, commit edilmiş ve kontrollerinden geçen üründe başlar. Git submodule olan projede ve `--harness antigravity` ile yürüyen projede açılmaz. Bir döngü açıkken başka döngü, `run`, `init` ve `revise` başlamaz.
 - Duran döngü aynı komutla sürer. Süre bittiyse işçi kopyada kaldığı yerden devam eder; oturum yarıda kesildiyse ya da kopya yoksa ürünün son commit'inden yeni kopya kurulur ve o düzeltme baştan yapılır.
-- `loop --close` açık döngüyü her duruştan kapatır, git çalışmasa da. Aktarılmış düzeltmeler kalır, yarım kalan iş kopyayla birlikte silinir, ürün klasöründe döngüden kalan commit edilmemiş bir şey olmaz. Özet, bakılamayan soruları da yazar.
+- `loop --close` açık döngüyü her duruştan kapatır, git çalışmasa da. Aktarılmış düzeltmeler kalır, yarım kalan iş kopyayla birlikte silinir, denenen düzeltme üründen geri alınır. Geri alınamayan dosya varsa (salt okunur, dolu disk) yine kapatır, ama hangi dosyaların yarım kaldığını ve yedeklerinin yerini söyler. Özet, bakılamayan soruları da yazar.
 - Motor yalnız kendi kurduğu ve kaydettiği kopyayı siler. Bir program kopyayı kullanıyorsa özet yerini söyler, sonraki döngü yeniden dener.
 - Bir denetçi bile gidermenin ürünü değiştireceğini söylerse bulgu kullanıcıya sorulur; işçi, sorulanların listesini "dokunma" diye görür. Önceki bir döngüde sorulmuş ve "Yapılsın" denmemiş bulgu işçiye gitmez; cevabını bekleyen soru her özetin sonunda yeniden yazar.
 - Döngü ürünü değiştirdiği için sonraki `run` son denetimi yeniden yapar. Açık döngü `status` çıktısında `hazirlama_dongusu`, bitenler `biten_donguler` altındadır.
@@ -348,8 +353,9 @@ python "$engine/project.py" loop --close
 
 **Bilinen sınırlar.**
 
-- Tasarım kazayı önler, kötü niyeti değil: kabuk kullanabilen işçi, bilgisayardaki tam yolu bilirse ürünün gerçek klasörüne ulaşabilir. İşçiye bu yol söylenmez.
-- Kontroller üründe koşuyorsa kontrolün kendisinin yazdıkları (veritabanı, çıktı dosyası) motorun işi değildir; izlenmez ve geri alınmaz.
+- Tasarım kazayı önler, kötü niyeti değil: kabuk kullanabilen işçi, bilgisayardaki tam yolu bilirse ürünün gerçek klasörüne ulaşabilir. İşçiye bu yol söylenmez; ortam değişkenlerinden ve kopyanın git kayıtlarından da çıkarılır.
+- Üründe koşan kontrolün düzeltme dışındaki dosyalara yazdıkları (veritabanı, çıktı dosyası) motorun işi değildir; izlenmez ve geri alınmaz.
+- Kopya, motorun durum klasörünün altındadır; o klasördeki kayıtlar ürünün yolunu içerir. İşçi kendi klasörünün üstüne çıkıp onları okursa yolu öğrenir.
 - Git'e girmeyen `.claude/settings.local.json` kopyada yoktur. İşçinin yazma ve komut izinleri kullanıcı düzeyinde ya da git'teki `.claude/settings.json` içinde olmalıdır.
 - Harf büyüklüğüne bakmayan dosya sisteminde (Windows) yalnız adının harfi değişen dosyanın yeni adı aktarılmaz; içerik değişikliği aktarılır.
 - `goal.py pause` ürün klasöründen verilince kopyada çalışan işçiyi duraklatmaz; döngü süresi bitince ya da komut kesilince durur.

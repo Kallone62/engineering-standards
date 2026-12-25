@@ -112,7 +112,7 @@ class Loops(test_project.ProjectRun):
         return (self.repo / name).read_text(encoding="utf-8")
 
     def copies(self):
-        return [path for path in (self.root / "engineering-state/hazirlama").glob("*/*")]
+        return [path for path in (self.root / "engineering-state/hazirlama").glob("*/*") if path.name != "saklanan"]
 
     def files(self):
         """Every file of the product with its content, but for Git's own."""
@@ -230,7 +230,7 @@ class Loops(test_project.ProjectRun):
         self.product()
         self.answers = {FIXED_QUESTIONS[1]: [ValueError("bağlantı koptu")]}
         self.assertEqual(self.loop(), 1)
-        self.assertIn("bağlantı koptu", json.loads(self.output.getvalue().splitlines()[-1])["reason"])
+        self.assertIn("bağlantı koptu", self.reason())
         with self.assertRaisesRegex(ValueError, "guvenlik hazırlama döngüsü açık"):
             self.loop("temiz-kod")
         for command in (["run", "--minutes", "1"], ["revise", "--feedback-text", "Başka."]):
@@ -357,7 +357,7 @@ class Loops(test_project.ProjectRun):
         whole = self.audit
         self.wake.side_effect = lambda *args, **options: {**whole(*args, **options), "onceki": []}
         self.assertEqual(self.loop(), 1)
-        reason = json.loads(self.output.getvalue().splitlines()[-1])["reason"]
+        reason = self.reason()
         self.assertIn("önceki bulguların hepsine cevap verilmedi", reason)
         self.assertIsNotNone(load(self.root, self.repo)["dongu"])
 
@@ -384,7 +384,7 @@ class Loops(test_project.ProjectRun):
         self.assertEqual(self.audits, [])
 
     def reason(self):
-        return json.loads(self.output.getvalue().splitlines()[-1])["reason"]
+        return self.output.getvalue().splitlines()[-1].partition(": ")[2]
 
     def finds_one(self, work):
         self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü")]}]}
@@ -472,7 +472,7 @@ class Loops(test_project.ProjectRun):
                 self.assertEqual(self.copies(), [])
 
     def test_a_correction_that_holds_is_one_commit_in_either_place_of_checks(self):
-        for needy, said in ((False, "ürüne yalnız tutan düzeltme yazılır"), (True, "Şu kontroller kopyada çalışmıyor: ürün testi")):
+        for needy, said in ((False, "commit atma, aynı dosyaları kaydetme"), (True, "yalnız üründe denenecek: ürün testi")):
             with self.subTest(needy=needy):
                 patch.stopall()
                 self.setUp()
@@ -576,10 +576,10 @@ class Loops(test_project.ProjectRun):
         try:
             os.symlink(outside, self.repo / "bagli", target_is_directory=True)
             rows.append(("bagli/x.py", "100644", ""))
-            why["bagli/x.py"] = "proje klasörünün dışı"
+            why["bagli/x.py"] = "başka bir yere bağlı klasörün içinde"
         except OSError:
             pass  # This computer may not make links.
-        self.assertEqual(project_loop_copy.sort(self.repo, rows), ([("src/iyi.py", "100644", "")], why))
+        self.assertEqual(project_loop_copy.sort(self.repo, self.repo, rows), ([("src/iyi.py", "100644", "")], why))
 
     def test_a_file_the_user_deleted_meanwhile_stops_the_delivery(self):
         self.product()
@@ -592,20 +592,16 @@ class Loops(test_project.ProjectRun):
         self.assertIn("sen de değiştirmişsin: " + SOURCE, self.reason())
         self.assertFalse((self.repo / SOURCE).exists())
 
-    def test_a_rule_the_worker_dropped_brings_nothing_ignored_in_and_opens_no_data(self):
-        self.product()
-        self.ignored("veri/kasa.db", "müşteri kaydı")
-
-        def work(names, turn):
-            self.fix("yeni\n")
-            self.put(IGNORE, "")
-            self.put("veri/yeni.db", "x")
-        self.finds_one(work)
-        before = self.git("rev-parse", "HEAD")
-        self.assertEqual(self.loop(), 1)
-        self.assertIn("kayda açıyordu: veri/kasa.db", self.output.getvalue())
-        self.assertIn("- veri/yeni.db (projende sürüm kaydına alınmayan bir yer)", self.output.getvalue())
-        self.assertEqual((self.git("rev-parse", "HEAD"), dirty(self.repo), self.said("veri/kasa.db")), (before, [], "müşteri kaydı"))
+    def test_a_rule_may_be_added_and_never_taken_away_or_turned_round(self):
+        for text, taken in (("/yeni\n/veri\n/ek\n", True), ("/ek\n", False), ("", False), ("/veri\n!/veri/a\n", False), ("# not\n\n/veri\n", True)):
+            with self.subTest(text):
+                self.again()
+                self.ignored("veri/kasa.db", "müşteri kaydı")
+                self.finds_one(lambda names, turn, text=text: self.put(IGNORE, text))
+                before = self.git("rev-parse", "HEAD")
+                self.assertEqual(self.loop(), int(not taken), self.output.getvalue())
+                self.assertEqual("kuralını gevşetiyordu" in self.output.getvalue(), not taken)
+                self.assertEqual((self.git("rev-parse", "HEAD") != before, dirty(self.repo)), (taken, []))
 
     def test_the_users_own_change_of_the_same_file_stops_the_delivery_and_is_built_on(self):
         self.product()
@@ -627,7 +623,7 @@ class Loops(test_project.ProjectRun):
         self.assertEqual(self.said(SOURCE).split(), ["kullanıcının", "işçinin"])
 
     def test_a_change_git_was_told_not_to_see_and_a_new_file_in_the_way_stop_the_delivery_too(self):
-        for case in ("gizlenen", "yeni", "hazırlanan"):
+        for case in ("gizlenen", "yeni", "hazırlanan", "klasör yerinde"):
             with self.subTest(case):
                 self.again()
 
@@ -635,9 +631,13 @@ class Loops(test_project.ProjectRun):
                     self.fix("işçinin\n")
                     self.put("src/ek.py", "işçinin\n")
                     if case == "gizlenen":
-                        self.git("update-index", "--assume-unchanged", SOURCE)
+                        self.git("update-index", "--skip-worktree", SOURCE)
+                        self.write(SOURCE, "kullanıcının\n")
                     elif case == "yeni":
                         self.write("src/ek.py", "kullanıcının\n")
+                    elif case == "klasör yerinde":
+                        self.write("yeni", "kullanıcının\n")
+                        self.put("yeni/a.py", "işçinin\n")
                     else:
                         self.write(SOURCE, "kullanıcının\n")
                         self.git("add", SOURCE)
@@ -721,53 +721,410 @@ class Loops(test_project.ProjectRun):
         self.assertEqual(self.loop(), 0, self.output.getvalue())
         self.assertEqual(seen, ["yarım\n"])
 
-    def test_the_engine_cut_off_while_it_writes_puts_the_product_back_or_finds_its_commit(self):
-        whole = project_loops.commit
-        for committed in (False, True):
+    def killed(self, at, after=False):
+        """The engine's process ends in this step of a delivery; nothing of it runs any more."""
+        class Killed(BaseException):
+            pass
+        whole = getattr(project_loops, at) if at == "commit" else getattr(project_loop_copy, at)
+
+        def step(*args, **options):
+            if not self.jobs:
+                return whole(*args, **options)  # The engine is still preparing the copy.
+            if after:
+                whole(*args, **options)
+            raise Killed
+        with patch.object(project_loops if at == "commit" else project_loop_copy, at, side_effect=step), \
+                patch.object(project_loops.Loop, "take_out"), self.assertRaises(Killed):
+            self.loop()
+
+    def test_an_engine_killed_in_any_step_puts_the_product_back_or_finds_its_commit(self):
+        for at, after, there in (("write", True, False), ("commit", False, False), ("commit", True, True), ("sync", True, True), ("finish", False, True)):
             for closing in (False, True):
-                with self.subTest(committed=committed, closing=closing):
+                with self.subTest(at, after=after, closing=closing):
                     self.again()
                     before = self.files()
                     self.finds_one(lambda names, turn: (self.fix("yeni\n"), self.put("yeni/a.py", "x\n")))
-
-                    def cut(*args, committed=committed):
-                        if committed:
-                            whole(*args)
-                        raise KeyboardInterrupt
-                    with patch.object(project_loops, "commit", side_effect=cut), patch.object(project_loops.Loop, "take_out"), \
-                            self.assertRaises(KeyboardInterrupt):
-                        self.loop()
-                    self.assertEqual(self.said(SOURCE), "yeni\n")
+                    self.killed(at, after)
                     if closing:
                         self.assertEqual(self.close(), 0)
                     else:
                         self.assertEqual(self.loop(), 0, self.output.getvalue())
-                    self.assertEqual(dirty(self.repo), [])
-                    if closing and not committed:
+                    self.assertEqual(self.git("status", "--porcelain"), "")
+                    if closing and not there:
                         self.assertEqual(self.files(), before)
                     else:
-                        self.assertEqual(self.said("yeni/a.py"), "x\n")
+                        self.assertEqual((self.said(SOURCE), self.said("yeni/a.py")), ("yeni\n", "x\n"))
                         self.assertEqual(len(self.git("log", "--format=%s").splitlines()), 2)
                     self.assertEqual(self.copies(), [])
 
-    def test_a_file_the_user_changed_while_it_was_tried_is_not_put_back_and_is_named(self):
-        self.needy()
+    def test_only_the_engines_own_commit_right_after_its_start_counts_as_the_delivery(self):
+        self.product()
+        told = {"uc": head(self.repo), "ileti": "Hazırlama döngüsü: x giderildi"}
+        self.assertEqual(project_loop_copy.made(self.repo, told), "")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Kullanıcının")  # Right place, other message.
+        self.assertEqual(project_loop_copy.made(self.repo, told), "")
+        self.git("commit", "--quiet", "--allow-empty", "-m", told["ileti"])  # Right message, other place.
+        self.assertEqual(project_loop_copy.made(self.repo, told), "")
+        self.assertEqual(project_loop_copy.made(self.repo, {**told, "uc": self.git("rev-parse", "HEAD~1")}), self.git("rev-parse", "HEAD"))
+        self.git("commit", "--quiet", "--allow-empty", "-m", "Sonraki")
+        self.assertEqual(project_loop_copy.made(self.repo, {**told, "uc": self.git("rev-parse", "HEAD~2")}), self.git("rev-parse", "HEAD~1"))
 
-        def work(names, turn):
-            self.fix("BOZUK\n")
-        self.finds_one(work)
-        whole = project_loops.failing
+    def test_a_full_disk_leaves_every_file_whole(self):
+        self.product()
+        before = self.files()
+        self.finds_one(lambda names, turn: (self.fix("yeni\n"), self.put("yeni/a.py", "x\n")))
+        whole = shutil.copy2
+
+        def full(source, target, **options):
+            if Path(target).is_relative_to(self.repo) and Path(source).name == "a.py":
+                Path(target).write_text("yar", encoding="utf-8")
+                raise OSError(28, "No space left on device", str(target))
+            return whole(source, target, **options)
+        with patch.object(project_loop_copy.shutil, "copy2", side_effect=full):
+            self.assertEqual(self.loop(), 1)
+        self.assertIn("ulaşılamadı", self.reason())
+        self.assertNotIn("değiştirmişsin", self.reason())
+        self.assertEqual((self.files(), dirty(self.repo)), (before, []))
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+
+    def cannot_put_back(self):
+        """A delivery whose taking back fails: the old file cannot be written."""
+        self.finds_one(lambda names, turn: self.fix("BOZUK\n"))
+        whole = os.replace
+
+        def refuse(source, target):
+            if Path(target) == self.repo / SOURCE and Path(source).read_text(encoding="utf-8").startswith("ilk"):
+                raise PermissionError(13, "Permission denied", str(target))
+            return whole(source, target)
+        return patch.object(project_loop_copy.os, "replace", side_effect=refuse)
+
+    def test_a_backup_stays_until_every_file_is_back(self):
+        self.needy()
+        with self.cannot_put_back():
+            self.assertEqual(self.loop(), 1)
+            self.assertIn("tam geri alınamadı: " + SOURCE, self.reason())
+            kept = Path(load(self.root, self.repo)["dongu"]["aktarim"]["yedek"])
+            self.assertIn(str(kept), self.reason())
+            self.assertEqual((kept / SOURCE).read_text(encoding="utf-8"), "ilk\n")
+            self.assertEqual(self.loop(), 1)  # The same command goes no further while it is so.
+        jobs = len(self.jobs)
+        self.work = lambda names, turn: self.fix("tamam\n")
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertGreater(len(self.jobs), jobs)
+        self.assertFalse(kept.exists())
+
+    def test_closing_tells_the_truth_about_what_it_could_not_put_back(self):
+        self.needy()
+        with self.cannot_put_back():
+            self.assertEqual(self.loop(), 1)
+            kept = Path(load(self.root, self.repo)["dongu"]["aktarim"]["yedek"])
+            self.assertEqual(self.close(), 0)
+        said = self.output.getvalue()
+        self.assertIn("şu dosyalar yarım kaldı\n- " + SOURCE, said)
+        self.assertIn(str(kept), said)
+        self.assertNotIn("ondan bir şey yok", said)
+        self.assertEqual((kept / SOURCE).read_text(encoding="utf-8"), "ilk\n")
+        self.assertIsNone(load(self.root, self.repo)["dongu"])
+
+    def test_closing_puts_the_files_back_where_git_no_longer_works(self):
+        self.product()
+        before = self.files()
+        self.finds_one(lambda names, turn: self.fix("yeni\n"))
+        self.killed("write", after=True)
+        self.assertEqual(self.said(SOURCE), "yeni\n")
+        with (self.repo / ".git/config").open("a", encoding="utf-8") as handle:
+            handle.write("[bozuk\n")
+        self.assertEqual(self.close(), 0)
+        self.assertEqual(self.files(), before)
+
+    def test_a_check_or_a_hook_that_writes_files_leaves_nothing_of_a_refused_correction(self):
+        writes = "p = pathlib.Path('src/İş 0.py'); t = p.read_text(encoding='utf-8'); p.write_text(t.replace('=', ' = '), encoding='utf-8') if '=' in t and ' = ' not in t else None; "
+        for case in ("kontrol", "kanca"):
+            with self.subTest(case):
+                patch.stopall()
+                self.setUp()
+                self.write("veri/kasa.db", "x")
+                self.write(IGNORE, "/veri\n")
+                self.product(NEEDS_DATA.replace("sys.exit(", writes + "sys.exit(") if case == "kontrol" else CHECK)
+                if case == "kanca":
+                    hook = self.write(".git/hooks/pre-commit", "#!/bin/sh\necho 'a = 1' > 'src/İş 0.py'\nexit 1\n")
+                    hook.chmod(0o755)
+                before = self.files()
+                self.finds_one(lambda names, turn: self.fix("a=BOZUK\n" if case == "kontrol" else "a=1\n"))
+                self.assertEqual(self.loop(), 1)
+                self.assertEqual((self.files(), self.git("status", "--porcelain")), (before, ""))
+                self.assertNotIn("kaydetmişsin", self.output.getvalue())
+
+    def test_a_check_that_puts_a_file_right_and_passes_is_committed_as_it_left_it(self):
+        writes = "p = pathlib.Path('src/İş 0.py'); t = p.read_text(encoding='utf-8'); p.write_text(t.replace('=', ' = '), encoding='utf-8', newline='') if ' = ' not in t else None; "
+        self.write("veri/kasa.db", "x")
+        self.write(IGNORE, "/veri\n")
+        self.product(NEEDS_DATA.replace("sys.exit(", writes + "sys.exit("))
+        self.finds_one(lambda names, turn: self.fix("a=1\n"))
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertEqual((self.said(SOURCE), dirty(self.repo)), ("a = 1\n", []))
+
+    def test_a_hook_that_formats_and_lets_the_commit_pass_leaves_file_and_record_the_same(self):
+        for adds in (True, False):
+            with self.subTest(adds=adds):
+                self.again()
+                hook = self.write(".git/hooks/pre-commit", "#!/bin/sh\nprintf 'a = 1\\n' > 'src/İş 0.py'\n" + ("git add 'src/İş 0.py'\n" if adds else ""))
+                hook.chmod(0o755)
+                self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir")]}, {"bulgular": [finding("İki")]}]}
+                self.work = lambda names, turn: self.fix(f"a={len(self.jobs)}\n")
+                self.assertEqual(self.loop(), 0, self.output.getvalue())  # Also the second delivery of the same file.
+                self.assertEqual(len(self.jobs), 2)
+                self.assertEqual(self.git("status", "--porcelain"), "")
+                self.assertEqual(self.said(SOURCE), "a = 1\n" if adds else "a=2\n")
+
+    def during(self, step):
+        """Something the user does while the correction is tried in the product."""
+        whole, seen = project_loops.failing, []
 
         def tries(root, repo):
             found = whole(root, repo)
-            if repo == self.repo and found:
-                self.write(SOURCE, "kullanıcının\n")
+            if repo == self.repo and self.jobs and not seen:
+                seen.append(1)
+                step()
             return found
-        with patch.object(project_loops, "failing", side_effect=tries):
+        return patch.object(project_loops, "failing", side_effect=tries)
+
+    def test_what_the_user_saves_during_the_trial_is_never_committed_by_the_engine(self):
+        self.product()
+        before = self.git("rev-parse", "HEAD")
+        self.finds_one(lambda names, turn: (self.fix("işçinin\n"), self.put("src/ek.py", "x\n")))
+        with self.during(lambda: self.write(SOURCE, "işçinin ve kullanıcının\n")):
             self.assertEqual(self.loop(), 1)
-        self.assertEqual(self.said(SOURCE), "kullanıcının\n")
-        self.close()
-        self.assertIn("eski hâline döndürülmeyen dosyalar; bakıp düzelt\n- " + SOURCE, self.output.getvalue())
+        self.assertIn("kaydetmişsin: " + SOURCE, self.reason())
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.said(SOURCE)), (before, "işçinin ve kullanıcının\n"))
+        self.assertFalse((self.repo / "src/ek.py").exists())
+
+    def test_what_the_user_saves_during_a_failing_trial_is_kept_and_its_place_told(self):
+        self.needy()
+        self.finds_one(lambda names, turn: self.fix("BOZUK\n"))
+        with self.during(lambda: self.write(SOURCE, "kullanıcının\n")):
+            self.assertEqual(self.loop(), 1)
+        self.assertEqual(self.said(SOURCE), "ilk\n")
+        kept = Path(self.past()["saklanan"][SOURCE])
+        self.assertEqual(kept.read_text(encoding="utf-8"), "kullanıcının\n")
+        self.assertIn(f"- {SOURCE}: {kept}", self.output.getvalue())
+
+    def test_a_commit_of_the_user_during_the_trial_stops_the_engines(self):
+        def everything():
+            self.git("add", "-A")
+            self.git("commit", "--quiet", "-m", "Kullanıcının")
+
+        def other():
+            self.write("not.txt", "x\n")
+            self.git("add", "not.txt")
+            self.git("commit", "--quiet", "-m", "Kullanıcının", "--", "not.txt")
+        for step in (everything, other):
+            for text in ("işçinin\n", "BOZUK\n"):
+                with self.subTest(step.__name__, text=text):
+                    patch.stopall()
+                    self.setUp()
+                    self.needy()
+                    self.finds_one(lambda names, turn, text=text: self.fix(text))
+                    with self.during(step):
+                        self.loop()
+                    self.assertNotIn("giderildi", self.git("log", "-1", "--format=%s") if text == "BOZUK\n" or load(self.root, self.repo)["dongu"] else "")
+                    self.assertEqual(self.said(SOURCE), "ilk\n")
+                    if step is everything:
+                        self.assertIn("denemeyi de içine almış: " + SOURCE, self.reason())
+                        self.git("commit", "--quiet", "-am", "Geri aldım")
+                    elif text == "işçinin\n":
+                        self.assertIn("projede commit atılmış", self.reason())
+                        jobs = len(self.jobs)
+                        self.assertEqual(self.loop(), 0, self.output.getvalue())
+                        self.assertEqual((len(self.jobs), self.said(SOURCE)), (jobs, text))
+
+    def test_a_file_may_become_a_folder_and_a_folder_a_file(self):
+        def to_folder(names, turn):
+            (self.place / "ayar").unlink()
+            self.put("ayar/genel.txt", "yeni\n")
+
+        def to_file(names, turn):
+            shutil.rmtree(self.place / "klasor")
+            self.put("klasor", "yeni\n")
+        for work, there, gone in ((to_folder, "ayar/genel.txt", "klasor_yok"), (to_file, "klasor", "klasor/ic")):
+            for broken in (False, True):
+                with self.subTest(work.__name__, broken=broken):
+                    patch.stopall()
+                    self.setUp()
+                    self.write("ayar", "eski\n")
+                    self.write("klasor/ic/a.txt", "eski\n")
+                    self.needy()
+                    before = self.files()
+                    self.finds_one(lambda names, turn: (work(names, turn) if turn == 1 and not (self.place / there).is_file() else None,
+                                                        self.fix("BOZUK\n") if broken else None))
+                    self.assertEqual(self.loop(), int(broken), self.output.getvalue())
+                    self.assertEqual(self.git("status", "--porcelain"), "")
+                    if broken:
+                        self.assertEqual(self.files(), before)
+                    else:
+                        self.assertEqual(self.said(there), "yeni\n")
+                        self.assertFalse((self.repo / gone).exists())
+
+    def test_a_folder_with_other_files_of_the_user_is_not_replaced(self):
+        self.write("klasor/a.txt", "eski\n")
+        self.product()
+        self.write(IGNORE, "*.db\n")
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "Kural")
+        data = self.write("klasor/kasa.db", "müşteri kaydı")
+
+        def work(names, turn):
+            shutil.rmtree(self.place / "klasor")
+            self.put("klasor", "yeni\n")
+        self.finds_one(work)
+        self.loop()
+        self.assertEqual(data.read_text(encoding="utf-8"), "müşteri kaydı")
+        self.assertIn("klasor (aynı adlı klasörde başka dosyaların var)", self.output.getvalue())
+
+    def test_a_correction_is_tried_in_the_product_as_it_arrives_there(self):
+        self.write("src/kod.py", "")
+        self.product("import pathlib, runpy, sys; sys.path.insert(0, 'src'); runpy.run_path('src/kod.py')")
+        self.write(IGNORE, "lib/\n")
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "Kural")
+        before = self.git("rev-parse", "HEAD")
+
+        def work(names, turn):
+            self.put("src/lib/__init__.py", "")
+            self.put("src/lib/yardim.py", "")
+            self.put("src/kod.py", "import lib.yardim\n")
+        self.finds_one(work)
+        self.assertEqual(self.loop(), 1)  # The copy's own check has the file; the product never gets it.
+        self.assertEqual(self.states(), {"guvenlik-1-1": "duzeltilemedi"})
+        self.assertEqual((self.git("rev-parse", "HEAD"), dirty(self.repo), self.said("src/kod.py")), (before, [], ""))
+
+    def test_what_only_the_user_may_do_is_said_and_never_called_corrected(self):
+        def forgets(names, turn):
+            self.put(IGNORE, "/.env\n")
+
+        def deletes(names, turn):
+            (self.place / ".env").unlink()
+
+        def changes(names, turn):
+            self.put(".env", "A=2\n")
+
+        def adds(names, turn):
+            self.put(".env.yerel", "A=2\n")
+        for work, said in ((forgets, ".env sürüm kaydından çıkarılmalı"), (deletes, ".env sürüm kaydından çıkarılmalı"),
+                           (changes, ".env değişmeli"), (adds, ".env.yerel değişmeli ya da eklenmeli")):
+            with self.subTest(work.__name__):
+                patch.stopall()
+                self.setUp()
+                self.write(".env", "A=1\n")
+                self.product()
+                before = self.git("rev-parse", "HEAD")
+                self.finds_one(work)
+                self.assertEqual(self.loop(), 1)
+                self.assertEqual((self.states(), len(self.jobs)), ({"guvenlik-1-1": "elle"}, 1))
+                self.assertIn("Bunu kendin yapmalısın: " + said, self.output.getvalue())
+                self.assertEqual((self.git("rev-parse", "HEAD"), self.said(".env")), (before, "A=1\n"))
+
+    def test_an_output_the_worker_ignores_leaves_git_and_stays_on_the_disk(self):
+        self.write("cikti/a.txt", "x\n")
+        self.product()
+        self.finds_one(lambda names, turn: self.put(IGNORE, "/cikti\n"))
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertEqual((self.git("ls-files", "cikti"), self.said("cikti/a.txt"), dirty(self.repo)), ("", "x\n", []))
+
+    def test_a_program_mark_is_brought_in(self):
+        self.write("calistir.sh", "#!/bin/sh\n")
+        self.product()
+
+        def work(names, turn):
+            self.put("yeni.sh", "#!/bin/sh\n")
+            for name in ("calistir.sh", "yeni.sh"):
+                (self.place / name).chmod(0o755)
+                self.git("add", "--chmod=+x", name, place=self.place)
+        self.finds_one(work)
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertEqual([row.split()[0] for row in self.git("ls-files", "--stage", "calistir.sh", "yeni.sh").splitlines()], ["100755"] * 2)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_the_copy_does_not_tell_where_the_product_is_and_holds_nothing_set_aside(self):
+        self.product()
+        self.write(SOURCE, "kenara konan gizli metin\n")
+        self.git("stash", "--quiet")
+        self.git("tag", "etiket")
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/exclude").write_text("/gizlice\n", encoding="utf-8")
+        self.git("config", "core.autocrlf", "input")
+        seen = {}
+
+        def work(names, turn):
+            self.fix("yeni\n")
+            self.put("gizlice/a.txt", "x")
+            self.put(".engineering-submissions/a.json", "{}")
+            names = [row.split()[0] for row in self.git("cat-file", "--batch-all-objects", "--batch-check", place=self.place).splitlines() if " blob " in row]
+            seen.update(blobs="".join(self.git("cat-file", "blob", name, place=self.place) for name in names),
+                        log=self.git("reflog", "--all", place=self.place), env=dict(os.environ),
+                        text="".join(path.read_text(encoding="utf-8", errors="replace") for path in (self.place / ".git").rglob("*")
+                                     if path.is_file() and "objects" not in path.parts),
+                        exclude=(self.place / ".git/info/exclude").read_text(encoding="utf-8"),
+                        ends=self.git("config", "--local", "core.autocrlf", place=self.place), refs=self.git("for-each-ref", place=self.place))
+        self.finds_one(work)
+        with patch.dict(os.environ, {"PWD": str(self.repo), "OLDPWD": "C:/baska", "URUN": self.repo.as_posix() + "/src",
+                                     "YOLLAR": os.pathsep.join(["C:/a", str(self.repo / "bin")])}):
+            self.assertEqual(self.loop(), 0, self.output.getvalue())
+            self.assertEqual(os.environ["PWD"], str(self.repo))
+        self.assertIn("ilk", seen["blobs"])
+        self.assertNotIn("kenara konan", seen["blobs"])
+        self.assertNotIn("clone", seen["log"])
+        self.assertNotIn(self.repo.name, seen["text"])
+        self.assertFalse([name for name, value in seen["env"].items() if self.repo.name in value])
+        self.assertFalse({"PWD", "OLDPWD", "URUN"} & seen["env"].keys())
+        self.assertEqual(seen["env"]["YOLLAR"], "C:/a")
+        self.assertIn("/gizlice", seen["exclude"])
+        self.assertEqual(seen["ends"], "input")
+        self.assertNotIn("etiket", seen["refs"])
+        self.assertEqual(self.past()["aktarilmayan"], {})
+        self.assertFalse((self.repo / "gizlice").exists() or (self.repo / ".engineering-submissions").exists())
+
+    def test_nothing_behind_a_link_of_the_copy_is_brought_in(self):
+        self.product()
+        outside = self.root / "disari"
+        outside.mkdir()
+        (outside / "a.txt").write_text("dışarıdaki", encoding="utf-8")
+
+        def work(names, turn):
+            self.fix("yeni\n")
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(self.place / "bagli"), str(outside)], check=True, capture_output=True)
+            else:
+                os.symlink(outside, self.place / "bagli", target_is_directory=True)
+        self.finds_one(work)
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertTrue(all("bağ" in why for why in self.past()["aktarilmayan"].values()) and self.past()["aktarilmayan"])
+        self.assertFalse((self.repo / "bagli").exists())
+        self.assertTrue((outside / "a.txt").is_file())  # Deleting the copy does not follow the link.
+
+    def test_working_folders_of_a_killed_engine_are_cleared(self):
+        self.product()
+        area = project_loop_copy.area(self.root, self.repo)
+        (area / "fark-abc123/objects").mkdir(parents=True)
+        self.assertEqual(self.loop(), 0)
+        self.assertEqual(self.copies(), [])
+
+    def test_an_index_lock_left_behind_stops_before_anything_is_written(self):
+        self.product()
+        before = self.files()
+        self.finds_one(lambda names, turn: self.fix("yeni\n"))
+        lock = self.repo / ".git/index.lock"
+        whole = project_loops.busy
+
+        def locked(repo):
+            lock.write_text("", encoding="utf-8")
+            return whole(repo)
+        with patch.object(project_loops, "busy", side_effect=locked):
+            self.assertEqual(self.loop(), 1)
+        self.assertIn("index.lock dosyasını sil", self.reason())
+        self.assertEqual(self.files(), before)
+        lock.unlink()
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
 
     def test_closing_ends_every_stop_and_deletes_the_copy(self):
         def conflicts(names, turn):
@@ -845,9 +1202,18 @@ class Loops(test_project.ProjectRun):
     def test_only_a_folder_the_engine_made_is_ever_deleted(self):
         self.product()
         area = project_loop_copy.area(self.root, self.repo)
-        for place in (self.repo, area, area / "baska", self.root / "urun-1", area / "urun-1/ic"):
+        outside = self.root / "disari"
+        outside.mkdir()
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(area / "urun-9"), str(outside)], check=True, capture_output=True)
+        else:
+            os.symlink(outside, area / "urun-9", target_is_directory=True)
+        for place in (self.repo, area, area / "baska", self.root / "urun-1", area / "urun-1/ic", area / "urun-9"):
             with self.assertRaisesRegex(ValueError, "silinmez"):
                 project_loop_copy.discard(self.root, self.repo, place)
+            with self.assertRaisesRegex(ValueError, "yedek sayılmaz"):
+                project_loop_copy.backup(self.root, self.repo, {"yedek": str(place)})
+        self.assertTrue(outside.is_dir())
         self.assertTrue(self.repo.is_dir())
 
     def test_a_loop_that_cannot_open_leaves_no_copy(self):
@@ -860,7 +1226,7 @@ class Loops(test_project.ProjectRun):
         self.product(CHECK + f"  # {self.repo.as_posix()}")
         self.finds_one(lambda names, turn: self.fix("BOZUK\n"))
         self.assertEqual(self.loop(), 1)
-        self.assertIn("Şu kontroller kopyada çalışmıyor: ürün testi", self.output.getvalue())
+        self.assertIn("yalnız üründe denenecek: ürün testi", self.output.getvalue())
         self.assertEqual(self.said(SOURCE), "ilk\n")
 
     def test_line_ends_alone_are_no_change_of_the_user(self):
@@ -906,7 +1272,7 @@ class PlainPlanLoops(test_plan_files.PlainPlan):
         project_loop_copy.clone(run.root, self.repo, run.copy)
         self.enterContext(patch.object(project_loops.Loop, "enter_copy"))
         row = {"id": "guvenlik-1-1", "kusur": "- Giriş: yok", "degisen": "Açılışta şifre sorulur: evet."}
-        run.state["dongu"] = {"bulgular": {row["id"]: row}, "dal": branch(self.repo), "aktarim": None, "aktarilmayan": {}, "elde_kalan": [],
+        run.state["dongu"] = {"bulgular": {row["id"]: row}, "dal": branch(self.repo), "aktarim": None, "aktarilmayan": {}, "saklanan": {},
                               "kopya": {"yol": str(run.copy), "bas": head(self.repo)}}
         run.ask_owner([row])
         opened = check(self.repo)[2]["guvenlik-1-1"]
