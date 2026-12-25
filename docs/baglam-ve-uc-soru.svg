@@ -100,13 +100,13 @@
   <text class="q" x="580" y="372">Görebilir mi?</text>
   <text class="note" x="580" y="396">Model kendiliğinden bakamaz. Bir araç</text>
   <text class="note" x="580" y="416">ekranı, görseli, sonucu bağlama koyar;</text>
-  <text class="note" x="580" y="436">orada görsel de metin gibi sayıya döner.</text>
+  <text class="note" x="580" y="436">bağlamda her şey metindir.</text>
 
   <!-- the three ways into the text -->
   <path class="line" d="M560 120 L516 300" marker-end="url(#a)"/>
   <path class="line" d="M560 260 L516 345" marker-start="url(#a)" marker-end="url(#a)"/>
   <path class="line" d="M560 400 L516 385" marker-start="url(#a)" marker-end="url(#a)"/>
 
-  <text class="note" x="460" y="512" text-anchor="middle">Model yalnız bağlamındakini alır; bilmesi, bulması ve görmesi gereken her şey önce oraya girmelidir.</text>
+  <text class="note" x="460" y="512" text-anchor="middle">Model yalnız metin alır; bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir.</text>
   </g>
 </svg>

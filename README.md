@@ -24,13 +24,13 @@ Bir ajana iş verdiğimde olan şey şu:
 
 1. **Ağırlıklar.** Donmuş bir nöron ağı. Modelin bildiği her şey burada durur ve iş sırasında değişmez. Bağlam bu ağdan geçer; hangi nöronların ateşleneceğini bağlam belirler.
 2. **Algoritma.** Ağın ürettiği olasılıklardan sonraki kelimeyi seçer: temperature gibi parametreler. Kaynakların nasıl kullanılacağını belirleyen katmanlar da buradadır. Seçilen kelime bağlama geri eklenir ve döngü sürer.
-3. **Bağlam.** Modelin aldığı tek şey.
+3. **Bağlam.** Modelin aldığı tek şey; içindeki her şey metindir.
 
-Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız bağlamındakini aldığı için bilmesi, bulması ve görmesi gereken her şey önce oraya girmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
+Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız metin aldığı için bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
 
 - **Bilebilir mi?** Ağırlıklarda zaten bildiği çok şey var. Benim yazdığım eksik olanı verir ve doğru nöronları uyandırır.
 - **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği bağlama eklenir.
-- **Görebilir mi?** Model kendiliğinden bakamaz. Bir araç ekranı, görseli ya da sonucu bağlama koyar; orada görsel de metin gibi sayıya döner.
+- **Görebilir mi?** Model kendiliğinden bakamaz. Bir araç ekranı, görseli ya da sonucu bağlama koyar; bağlamda her şey metindir.
 
 Amacım, kafamdaki ürünün şekliyle modelin o anda ateşlenen nöronlarının aynı şeyi göstermesi.
 
