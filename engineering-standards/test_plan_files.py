@@ -380,7 +380,6 @@ class PlainPlan(unittest.TestCase):
                 (FIRST.replace("`https://github.com/ornek/kasa/blob/main/src/toplam.js`", "kasa").replace("Oku: ", "Oku: https://github.com/ornek/kasa, "),
                  "bölümünde eksik: kaynağın adresi \\(https://github.com/ornek/kasa\\)\\.$"),
                 (FIRST.replace(code, ""), "bölümünde eksik: alınan kısım[^;]*$"), (FIRST.replace(code, "```js\n\n```\n"), "eksik: alınan kısım"),
-                (FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "- neden:"), "bölümünde eksik: neden alındığı"),
                 (FIRST.replace(code, "dosya: `proje/.kaynaklar/yok.js`\n"), "altında bulunamadı: proje/.kaynaklar/yok.js"),
                 (FIRST.replace(code, "dosya: proje/kaynaklar/toplam.js\n"), "altında bulunamadı: proje/kaynaklar/toplam.js"),
                 (FIRST.replace(code, "dosya: kararlar/urun.md\n"), "altında bulunamadı: kararlar/urun.md"),
@@ -396,8 +395,14 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/isler/01_prototip.md", FIRST)
         self.write("proje/PLAN.md", PLAN + SOURCES.replace("alınmadı: sürekli açık sunucu istiyor", "alındı: gün sonu özeti"))
         self.write("proje/isler/01_prototip.md", FIRST.replace("(MIT)", "(MIT), https://github.com/baska/defter"))
-        with self.assertRaisesRegex(ValueError, "alınan kısım.*neden alındığı"):  # Two sources, one excerpt.
+        with self.assertRaisesRegex(ValueError, "bölümünde eksik: alınan kısım"):  # Two sources, one excerpt.
             plan_files.compile_plan(self.repo, PLANNING)
+
+    def test_why_a_part_was_taken_may_be_said_in_any_words(self):
+        self.write("proje/PLAN.md", PLAN + SOURCES)
+        self.write("proje/isler/01_prototip.md", FIRST.replace("- neden: kuruş yuvarlaması kaymasın", "Kuruş yuvarlaması kaymasın diye alındı."))
+        plan_files.compile_plan(self.repo, PLANNING)
+        self.assertIn("kaymasın diye alındı.", check(self.repo, state=PLANNING, setup=True)[0]["01_prototip"]["kaynak"])
 
     def test_a_whole_file_may_be_taken_in_the_job_or_saved_in_the_project(self):
         self.write("proje/PLAN.md", PLAN + SOURCES)

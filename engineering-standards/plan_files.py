@@ -315,8 +315,6 @@ def check_excerpt(name, text, wanted):
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
         missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
-    if len(re.findall(r"^(?:[-*] +)?neden *: *\S", prose, re.I | re.M)) < len(wanted):
-        missing.append("neden alındığı (her kaynak için 'neden: ...' satırı)")
     if missing:
         raise ValueError(f"{name}: '## {EXCERPT}' bölümünde eksik: {'; '.join(missing)}.")
 
@@ -329,7 +327,7 @@ def handed_out(repo, sources, rows):
     lost = [address for source, address in sources.items() if address and not any(source in row for row in given.values())]
     if lost:
         raise ValueError(f"{PLAN}: 'alındı' denen kaynak hiçbir işe verilmemiş: {', '.join(lost)}. Parçayı yazacak işin {JOBS} "
-                         f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini, alınacak kısmı ve nedenini yaz.")
+                         f"altındaki dosyasına '## {EXCERPT}' bölümüyle adresini ve alınacak kısmı yaz.")
     finished = {row["spec"] for row in rows if row.get("durum") == "tamamlandi"}
     for name in sorted(given.keys() - finished):
         # Research may have replaced the sources of a job whose plan no longer names them.
