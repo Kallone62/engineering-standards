@@ -201,6 +201,7 @@ def clean(text):
         text = pattern.sub("[gizli]", text)
     text = owner_words.SECRETS[-1].sub(lambda found: found[0] if found[1].lower().startswith("token") and len(re.findall(r"\d", found[2])) < 3
                                        else found[1] + "[gizli]", text)
+    text = owner_words.hide_rest(text)
     text = " ".join(unmarked(text.rstrip())[0].split()).removeprefix("- ")
     if not text or len(text) > LONGEST:
         raise ValueError("Karar boş" if not text else f"Karar {len(text)} harf; en çok {LONGEST} harfle, tek karar olarak yaz")
