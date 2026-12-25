@@ -303,6 +303,24 @@ Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalı
 
 Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve kullanıcının ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
 
+### Güncelleme: eski ve yeni yan yana
+
+Bitmiş bir ürüne verilen tepki (`revise`) bir güncelleme açar (`project_versions.py`). Güncelleme, kullanıcı eski ve yeni sonucu yan yana görüp cevap vermeden bitmiş sayılmaz. Yeni üründe ve prototip turunda karşılaştırma yoktur.
+
+- **İşaret.** `revise` açılırken motor dosyaların o anki hâlini hiçbir dalda olmayan bir commit olarak `refs/project-engine/` altında, kendi kaydıyla birlikte saklar. Dala commit atmaz; kullanıcının dalına, index'ine ve geçmişine dokunmaz. "Olmadı" ile açılan yeni turda işaret aynı kalır.
+- **Kanıt.** Planlayan PLAN.md'nin `## Karşılaştırma` bölümüne eski sonucun dosyasını, yeni sonucun dosyasını ve ikisinin üretildiği aynı girdiyi yazar: ekranda iki görüntü, otomasyonda iki çıktı. Dosyaları üretmek işin görevidir. Motor iki tarafın bulunduğunu, yeninin bu turda üretildiğini ve önceden duran eskinin değişmediğini hem işin hem turun kapanışında denetler; eksikse kapanmaz. Gösterilecek sonuç yoksa `- yok: neden` yazılır ve kullanıcıya bu nedenle yine sorulur. Eski plan biçimindeki projede (`plan_ozeti` yok) bölüm istenmez, soru yine sorulur.
+- **Soru.** İşler ve son denetim bitince motor `proje/uretilen/karsilastirma.html` sayfasını yazar, `owner_question` ile durur ve güncellemenin tamamı için tek soru sorar:
+
+```bash
+python "$engine/project.py" accept --answer "<sözü, aynen>"      # tamam
+python "$engine/project.py" revise --feedback olmadi.md          # olmadı: beğenmediği yeni bir tepkidir, tur sürer
+python "$engine/project.py" rollback --answer "<sözü, aynen>"    # eskiye dön
+```
+
+`accept` ve `rollback`, sözü `told` gibi kullanıcının sayfa hazır olduktan sonra yazdıkları arasında arar; aynı söz ürünün anlatılmasını da kapatır.
+
+- **Geri alma** yalnız bu komutla olur. Dosyaları, karar belgelerini, tepki arşivini, onaylı kontrolleri ve motorun kaydını birlikte işaretli hâle döndürür; güncellenmiş hâl `refs/project-engine/` altında kalır. Karşılaştırmadan sonra dosya değiştiyse ya da güncelleme açıldıktan sonra dala commit girdiyse başlamaz. Git'in görmezden geldiği dosyalar, `.env*` ve `ayarlar.yerel.json` saklanmaz ve geri alınmaz. Dosyalar karar belgesinde `revise` öncesinde elle yapılmış değişikliği korur; motor o belge için yeniden `revise` ister.
+
 ## Kaynaklar
 
 ICM’den sınırlı bağlam ve yol gösterici örnekler uyarlandı. Önceki ürün belgeleri yerinde yeniden kullanılabilir. [ICM kaynağı](https://github.com/RinDig/icm-architect/tree/8bc2f5610d3843b3ffa31a142effe6b6337fef3c) · [MIT bildirimi](../engineering-standards/project-icm-license.txt)
