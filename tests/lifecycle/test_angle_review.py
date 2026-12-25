@@ -257,11 +257,11 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
 
 
 class ReaderSession(unittest.TestCase):
-    def ask(self, claude, codex, limits=None, missing=None, **options):
+    def ask(self, claude, codex, limits=None, missing=None, agy=None, **options):
         """What was asked of whom; `limits` says until when a tool is full once it is looked at."""
         def native(harness):
-            if harness in (missing or {}):
-                raise missing[harness]
+            if harness in (missing or {}) or (harness == "antigravity" and agy is None):
+                raise (missing or {}).get(harness) or ValueError("yok")
             return Path(harness)
         def full(tool, repo, since):
             reset, seen = (limits or {}).get(tool, (0, 0))
@@ -269,6 +269,7 @@ class ReaderSession(unittest.TestCase):
         with patch.object(review.goal, "native_path", side_effect=native), \
                 patch.object(review.usage_limits, "full_until", side_effect=full), \
                 patch.object(review.assurance, "claude_call", side_effect=[claude]) as self.claude, \
+                patch.object(review.assurance, "agy_call", side_effect=[agy]) as self.agy, \
                 patch.object(review.assurance, "codex_call", side_effect=[codex]) as self.codex:
             return review.ask(Path("proje"), "VERİ", {"type": "object"}, **options)
 
@@ -308,12 +309,39 @@ class ReaderSession(unittest.TestCase):
             self.ask(ValueError("exit 1"), None, {"claude": (now + 3600, now), "codex": (now + 3600, now)})
         self.codex.assert_not_called()
 
-    def test_a_session_that_failed_for_another_reason_is_not_replaced(self):
+    def test_a_session_that_failed_for_another_reason_gives_way_to_the_next(self):
         earlier = {"claude": (time.time() + 3600, time.time() - 60)}  # Refused before this session, not in it.
-        for error, limits in ((ValueError("timed out"), None), (OSError("timed out"), None), (ValueError("timed out"), earlier)):
-            with self.subTest(error=error, limits=limits), self.assertRaisesRegex(type(error), "timed out"):
-                self.ask(error, ANSWER, limits)
-            self.codex.assert_not_called()
+        for error, limits in ((ValueError("exit 1"), None), (OSError("exit 1"), None), (review.TimedOut("timed out"), None),
+                              (ValueError("exit 1"), earlier)):
+            with self.subTest(error=error, limits=limits):
+                self.assertEqual(self.ask(error, ANSWER, limits), ANSWER)
+                self.agy.assert_not_called()
+
+    def test_antigravity_reads_last_without_a_folder_and_not_while_it_is_full(self):
+        now = time.time() + 1
+        for options in ({"claude": ValueError("x"), "codex": ValueError("x")}, {"claude": ValueError("x"), "codex": None, "missing": {"codex": OSError("yok")}},
+                        {"claude": ValueError("x"), "codex": None, "limits": {"claude": (now + 9, now), "codex": (now + 9, now)}}):
+            with self.subTest(options=options):
+                self.assertEqual(self.ask(agy=ANSWER, **options), ANSWER)
+                self.assertEqual(self.agy.call_args.kwargs, {"timeout": review.SECONDS, "system": review.SYSTEM})
+        with self.assertRaisesRegex(review.AllClosed, "antigravity limiti"):
+            self.ask(None, None, {"antigravity": (now + 9, now)}, {"claude": OSError("yok"), "codex": OSError("yok")}, agy=ANSWER)
+        self.agy.assert_not_called()
+
+    def test_a_broken_tool_does_not_end_the_wait_for_a_full_one(self):
+        now = time.time() + 1
+        limits = {"claude": (now + 3600, now), "codex": (now + 60, now)}
+        with self.assertRaisesRegex(review.AllClosed, "antigravity sonuç vermedi .giriş yok") as caught:
+            self.ask(ValueError("x"), None, limits, agy=ValueError("giriş yok"))
+        self.assertEqual(caught.exception.opens, (now + 60, "codex"))
+        with self.assertRaises(review.TimedOut):
+            self.ask(ValueError("x"), None, limits, agy=review.TimedOut("kesildi"))
+
+    def test_when_every_tool_fails_the_failure_is_said_and_a_cut_reading_first(self):
+        with self.assertRaisesRegex(ValueError, "son"):
+            self.ask(ValueError("ilk"), ValueError("orta"), agy=ValueError("son"))
+        with self.assertRaises(review.TimedOut):
+            self.ask(review.TimedOut("kesildi"), ValueError("orta"), agy=ValueError("son"))
 
 
 if __name__ == "__main__":

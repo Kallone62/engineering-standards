@@ -1,10 +1,12 @@
-"""One fresh model session for an independent answer, from either native tool.
+"""One fresh model session for an independent answer, from any of the native tools.
 
 It is read-only unless its caller gives it a folder of its own to work in."""
 from contextlib import nullcontext
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,13 +14,21 @@ import tempfile
 from clean_session import WEB_TOOLS
 
 KINDS = ("codex", "claude")
+# The only place that says which tool is tried first; one that is not installed, is full or fails gives way to the next.
+RESEARCH_ORDER = ("antigravity", "claude", "codex")
+READER_ORDER = ("claude", "codex", "antigravity")
 CLAUDE_MODEL = "sonnet"
+AGY_MODEL = "gemini-helium-high"  # Every Antigravity plan has it.
 # In a folder of its own Codex may write there and nowhere else, not even in the shared temporary folder. The user's
 # connectors, plugins, screen, command permissions and secret environment variables stay out.
 CODEX_FOLDER = ("--ignore-rules", *(part for option in (
     "features.apps=false", "features.plugins=false", "features.browser_use=false", "features.computer_use=false",
     "shell_environment_policy.ignore_default_excludes=false", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
     "sandbox_workspace_write.exclude_slash_tmp=true") for part in ("-c", option)))
+# A session that only reads needs its commands kept in the sandbox too: an "allow" rule of the user runs one outside it.
+# Codex itself leaves out names with KEY, SECRET or TOKEN when asked; PASSWORD is not on its list.
+CODEX_READ = ("--ignore-rules", "-c", "shell_environment_policy.ignore_default_excludes=false",
+              "-c", 'shell_environment_policy.exclude=["*PASSWORD*"]')
 CODEX_WEB = ("-c", 'web_search="cached"', "-c", "sandbox_workspace_write.network_access=true")
 CODEX_NO_WEB = ("-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false")
 CLAUDE_SYSTEM = ("You are an independent reviewer in a fresh read-only session. Read the project files you need with "
@@ -30,7 +40,7 @@ class TimedOut(ValueError):
     """The session was cut off by its time limit; the same request would be cut off again."""
 
 
-# Commands, connected apps and everything else that acts outside the prompt. Codex refuses a flag it does not know.
+# Commands first, then connected apps and everything else that acts outside the prompt. Codex refuses a flag it does not know.
 CODEX_TOOLS = ("shell_tool", "apps", "plugins", "view_image", "multi_agent", "image_generation", "computer_use", "browser_use",
                "browser_use_external", "in_app_browser")
 
@@ -38,7 +48,8 @@ CODEX_TOOLS = ("shell_tool", "apps", "plugins", "view_image", "multi_agent", "im
 def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=None, web=False, tools=True):
     """Fresh approved read-only session, or one that may write in the given folder; no prompt-size-derived deadline.
 
-    Without tools it has no command, web, app, browser or helper agent. Codex offers no switch for its file editing
+    Without tools it has no command, web, app, browser or helper agent. With tools="read" only its command tool stays,
+    because Codex reads files with it; the sandbox stays read-only. Codex offers no switch for its file editing
     tool; the read-only sandbox refuses the write."""
     with tempfile.TemporaryDirectory(prefix="engineering-review-") as own:
         base = Path(own)
@@ -53,9 +64,11 @@ def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=N
             argv.extend([*CODEX_FOLDER, *(CODEX_WEB if web else CODEX_NO_WEB)])
         if sys.platform == "win32":
             argv.extend(["-c", 'windows.sandbox="elevated"'])
-        if not tools:
+        if tools == "read":
+            argv.extend(CODEX_READ)
+        if tools is not True:
             argv.extend(["-c", 'web_search="disabled"'])
-            for name in CODEX_TOOLS:
+            for name in CODEX_TOOLS[1:] if tools == "read" else CODEX_TOOLS:
                 argv.extend(["-c", f"features.{name}=false"])
         argv.extend(["--sandbox", "workspace-write" if folder else "read-only", "--skip-git-repo-check",
                      "--output-schema", str(spec), "--output-last-message", str(result), "-"])
@@ -92,14 +105,16 @@ def review_notes(request, kind):
 
 def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL, system=CLAUDE_SYSTEM, project=None,
                 folder=None, tools="", allowed=()):
-    """Same contract as codex_call. Without a project or tools of its own the session has no tools at all."""
+    """Same contract as codex_call. Without a project or tools of its own the session has no tools at all.
+
+    Tools given together with a project replace the usual reading and web tools."""
     argv = [str(executable), "-p", "--model", model, "--restricted", "--strict-mcp-config",
-            "--disable-slash-commands", "--tools", "Read,Grep,Glob," + WEB_TOOLS if project else tools,
+            "--disable-slash-commands", "--tools", tools or ("Read,Grep,Glob," + WEB_TOOLS if project else ""),
             "--settings", '{"disableAllHooks":true}', "--system-prompt", system,
             "--output-format", "json", "--json-schema", json.dumps(schema)]
     if project:
         # Nobody can answer a permission question in this session.
-        argv.extend(["--allowedTools", WEB_TOOLS, "--add-dir", str(project)])
+        argv.extend([*(() if tools else ("--allowedTools", WEB_TOOLS)), "--add-dir", str(project)])
     if allowed:
         argv.extend(["--allowedTools", *allowed])
     with nullcontext(folder) if folder else tempfile.TemporaryDirectory(prefix="engineering-review-") as place:
@@ -113,4 +128,105 @@ def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL,
     data = json.loads(proc.stdout.decode("utf-8")).get("structured_output")
     if not isinstance(data, dict):
         raise ValueError("Invalid independent Claude response")
+    return data
+
+
+# Antigravity has no switch that leaves the user's own rules, hooks, skills and connectors out. They all lie in the home
+# folder, so the session gets an empty one; the sign-in is kept by the operating system and stays.
+AGY_AGENT = "engineering"
+AGY_TOOLS = ("finish", "search_web", "read_file", "write_file", "edit_file", "run_command")
+# Its rules have no word for searching the web; the tool list and the gate keep a reader from that.
+AGY_SECRET = ("KEY", "SECRET", "TOKEN", "PASSWORD")
+AGY_CLOSED = ("read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)")
+
+
+def agy_env(home):
+    """The empty home, without secrets and without what would tie the session to an Antigravity that is already running.
+
+    The sign-in needs none of these: the operating system keeps it."""
+    kept = {key: value for key, value in os.environ.items() if not key.upper().startswith(("ANTIGRAVITY_", "JETSKI_", "GEMINI_"))
+            and not any(word in key.upper() for word in AGY_SECRET)}
+    return {**kept, "HOME": str(home), "USERPROFILE": str(home), "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+
+
+def agy_refusal(call, folder, writes, commands):
+    """Why a tool call is refused; empty when it may run. Without a folder only the answer itself may."""
+    name, args = call["name"], call.get("args") or {}
+    if name == "finish":
+        return ""
+    if not folder:
+        return "Bu oturumda araç yok; cevabı finish ile ver."
+    if name in ("search_web", "manage_task"):  # The last one only follows the commands allowed here.
+        return ""
+    if name == "run_command":
+        known = any(re.fullmatch(pattern, args.get("CommandLine", "")) for pattern in commands)
+        return "" if known else "Yalnız yönergedeki komut, aynen o biçimde çalışır."
+    if name in ("read_file", "write_file", "edit_file"):
+        path = Path(os.path.normpath(args.get("Path", "")))
+        # Antigravity reads "~" and "file:" in its own way, so only a full path is judged. It is judged by its text first:
+        # resolving a network path already connects to that computer.
+        if path.is_relative_to(folder) and (path.resolve().is_relative_to(folder) if name == "read_file" else path.resolve() == folder / writes):
+            return ""
+        return f"Yalnız {folder.as_posix()} içi okunur ve yalnız {(folder / writes).as_posix()} yazılır; tam yol ver."
+    return "Bu oturumda bu araç yok."
+
+
+def agy_gate(folder, writes, commands):
+    """The hook of such a session. A question nobody can answer would end it; a refusal lets it go on.
+
+    It can only take away. Antigravity runs the call of a hook that breaks, so the file that starts this one refuses on every
+    error. Should the hook not start at all, Antigravity's own rules still stop commands and other folders, but not a write
+    inside the folder."""
+    reason = agy_refusal(json.loads(sys.stdin.buffer.read().decode("utf-8"))["toolCall"], folder and Path(folder), writes, commands)
+    print(json.dumps({"decision": "deny", "reason": reason} if reason else {"decision": "allow"}))
+
+
+def agy_home(home, system, folder, writes, commands):
+    config = home / ".gemini" / "config"
+    (config / "agents").mkdir(parents=True)
+    (home / ".gemini" / "antigravity-cli").mkdir()
+    (config / "agents" / (AGY_AGENT + ".md")).write_text(
+        f"---\nname: {AGY_AGENT}\ndescription: One isolated session.\nexcludeDefaultComponents: true\nsubagent: false\n"
+        f"tools: {json.dumps(AGY_TOOLS if folder else AGY_TOOLS[:1])}\n---\n\n{system}\n", encoding="utf-8")
+    settings = {"toolPermission": "request-review", "allowNonWorkspaceAccess": False}
+    if folder:
+        settings.update(trustedWorkspaces=[str(folder)], permissions={"allow": [f"command(regex:{pattern})" for pattern in commands]})
+    else:
+        settings["permissions"] = {"deny": list(AGY_CLOSED)}
+    refusal = json.dumps({"decision": "deny", "reason": "Motor bu çağrıya karar veremedi; çalışmadı."})
+    (config / "gate.py").write_text(
+        f"import sys\ntry:\n    sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n    import review_session\n"
+        f"    review_session.agy_gate({str(folder or '')!r}, {writes!r}, {list(commands)!r})\n"
+        f"except BaseException:\n    print({refusal!r})\n", encoding="utf-8")
+    # It runs beside this file. cmd keeps the quotes only when there is a single pair.
+    (config / "hooks.json").write_text(json.dumps({AGY_AGENT: {"PreToolUse": [{"matcher": "*", "hooks": [
+        {"type": "command", "command": f'"{sys.executable}" -B gate.py', "timeout": 30}]}]}}), encoding="utf-8")
+    (home / ".gemini" / "antigravity-cli" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
+def agy_call(executable, prompt, schema, *, timeout=None, model=AGY_MODEL, system=CLAUDE_SYSTEM, folder=None, writes="", commands=()):
+    """Same contract as codex_call. Without a folder the session has no tools at all.
+
+    With one it searches the web, reads that folder, writes the one named file and runs only the commands that match a pattern."""
+    folder = folder and Path(folder).resolve()
+    with tempfile.TemporaryDirectory(prefix="engineering-agy-", ignore_cleanup_errors=True) as own:
+        home, empty = Path(own) / "home", Path(own) / "work"
+        empty.mkdir()
+        agy_home(home, system, folder, writes, commands)
+        spec = home / "schema.json"
+        spec.write_text(json.dumps(schema), encoding="utf-8")
+        argv = [str(executable), "--no-server", "--agent", AGY_AGENT, "--model", model, "--mode", "accept-edits",
+                "--disable-slash-commands", "--json-schema", str(spec), "--input-format", "stream-json",
+                "--output-format", "stream-json"]
+        try:
+            proc = subprocess.run(argv, cwd=folder or empty, env=agy_env(home), capture_output=True, timeout=timeout, check=False,
+                                  input=(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n").encode("utf-8"))
+        except subprocess.TimeoutExpired:
+            raise TimedOut("Independent Antigravity session timed out; no verified evidence") from None
+    events = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.startswith("{")]
+    result = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
+    # A refused session may also end with SUCCESS, but then without the asked object.
+    data = result.get("structured_output") if isinstance(result, dict) and result.get("status") == "SUCCESS" else None
+    if proc.returncode or not isinstance(data, dict) or not data.keys() >= set(schema.get("required", ())):
+        raise ValueError(f"Independent Antigravity session failed or returned no evidence (exit {proc.returncode})")
     return data

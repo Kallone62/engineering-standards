@@ -12,7 +12,7 @@ from goal_roles import ORCHESTRATOR, heard
 from project_inputs import portable_decision_name
 from project_plan import decision_rows, path_in, read, read_json
 
-WAKE_SECONDS = 300
+WAKE_SECONDS = 600
 # The user reads no code: choices made in their place must be findable, not buried in a change list.
 RECORD = ("ne yaptın ve neden; sözleşmeden nerede ve neden ayrıldın; kullanıcının yerine neyi seçtin; neyi denemedin; "
           "sıradaki işin bilmesi gereken ne. Seni üründen değil motorun kendisinden gelen bir şey "
@@ -88,13 +88,15 @@ def message(repo, rows, state, wake):
     return "\n".join(text)
 
 
-def ask(agent, executable, text, timeout, system=SYSTEM):
-    """One short answer from a fresh session without tools, hooks or project files."""
+def ask(agent, executable, text, timeout, system=SYSTEM, *, project):
+    """One short answer from a fresh session without hooks. It may read the project, but nothing asks it to."""
     harness, model = agent
+    text += f"\n\nProje dosyaları okunabilir durumda: {project}"
     if harness == "codex":
         # The approved reviewer uses the same isolated read-only call.
-        return assurance.codex_call(executable, system + "\n\n" + text, SCHEMA, timeout=timeout)
-    return assurance.claude_call(executable, text, SCHEMA, timeout=timeout, model=model, system=system)
+        return assurance.codex_call(executable, system + "\n\n" + text, SCHEMA, timeout=timeout, tools="read")
+    return assurance.claude_call(executable, text, SCHEMA, timeout=timeout, model=model, system=system, project=project,
+                                 tools="Read,Grep,Glob")
 
 
 def with_notes(spec, state, key):
@@ -113,7 +115,8 @@ def consult(repo, rows, state, agent, executable, deadline):
     # An unreviewed job must not be described to the orchestrator as approved.
     told = {"system": UNREVIEWED_SYSTEM} if state["done"].get(wake["is"], {}).get("denetim") else {}
     try:
-        answer = ask(agent, executable, message(repo, rows, state, wake), min(WAKE_SECONDS, goal.time_left(deadline)), **told)
+        answer = ask(agent, executable, message(repo, rows, state, wake), min(WAKE_SECONDS, goal.time_left(deadline)),
+                     project=repo, **told)
         if (not isinstance(answer, dict) or answer.get("plan") not in ("surdur", "duzelt")
                 or not isinstance(answer.get("neden"), str) or not isinstance(answer.get("siradaki"), list)):
             raise ValueError("Orkestratör yanıtı eksik")

@@ -89,7 +89,7 @@ class RoleQuestions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(project_research, "decision_rows", return_value=[]), \
                 patch.object(project_research, "note_limit", return_value=False), patch("builtins.print"), \
                 patch.object(project_research, "session", return_value={"not": ""}) as session, self.assertRaises(ValueError):
-            project_research.gather(Path(folder), Path(folder), {}, {"claude": ""}, time.monotonic() + 60, None)
+            project_research.gather(Path(folder), Path(folder), {}, {"claude": ""}, time.monotonic() + 60, None, [])
         return session.call_args.args[2]
 
     def test_every_role_is_asked_its_own_questions_and_nobody_elses(self):
@@ -190,7 +190,7 @@ class Orchestrated(test_project.ProjectRun):
         state = self.install_plan(second=True)
         rows = registry(self.repo)["sira"]
         self.assertEqual([row["id"] for row in rows][:2], [PRODUCT, SECOND])
-        self.wake.side_effect = lambda agent, path, text, timeout: {
+        self.wake.side_effect = lambda agent, path, text, timeout, **_: {
             "plan": "surdur", "siradaki": ["uydurma", MIDDLE, SECOND], "neden": "Sıra belli."}
 
         def attempt(root, repo, native, deadline):
@@ -206,6 +206,7 @@ class Orchestrated(test_project.ProjectRun):
         self.assertIn("Boş özet için ayrı ileti seçtim.", texts[0])
         self.assertNotIn("Ürün özet göstersin.", texts[0])
         self.assertEqual(self.wake.call_args.args[0], ("codex", "gpt-6.3-astra"))
+        self.assertEqual({call.kwargs["project"] for call in self.wake.call_args_list}, {self.repo})
         answers = snapshot(self.repo, load(self.root, self.repo))["orkestrator_kararlari"]
         self.assertEqual([(row["is"], row["siradaki"]) for row in answers][0], (PRODUCT, [MIDDLE, SECOND]))
 
@@ -218,7 +219,7 @@ class Orchestrated(test_project.ProjectRun):
 
     def test_reviewer_question_goes_to_the_orchestrator_and_not_to_the_worker(self):
         state, plans = self.install_plan(), []
-        self.wake.side_effect = lambda agent, path, text, timeout: {
+        self.wake.side_effect = lambda agent, path, text, timeout, **_: {
             "plan": "duzelt" if ASK in text else "surdur", "siradaki": [], "neden": "Karar başka."}
 
         def attempt(root, repo, native, deadline):
@@ -260,18 +261,29 @@ class Orchestrated(test_project.ProjectRun):
             answer = project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x",
                                                   goal.time.monotonic() + 9)
             self.assertEqual(answer["plan"], plan)
+        state["uyanis"] = {"is": PRODUCT, "sorular": []}
+        project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9000)
+        self.assertEqual(self.wake.call_args.args[3], 600)
 
-    def test_wake_up_runs_without_tools_hooks_or_project_files(self):
+    def test_wake_up_may_read_the_project_but_not_write_run_or_browse(self):
         self.doCleanups()  # Use the real call instead of the shared stand-in.
         answer = {"plan": "surdur", "siradaki": [], "neden": "x"}
         done = subprocess.CompletedProcess([], 0, json.dumps({"structured_output": answer}).encode(), b"")
         with patch.object(project_orchestrator.subprocess, "run", return_value=done) as run:
-            self.assertEqual(project_orchestrator.ask(("claude", "opus"), "claude", "Plan", 5), answer)
+            self.assertEqual(project_orchestrator.ask(("claude", "opus"), "claude", "Plan", 5, project=self.repo), answer)
         argv = run.call_args.args[0]
-        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(argv[argv.index("--add-dir") + 1], str(self.repo))
+        self.assertNotIn("--allowedTools", argv)
+        self.assertLessEqual({"--restricted", "--strict-mcp-config", "--disable-slash-commands"}, set(argv))
         self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"disableAllHooks": True})
         self.assertNotIn("Plan", argv)
         self.assertFalse(Path(run.call_args.kwargs["cwd"]).is_relative_to(self.repo))
+        # It is told that the files can be read; nothing makes looking at them its task.
+        said = f"Plan\n\nProje dosyaları okunabilir durumda: {self.repo}"
+        self.assertEqual(run.call_args.kwargs["input"].decode(), said)
+        self.assertNotIn("proje dosya", project_orchestrator.SYSTEM.casefold())
         with patch.object(project_orchestrator.assurance, "codex_call", return_value=answer) as call:
-            self.assertEqual(project_orchestrator.ask(("codex", "m"), "codex", "Plan", 5), answer)
-        self.assertTrue(call.call_args.args[1].endswith("Plan"))
+            self.assertEqual(project_orchestrator.ask(("codex", "m"), "codex", "Plan", 5, project=self.repo), answer)
+        self.assertEqual(call.call_args.args[1], project_orchestrator.SYSTEM + "\n\n" + said)
+        self.assertEqual(call.call_args.kwargs, {"timeout": 5, "tools": "read"})

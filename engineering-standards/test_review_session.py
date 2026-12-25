@@ -1,6 +1,7 @@
 """The Claude review session: read-only, confined to the project, and never a partial answer."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ import assurance
 import review_session
 
 SCHEMA = assurance.string_schema(["fixture"])
+REAL_RUN = subprocess.run
 
 
 def reply(value, code=0):
@@ -41,6 +43,13 @@ class ClaudeSession(unittest.TestCase):
         self.assertEqual(self.run_call.kwargs["timeout"], 9)
         self.assertNotEqual(self.run_call.kwargs["cwd"], Path("/proje"))
 
+    def test_tools_given_with_a_project_leave_the_web_out(self):
+        self.call(reply({"structured_output": {"fixture": "pass"}}), project="/proje", tools="Read,Grep,Glob")
+        argv = self.run_call.args[0]
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
+        self.assertEqual(argv[argv.index("--add-dir") + 1], "/proje")
+        self.assertNotIn("--allowedTools", argv)
+
     def test_no_project_means_no_tools(self):
         self.call(reply({"structured_output": {"fixture": "pass"}}))
         argv = self.run_call.args[0]
@@ -57,15 +66,20 @@ class ClaudeSession(unittest.TestCase):
 
 
 class CodexSession(unittest.TestCase):
-    def test_only_a_call_without_tools_closes_the_commands_and_the_web(self):
+    def test_only_a_call_without_tools_closes_the_commands_and_only_the_approved_one_keeps_the_web(self):
         def answer(argv, **_):
             Path(argv[argv.index("--output-last-message") + 1]).write_text('{"fixture": "pass"}', encoding="utf-8")
             return subprocess.CompletedProcess(argv, 0, b"", b"")
-        for tools in (True, False):
+        for tools in (True, "read", False):
             with patch.object(review_session.subprocess, "run", side_effect=answer) as run:
                 review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA, tools=tools)
             for closed in ('web_search="disabled"', *(f"features.{name}=false" for name in review_session.CODEX_TOOLS)):
-                self.assertEqual(closed in run.call_args.args[0], not tools)
+                expected = tools != "read" if closed == "features.shell_tool=false" else True
+                self.assertEqual(closed in run.call_args.args[0], tools is not True and expected)
+            # The user's own "allow" rules would run a command outside the sandbox, and it needs no secret variables.
+            for kept_out in ("--ignore-rules", "shell_environment_policy.ignore_default_excludes=false",
+                             'shell_environment_policy.exclude=["*PASSWORD*"]'):
+                self.assertEqual(kept_out in run.call_args.args[0], tools == "read")
             self.assertIn("read-only", run.call_args.args[0])
         self.assertLessEqual({"shell_tool", "apps", "browser_use", "computer_use", "multi_agent"}, set(review_session.CODEX_TOOLS))
 
@@ -75,6 +89,136 @@ class CodexSession(unittest.TestCase):
             with patch.object(review_session.subprocess, "run", side_effect=[answer]), self.assertRaises(ValueError) as caught:
                 review_session.codex_call(Path("codex"), "İnceleme isteği", SCHEMA)
             self.assertEqual(isinstance(caught.exception, review_session.TimedOut), cut)
+
+
+class AntigravitySession(unittest.TestCase):
+    """The user's own rules, hooks, skills and connectors all lie in the home folder; the session gets another one."""
+
+    def call(self, stdout=b'{"event":"result","result":{"status":"SUCCESS","structured_output":{"fixture":"pass"}}}\n', code=0, **options):
+        def run(argv, **given):
+            self.argv, self.given, home = argv, given, Path(given["env"]["USERPROFILE"])
+            self.files = {path.relative_to(home).as_posix(): path.read_text(encoding="utf-8") for path in home.rglob("*") if path.is_file()}
+            self.settings = json.loads(self.files[".gemini/antigravity-cli/settings.json"])
+            self.check(home)
+            if isinstance(stdout, Exception):
+                raise stdout
+            return subprocess.CompletedProcess(argv, code, stdout, b"")
+        with patch.dict(os.environ, {"ANTIGRAVITY_LS_ADDRESS": "x", "GEMINI_HOME": "x", "JETSKI_APP_DATA_DIR": "x", "OPENAI_API_KEY": "x",
+                                     "Github_Token": "x", "DB_PASSWORD": "x", "CLIENT_SECRET_ID": "x", "ZARARSIZ": "x"}), \
+                patch.object(review_session.subprocess, "run", side_effect=run):
+            return review_session.agy_call(Path("agy"), "İnceleme isteği", SCHEMA, system="Yönerge", **options)
+
+    def check(self, home):
+        pass
+
+    def option(self, name):
+        return self.argv[self.argv.index(name) + 1]
+
+    def test_the_command_carries_the_isolation(self):
+        self.assertEqual(self.call(timeout=9, model="m"), {"fixture": "pass"})
+        self.assertLessEqual({"--no-server", "--disable-slash-commands"}, set(self.argv))
+        self.assertEqual([self.option(name) for name in ("--agent", "--mode", "--model")], ["engineering", "accept-edits", "m"])
+        self.assertFalse({"--dangerously-skip-permissions", "--continue", "--add-dir"} & set(self.argv))
+        env = self.given["env"]
+        self.assertEqual((env["HOME"], env["AGY_CLI_DISABLE_AUTO_UPDATE"]), (env["USERPROFILE"], "true"))
+        self.assertNotEqual(Path(env["HOME"]), Path.home())
+        self.assertFalse([name for name in env if name.upper().startswith(("ANTIGRAVITY_", "JETSKI_", "GEMINI_"))])
+        self.assertFalse([name for name in env if any(word in name.upper() for word in ("KEY", "SECRET", "TOKEN", "PASSWORD"))])
+        self.assertEqual({name.upper(): value for name, value in env.items()}["ZARARSIZ"], "x")
+        self.assertEqual((self.settings["toolPermission"], self.settings["allowNonWorkspaceAccess"]), ("request-review", False))
+        self.assertNotIn("İnceleme isteği", self.argv)
+        self.assertEqual(json.loads(self.given["input"])["message"]["content"], "İnceleme isteği")
+        self.assertEqual((self.given["timeout"], json.loads(self.files["schema.json"])), (9, SCHEMA))
+        self.assertFalse(Path(env["HOME"]).exists())  # Nothing of the session stays behind.
+
+    def gate(self, home, sent):
+        hook, = json.loads((home / ".gemini/config/hooks.json").read_text(encoding="utf-8"))["engineering"]["PreToolUse"]
+        self.assertEqual((hook["matcher"], hook["hooks"][0]["timeout"]), ("*", 30))
+        done = REAL_RUN(hook["hooks"][0]["command"], shell=True, cwd=home / ".gemini/config", capture_output=True, input=sent)
+        self.assertEqual(done.returncode, 0)
+        return json.loads(done.stdout)["decision"]
+
+    def test_without_a_folder_there_are_no_tools(self):
+        said = {}
+
+        def check(home):
+            for name in ("finish", "search_web", "manage_task", "read_file", "run_command"):
+                said[name] = self.gate(home, json.dumps({"toolCall": {"name": name, "args": {}}}).encode())
+        self.check = check
+        self.call()
+        self.assertEqual(said.pop("finish"), "allow")
+        self.assertEqual(set(said.values()), {"deny"})
+        agent = self.files[".gemini/config/agents/engineering.md"]
+        self.assertIn('excludeDefaultComponents: true\nsubagent: false\ntools: ["finish"]\n---\n\nYönerge', agent)
+        self.assertEqual(set(self.settings["permissions"]["deny"]), {name + "(*)" for name in (
+            "read_file", "write_file", "command", "read_url", "execute_url", "mcp")})
+        self.assertNotIn("allow", self.settings["permissions"])
+        self.assertEqual(list(Path(self.given["cwd"]).parts)[-1], "work")
+
+    def test_with_a_folder_every_tool_call_passes_the_gate(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        said = {}
+
+        def check(home):
+            for name, args in (("read_file", {"Path": str(folder / "a.md")}), ("read_file", {"Path": str(folder.parent / "a.md")}),
+                               ("run_command", {"CommandLine": "indir a"}), ("run_command", {"CommandLine": "indir a; whoami"})):
+                said[name, *args.values()] = self.gate(home, json.dumps({"toolCall": {"name": name, "args": args}}).encode())
+            # Antigravity runs the call of a hook that breaks, so whatever the gate cannot judge must be a refusal.
+            for sent in (b"{}", b"metin", b"", b"\xff", b"\xef\xbb\xbf" + json.dumps({"toolCall": {"name": "finish"}}).encode(), b'{"toolCall":null}',
+                         b'{"toolCall":{"name":"read_file","args":{"Path":1}}}', b'{"toolCall":{"name":"run_command","args":{"CommandLine":null}}}'):
+                self.assertEqual(self.gate(home, sent), "deny", sent)
+            gate = home / ".gemini/config/gate.py"
+            gate.write_text(gate.read_text(encoding="utf-8").replace("import review_session", "import yokboyle"), encoding="utf-8")
+            self.assertEqual(self.gate(home, b'{"toolCall":{"name":"finish"}}'), "deny")
+        self.check = check
+        self.call(folder=folder, writes="harita.md", commands=["indir [a-z]"])
+        self.assertEqual(list(said.values()), ["allow", "deny", "allow", "deny"])
+        self.assertEqual(self.settings["permissions"], {"allow": ["command(regex:indir [a-z])"]})
+        self.assertEqual((self.settings["trustedWorkspaces"], self.settings["allowNonWorkspaceAccess"], self.settings["toolPermission"]),
+                         ([str(folder)], False, "request-review"))
+        self.assertIn('tools: ["finish", "search_web", "read_file", "write_file", "edit_file", "run_command"]\n',
+                      self.files[".gemini/config/agents/engineering.md"])
+        self.assertEqual(self.given["cwd"], folder)
+
+    def test_the_gate_keeps_the_files_to_the_folder_and_writes_to_the_one_file(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        refused = lambda name, path: bool(review_session.agy_refusal({"name": name, "args": {"Path": path}}, folder, "h/m.md", []))
+        inside, outside = (folder / "x/a.py").as_posix(), (folder / "../a.py").as_posix()
+        for name, path, expected in (("read_file", inside, False), ("read_file", outside, True), ("read_file", "~/a", True),
+                                     ("read_file", "file:///" + inside, True), ("read_file", "a.py", True), ("read_file", "", True),
+                                     ("write_file", (folder / "h/m.md").as_posix(), False), ("edit_file", (folder / "h/m.md").as_posix(), False),
+                                     ("write_file", inside, True), ("edit_file", outside, True), ("invoke_subagent", inside, True),
+                                     ("read_url_content", inside, True), ("search_web", "", False), ("finish", "", False)):
+            with self.subTest(name=name, path=path):
+                self.assertEqual(refused(name, path), expected)
+
+    def test_a_path_elsewhere_is_refused_without_touching_the_disk_or_the_network(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        inside = str(folder / "a.py")
+        with patch.object(Path, "resolve", side_effect=AssertionError("yola bakıldı")):
+            for path in ("//192.0.2.9/p/a", r"\\192.0.2.9\p\a", r"\\?\UNC\192.0.2.9\p\a", r"\\.\UNC\192.0.2.9\p\a", "//?/UNC/192.0.2.9/p/a",
+                         r"\\.\PhysicalDrive0", "\\\\?\\" + inside, r"\\localhost\C$\a", str(folder.parent / "a")):
+                for name in ("read_file", "write_file", "edit_file"):
+                    self.assertTrue(review_session.agy_refusal({"name": name, "args": {"Path": path}}, folder, "a.py", []), path)
+
+    def test_a_map_that_is_a_link_is_not_written(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        call = {"name": "write_file", "args": {"Path": str(folder / "h.md")}}
+        self.assertFalse(review_session.agy_refusal(call, folder, "h.md", []))
+        real = Path.resolve
+        with patch.object(Path, "resolve", lambda path, *rest: folder.parent / "disari.md" if path.name == "h.md" else real(path, *rest)):
+            self.assertTrue(review_session.agy_refusal(call, folder, "h.md", []))
+
+    def test_a_failure_a_cut_or_an_empty_success_is_not_evidence(self):
+        for stdout, code in ((b'{"event":"result","result":{"status":"SUCCESS","response":""}}\n', 0), (b"", 0),
+                             (b'{"event":"result"}\n', 0), (b'{"event":"result","result":null}\n', 0), (b'{"event":"result","result":"x"}\n', 0), (b"{\n", 0),
+                             (b'{"event":"result","result":{"status":"SUCCESS","structured_output":{}}}\n', 0),
+                             (b'{"event":"result","result":{"status":"ERROR","structured_output":{"fixture":"pass"}}}\n', 0),
+                             (b'{"event":"result","result":{"status":"SUCCESS","structured_output":{"fixture":"pass"}}}\n', 1),
+                             (subprocess.TimeoutExpired(["agy"], 1), 0)):
+            with self.subTest(stdout=stdout, code=code), self.assertRaises(ValueError) as caught:
+                self.call(stdout, code)
+            self.assertEqual(isinstance(caught.exception, review_session.TimedOut), isinstance(stdout, Exception))
 
 
 class ClaudeReviewer(unittest.TestCase):
