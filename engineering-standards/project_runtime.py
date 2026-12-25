@@ -256,7 +256,8 @@ def snapshot(repo, state):
             "ayirt_edilemeyen_sozler": (state.get("soz_denetimi") or {}).get("ayirt_edilemeyen", []),
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
-            "hazirlama_dongusu": state.get("dongu"), "biten_donguler": state.get("donguler", []),
+            "hazirlama_dongusu": {**state["dongu"], "is": (state["dongu"]["is"] or {}).get("bulgular")} if state.get("dongu") else None,
+            "biten_donguler": state.get("donguler", []),
             "kalan_saniye": state["remaining_seconds"]}
 
 

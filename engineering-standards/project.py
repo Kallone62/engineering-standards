@@ -17,7 +17,7 @@ from hook_runtime import verify_runtime_module
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
                "project_angles", "project_angle_review", "project_words_review",
-               "project_loop_git", "project_loop_audit", "project_loop_work", "project_loops"):
+               "project_loop_git", "project_loop_outside", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
@@ -138,7 +138,7 @@ def run_loop(root, repo, state, args, started):
     print(project_loops.summary(state, ended))
     if any(row["durum"] == project_loops.ASKED for row in ended["bulgular"].values()):
         return OWNER_QUESTION
-    return CHECK_ERROR if ended["sonuc"] == "takildi" else 0
+    return CHECK_ERROR if ended["sonuc"] != "temiz" or project_loops.unmended(ended) else 0
 
 
 def execute(root, repo, args, started):

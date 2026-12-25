@@ -34,10 +34,10 @@ AUDIT = (
     "- kusur: ne yanlış ve gerçek kullanımda neye yol açar. Bunu ürünün kodunu bilmeyen kullanıcı da okuyabilir.\n"
     "- yer: dosya ve satır. kanit: orada ne gördüğün. Gizli bir değer bulursan değerini yazma, yalnız yerini söyle.\n"
     "- degisen: kusuru gidermek kullanıcının gördüğü görünüşü ya da davranışı değiştirecekse ne değişeceği (örneğin yeni bir "
-    "giriş adımı); değiştirmeyecekse boş. Dolu olan bulguyu işçi yapmaz, kullanıcıya sorulur.\n"
+    "giriş adımı) ya da .env gibi git'in tutmadığı bir dosyanın değişmesini gerektirecekse o; yoksa boş. Dolu olan bulguyu işçi yapmaz, kullanıcıya sorulur.\n"
     f"onceki: verilen 'giderildi_denen' listesindeki her kimlik için bir satır. Üründe kendin bak, işçinin sözünü kanıt sayma: "
-    f"kusur yoksa durum {FIXED}, duruyorsa {STILL}. İşçinin kaydı giderilmesinin görünüşü ya da davranışı değiştireceğini "
-    "söylüyorsa ve haklıysa degisen alanına ne değişeceğini yaz. Bu kusurları bulgular listesinde yineleme.\n"
+    f"kusur yoksa durum {FIXED}, duruyorsa {STILL}. İşçinin kaydı giderilmesinin görünüşü, davranışı ya da git'in tutmadığı "
+    "bir dosyayı değiştireceğini söylüyorsa ve haklıysa degisen alanına ne değişeceğini yaz. Bu kusurları bulgular listesinde yineleme.\n"
     "'bilinen' listesindekiler kullanıcıya soruldu ya da ürün bozulmadan giderilemedi; onları yazma. Kullanıcının kararları "
     "ve cevapladığı sorular 'kararlar' içindeki dosyalardadır; bilerek istediği bir şey kusur değildir."
     + heard(LOOP_AUDITOR))

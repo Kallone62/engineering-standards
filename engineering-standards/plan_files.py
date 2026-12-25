@@ -95,7 +95,8 @@ def files(repo, folder):
     return sorted(f"{folder}/{path.name}" for path in base.glob("*.md")) if base.is_dir() else []
 
 
-def question(name, key, labels, text, targets):
+def question(name, key, labels, text, targets, free=False):
+    """A question holds up its jobs. Only one that a finishing loop asked may say that it holds up none."""
     options = {}
     for item in bullets(text):
         choice, colon, result = item.partition(":")
@@ -104,7 +105,7 @@ def question(name, key, labels, text, targets):
     body = "\n".join(line for line in text.splitlines() if not re.match(r"[-*] ", line)).strip()
     if len(options) < 2 or not body:
         raise ValueError(f"{name}: soruyu yaz, ardından en az iki seçeneği '- ad: kullanıcının göreceği sonuç' biçiminde ver.")
-    return {"id": key, "hedefler": targets, "engelleyici": labels.get("engelleyici", "").replace("ı", "i") != "hayir", "soru": body, "secenekler": options,
+    return {"id": key, "hedefler": targets, "engelleyici": not (free and labels.get("engelleyici") == "hayir"), "soru": body, "secenekler": options,
             "yanit": labels.get("yanit")}
 
 
@@ -424,10 +425,11 @@ def build(repo, state):
             row["gosterim"] = "bakis-" + row["id"]
             later = [key for key in (*repairs, *rows, FINAL) if key not in before({**repairs, **rows}, row["id"])]
             asked.append(question(row["spec"], row["gosterim"], labels, text, later))
+    loops = {key for loop in (state.get("dongu"), *state.get("donguler", [])) if loop for key in loop["bulgular"]}
     for name in files(repo, QUESTIONS):
         labels, text = split(repo, name)
         targets = [item.strip() for item in labels.get("isler", "").split(",") if item.strip()]
-        asked.append(question(name, PurePosixPath(name).stem, labels, text, targets))
+        asked.append(question(name, PurePosixPath(name).stem, labels, text, targets, PurePosixPath(name).stem in loops))
     checks = []
     for item in bullets(plan.get("Kontroller", "")):
         found = re.match(r"([^`:]+):\s*`([^`]+)`\s*(\(\d+ sn\))?\s*$", item)
