@@ -1,0 +1,294 @@
+"""Finishing loops: prepare a product the owner already likes for real use, one subject at a time.
+
+Separate audits look at the whole product, each with one question. One worker corrects what they find, the audits look
+again, and the loop ends by itself when they find nothing. A finding whose correction would change what the owner sees or
+does goes to the owner. The loop lives in the project's own state, so the same command goes on where it stopped.
+"""
+import secrets
+
+import goal
+from owner_words import plain
+from plan_files import QUESTIONS, compile_plan
+from project_escalation import native_paths, pick_agent
+from project_inputs import write_json, write_once
+from project_loop_audit import FIXED, HARD, STILL, Halt, all_questions, audit, profile
+from project_loop_git import commit, commits, dirty, head, take_back
+from project_loop_work import failing, protected, screens, tools, work
+from project_orchestrator import record_path
+from project_plan import check, decision_rows, path_in, read_json, registry
+from project_policy import CHECKS, refresh_reviewer
+from project_runtime import approved_product_checks, load, ready_summary, store
+from review_session import KINDS
+
+OPEN, ASKED, UNFIXED = "acik", "soruldu", "duzeltilemedi"
+OWN = "@dongu"  # Commits of the loop itself; those of a correction carry the key of that correction.
+
+
+def refuse_open(state):
+    """Nothing else may change the product while a loop is open."""
+    if loop := state.get("dongu"):
+        raise ValueError(f"{loop['profil']} hazırlama döngüsü açık. Önce onu bitir: project.py loop {loop['profil']} --minutes <N>")
+
+
+def require_ready(root, repo, state):
+    try:
+        if state["last"]["status"] != "ready" or state["setup"] or state["jobs"]:
+            raise ValueError("açık tur ya da bitmemiş iş var")
+        ready_summary(repo, state)
+        active = goal.state_path(root, repo)
+        if active.exists() and goal.load(root, repo)["status"] not in goal.TERMINAL:
+            raise ValueError("başka bir Goal Engine hedefi açık")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"Hazırlama döngüsü yalnız bitmiş üründe başlar: {exc}. Önce project.py run ile ürünü bitir.") from exc
+
+
+class Loop:
+    def __init__(self, root, repo, state, deadline, confirm_idle):
+        self.root, self.repo, self.state, self.deadline, self.confirm_idle = root, repo, state, deadline, confirm_idle
+        self.harness, self.key, self.store = state["harness"], OWN, store
+        self.paths = native_paths(state, self.harness)
+
+    @property
+    def loop(self):
+        return self.state["dongu"]
+
+    def save(self):
+        store(self.root, self.repo, self.state)
+
+    def open(self, name):
+        require_ready(self.root, self.repo, self.state)
+        if changed := dirty(self.repo):
+            raise ValueError("Döngü başlamadan ürünün bugünkü hâli commit edilmiş olmalı. Commit edilmemiş: " + ", ".join(sorted(changed)[:20]))
+        head(self.repo)
+        if (tool := pick_agent(self.repo, self.state, OWN, HARD, self.harness)[0]) not in KINDS:
+            raise ValueError(f"Hazırlama döngüsünün denetçisi {' veya '.join(KINDS)} ile çalışır; proje {tool} ile yürüyor.")
+        self.renew_reviewer()
+        approved_product_checks(self.root, self.repo)
+        tools(screens(self.repo))  # A screen nobody can open is found out now, not after the first correction.
+        if broken := failing(self.root, self.repo):
+            raise ValueError("Ürün döngü başlamadan da kontrollerden geçmiyor: " + "; ".join(broken))
+        self.state["dongu"] = {
+            "profil": name, "no": len(self.state.get("donguler", [])) + 1, "baslangic": head(self.repo), "tur": 1, "asama": "denetim",
+            "sorular": None, "cevaplar": {}, "bulgular": {}, "gruplar": [], "sayac": 0, "tutulan": False, "is": None,
+            "birakilan": None, "yabanci": []}
+        self.save()
+
+    def check_tree(self):
+        """What changed since the loop stopped is not the worker's, and must not be taken for it."""
+        now, left = dirty(self.repo), self.loop["birakilan"]
+        if not self.loop["is"]:
+            left = {}
+        elif left is None:  # The engine itself was cut off, so it cannot tell.
+            if now and not self.confirm_idle:
+                raise ValueError("Döngü yarıda kesildi. Şu dosyalardaki değişiklik işçinin sayılacak ve düzeltme tutmazsa geri "
+                                 f"alınacak: {', '.join(sorted(now)[:20])}. Seninki varsa önce onu commit et; sonra önceki süreçlerin "
+                                 "durduğunu doğrulayıp --confirm-idle ile sürdür.")
+            return
+        if strange := sorted(name for name in {**now, **left} if now.get(name, "") != left.get(name, "")):
+            raise ValueError("Döngü durduktan sonra döngü dışında değişen dosya var; commit et ya da eski hâline getir: "
+                             + ", ".join(strange[:20]))
+
+    def renew_reviewer(self):
+        """An updated tool changes the approved reviewer; that is no part of any correction."""
+        refresh_reviewer(self.root, self.repo, self.state, {"action": "loop", "harness": self.harness, "id": secrets.token_hex(16)},
+                         store, self.confirm_idle)
+        if CHECKS in dirty(self.repo):
+            commit(self.repo, OWN, "Bağımsız inceleyici yenilendi", only=[CHECKS])
+
+    def require_clean(self):
+        if changed := dirty(self.repo):
+            raise ValueError("Döngü sürerken döngü dışında değişen dosya var; commit et ya da eski hâline getir: "
+                             + ", ".join(sorted(changed)[:20]))
+
+    def go(self, chosen):
+        """Audit, correct, audit again; returns how it ended."""
+        loop = self.loop
+        while True:
+            if loop["asama"] == "denetim":
+                self.look_at_all(chosen)
+                rows = self.settle()
+                if not rows:
+                    return "temiz"
+                if any(row["gorulme"] >= goal.STALL_LIMIT for row in rows):
+                    return "takildi"
+                loop.update(asama="duzeltme", gruplar=[[row["id"] for row in rows]], cevaplar={}, tutulan=False)
+                self.save()
+            while loop["gruplar"]:
+                self.correct()
+            if not loop["tutulan"]:
+                return "kalan"  # Nothing changed, so the audits would see the same product again.
+            loop.update(asama="denetim", tur=loop["tur"] + 1)
+            self.save()
+
+    def look_at_all(self, chosen):
+        loop, found = self.loop, self.loop["bulgular"].values()
+        if loop["sorular"] is None:
+            print("Bu ürüne özel sorular çıkarılıyor.", flush=True)
+            loop["sorular"] = all_questions(self, chosen)
+            self.save()
+        known = [{"kusur": row["kusur"], "durum": row["durum"]} for past in self.state.get("donguler", [])
+                 for row in past["bulgular"].values() if row["durum"] == ASKED]
+        known += [{"kusur": row["kusur"], "durum": row["durum"]} for row in found if row["durum"] in (ASKED, UNFIXED)]
+        papers = [*(row["path"] for row in decision_rows(self.repo)), self.state["paths"]["sorular"]]
+        for number, question in enumerate(loop["sorular"], 1):
+            if question not in loop["cevaplar"]:
+                print(f"Tur {loop['tur']}, denetim {number}/{len(loop['sorular'])}: {question}", flush=True)
+                fixed = [{key: row[key] for key in ("id", "kusur", "yer", "kayit")} for row in found
+                         if row["soru"] == question and row["durum"] == FIXED]
+                loop["cevaplar"][question] = audit(self, question, fixed, known, papers)
+                self.save()
+
+    def settle(self):
+        """Take the answers of a round together; what would change the product goes to the owner, the rest is returned."""
+        loop, asked = self.loop, []
+
+        def found(row, said):
+            row.update(durum=ASKED if said["degisen"] else OPEN, degisen=said["degisen"], kanit=said["kanit"])
+            if row["tur"] != loop["tur"]:
+                row.update(tur=loop["tur"], gorulme=row["gorulme"] + 1)
+            if said["degisen"]:
+                asked.append(row)
+
+        for question in loop["sorular"]:
+            answer = loop["cevaplar"][question]
+            for said in answer["onceki"]:
+                if said["durum"] == STILL and loop["bulgular"][said["id"]]["durum"] == FIXED:
+                    found(loop["bulgular"][said["id"]], said)
+            for said in answer["bulgular"]:
+                row = next((row for row in loop["bulgular"].values() if plain(row["kusur"]) == plain(said["kusur"])), None)
+                if row is None:
+                    name = f"{loop['profil']}-{loop['no']}-{len(loop['bulgular']) + 1}"
+                    row = loop["bulgular"][name] = {"id": name, "soru": question, "kusur": said["kusur"], "yer": said["yer"],
+                                                    "neden": "", "kayit": "", "tur": loop["tur"], "gorulme": 1}
+                elif row["durum"] != FIXED:
+                    continue
+                found(row, said)
+        if asked:
+            self.ask_owner(asked)
+        return [row for row in loop["bulgular"].values() if row["durum"] == OPEN]
+
+    def ask_owner(self, rows):
+        """Put the questions where the project keeps the owner's questions; they hold up no job."""
+        self.require_clean()
+        record, place = registry(self.repo), self.state["paths"]["sorular"]
+        filed = record.get("plan_ozeti") is not None  # A plan written as files keeps its questions as files too.
+        entries = read_json(self.repo, place)
+        for row in rows:
+            text = (f"{row['kusur']} Düzeltmek ürünü değiştirir, bu yüzden hazırlama döngüsü dokunmadı. Yapılsın dersen isteğini "
+                    "project.py revise --feedback-text ile yaz.")
+            options = {"Yapılsın": row["degisen"], "Kalsın": "Ürün bugünkü gibi kalır, kusur sürer."}
+            if filed and not path_in(self.repo, f"{QUESTIONS}/{row['id']}.md").exists():
+                write_once(self.repo, f"{QUESTIONS}/{row['id']}.md", "---\nengelleyici: hayir\n---\n" + text.lstrip("-* ") + "\n\n"
+                           + "".join(f"- {name}: {result}\n" for name, result in options.items()))
+            elif not filed and row["id"] not in [entry["id"] for entry in entries]:
+                entries.append({"id": row["id"], "hedefler": [], "engelleyici": False, "soru": text, "secenekler": options, "yanit": None})
+        if filed:
+            compile_plan(self.repo, self.state)
+        else:
+            write_json(self.repo, place, entries)
+        check(self.repo, state=self.state)
+        commit(self.repo, OWN, "Hazırlama döngüsünün kullanıcıya soruları: " + ", ".join(row["id"] for row in rows))
+
+    def correct(self):
+        """One group of findings through the worker. What breaks the product is taken back, then tried one by one."""
+        loop = self.loop
+        if not loop["is"]:
+            self.require_clean()
+            loop["sayac"] += 1
+            loop.update(birakilan=None, **{"is": {
+                "anahtar": f"{OWN}-{loop['profil']}-{loop['no']}-{loop['sayac']}", "bulgular": loop["gruplar"][0], "bas": head(self.repo),
+                "korunan": protected(self.repo)}})
+            self.save()
+        job = loop["is"]
+        key, rows = job["anahtar"], [loop["bulgular"][name] for name in job["bulgular"]]
+        names = ", ".join(job["bulgular"])
+        print("Düzeltiliyor:", names, flush=True)
+        native, reason = work(self, key, rows)
+        now = protected(self.repo)
+        if touched := [name for name in {**job["korunan"], **now} if job["korunan"].get(name) != now.get(name)]:
+            reason = "Düzeltme projenin kendi kayıtlarını değiştirdi: " + ", ".join(touched)
+        if reason:
+            commit(self.repo, key, f"Hazırlama döngüsü denemesi, geri alınacak: {names}")
+            others = commits(self.repo, key, job["bas"])[1]
+            take_back(self.repo, key, job["bas"])
+            if broken := failing(self.root, self.repo):
+                raise ValueError(f"{names} geri alındı ama ürün hâlâ kontrollerden geçmiyor: {'; '.join(broken)}")
+            for row in rows:
+                row.update(neden=reason, **({"durum": UNFIXED} if len(rows) == 1 else {}))
+            loop["gruplar"][:1] = [[name] for name in job["bulgular"]] if len(rows) > 1 else []
+            print("Geri alındı:", names, "-", reason, flush=True)
+        else:
+            commit(self.repo, key, f"Hazırlama döngüsü: {names} giderildi")
+            others = commits(self.repo, key, job["bas"])[1]
+            for row in rows:
+                row.update(durum=FIXED, neden="", kayit=record_path(self.state["paths"], key.lstrip("@")))
+            loop["tutulan"] = True
+            loop["gruplar"].pop(0)
+        loop["yabanci"] += others
+        if native["status"] not in goal.TERMINAL:
+            native["status"] = "abandoned"
+            goal.store(self.root, self.repo, native)
+        self.state["jobs"].pop(key)
+        loop["is"] = None
+        self.save()
+
+    def close(self, result):
+        loop = {key: value for key, value in self.loop.items() if key not in ("cevaplar", "gruplar", "is", "birakilan")}
+        self.state["donguler"] = [*self.state.get("donguler", []), {**loop, "sonuc": result, "bitis": head(self.repo)}]
+        self.state["dongu"] = None
+        self.save()
+        return self.state["donguler"][-1]
+
+
+ENDS = {"temiz": "Denetimlerde düzeltilecek bulgu kalmadı.",
+        "kalan": "Kalan bulgular ürünü bozmadan düzeltilemediği için döngü bitti.",
+        "takildi": f"Aynı bulgu {goal.STALL_LIMIT} denetimde de çıktığı için döngü durdu; aynı düzeltmeyi yinelemenin yararı yok."}
+
+
+def summary(state, loop):
+    rows = [*loop["bulgular"].values()]
+    lines = [f"Hazırlama döngüsü bitti: {loop['profil']}. {ENDS[loop['sonuc']]}",
+             f"{len(loop['sorular'])} ayrı soru, {loop['tur']} tur, {len(rows)} bulgu."]
+    for status, title in ((FIXED, "Düzeltilen"), (ASKED, "Sana sorulan"), (UNFIXED, "Ürünü bozmadan düzeltemediğim"),
+                          (OPEN, "Açık kalan")):
+        part = [row for row in rows if row["durum"] == status]
+        if part:
+            extra = {ASKED: "degisen", UNFIXED: "neden"}.get(status)
+            lines += ["", title, *(f"- {row['id']}: {row['kusur']}" + (f" ({row[extra]})" if extra else "") for row in part)]
+    if any(row["durum"] == ASKED for row in rows):
+        lines += ["", f"Sorular {state['paths']['sorular']} kaydında. Yapılmasını istediğini project.py revise --feedback-text ile yaz."]
+    if loop["yabanci"]:
+        lines += ["", "Döngü sürerken başkasının yaptığı commit'lere dokunulmadı: " + ", ".join(sha[:12] for sha in loop["yabanci"])]
+    lines += ["", f"Döngüden önceki hâl: {loop['baslangic'][:12]}, şimdiki hâl: {loop['bitis'][:12]}."]
+    return "\n".join(lines)
+
+
+def start(root, repo, state, name, deadline, confirm_idle=False):
+    """Open the loop of a profile or go on with it. Returns the status, the reason, and the closed loop once it has ended."""
+    chosen = profile(name)
+    if state.get("dongu") and state["dongu"]["profil"] != name:
+        refuse_open(state)
+    if not state["harness"]:
+        require_ready(root, repo, state)
+    run = Loop(root, repo, state, deadline, confirm_idle)
+    opened = bool(state.get("dongu"))
+    if opened:
+        run.check_tree()
+    else:
+        run.open(name)
+    try:
+        if opened:
+            run.renew_reviewer()
+        run.loop["birakilan"] = None
+        run.save()
+        return "bitti", "", run.close(run.go(chosen))
+    except Halt as exc:
+        status, reason = exc.status, str(exc)
+    except goal.BudgetExhausted as exc:
+        status, reason = "budget_exhausted", str(exc)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        run.state = load(root, repo)  # The durable record, without a half-made change.
+        status, reason = "blocked", str(exc)
+    run.loop["birakilan"] = dirty(repo) if run.loop["is"] else None
+    run.save()
+    return status, reason, None

@@ -213,9 +213,9 @@ def run(action, root, source=SOURCE, approve_checks=False, global_home=None, hoo
     modules = ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                "methods", "method_admission", "review_findings", "review_session", "owner_words", "hook_config", "clean_session", "session_watch", "usage_limits", "write_guard", "friction", "decisions", "plan_files", "suite_paths", "project",
                "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-               "project_workers", "project_escalation", "project_orchestrator", "project_research", "project_review", "project_modules", "project_angles", "project_angle_review", "project_words_review", "goal_roles", "goal_worker", "workers")
+               "project_workers", "project_escalation", "project_orchestrator", "project_research", "project_review", "project_modules", "project_angles", "project_angle_review", "project_words_review", "project_loop_git", "project_loop_audit", "project_loop_work", "project_loops", "goal_roles", "goal_worker", "workers")
     assets = ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
-              "project-questions.md", "project-repair.md", "project-research.md", "project-understanding.md", "project-icm-license.txt", "worker_lanes.json",
+              "project-questions.md", "project-repair.md", "project-research.md", "project-understanding.md", "project-icm-license.txt", "worker_lanes.json", "loop-profiles.json",
               "model-astra.md", "model-opus.md", "model-sol.md", "model-sonnet.md", "model-ucretsiz.md")
     files = [(runtime_source / (name + ".py"), name + "_sha256") for name in modules]
     files.extend((runtime_source / name, name + "_sha256") for name in assets)

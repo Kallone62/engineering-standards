@@ -1,0 +1,362 @@
+"""Finishing loops with a real repository, real checks, and stand-ins for the auditor and the worker."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+from unittest.mock import patch
+
+import goal
+import goal_roles
+import project
+import project_loop_audit
+import project_loop_work
+import project_loops
+import project_orchestrator
+import plan_files
+import write_guard
+from project_loop_audit import AUDIT, AUDIT_SCHEMA, SCOUT, profile
+from project_loop_git import dirty
+from project_plan import QUEUE, check, questions, queue_rows, record_paths, registry
+from project_runtime import contracts, load, store
+import test_plan_files
+import test_project
+from test_project import DECISION, FINAL, QUESTIONS
+from test_project_roles import only_own_tests
+
+FIXED_QUESTIONS = ("Açık var mı?", "Sızıntı var mı?")
+OWN_QUESTION = "Özet başkasına görünür mü?"
+SOURCE = "src/İş 0.py"
+CHECK = "import pathlib, sys; sys.exit('BOZUK' in pathlib.Path('src/İş 0.py').read_text(encoding='utf-8'))"
+
+
+def finding(text, changes=""):
+    return {"kusur": text, "yer": SOURCE + ":1", "kanit": "satırda duruyor", "degisen": changes}
+
+
+@only_own_tests
+class Loops(test_project.ProjectRun):
+    def setUp(self):
+        super().setUp()
+        patch.object(goal.time, "sleep").start()
+        patch("usage_limits.full_until", return_value=0).start()  # The real one reads the logs of this computer.
+        patch.object(project_loop_work, "configured_checks", return_value=[
+            {"name": "ürün testi", "argv": [sys.executable, "-X", "utf8", "-c", CHECK]}]).start()
+        patch.object(project_loops, "profile", return_value={
+            "konu": "güvenlik", "sorular": list(FIXED_QUESTIONS), "urune_ozel": "Neresi?"}).start()
+        self.answers, self.audits, self.jobs = {}, [], []
+        self.work = lambda native, turn: self.fix("temiz\n")
+        self.wake.side_effect = self.audit
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=K", "-c", "user.email=k@localhost", "-c", "core.quotepath=false",
+                               *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout.strip()
+
+    def product(self):
+        """A finished product, committed by its owner."""
+        state = self.install_plan()
+        self.write(SOURCE, "ilk\n")
+        self.assertEqual(self.run_queue(state)["status"], "ready")
+        self.git("init", "--quiet")
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "Ürün")
+        self.calls.clear()
+
+    def fix(self, text):
+        self.write(SOURCE, text)
+
+    def audit(self, agent, executable, text, timeout, system, *, project, schema):
+        """The auditor's stand-in: each question answers its rounds one after the other, then finds nothing."""
+        sent = json.loads(text)
+        self.assertEqual(project, self.repo)
+        if system == SCOUT:
+            self.audits.append("kâşif")
+            return {"sorular": [OWN_QUESTION, FIXED_QUESTIONS[0].upper()]}  # The second one is asked already.
+        self.assertEqual((system, schema), (AUDIT, AUDIT_SCHEMA))
+        self.audits.append(sent["soru"])
+        self.sent = sent
+        rounds = self.answers.get(sent["soru"], [])
+        said = rounds.pop(0) if rounds else {}
+        if isinstance(said, Exception):
+            raise said
+        return {"bulgular": said.get("bulgular", []), "onceki": [
+            {"id": row["id"], "durum": said.get("onceki", "giderildi"), "kanit": "baktım", "degisen": ""}
+            for row in sent["giderildi_denen"]]}
+
+    def attempt(self, root, repo, native, deadline):
+        if native.get("role") != goal_roles.JOB or "urun_ayni" not in native["spec"]["acceptance_criteria"]:
+            return super().attempt(root, repo, native, deadline)
+        names = [key for key in native["spec"]["acceptance_criteria"] if key.startswith("guvenlik-")]
+        self.jobs.append(names)
+        self.native = native
+        self.work(names, len(native["history"]) + 1)
+        if broken := project_loop_work.failing(root, repo):
+            return {"status": "unverified", "version": self.version(repo), "failures": broken, "results": {},
+                    "failed_checks": [{"check_id": "a", "output_sha256": "b", "message": broken[0]}]}
+        return self.receipt(native)
+
+    def loop(self, name="guvenlik", *more):
+        args = project.parser().parse_args(["loop", name, "--minutes", "5", *more])
+        self.output = StringIO()
+        with patch.object(goal, "run_attempt", side_effect=self.attempt), redirect_stdout(self.output):
+            return project.execute(self.root, self.repo, args, time.monotonic())
+
+    def past(self):
+        return load(self.root, self.repo)["donguler"][-1]
+
+    def states(self):
+        return {name: row["durum"] for name, row in self.past()["bulgular"].items()}
+
+    def test_separate_audits_one_worker_and_an_end_when_they_find_nothing(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Anahtar açıkta")]}], OWN_QUESTION: [{"bulgular": [finding("Kapı açık")]}]}
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        every = [*FIXED_QUESTIONS, OWN_QUESTION]
+        self.assertEqual(self.audits, ["kâşif", *every, *every])
+        self.assertEqual(self.jobs, [["guvenlik-1-1", "guvenlik-1-2"]])
+        self.assertEqual((self.past()["sonuc"], self.past()["tur"]), ("temiz", 2))
+        self.assertEqual(set(self.states().values()), {"giderildi"})
+        for text in ("Hazırlama döngüsü bitti: guvenlik", "Düzeltilen", "Anahtar açıkta", "Kapı açık"):
+            self.assertIn(text, self.output.getvalue())
+        self.assertEqual(dirty(self.repo), {})
+        self.assertIn("Hazirlama-dongusu:", self.git("log", "-1", "--format=%B"))
+        state = load(self.root, self.repo)
+        self.assertEqual((state["dongu"], state["jobs"], state["last"]["status"]), (None, {}, "ready"))
+        self.audits.clear()
+        self.assertEqual(self.loop(), 0)  # Another loop may follow.
+
+    def test_the_worker_is_a_job_without_web_that_keeps_off_the_projects_records(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Anahtar açıkta")]}]}
+        self.loop()
+        self.assertEqual(self.native["role"], goal_roles.JOB)
+        self.assertTrue(self.native["review"])
+        self.assertNotIn("web", self.native["desk"]["araclar"])
+        self.assertIn("kayit", self.native["desk"])  # It also closes the web of Codex.
+        files = self.native["desk"]["dosyalar"]
+        self.assertLessEqual({QUEUE, DECISION, QUESTIONS}, set(files["baskasinin"]))
+        self.assertNotIn(SOURCE, files["baskasinin"])
+        with patch.dict(os.environ, goal_roles.environment(self.native)):
+            for name, refused in ((SOURCE, False), ("yeni.py", False), (DECISION, True), (QUEUE, True)):
+                payload = {"tool_name": "Write", "cwd": str(self.repo), "tool_input": {"file_path": str(self.repo / name)}}
+                self.assertEqual(bool(write_guard.decide("PreToolUse", payload, self.repo)), refused, name)
+
+    def test_what_changes_the_product_is_asked_and_the_rest_goes_on(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Giriş yok", "Açılışta şifre sorulur."), finding("Anahtar açıkta")]}]}
+        self.assertEqual(self.loop(), 2, self.output.getvalue())
+        self.assertEqual(self.jobs, [["guvenlik-1-2"]])
+        self.assertEqual(self.states(), {"guvenlik-1-1": "soruldu", "guvenlik-1-2": "giderildi"})
+        opened = questions(self.repo, queue_rows(self.repo)[0], record_paths(self.repo))
+        self.assertEqual(opened["guvenlik-1-1"]["secenekler"]["Yapılsın"], "Açılışta şifre sorulur.")
+        self.assertFalse(opened["guvenlik-1-1"]["engelleyici"])
+        self.assertIn("Sana sorulan", self.output.getvalue())
+        self.assertIn({"kusur": "Giriş yok", "durum": "soruldu"}, self.sent["bilinen"])
+        self.assertEqual(dirty(self.repo), {})
+        self.loop()  # The question holds up no other loop, which hears that it was asked.
+        self.assertIn({"kusur": "Giriş yok", "durum": "soruldu"}, self.sent["bilinen"])
+
+    def test_two_attempts_then_only_the_finding_that_breaks_the_product_is_taken_back(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü"), finding("İyi")]}]}
+
+        def work(names, turn):
+            if "guvenlik-1-1" in names:
+                self.fix("BOZUK\n")
+            else:
+                self.write("src/iyi.py", "iyi\n")
+        self.work = work
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        both, bad, good = ["guvenlik-1-1", "guvenlik-1-2"], ["guvenlik-1-1"], ["guvenlik-1-2"]
+        self.assertEqual(self.jobs, [*[both] * 3, *[bad] * 3, good])  # The correction and two attempts to mend it.
+        self.assertEqual(self.states(), {"guvenlik-1-1": "duzeltilemedi", "guvenlik-1-2": "giderildi"})
+        self.assertEqual((self.repo / SOURCE).read_text(encoding="utf-8"), "ilk\n")
+        self.assertTrue((self.repo / "src/iyi.py").is_file())
+        self.assertIn("Ürünü bozmadan düzeltemediğim", self.output.getvalue())
+        self.assertIn("ürün testi: exit 1", self.output.getvalue())
+        self.assertEqual(dirty(self.repo), {})
+
+    def test_a_product_mended_in_the_second_attempt_is_kept(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü")]}]}
+        self.work = lambda names, turn: self.fix("BOZUK\n" if turn < 3 else "düzgün\n")
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertEqual((len(self.jobs), self.states()), (3, {"guvenlik-1-1": "giderildi"}))
+
+    def test_a_correction_that_touches_the_projects_records_is_taken_back(self):
+        self.product()
+        before = (self.repo / DECISION).read_bytes()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü")]}]}
+        self.work = lambda names, turn: self.write(DECISION, "Başka karar\n")
+        self.loop()
+        self.assertEqual(self.past()["sonuc"], "kalan")
+        self.assertIn(DECISION, self.past()["bulgular"]["guvenlik-1-1"]["neden"])
+        self.assertEqual((self.repo / DECISION).read_text(encoding="utf-8").split(), before.decode("utf-8").split())
+
+    def test_the_same_finding_a_third_time_stops_the_loop(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("İnatçı")]}, {"onceki": "suruyor"}, {"bulgular": [finding(" inatçı ")]}]}
+        self.work = lambda names, turn: self.fix(f"deneme {len(self.jobs)}\n")
+        self.assertEqual(self.loop(), 1)
+        self.assertEqual((self.past()["sonuc"], len(self.jobs)), ("takildi", 2))
+        self.assertEqual(self.states(), {"guvenlik-1-1": "acik"})
+        self.assertIn("Açık kalan", self.output.getvalue())
+
+    def test_it_starts_only_on_a_finished_committed_product_that_passes_its_checks(self):
+        self.install_plan()
+        with self.assertRaisesRegex(ValueError, "yalnız bitmiş üründe"):
+            self.loop()
+        self.product()
+        self.write("kullanıcının.txt", "benim\n")
+        with self.assertRaisesRegex(ValueError, "Commit edilmemiş: kullanıcının.txt"):
+            self.loop()
+        self.fix("BOZUK\n")
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "Bozuk")
+        with self.assertRaisesRegex(ValueError, "döngü başlamadan da"):
+            self.loop()
+        state = load(self.root, self.repo)
+        state["setup"] = {"action": "revise"}
+        store(self.root, self.repo, state)
+        with self.assertRaisesRegex(ValueError, "açık tur"):
+            self.loop()
+        self.assertIsNone(load(self.root, self.repo).get("dongu"))
+        self.assertEqual(self.audits, [])
+
+    def test_a_cut_off_audit_goes_on_where_it_stopped_and_nothing_else_runs_meanwhile(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[1]: [ValueError("bağlantı koptu")]}
+        self.assertEqual(self.loop(), 1)
+        self.assertIn("bağlantı koptu", json.loads(self.output.getvalue().splitlines()[-1])["reason"])
+        with self.assertRaisesRegex(ValueError, "guvenlik hazırlama döngüsü açık"):
+            self.loop("temiz-kod")
+        for command in (["run", "--minutes", "1"], ["revise", "--feedback-text", "Başka."]):
+            with self.assertRaisesRegex(ValueError, "guvenlik hazırlama döngüsü açık"):
+                project.execute(self.root, self.repo, project.parser().parse_args(command), time.monotonic())
+        self.audits.clear()
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+        self.assertEqual(self.audits, [FIXED_QUESTIONS[1], OWN_QUESTION])
+
+    def cut_off(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü")]}]}
+
+        def work(names, turn):
+            self.fix("yarım\n")
+            raise goal.TurnInterrupted("kesildi")
+        self.work = work
+        self.assertEqual(self.loop(), 1)
+        self.work = lambda names, turn: self.fix("tamam\n")
+
+    def test_a_cut_off_correction_goes_on_with_the_workers_half_done_files(self):
+        self.cut_off()
+        self.assertEqual(self.loop("guvenlik", "--confirm-idle"), 0, self.output.getvalue())
+        self.assertEqual(self.states(), {"guvenlik-1-1": "giderildi"})
+        self.assertEqual(self.past()["yabanci"], [])
+
+    def test_the_owners_own_change_is_never_taken_for_the_workers(self):
+        self.cut_off()
+        self.write("not.txt", "kullanıcının\n")
+        with self.assertRaisesRegex(ValueError, "döngü dışında değişen dosya var.*not.txt"):
+            self.loop("guvenlik", "--confirm-idle")
+        self.git("add", "not.txt")
+        self.git("commit", "--quiet", "-m", "Kullanıcının notu", "--", "not.txt")
+        self.work = lambda names, turn: self.fix("BOZUK\n")
+        self.assertEqual(self.loop("guvenlik", "--confirm-idle"), 0, self.output.getvalue())
+        self.assertEqual(self.states(), {"guvenlik-1-1": "duzeltilemedi"})
+        self.assertEqual((self.repo / "not.txt").read_text(encoding="utf-8"), "kullanıcının\n")  # Its commit stays.
+        self.assertEqual(len(self.past()["yabanci"]), 1)
+        self.assertEqual((self.repo / SOURCE).read_text(encoding="utf-8"), "ilk\n")
+
+    def test_a_loop_cut_off_by_a_crash_asks_before_it_takes_the_files_as_the_workers(self):
+        self.cut_off()
+        state = load(self.root, self.repo)
+        state["dongu"]["birakilan"] = None
+        store(self.root, self.repo, state)
+        with self.assertRaisesRegex(ValueError, "işçinin sayılacak"):
+            self.loop()
+        self.assertEqual(self.loop("guvenlik", "--confirm-idle"), 0, self.output.getvalue())
+
+    def test_an_answer_that_skips_an_earlier_finding_is_no_clean_audit(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü")]}]}
+        whole = self.audit
+        self.wake.side_effect = lambda *args, **options: {**whole(*args, **options), "onceki": []}
+        self.assertEqual(self.loop(), 1)
+        reason = json.loads(self.output.getvalue().splitlines()[-1])["reason"]
+        self.assertIn("önceki bulguların hepsine cevap verilmedi", reason)
+        self.assertIsNotNone(load(self.root, self.repo)["dongu"])
+
+
+@only_own_tests
+class PlainPlanLoops(test_plan_files.PlainPlan):
+    def setUp(self):
+        super().setUp()
+        plan_files.compile_plan(self.repo)
+        self.rows = queue_rows(self.repo)[0]
+        self.state = {"paths": record_paths(self.repo), "done": {}, "plan": contracts(self.repo, self.rows), "sistem_kararlari": []}
+        subprocess.run(["git", "-C", str(self.repo), "add", "-A"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=K", "-c", "user.email=k@localhost", "commit", "-qm", "Ürün"], check=True)
+
+    def test_the_question_is_a_file_of_the_plan_that_holds_up_no_job(self):
+        run = project_loops.Loop.__new__(project_loops.Loop)
+        run.repo, run.state = self.repo, self.state
+        run.ask_owner([{"id": "guvenlik-1-1", "kusur": "- Giriş: yok", "degisen": "Açılışta şifre sorulur: evet."}])
+        opened = check(self.repo)[2]["guvenlik-1-1"]
+        self.assertEqual((opened["engelleyici"], opened["hedefler"]), (False, []))
+        self.assertEqual(opened["secenekler"]["Yapılsın"], "Açılışta şifre sorulur: evet.")
+        self.assertIn("Giriş: yok", opened["soru"])
+        self.assertEqual(contracts(self.repo, queue_rows(self.repo)[0]), self.state["plan"])
+        self.assertEqual(dirty(self.repo), {})
+        self.assertTrue(plan_files.question("x.md", "x", {}, "Soru\n- A: a\n- B: b\n", [FINAL])["engelleyici"])
+
+    def test_a_product_with_a_screen_is_looked_at_again_after_every_correction(self):
+        screen = project_loop_work.screens(self.repo)
+        self.assertEqual(screen["dosyalar"], ["index.html", "kasa.js"])
+        self.assertIn("playwright", project_loop_work.tools(screen))
+        row = {"id": "guvenlik-1-1", "kusur": "Kötü", "yer": "kasa.js:1", "kanit": "x", "neden": ""}
+        spec = project_loop_work.definition(self.repo, self.state, "@dongu-guvenlik-1-1", [row], screen)
+        self.assertLessEqual({"guvenlik-1-1", "urun_ayni", "ekran_goruldu", "ekran_son_haliyle"}, set(spec["acceptance_criteria"]))
+        self.assertIn("proje/ekran-goruntuleri/01_prototip/", "\n".join(spec["constraints"]))
+        self.assertIn("Koyu ve sakin dursun", "\n".join(spec["constraints"]))
+        unseen = {"history": [{"failures": [project_loop_work.NO_PICTURE + " (x)"]}] * 3}
+        self.assertTrue(project_loop_work.given_up(unseen))
+
+
+class Profiles(unittest.TestCase):
+    def test_the_first_two_profiles_are_definitions(self):
+        for name in ("guvenlik", "temiz-kod"):
+            chosen = profile(name)
+            self.assertGreaterEqual(len(chosen["sorular"]), 4)
+            self.assertTrue(all(text.endswith("?") and "sahip" not in text.casefold() for text in chosen["sorular"]))
+        with self.assertRaisesRegex(ValueError, "Olanlar: guvenlik, temiz-kod"):
+            profile("hiz")
+
+    def test_a_broken_definition_is_refused(self):
+        good = {"konu": "hız", "sorular": ["Yavaş mı?"], "urune_ozel": "Neresi?"}
+        with patch.object(project_loop_audit, "template", return_value=json.dumps({"hiz": good})):
+            self.assertEqual(profile("hiz"), good)  # A new profile is a definition, not code.
+        for bad in ({"hiz": {**good, "sorular": []}}, {"hiz": {**good, "sorular": ["a?", "a?"]}}, {"hiz": {**good, "urune_ozel": " "}},
+                    {"hiz": {"konu": "hız"}}, {"hiz": {**good, "kural": "x"}}, {"Hız": good}, {}, []):
+            with self.subTest(bad), patch.object(project_loop_audit, "template", return_value=json.dumps(bad)), \
+                    self.assertRaises(ValueError):
+                profile("hiz")
+
+    def test_each_role_carries_its_own_question(self):
+        for text, role in ((SCOUT, goal_roles.LOOP_SCOUT), (AUDIT, goal_roles.LOOP_AUDITOR)):
+            self.assertEqual({key for key, _, question in goal_roles.QUESTIONS if question in text}, set(goal_roles.asked(role)))
+
+    def test_the_audit_session_reads_the_product_and_nothing_more(self):
+        with patch.object(project_orchestrator.assurance, "claude_call", return_value={}) as claude:
+            project_orchestrator.ask(("claude", "opus"), "claude", "x", 5, AUDIT, project="ürün", schema=AUDIT_SCHEMA)
+        self.assertEqual((claude.call_args.args[2], claude.call_args.kwargs["tools"]), (AUDIT_SCHEMA, "Read,Grep,Glob"))
+        with patch.object(project_orchestrator.assurance, "codex_call", return_value={}) as codex:
+            project_orchestrator.ask(("codex", None), "codex", "x", 5, AUDIT, project="ürün", schema=AUDIT_SCHEMA)
+        self.assertEqual((codex.call_args.args[2], codex.call_args.kwargs["tools"]), (AUDIT_SCHEMA, "read"))
+
+
+if __name__ == "__main__":
+    unittest.main()

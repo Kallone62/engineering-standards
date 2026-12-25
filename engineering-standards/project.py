@@ -16,7 +16,8 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review"):
+               "project_angles", "project_angle_review", "project_words_review",
+               "project_loop_git", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
@@ -25,6 +26,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
+import project_loops
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
@@ -95,6 +97,12 @@ def parser():
         command.add_argument("--research", action=argparse.BooleanOptionalAction, default=None,
                              help="Plandan önce ayrı bir ajan açık kaynak çözümleri araştırır; plan onun haritası olmadan kabul edilmez. Yeni projede açık, "
                                   "önceden kurulmuş projede kapalı. Seçim korunur")
+    loop = commands.add_parser("loop", help="Beğenilen ürünü son kullanıma hazırlayan döngü: ayrı denetimler, tek işçi, yeniden "
+                                            "denetim; bulgu kalmayınca kendiliğinden biter. Kesilirse aynı komut sürdürür")
+    loop.add_argument("profile", metavar="profil", help="loop-profiles.json içindeki ad: guvenlik, temiz-kod")
+    loop.add_argument("--minutes", type=int, required=True)
+    loop.add_argument("--confirm-idle", action="store_true")
+    loop.set_defaults(at=None)
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
@@ -116,6 +124,17 @@ def parser():
     check_parser.add_argument("--lifecycle", action="store_true",
                               help="Sözleşmeyi kontrol et, bekleyen ürün sorularını ve bulgu alımını bildir")
     return cli
+
+
+def run_loop(root, repo, state, args, started):
+    status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60, args.confirm_idle)
+    print(json.dumps({"status": status, "reason": reason}, ensure_ascii=True))
+    if ended is None:
+        return 0 if status == "paused" else CHECK_ERROR
+    print(project_loops.summary(state, ended))
+    if any(row["durum"] == project_loops.ASKED for row in ended["bulgular"].values()):
+        return OWNER_QUESTION
+    return CHECK_ERROR if ended["sonuc"] == "takildi" else 0
 
 
 def execute(root, repo, args, started):
@@ -165,7 +184,7 @@ def execute(root, repo, args, started):
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
             time.sleep(min(30, left))
         started = time.monotonic()
-    if args.action in ("init", "run"):
+    if args.action in ("init", "run", "loop"):
         sync = life.assurance.synchronize(life.vault_path(), preflight=True)
         if sync["status"] != "synced" and not sync.get("untracked_notes_only"):
             raise ValueError("Hafıza eşitlemesi başarısız. Hafıza deposunun origin adresini, main dalını "
@@ -175,6 +194,9 @@ def execute(root, repo, args, started):
     with goal.lock(root, repo):
         state = load(root, repo)
         restore_publish(root, repo, state)
+        if args.action == "loop":
+            return run_loop(root, repo, state, args, started)
+        project_loops.refuse_open(state)
         if args.orchestrator or args.harness or not state["harness"]:
             state["orchestrator"] = None if args.harness else args.orchestrator or ORCHESTRATORS[0]
         chosen = state.get("orchestrator")
