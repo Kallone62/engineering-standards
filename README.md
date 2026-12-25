@@ -18,7 +18,7 @@ Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme h
 
 ## Temel fikir
 
-![Ağırlıklar, algoritma ve üç soru: model donmuş ağırlıklardan ve onların nasıl ateşleneceğini ayarlayan algoritmadan oluşur; aldığı tek şey metindir](docs/baglam-ve-uc-soru.svg)
+![LLM, bağlam ve araçlar: LLM donmuş ağırlıklardan ve onların nasıl ateşleneceğini ayarlayan algoritmadan oluşur; aldığı tek şey metindir; bilebilir mi, bulabilir mi, görebilir mi soruları araçların metne açtığı üç yoldur](docs/baglam-ve-uc-soru.svg)
 
 Bir modelde üç şey var:
 
@@ -26,7 +26,7 @@ Bir modelde üç şey var:
 2. **Algoritma.** Nöronların nasıl ateşleneceğini ayarlayan tetikleyici: temperature gibi parametreler ve kaynakların nasıl kullanılacağını belirleyen katmanlar.
 3. **Metin.** Modelin aldığı tek şey. Hangi nöronların ateşleneceğini önündeki metin belirler.
 
-Model yalnız metin aldığı için bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir. Bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
+Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız metin aldığı için bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
 
 - **Bilebilir mi?** Ağırlıklarda zaten bildiği çok şey var. Benim yazdığım eksik olanı verir ve doğru nöronları uyandırır.
 - **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği metne eklenir.

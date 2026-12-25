@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title id="t">Ağırlıklar, algoritma ve üç soru</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 570" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">LLM, bağlam ve araçlar</title>
   <desc id="d">Model donmuş ağırlıklardan ve onların nasıl ateşleneceğini ayarlayan algoritmadan oluşur; aldığı tek şey metindir. Bilebilir mi, bulabilir mi, görebilir mi soruları buradan doğar.</desc>
   <style>
     .box { fill: #ffffff; stroke: #1f2933; stroke-width: 2; }
@@ -12,13 +12,16 @@
     .thin { stroke: #5b6672; stroke-width: 1.2; fill: none; }
     .node { fill: #ffffff; stroke: #1f2933; stroke-width: 1.5; }
     .tip { fill: #1f2933; }
+    .group { fill: none; stroke: #5b6672; stroke-width: 1.5; stroke-dasharray: 7 6; }
+    .glabel { font-size: 15px; font-weight: 700; letter-spacing: .08em; fill: #1f2933; }
     @media (prefers-color-scheme: dark) {
       .box, .node { fill: #161b22; stroke: #d0d7de; }
       .soft { fill: #21262d; stroke: #d0d7de; }
       .head, .note { fill: #9aa4af; }
       .name, .q { fill: #e6edf3; }
       .line { stroke: #d0d7de; }
-      .thin { stroke: #9aa4af; }
+      .thin, .group { stroke: #9aa4af; }
+      .glabel { fill: #e6edf3; }
       .tip { fill: #d0d7de; }
     }
   </style>
@@ -27,6 +30,13 @@
       <path class="tip" d="M0 0 L10 5 L0 10 z"/>
     </marker>
   </defs>
+
+  <g transform="translate(0,34)">
+  <!-- the two groups -->
+  <text class="glabel" x="14" y="0">LLM</text>
+  <rect class="group" x="14" y="12" width="302" height="464" rx="12"/>
+  <text class="glabel" x="544" y="0">ARAÇLAR (TOOLS)</text>
+  <rect class="group" x="544" y="12" width="362" height="464" rx="12"/>
 
   <!-- 1: weights -->
   <text class="head" x="30" y="48">1 · AĞIRLIKLAR</text>
@@ -92,5 +102,6 @@
   <path class="line" d="M560 260 L516 345" marker-start="url(#a)" marker-end="url(#a)"/>
   <path class="line" d="M560 400 L516 385" marker-start="url(#a)" marker-end="url(#a)"/>
 
-  <text class="note" x="460" y="500" text-anchor="middle">Model yalnız metin alır; bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir.</text>
+  <text class="note" x="460" y="512" text-anchor="middle">Model yalnız metin alır; bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir.</text>
+  </g>
 </svg>
