@@ -25,6 +25,7 @@ REVIEWER_ONLY, PLANNER_ONLY = "Bağımsız inceleme:", "Planlayana:"
 # only a question whose good answer is "yes" belongs to REVIEWER, every other one to REVIEWER_VIEW.
 QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
+    ("surum_farki", (REVIEWER,), "Karşılaştırma, kullanıcının farkı kendi gözüyle görebileceği aynı girdinin eski ve yeni sonucunu gösteriyor mu, eski sonuç gerçekten güncellemeden önceki sürüm çalıştırılarak mı üretildi?"),
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
     ("tek_basina_anlasilir", (PLANNER, PLAN_REVIEWER), "İşi hiç bilmeyen biri yalnız kendi iş dosyasıyla, neyi neden yapacağını ve ne zaman bitmiş sayılacağını tahmin etmeden anlayabilir mi?"),
     ("is_tam_parca", (PLANNER,), "Her iş, seçilen modelin baştan sona bitirip sınayabileceği ve ürünü ilerleten bir parça mı?"),
@@ -47,8 +48,8 @@ QUESTIONS = (
     ("kusur_gorulur", (LOOP_AUDITOR,), "Bu ürünü ilk kez gören biri, gösterdiğin yere bakınca kusuru kendi gözüyle görebilir mi?"),
 )
 # Which of them fit only some of the work; whoever builds a prompt leaves out the ones that do not.
-MAP_QUESTION, SOURCE_QUESTION, REACTION_QUESTION, CHANGE_QUESTION, SCREEN_QUESTION, PRODUCT_QUESTION, DIRECTION_QUESTION = (
-    "harita_yeter", "kaynak_ulasti", "tepki_listede", "yalniz_etkilenen", "ekran_son_haliyle", "karara_uymayan", "plan_amaca_gider")
+MAP_QUESTION, SOURCE_QUESTION, REACTION_QUESTION, CHANGE_QUESTION, SCREEN_QUESTION, PRODUCT_QUESTION, DIRECTION_QUESTION, COMPARE_QUESTION = (
+    "harita_yeter", "kaynak_ulasti", "tepki_listede", "yalniz_etkilenen", "ekran_son_haliyle", "karara_uymayan", "plan_amaca_gider", "surum_farki")
 LOOK = "Bitirmeden şu sorulara cevap ver; cevabın gösterdiği eksiği düzelt, düzeltemediğini {} yaz:"
 JUDGE = (REVIEWER_ONLY + " hükmünü vermeden şu sorulara da cevap ver. Cevabın bir kusur gösteriyorsa ve kusur ret eşiğini geçiyorsa onu "
          "bulgu olarak yaz, geçmiyorsa findings alanına not et:")

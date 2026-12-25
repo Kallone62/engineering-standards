@@ -22,7 +22,7 @@ from project_loop_git import commit, dirty, git, head, listed, packed, parts, st
 from project_plan import path_in, sha_file
 from project_policy import CHECKS
 from project_runtime import journal_path, store
-from write_guard import private
+from project_workers import is_private
 
 NAME = re.compile(r"(urun-\d+|yedek-[0-9a-f]+|fark-\w+)")
 OWN_STATE = ("dongu", "donguler", "kopyalar", "publish", "approval_pending")  # The product's, not the copy's.
@@ -194,7 +194,7 @@ def sort(repo, place, rows):
     for name, mode, old in rows:
         if any(part.casefold() == ".git" for part in name.split("/")):
             refused[name] = "sürüm kaydının iç dosyası"
-        elif private(name):
+        elif is_private(name):
             refused[name] = "gizli dosya"
         elif mode not in ("100644", "100755", "000000") or linked(place / name):
             refused[name] = "bağ ya da iç içe proje"

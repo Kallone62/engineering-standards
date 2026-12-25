@@ -1370,6 +1370,14 @@ class Loops(test_project.ProjectRun):
         self.assertEqual(self.loop(), 1, self.output.getvalue())
         self.assertEqual((self.states(), len(self.jobs), self.said(IGNORE)), ({"guvenlik-1-1": "elle"}, 1, "/.env\n"))
 
+    def test_the_loop_knows_every_private_name_the_engine_knows(self):
+        rows = [(name, "100644", "") for name in ("anahtar.pem", "ayarlar.yerel.json", ".env.yerel", "secrets/a.txt", "kimlik/credentials.json",
+                                                  ".env.example", "src/a.py")]
+        self.product()
+        kept, refused = project_loop_copy.sort(self.repo, self.repo, rows)
+        self.assertEqual([row[0] for row in kept], [".env.example", "src/a.py"])
+        self.assertEqual({*refused.values()}, {"gizli dosya"})
+
     def test_of_several_findings_only_the_one_about_a_secret_is_left_to_the_user(self):
         self.write(".env", "A=1\n")
         self.product()

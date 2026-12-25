@@ -4,9 +4,11 @@ from pathlib import PurePosixPath
 import re
 
 import goal
-from goal_roles import PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
+from goal_roles import COMPARE_QUESTION, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
+from plan_files import comparison
+from project_modules import belongs
 from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, decisions_at, document, given_source, path_in, read, read_json, registry
 
@@ -56,6 +58,21 @@ def owned(row, rows):
     return names
 
 
+def produced(name, row, rows, locations):
+    """Whether a job writes this file or keeps it among its pictures; a repair works on what the repaired job made."""
+    own = [*row.get("sahiplik", []), *([shots_folder(record_path(locations, row["id"]))] if row.get("ekran") else [])]
+    return belongs(name, {item.casefold() for item in own}) or (
+        row.get("tur") == "duzeltme" and produced(name, rows[row["depends_on"][0]], rows, locations))
+
+
+def pairs_of(repo, row, locations):
+    """The comparisons of an update whose new side this job makes."""
+    if row.get("tur", "urun") not in JOB_KINDS or not (pairs := comparison(repo)[0]):
+        return []
+    rows = {item["id"]: item for item in registry(repo)["sira"]}
+    return [pair for pair in pairs if produced(pair[1], row, rows, locations)]
+
+
 def shown(name):
     """Tests and notes may still be written after the last look at the screen; every other file can change it."""
     path = PurePosixPath(name.lower())
@@ -81,6 +98,9 @@ def job_desk(repo, state, key, rows):
         result["kayit"] = record_path(state["paths"], key)
     if row:
         result["yazabilir"] = writable(state["paths"], key, rows)
+    if row and state.get("guncelleme") and (pairs := pairs_of(repo, row, state["paths"])):
+        result["karsilastirma"] = {"ciftler": pairs, **{name: state["guncelleme"][name] for name in ("eski", "zaman")}}
+        result["yazabilir"] += [name for old, new, _ in pairs for name in (old, new)]
     if "kayit" in result and row.get("ekran"):
         result["ekran"] = {"klasor": shots_folder(result["kayit"]), "dosyalar": [name for name in owned(row, rows) if shown(name)]}
     if row and row.get("tur", "urun") == "urun" and row.get("sahiplik"):
@@ -117,10 +137,11 @@ def screen_terms(repo, row, record):
         f"bakıldı ve kullanıcının kendi sözleriyle karşılaştırıldı; ekran bu sözlere uyuyor. Görüntüler {shots}/ altında.")}
 
 
-def job_definition(repo, row, locations, spec, contract):
+def job_definition(repo, row, locations, spec, contract, compare):
     """Everything one job agent needs, once: its contract in full and where its own record goes."""
     record = record_path(locations, row["id"])
     words, seen = screen_terms(repo, row, record)
+    pairs = pairs_of(repo, row, locations) if compare else []
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
@@ -129,6 +150,9 @@ def job_definition(repo, row, locations, spec, contract):
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
             *words,
+            *(["Sürüm karşılaştırması: kullanıcı bu güncellemede aynı girdinin eski ve yeni sonucunu yan yana görecek. İkisi de şu "
+               "dosyalarda dursun; motor ikisinin varlığını ve yeninin bu turda üretildiğini kapanışta denetler:\n"
+               + "\n".join(f"- eski: {old}, yeni: {new}, aynı girdi: {given}" for old, new, given in pairs)] if pairs else []),
             decisions_at(repo, row),
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
@@ -145,15 +169,16 @@ def job_definition(repo, row, locations, spec, contract):
             **spec["acceptance_criteria"], **seen,
             "project_lifecycle": "İş sözleşmesi, içindeki kullanıcı sözleriyle birlikte, güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
-            **asked(REVIEWER, () if row.get("ekran") else (SCREEN_QUESTION,)),
+            **asked(REVIEWER, [key for key, on in ((SCREEN_QUESTION, row.get("ekran")), (COMPARE_QUESTION, pairs)) if not on]),
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
 
 
-def definition(repo, row, locations):
+def definition(repo, row, locations, *, compare=False):
+    """compare says that an update is open; its comparison stays in the plan long after the owner has accepted it."""
     spec = goal.spec(read_json(repo, row["hedef"]))
     contract = row["spec"] + (f" — bölüm: {row['bolum']}" if row.get("bolum") else "")
     if row.get("tur", "urun") in JOB_KINDS:
-        return job_definition(repo, row, locations, spec, contract)
+        return job_definition(repo, row, locations, spec, contract, compare)
     criteria = dict(spec["acceptance_criteria"])
     criteria["project_lifecycle"] = (
         f"İş sözleşmesi {contract} ve kabul ölçütleri güncel kanıtlarla tamamlandı. "

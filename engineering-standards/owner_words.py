@@ -34,19 +34,37 @@ FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "<cross-session-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
              "This is an app-generated request")
+NAMED = r"(?i:(?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)"
 SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
     re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}"),
-    re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
+    re.compile("(" + NAMED + r")([^\s\"',;]{6,})"),
+)
+# These run on what the rules above left, so they can only hide more, never less.
+LATER = (
+    # The rest of a bearer token with +, / or =. One with a slash may be a file path, unless it has + or =, or a capital
+    # letter and a digit. A name such as "token=" is no part of a token.
+    re.compile(r"(?<=(?i:bearer) )(?:\[gizli\]|(?=[\w.~+/=\-]{12})(?:(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d)))"
+               r"(?![\w.~+/=\-]*" + NAMED + r")[\w.~+/=\-]*", re.A),
+    # The user name and password in a connection address. Up to five digits and then a sign are a port, as in
+    # "localhost:3000, ali@ornek.com"; a password such as "12345)x" is taken for one and stays.
+    # A quotation mark, comma or bracket before the colon ends the address.
+    re.compile(r"(?<=://)[^\s/:\"',<>(){}\[\]]*:(?!\d{1,5}[^\w@])[^\s/]+(?=@)"),
 )
 
 
 def without_secrets(text):
     for pattern in SECRETS[:-1]:
         text = pattern.sub("[gizli]", text)
-    return SECRETS[-1].sub(r"\1[gizli]", text)
+    return hide_rest(SECRETS[-1].sub(r"\1[gizli]", text))
+
+
+def hide_rest(text):
+    for pattern in LATER:
+        text = pattern.sub("[gizli]", text)
+    return text
 
 
 def words_path(root, harness, payload):
@@ -86,7 +104,7 @@ def is_automated(harness, payload):
 
 
 def record(root, harness, payload):
-    """Append one message. A failure is reported and never blocks the owner's turn."""
+    """Append one message and return its file, or None when nothing was added. A failure is reported and never blocks the owner's turn."""
     if os.environ.get(_models.GOAL_ATTEMPT_ENV) or payload.get("agent_id"):
         return
     if harness == "antigravity" and (payload.get("invocationNum") != 0 or payload.get("continuationActive")):
@@ -111,6 +129,7 @@ def record(root, harness, payload):
             with path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(("" if previous else HEADER) + "\n## " + time.strftime("%Y-%m-%d %H:%M") + mark
                              + "\n\n" + without_secrets(text.strip()) + "\n")
+        return path
     except (OSError, ValueError) as exc:
         print("Owner words not recorded: " + type(exc).__name__, file=sys.stderr)
 
@@ -164,6 +183,41 @@ def plain(text):
 def fully_approved(message):
     """The raw message is a fixed approval and nothing else but full stops, exclamation marks, commas or quotation marks."""
     return plain(message).strip(" .…!,\"'“”„‘’«»") in map(plain, FULL_APPROVAL)
+
+
+def written(root, repo):
+    """How much the owner has written so far; a later decision is looked for after this point."""
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    return size(words) if words else 0
+
+
+def answered(root, repo, version, answer):
+    """The owner went back to this version. Its own telling stays as it was; that of the version they left is over."""
+    path = round_path(root, repo)
+    if path is not None and path.is_file() and (row := json.loads(path.read_text(encoding="utf-8")))["surum"] != version:
+        _storage.save(path, {**row, "surum": version, "cevap": answer})
+
+
+def decided(root, repo, answer, since, shown):
+    """The answer, if it is the whole of the owner's last message after this point: the page that was shown, or the start
+    of the turn. A part of a message may say the opposite of the whole."""
+    words = words_path(root, "claude", {"cwd": str(repo)})
+    if words is None:
+        raise ValueError("Kullanıcının sözleri bu projede kaydedilmemiş; kararı doğrulanamıyor.")
+    wrote = messages(words, since)
+    last = typed(wrote[-1][1]) if wrote else ""
+    if not last or plain(typed(without_secrets(answer))) != plain(last):
+        raise ValueError("Bu söz, kullanıcının " + ("karşılaştırma gösterildikten" if shown else "güncelleme açıldıktan")
+                         + " sonra yazdığı son mesajın tamamı değil. "
+                         + (f"Son mesajı: {json.dumps(last[:200], ensure_ascii=False)}. Kararını açıkça söylemiyorsa yeniden sor."
+                            if last else "Önce ona sor."))
+    return last
+
+
+def close(root, repo, said):
+    """The owner's answer, already found among their words, closes the round of the finished product."""
+    path = round_path(root, repo)
+    _storage.save(path, {**json.loads(path.read_text(encoding="utf-8")), "cevap": said})
 
 
 def close_round(root, repo, answer):

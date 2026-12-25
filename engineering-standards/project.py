@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Kararlardan proje kurulumu, doğrulanmış hedef sırası ve otomatik düzeltme."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 import json
 from pathlib import Path
@@ -16,7 +17,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review",
+               "project_angles", "project_angle_review", "project_words_review", "project_versions",
                "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
@@ -27,6 +28,7 @@ from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIO
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 import project_loops
+from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
@@ -57,6 +59,19 @@ def check_command(repo, lifecycle_check=False, state=None):
             return OWNER_QUESTION
     print("Proje sözleşmesi geçerli.")
     return 0
+
+
+@contextmanager
+def engine_lock(root, repo):
+    lock = goal.lock(root, repo)
+    try:
+        lock.__enter__()
+    except (PermissionError, BlockingIOError) as exc:
+        raise OSError("Motor şu an çalışıyor; bitince yeniden dene.") from exc
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def start_time(text):
@@ -107,6 +122,11 @@ def parser():
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
+    for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
+                          ("rollback", "Kullanıcı eskiye dönmeyi istedi: bitmiş ya da yarım güncellemenin tamamını geri al")):
+        decision = commands.add_parser(name, help=meaning)
+        decision.add_argument("--answer", required=True, help="Kullanıcının karşılaştırmadan sonra yazdığı son mesajın tamamı, aynen")
+    decision.add_argument("--confirm-idle", action="store_true", help="Yarım kalan oturumun kapandığı doğrulandı")
     understand = commands.add_parser("understand", help="Kurulumdan önce kullanıcıyı anlama adımları: "
                                                         "geri anlatım ve onay, tahmin sınavı, örnek")
     moves = understand.add_subparsers(dest="move", required=True)
@@ -160,6 +180,17 @@ def execute(root, repo, args, started):
         owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
         return 0
+    if args.action in ("accept", "rollback"):
+        with engine_lock(root, repo):
+            state = load(root, repo)
+            project_loops.refuse_open(state)
+            if args.action == "accept":
+                restore_publish(root, repo, state)
+                accept(root, repo, state, args.answer, store)
+                print("Kullanıcı güncellemeyi onayladı.\n" + ready_summary(repo, load(root, repo)))
+                return 0
+            print(roll_back(root, repo, state, args.answer, store, args.confirm_idle))
+        return check_command(repo, True, load(root, repo))
     if args.action == "understand":
         if args.move == "begin":
             absent = begin_understanding(root, repo, args.step, args.decisions, args.conversation)
@@ -183,7 +214,7 @@ def execute(root, repo, args, started):
         waiting = load(root, repo)
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             if args.research is not None:
-                with goal.lock(root, repo):
+                with engine_lock(root, repo):
                     store(root, repo, {**load(root, repo), "research": args.research})
             require_understanding(root, repo, waiting, args.decisions)
         print("Başlama saati bekleniyor:", args.at.strftime("%d.%m %H:%M"), flush=True)
@@ -197,8 +228,9 @@ def execute(root, repo, args, started):
                              "ve özel depoya Git/GitHub erişimini doğrulayın. Yerel değişiklikleri "
                              "koruyarak bildirilen sorunu giderip aynı komutu yeniden çalıştırın. "
                              + sync.get("reason", "Makbuz eksik"))
-    with goal.lock(root, repo):
+    with engine_lock(root, repo):
         state = load(root, repo)
+        refuse_half_way(state)
         restore_publish(root, repo, state)
         if args.action == "loop":
             return run_loop(root, repo, state, args, started)
@@ -261,6 +293,7 @@ def execute(root, repo, args, started):
             rows = decision_rows(repo, verify=False)
             check_feedback(repo, rows, args.feedback or [])
             retire_parked_jobs(root, repo, state)
+            open_update(root, repo, state)  # After the jobs are retired: what is kept must not name a goal that is gone.
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             refuse_missing(repo, state)
             if not deciding(state):  # An open turn remembers every text itself.
@@ -273,7 +306,8 @@ def execute(root, repo, args, started):
             for path in given:
                 note_feedback(repo, state, rows, path.resolve())
             store(root, repo, state)  # The records change next; a stop in between must not forget whose words these are.
-            definition = prepare_inputs(repo, "revise", given, research=state.get("research"), raw=state.get("tepkiler", []))
+            definition = prepare_inputs(repo, "revise", given, research=state.get("research"), raw=state.get("tepkiler", []),
+                                        compare=(state.get("guncelleme") or {}).get("eski"))
             names = [feedback_name(repo, decision_rows(repo), path.resolve()) for path in given]
             if unread:  # The same planning goal goes on with the owner's new words.
                 replan_unread(root, repo, state, unread, names, store)
@@ -309,7 +343,13 @@ def execute(root, repo, args, started):
             print(ready_summary(repo, load(root, repo)))
             owner_words.owe_round(root, repo, load(root, repo)["release_version"])
         if result["status"] == "owner_question":
-            print(round_summary(repo, load(root, repo)))
+            state = load(root, repo)
+            if update := summary(root, repo, state):
+                owner_words.owe_round(root, repo, state["release_version"])  # Its answer is looked for in what they write from now on.
+            print(update or round_summary(repo, state))
+        if hint := way_back(root, repo, load(root, repo)):
+            print(hint)
+        if result["status"] == "owner_question":
             return OWNER_QUESTION
         return 0 if result["status"] in ("ready", "paused") else CHECK_ERROR
 

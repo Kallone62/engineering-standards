@@ -1,10 +1,14 @@
 import os
 from pathlib import Path
+import random
+import re
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
+import decisions
 from hook_runtime import dispatch
 from lifecycle.models import GOAL_ATTEMPT_ENV
 import owner_words
@@ -89,6 +93,92 @@ class OwnerWords(unittest.TestCase):
         self.say("-----BEGIN RSA PRIVATE KEY-----\nabc123\n-----END RSA PRIVATE KEY-----\nsonra")
         self.assertNotIn("abc123", self.words())
         self.assertIn("sonra", self.words())
+
+    def test_every_common_kind_of_secret_is_masked(self):
+        value = "a1B2" * 9
+        for said, kept in ((f"sk-ant-api03-{value}", "[gizli]"), (f"gho_{value}", "[gizli]"), (f"github_pat_{value}", "[gizli]"),
+                           ("AKIAIOSFODNN7EXAMPLE", "[gizli]"), (f"xoxb-1234-{value}", "[gizli]"), (f"Bearer {value}", "Bearer [gizli]"),
+                           (f"Authorization: Bearer ab+/{value}==", "Authorization: Bearer [gizli]"),
+                           (f"Bearer {value}+/zz=", "Bearer [gizli]"),
+                           ("Bearer abc+def/ghi==JKLmnop123", "Bearer [gizli]"), ("Bearer abc+def/123=", "Bearer [gizli]"), ("bearer dGhpcyBpcyBh+HRva2Vu/123==", "bearer [gizli]"),
+                           ("Bearer dGhpcyBpcyBh/HRva2Vu123", "Bearer [gizli]"), ("Bearer 0123abcd4567ef89", "Bearer [gizli]"),
+                           ("ŞİFRE: Gizli123", "ŞİFRE: [gizli]"), ("sifre:Gizli123", "sifre:[gizli]"), ("password=Gizli123", "password=[gizli]"),
+                           ("parola: Gizli123", "parola: [gizli]"), ("postgres://ali:Gizli123@db.example:5432/x", "postgres://[gizli]@db.example:5432/x"),
+                           ("redis://:Giz@li@db", "redis://[gizli]@db"),
+                           ("postgresql://ali@sunucu:Gizli123@h/db", "postgresql://[gizli]@h/db"),
+                           ("smtp://ben@gmail.com:Gizli123@smtp.gmail.com", "smtp://[gizli]@smtp.gmail.com"),
+                           ("mongodb+srv://u:p%40ss@host/db", "mongodb+srv://[gizli]@host/db"),
+                           ("https://user:tok_abc123XYZ@github.com/a/b.git", "https://[gizli]@github.com/a/b.git"),
+                           ("postgres://u:Pa,ss1234@h/db", "postgres://[gizli]@h/db"), ("x://u:p'a\"s#s?1@h", "x://[gizli]@h"),
+                           ("x://ali@sunucu:Gizli123@h", "x://[gizli]@h"), ("x://u:123456@h", "x://[gizli]@h"),
+                           ("ftp://ali:12345@h", "ftp://[gizli]@h"), ("ftp://ali:80abc@h", "ftp://[gizli]@h")):
+            with self.subTest(said):
+                self.assertEqual(owner_words.without_secrets(f"şu {said} olsun"), f"şu {kept} olsun")
+                self.assertEqual(owner_words.without_secrets(f"şu {kept} olsun"), f"şu {kept} olsun")
+
+    def test_every_bearer_token_of_the_simple_rule_stays_masked(self):
+        simple = re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}")
+        for token in ("abcdefghijklmnopqrstuvwxyz", "mysupersecrettoken", "test_token_secret_key", "abcd-efgh-ijkl-mnop",
+                      "correct-horse-battery-staple", "ABCDEFGHIJKL", "abcdefghijkl", "authentication", "0123456789ab", "a.b.c.d.e.f.g",
+                      "abcdefgh1234/ijklmnop456", "abcdefghijkl+x", "abcdefghijklmn."):
+            for word in ("Bearer", "bearer", "BEARER"):
+                with self.subTest(token):
+                    self.assertRegex(f"{word} {token}", simple)
+                    self.assertEqual(owner_words.without_secrets(f"{word} {token} olsun"), f"{word} [gizli] olsun")
+
+    def test_a_named_value_after_bearer_is_masked_whole(self):
+        for said, kept in (("Authorization: Bearer token=Abc123xyz!Def456", "Authorization: Bearer token=[gizli]"),
+                           ("Bearer password=Gizli+Parola!2026", "Bearer password=[gizli]"),
+                           ("bearer api_key=AbCd1234EfGh@Zz99", "bearer api_key=[gizli]"),
+                           ("Bearer secret=ab/Cd12+x==!son", "Bearer secret=[gizli]"), ("Bearer a/token=Abc123xyz!Def456", "Bearer a/token=[gizli]"),
+                           ("Bearer a1+b/Token: Abc123xyz!Def456", "Bearer a1+b/Token: [gizli]"),
+                           ("Bearer abcdefghijkl/token=Abc123xyz!Def456", "Bearer [gizli]/token=[gizli]")):
+            with self.subTest(said):
+                self.assertEqual(owner_words.without_secrets(said), kept)
+
+    def test_nothing_the_first_rules_masked_is_ever_shown(self):
+        # A fixed copy of the rules from before the second pass.
+        first = (r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+                 r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}",
+                 r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+", r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}",
+                 r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})")
+        parts = ("http://", "postgres://", "u:x", "ali:", "h:80", "localhost:3000", "/", "?", "&", "@", "ali@ornek.com", "bearer ", "Bearer ",
+                 "token=", "password: ", "api_key=", "şifre:", "secret = ", "=", "+", "!", ",", '"', " ", " ", "abcdefghijkl", "Abc123xyz",
+                 "Gizli", "sk-abcdefghijklmnop", "eyJhbGciOiJI.eyJzdWIiOiIx.abc", "olsun", "çalışma", "[gizli]")
+        chance = random.Random(1)
+        for _ in range(20000):
+            text = "".join(chance.choices(parts, k=chance.randint(2, 9)))
+            before = text
+            for rule in first[:-1]:
+                before = re.sub(rule, "[gizli]", before)
+            before = re.sub(first[-1], r"\1[gizli]", before).replace("[gizli]", "")
+            left = iter(before)  # What is shown now must be found, in order, in what was shown before.
+            self.assertTrue(all(sign in left for sign in owner_words.without_secrets(text).replace("[gizli]", "")), text)
+        said = "http://u:x?token=ab@cdefgh"
+        self.assertEqual(owner_words.without_secrets(said), "http://u:x?token=[gizli]")
+        self.assertEqual(decisions.clean("postgres://u:Gizli1@h/db").text, "- postgres://[gizli]@h/db")
+
+    def test_ordinary_text_is_not_masked(self):
+        for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer token gönder", "Bearer auth", "Bearer abcdefghijk", "Bearer abc+def/12=",
+                     "Bearer src/lib/auth2/very/long/path/to/the/token/reader", "bearer src/lib/auth/token_reader_v2.py",
+                     "C:/Users/ali/proje/dosya.py", "commit " + "0123abcd" * 5, "550e8400-e29b-41d4-a716-446655440000",
+                     '{"url":"http://host:80","mail":"ali@ornek.com"}', "http://example.com:8080?to=ali@ornek.com",
+                     "http://localhost:3000,admin@ornek.com", "http://localhost:3000;admin@ornek.com", "bkz http://h:80#bolum@2",
+                     "[site](http://localhost:3000)ali@ornek.com", "<http://h:80>ali@ornek.com",
+                     "http://localhost:3000(admin@ornek.com)", "http://localhost:3000-ali@x.com", "http://localhost:3000.ali@x.com",
+                     "http://localhost:3000’de:ali@x.com", "http://localhost:3000→ali@x.com", "http://localhost:3000&cc=ali@x.com",
+                     "**http://localhost:3000**ali@x.com", "http://ali@h:80;b@c", "http://localhost:3000",
+                     '{"url":"http://host","mail":"ali@ornek.com"}', "[site](http://host):ali@ornek.com", "<http://host>:ali@x.com",
+                     "'http://host':ali@x.com", "http://a,b:ali@x.com", "{http://host}:ali@x.com", "[http://host]:ali@x.com", "http://h/a:b@c", "http://h/ali@b:c@d",
+                     "https://github.com/a/b/issues/3", "http://localhost:3000/a@b", "ssh://git@github.com:22/a", "ali@example.com"):
+            with self.subTest(text):
+                self.assertEqual(owner_words.without_secrets(text), text)
+
+    def test_a_long_message_is_masked_quickly(self):
+        for text in ("a:" * 50000, "://" + "a:" * 20000, "://a:" * 20000, "bearer " + "a/" * 50000, "bearer " * 20000):
+            started = time.monotonic()
+            owner_words.without_secrets(text)
+            self.assertLess(time.monotonic() - started, .5, text[:12])
 
     def test_worktrees_share_a_file_and_other_folders_do_not(self):
         self.git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "ilk")

@@ -21,6 +21,7 @@ from project_repairs import JOB_KINDS, definition, independent, job_desk, reconc
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_research import NO_RESEARCH, check_tool, due, gather, researcher
 from project_workers import draft
+from project_versions import PAGE, present, waiting
 from project_words_review import words_reached
 from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -230,7 +231,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     store(root, repo, state)
     restore_publish(root, repo, state)
     if finished == final and final in state["done"]:
-        state["release_version"] = life.fingerprint(repo)
+        state.update(release_version=life.fingerprint(repo), teslim_edildi=True)
         store(root, repo, state)
     return {row["id"]: row for row in queued}, final, opened
 
@@ -254,6 +255,7 @@ def snapshot(repo, state):
             "arastirma": "acik" if state.get("research") else "kapali",
             "denetim_modu": mode(state), "denetlenmeyen_isler": unreviewed_jobs(state),
             "ayirt_edilemeyen_sozler": (state.get("soz_denetimi") or {}).get("ayirt_edilemeyen", []),
+            "surum_karsilastirmasi": PAGE if waiting(state) else None,
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
             "hazirlama_dongusu": state.get("dongu"),
@@ -454,10 +456,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                         item["durum"] == "acik" for item in state["findings"]):
                     raise ValueError("Sıra veya açık bulgular doğrulanmış tamamlanma bekliyor")
                 goal.time_left(deadline)
+                if state.get("guncelleme"):
+                    return stop_status(root, repo, state, deadline, "owner_question", present(root, repo, state))
                 return stop_status(root, repo, state, deadline, "ready")
             goal.time_left(deadline)
             approved_product_checks(root, repo)
-            spec = with_choices(repo, with_notes(definition(repo, rows[key], state["paths"]), state, key), rows[key], rows)
+            spec = with_choices(repo, with_notes(definition(repo, rows[key], state["paths"], compare=bool(state.get("guncelleme"))), state, key), rows[key], rows)
         tool, model = pick_agent(repo, state, key, {} if key == SETUP else rows[key], harness)
         native = native_state(root, repo, state, key, spec, tool, deadline, confirm_idle, paths[tool])
         job = state["jobs"][key]

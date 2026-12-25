@@ -43,6 +43,13 @@ if mode in ("late", "noisy"):  # Says that it is done and takes its time to exit
     if mode == "late": time.sleep(1.5); print("kapaniyor", flush=True); time.sleep(1); sys.exit(0)
     end = time.monotonic() + 10
     while time.monotonic() < end: print("gurultu", flush=True); time.sleep(.001)
+if mode in ("done_again", "done_and_talk"):  # Says over and over that it is done, and changes nothing.
+    for _ in range(100):
+        say(type="step_finish", part={"reason": "stop"}); time.sleep(.1)
+        if mode == "done_and_talk": say(type="tool_use", part={})
+if mode == "done_and_work":  # Says over and over that it is done and still changes a file each time.
+    for n in range(12): pathlib.Path("is.txt").write_text(str(n)); say(type="step_finish", part={"reason": "stop"}); time.sleep(.5)
+    sys.exit(0)
 if mode == "writer":  # Changes one file again and again, deep in the copy, and talks in between.
     deep = pathlib.Path("a/b"); deep.mkdir(parents=True)
     for n in range(12):
@@ -301,11 +308,34 @@ class Lanes(unittest.TestCase):
         self.assertEqual(self.attempt("noisy", left=2), ("closed", "Hat ilerlemedi"))  # It never exits.
         self.assertLess(time.monotonic() - started, 8)
 
+    def test_a_changed_file_is_progress_even_after_it_said_it_is_done(self):
+        self.assertEqual(self.attempt("done_and_work")[0], "done")
+        self.assertEqual(self.attempt("done_and_work", left=1), ("closed", "Hat ilerlemedi"))  # Not past the caller's time.
+
     def test_a_copy_that_cannot_be_read_does_not_cost_the_lane_its_work(self):
-        self.extra = "8"
+        self.extra, started = "8", time.monotonic()
         with mock.patch.object(workers, "last_change", side_effect=lambda tree: None) as looked:
             self.assertEqual(self.attempt("slow", {**LIMITS, "idle_seconds": 1})[0], "done")
-        looked.assert_called_once()
+        self.assertGreater(looked.call_count, 1)
+        self.assertLessEqual(looked.call_count, time.monotonic() - started)  # Once in `idle_seconds`, not at every line.
+
+    def test_one_failed_look_does_not_end_the_watch(self):
+        real, looks = workers.last_change, []
+
+        def fails_once(tree):
+            looks.append(tree)
+            return None if len(looks) == 1 else real(tree)
+
+        with mock.patch.object(workers, "last_change", fails_once):
+            self.assertEqual(self.attempt("endless", {**LIMITS, "idle_seconds": 2})[0], "idle")
+        self.assertEqual(len(looks), 2)
+
+    def test_saying_again_that_it_is_done_is_not_progress(self):
+        for mode, idle, outcome in (("done_again", 60, "closed"), ("done_and_talk", 2, "idle")):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, {**LIMITS, "idle_seconds": idle})[0], outcome)
+                self.assertLess(time.monotonic() - started, 7)
 
     def test_a_lane_that_only_talked_does_not_get_the_same_task_again(self):
         with mock.patch.object(workers, "pause_until", side_effect=AssertionError("Bekledi")):

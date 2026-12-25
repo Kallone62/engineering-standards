@@ -159,7 +159,7 @@ class RoleQuestions(unittest.TestCase):
 
     def test_a_question_without_a_passing_yes_is_no_criterion(self):
         # "Is there anything that keeps you from trusting it?" passed as a criterion would accept work for its fault.
-        self.assertEqual(set(goal_roles.asked(goal_roles.REVIEWER)), {"okunur_kod", "ekran_son_haliyle"})
+        self.assertEqual(set(goal_roles.asked(goal_roles.REVIEWER)), {"okunur_kod", "ekran_son_haliyle", "surum_farki"})
         self.assertEqual(set(goal_roles.asked(goal_roles.REVIEWER_VIEW)),
                          {"bagimsiz_kanit", "karara_uymayan", "gercek_zarar", "yeniden_kullanilir", "guveni_bozan"})
         self.assertIn("ret eşiğini geçiyorsa", goal_roles.heard(goal_roles.REVIEWER_VIEW))

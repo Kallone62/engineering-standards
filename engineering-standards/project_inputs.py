@@ -50,6 +50,21 @@ Hiçbirinden bir şey alınmadıysa `- hiçbiri: neden sıfırdan yazıldığı`
 """
 
 
+COMPARE_CRITERION = "karsilastirma"
+COMPARE = """## Sürüm karşılaştırması
+
+Bu tur bitmiş ürünün güncellemesidir. Sonunda kullanıcı ürünün ürettiğini eski ve yeni hâliyle yan yana görür ve güncellemenin tamamına tek cevap verir. Ürünün güncellemeden önceki hâli Git'te `{commit}` commit'indedir. Kullanıcının neye bakacağını proje/PLAN.md dosyasına ekle:
+
+```
+## Karşılaştırma
+- `<eski sonucun dosyası>` | `<yeni sonucun dosyası>` | <ikisinin de üretildiği aynı girdi>
+```
+
+Ürün ekransa sonuç aynı ekranın görüntüsü, otomasyonsa iki sürümün aynı girdiyle ürettiği çıktıdır. Yeni sonucu bu turda çalışacak bir iş üretir; eskisi zaten duran bir dosya olabilir (ör. önceki ekran görüntüsü), yoksa aynı iş onu da üretir. Üretilecek dosyalar işin Yazar listesinde dursun, ekran işinin kendi görüntüleri zaten onundur. Duran eski dosyanın üstüne yazılmaz. Nasıl üretileceğini işi yapan seçer; eski sürümün commit'ini ve girdiyi iş dosyasında ona söyle. Önceki turdan kalan bölüm geçmez, bu tur için yeniden yaz. Sonucu gösterilemeyen güncellemede (ör. yalnız iç düzenleme) satırların yerine `- yok: <neden>` yaz; kullanıcıya yine sorulur.
+
+"""
+
+
 def researching(state):
     """A planning turn ends with the choice it started with; only switching research off reaches a turn already open, for good."""
     setup = state.get("setup") or {}
@@ -590,7 +605,7 @@ def verify_existing(repo, baseline):
                              "Projenin kullanıcısı olarak eski haline getirin ya da projeyi yeniden kurun.")
 
 
-def setup_definition(action, feedback, *, mode=None, half=None, research=False, writes=False):
+def setup_definition(action, feedback, *, mode=None, half=None, research=False, writes=False, compare=None):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
     unasked = [key for key, on in ((MAP_QUESTION, research), (SOURCE_QUESTION, research), (REACTION_QUESTION, writes),
@@ -598,7 +613,7 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
     constraints = Template(template("project-bootstrap.md")).substitute(
         feedback=Template(FEEDBACK).substitute(feedback=feedback) if writes else "",
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
-        risk=RISK, review=REVIEW, research=RESEARCH if research else "")
+        risk=RISK, review=REVIEW, research=(RESEARCH if research else "") + (COMPARE.format(commit=compare) if compare else ""))
     # Only the planner sees its questions, so only the planner is told what an answer leads to.
     answers = [f"{PLANNER_ONLY} {text}" for text, on in (
         ("harita sorusunun cevabı hayırsa neyin eksik kaldığını PLAN.md'ye düz cümleyle yaz.", research),
@@ -639,10 +654,14 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
                               "bu nedenle reddetme. İş dosyalarındaki Kaynak bölümünde alıntılanan kısım gösterilen kaynakta "
                               "gerçekten var; açıp bak. "
                               "project_setup.research_required false ise kullanıcı araştırmayı kapatmıştır, ölçüt geçer.")}
-                             if research else {})}})
+                             if research else {}),
+                          **({COMPARE_CRITERION: (
+                              "PLAN.md Karşılaştırma bölümü, kullanıcının bu güncellemeyle değişen sonucu aynı girdinin eski ve yeni hâliyle "
+                              "görmesini sağlıyor; iş dosyası onu üretene girdiyi ve eski sürümün yerini söylüyor. 'yok' yazıyorsa "
+                              "bu güncellemenin gösterilebilecek bir sonucu gerçekten yok.")} if compare else {})}})
 
 
-def prepare_inputs(repo, action, paths, *, half=None, research=False, raw=()):
+def prepare_inputs(repo, action, paths, *, half=None, research=False, raw=(), compare=None):
     record = registry(repo) if path_in(repo, QUEUE).exists() else {}
     existing = decision_rows(repo, verify=action == "init", record=record) if record else []
     if action == "init":
@@ -666,4 +685,5 @@ def prepare_inputs(repo, action, paths, *, half=None, research=False, raw=()):
             write_once(repo, QUEUE, json.dumps(record, ensure_ascii=False) + "\n")
         else:
             write_json(repo, QUEUE, record)
-    return setup_definition(action, feedback, half=half, research=research, writes=writes)
+    return setup_definition(action, feedback, half=half, research=research, writes=writes,
+                            compare=compare if record.get("plan_ozeti") is not None else None)

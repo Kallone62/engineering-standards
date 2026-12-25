@@ -22,8 +22,8 @@ from project_orchestrator import record_path
 from project_plan import check, decision_rows, path_in, read_json, registry
 from project_policy import CHECKS, refresh_reviewer
 from project_runtime import approved_product_checks, load, ready_summary, store
+from project_workers import is_private
 from review_session import KINDS
-from write_guard import private
 
 OPEN, ASKED, UNFIXED, BY_HAND = "acik", "soruldu", "duzeltilemedi", "elle"
 YES, NO = "Yapılsın", "Kalsın"
@@ -39,6 +39,9 @@ def refuse_open(state):
 
 
 def require_ready(root, repo, state):
+    if state.get("guncelleme"):
+        raise ValueError("Bu üründe kapanmamış bir güncelleme açık. Önce onu bitir: project.py run ile tamamla, sonra kullanıcının cevabına "
+                         "göre project.py accept ya da project.py rollback çalıştır.")
     try:
         if state["last"]["status"] != "ready" or state["setup"] or state["jobs"]:
             raise ValueError("açık tur ya da bitmemiş iş var")
@@ -197,7 +200,7 @@ class Loop:
         every, followed = copies.difference(self.repo, base, self.copy)
         rows, refused = copies.sort(self.repo, self.copy, every)
         known = {name for name, _, old in every if old}
-        secret = [f"{name} sürüm kaydından çıkarılmalı (gizli dosya)" for name in followed if private(name)]
+        secret = [f"{name} sürüm kaydından çıkarılmalı (gizli dosya)" for name in followed if is_private(name)]
         if refused and (not rows or known & refused.keys()) or secret and self.loop["is"] and len(self.loop["is"]["bulgular"]) > 1:
             self.by_hand = True
             return HAND + "; ".join(secret + [
