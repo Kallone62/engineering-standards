@@ -30,7 +30,12 @@ OWN_STATE = ("dongu", "donguler", "kopyalar", "publish", "approval_pending")  # 
 
 def linked(path):
     """A symbolic link or a Windows junction: what lies behind it is somewhere else."""
-    return os.path.islink(path) or getattr(os.path, "isjunction", os.path.islink)(path)
+    if os.path.islink(path):
+        return True
+    try:  # os.path.isjunction came with Python 3.12; the tag itself is older.
+        return getattr(os.lstat(path), "st_reparse_tag", 0) == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except (OSError, ValueError):
+        return False
 
 
 def area(root, repo):
