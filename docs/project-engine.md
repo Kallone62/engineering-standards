@@ -330,9 +330,10 @@ python "$engine/project.py" loop --close
 
 **Düzeltme denenirken bu projede commit atma, dal değiştirme, aynı dosyaları kaydetme.** Öteki dosyalarda çalışmak serbesttir. Yine de olursa motor kendi commit'ini atmaz ve ne olduğunu söyler:
 
-- Kontrol geçti ama düzeltmenin yazdığı bir dosya bu arada değişti: motor aynı kontrolü kopyada koşturur. Kopyada da aynı içerik çıkıyorsa değiştiren programdır (biçimlendirici gibi) ve o hâl commit edilir. Çıkmıyorsa dosya olduğu gibi bırakılır, gerisi geri alınır, döngü durur.
+- Kontrol geçti ama düzeltmenin yazdığı bir dosya bu arada değişti: motor aynı kontrolü kopyada koşturur. Kopyada da aynı içerik çıkıyorsa değiştiren programdır (biçimlendirici gibi) ve o hâl commit edilir. Çıkmıyorsa bütün dosyalar eski hâline döner, denenen hâl `saklanan` klasörüne alınır; o denemedeki bulgular yeniden denenmez, kullanıcıya kalır. Yalnız üründe çalışabilen bir biçimlendirici de bu yüzden tanınamaz.
 - Kontrol tutmadı ya da kanca reddetti: dosyalar eski hâline döner. Deneme sırasında değişen içerik `saklanan` klasörüne alınır, yeri o anda yazılır, motor onu silmez.
 - Motor yarıda kesildikten sonra dosyayı kullanıcı değiştirdi: dosya yerinde kalır, döngü durur ve adını söyler.
+- Commit kancası ya da kullanıcı, commit'e denenenden farklı bir şey koymuş (kanca `git add` yapıyorsa): commit kalır, bulgu "giderildi" sayılmaz, döngü durur ve dosyaları söyler. Dosyayı biçimlendirip commit'e ekleyen kanca (lint-staged gibi) da böyledir.
 - Kullanıcının commit'i denemeyi içine almış: hangi dosyaları yeniden kaydetmesi gerektiği yazar.
 
 **Ürüne aktarma.** Ürüne yalnız motor yazar:
@@ -350,7 +351,7 @@ python "$engine/project.py" loop --close
 
 - Döngü yalnız `run` ile bitmiş, commit edilmiş ve kontrollerinden geçen üründe başlar. Git submodule olan projede ve `--harness antigravity` ile yürüyen projede açılmaz. Bir döngü açıkken başka döngü, `run`, `init` ve `revise` başlamaz.
 - Duran döngü aynı komutla sürer. Süre bittiyse işçi kopyada kaldığı yerden devam eder; oturum yarıda kesildiyse ya da kopya yoksa ürünün son commit'inden yeni kopya kurulur ve o düzeltme baştan yapılır.
-- `loop --close` açık döngüyü her duruştan kapatır, git çalışmasa da. Aktarılmış düzeltmeler kalır, yarım kalan iş kopyayla birlikte silinir, denenen düzeltme üründen geri alınır. Geri alınamayan dosya varsa (salt okunur, dolu disk) yine kapatır, ama hangi dosyaların yarım kaldığını ve yedeklerinin yerini söyler. Özet, bakılamayan soruları da yazar.
+- `loop --close` açık döngüyü her duruştan kapatır, git çalışmasa da. Aktarılmış düzeltmeler kalır, yarım kalan iş kopyayla birlikte silinir, denenen düzeltme üründen geri alınır. Geri alınamayan dosya varsa (salt okunur, dolu disk) yine kapatır, ama hangi dosyaların yarım kaldığını ve yedeklerinin yerini söyler. Özet, bakılamayan soruları da yazar. Commit atıldıktan sonra sürüm kaydı kilitli kaldıysa özet commit atmamanı söyler; kilidi kaldırıp yeniden `loop --close` vermek ya da yeni döngü açmak hazırlık alanını düzeltir.
 - Motor yalnız kendi kurduğu ve kaydettiği kopyayı siler. Bir program kopyayı kullanıyorsa özet yerini söyler, sonraki döngü yeniden dener.
 - Bir denetçi bile gidermenin ürünü değiştireceğini söylerse bulgu kullanıcıya sorulur; işçi, sorulanların listesini "dokunma" diye görür. Önceki bir döngüde sorulmuş ve "Yapılsın" denmemiş bulgu işçiye gitmez; cevabını bekleyen soru her özetin sonunda yeniden yazar.
 - Döngü ürünü değiştirdiği için sonraki `run` son denetimi yeniden yapar. Açık döngü `status` çıktısında `hazirlama_dongusu`, bitenler `biten_donguler` altındadır.

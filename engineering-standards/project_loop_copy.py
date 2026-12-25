@@ -18,7 +18,7 @@ from urllib.parse import unquote
 
 import goal
 import lifecycle as life
-from project_loop_git import commit, git, head, listed, packed, parts, stop, sync
+from project_loop_git import commit, dirty, git, head, listed, packed, parts, stop, sync
 from project_plan import path_in, sha_file
 from project_policy import CHECKS
 from project_runtime import journal_path, store
@@ -247,8 +247,8 @@ def plan(root, repo, place, rows, message):
     """What is about to be written, noted before the first file changes: old and new content, and the folders that come with it."""
     token = secrets.token_hex(6)
     folders = {folder for name, mode, _ in rows if mode != "000000" for folder in above(name) if not (repo / folder).is_dir()}
-    return {"uc": head(repo), "ileti": message, "isaret": token, "yedek": str(area(root, repo) / f"yedek-{token}"), "hazir": False,
-            "kaydedildi": False, "klasorler": sorted(folders, reverse=True),
+    return {"uc": head(repo), "ileti": message, "isaret": token, "yedek": str(area(root, repo) / f"yedek-{token}"), "agac": "",
+            "kaydedildi": "", "klasorler": sorted(folders, reverse=True),
             "bit": {name: mode for name, mode, _ in rows if mode.startswith("100")},
             "dosyalar": {name: [digest(repo / name), None if mode == "000000" else digest(place / name)]
                          for name, mode, _ in rows}}
@@ -294,9 +294,13 @@ def write(root, repo, place, told):
                 (repo / name).chmod(0o755 if told["bit"].get(name) == "100755" else 0o644)
 
 
+def aside(root, repo, told):
+    return area(root, repo) / "saklanan" / told["isaret"]
+
+
 def set_aside(root, repo, told, names):
     """Keep what these files say now where nobody deletes it: it may be the user's."""
-    kept, names = area(root, repo) / "saklanan" / told["isaret"], [name for name in names if (repo / name).is_file()]
+    kept, names = aside(root, repo, told), [name for name in names if (repo / name).is_file()]
     for name in names:
         (kept / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / name, kept / name)
@@ -367,6 +371,28 @@ def taken_along(repo, told):
     return sorted({*names} & {*parts(git(repo, "diff", "--name-only", "--no-renames", "-z", told["uc"], "HEAD"))})
 
 
+def follow(repo, uc, names, env=None):
+    """Let the user's index follow the commit in these files, where it still says what it said before. What the user has
+    prepared since stays."""
+    old, now = tree(repo, uc), {row.partition("\t")[2]: row.split()[1] for row in parts(git(repo, "ls-files", "--stage", "-z", env=env))}
+    if stale := [name for name in names if now.get(name) == old.get(name, ("", None))[1]]:
+        sync(repo, stale, env)
+
+
+def dirty_after(repo, uc, names):
+    """The files that would still differ from the last commit after `follow`; the user's index stays as it is."""
+    with tempfile.TemporaryDirectory(prefix="fark-") as folder:
+        env = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
+        shutil.copyfile(repo / git(repo, "rev-parse", "--git-path", "index").strip(), env["GIT_INDEX_FILE"])
+        follow(repo, uc, names, env)
+        return dirty(repo, env)
+
+
+def otherwise(repo, told):
+    """The files the commit holds otherwise than they were tried: a hook, or the user while it ran, put that in."""
+    return parts(git(repo, "diff-tree", "-r", "--name-only", "--no-renames", "-z", told["agac"], told["kaydedildi"])) if told["agac"] else []
+
+
 def follow_hook(root, repo, told):
     """What a hook left otherwise in the files than in the commit it let pass is set aside."""
     left = [name for name in parts(git(repo, "diff", "--name-only", "--no-renames", "-z")) if name in told["dosyalar"] and (repo / name).is_file()]
@@ -388,3 +414,7 @@ class Touched(ValueError):
     def __init__(self, names, text):
         super().__init__(str(stop(text)))
         self.names = names
+
+
+class Altered(ValueError):
+    """The commit holds something else than was tried; its findings say so themselves."""

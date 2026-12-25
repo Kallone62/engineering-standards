@@ -28,7 +28,7 @@ def git(folder, *args, names=None, env=None, given=b"", accept=(0,)):
         said = "\n".join(line for line in (done.stderr + b"\n" + done.stdout).decode("utf-8", "replace").splitlines()
                          if line.strip() and not line.startswith(("hint:", "warning:")))
         raise stop("Projenin sürüm kaydı okunamadı ya da yazılamadı. Projeyi kullanan başka bir program varsa kapat; projenin kendi kayıt "
-                   f"denetimi varsa onun istediğini gider. Ayrıntı: {said.strip()[:500]}.")
+                   f"denetimi varsa onun istediğini gider. Git'in kendi iletisi (İngilizce): {said.strip()[:500]}.")
     return done.stdout.decode("utf-8", "surrogateescape")
 
 
@@ -54,9 +54,9 @@ def submodules(repo):
     return [row.partition("\t")[2] for row in parts(git(repo, "ls-files", "--stage", "-z")) if row.startswith("160000 ")]
 
 
-def dirty(repo):
+def dirty(repo, env=None):
     """The files that differ from the last commit, and new ones Git does not ignore."""
-    return sorted(entry[3:] for entry in parts(git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames")))
+    return sorted(entry[3:] for entry in parts(git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", env=env)))
 
 
 def busy(repo):
@@ -70,8 +70,9 @@ def busy(repo):
     return ""
 
 
-def commit(repo, message, names, *, gone=(), modes=None):
-    """Commit exactly these files, and take the gone ones out, through an index of its own.
+def commit(repo, message, names, *, gone=(), modes=None, about=lambda tree: None):
+    """Commit exactly these files, and take the gone ones out, through an index of its own. `about` hears before the commit what
+    it is to hold; a hook may still put something else in.
 
     So nothing is left prepared when the commit is refused, and what the user has prepared stays theirs. `sync` follows."""
     with tempfile.TemporaryDirectory(prefix="fark-") as folder:
@@ -84,9 +85,10 @@ def commit(repo, message, names, *, gone=(), modes=None):
         for name, mode in (modes or {}).items():
             git(repo, "update-index", "--chmod=" + ("+x" if mode == "100755" else "-x"), "--", name, env=env)
         if git(repo, "diff", "--cached", "--name-only", "-z", "HEAD", env=env):  # Line ends alone are no change.
+            about(git(repo, "write-tree", env=env).strip())
             git(repo, "commit", "--quiet", "-m", message, env=env)
 
 
-def sync(repo, names):
+def sync(repo, names, env=None):
     """Let the user's own index follow the last commit in these files."""
-    git(repo, "reset", "--quiet", names=names)
+    git(repo, "reset", "--quiet", names=names, env=env)

@@ -128,7 +128,8 @@ def parser():
 
 def run_loop(root, repo, state, args, started):
     if args.close:
-        print(project_loops.summary(state, project_loops.close(root, repo, state)))
+        ended = project_loops.close(root, repo, state)
+        print(project_loops.summary(state, ended) if ended else "Sürüm kaydının hazırlık alanı düzeltildi; artık commit atabilirsin.")
         return 0
     status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60)
     if ended is None:
