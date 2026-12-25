@@ -16,10 +16,12 @@
     "sorular": [
       "Bu kodu ilk kez gören biri aradığını bulup güvenle değiştirebilir mi?",
       "Aynı işi daha az kodla yapabilir miyiz?",
-      "Kullanılmayan ya da aynı işi ikinci kez yapan kod, dosya veya paket var mı?",
+      "Aynı işi ikinci kez yapan kod, dosya veya paket var mı?",
       "Ürün aynı sonucu daha hızlı ya da daha az kaynakla verebilir mi?",
       "Kod bir hatayı yutuyor ya da yanlış sonucu doğruymuş gibi gösteriyor mu?",
-      "Hangi önemli davranış bozulsa testler bunu fark etmez?"
+      "Hangi önemli davranış bozulsa testler bunu fark etmez?",
+      "Var gibi görünen ama işini yapmayan kod var mı: yarım bırakılmış, sahte ya da sabit sonuç döndüren?",
+      "Kodda kalmış ama hiçbir iş yapmayan, ürünün akışına bağlı olmayan kod var mı?"
     ],
     "urune_ozel": "Bu ürünün en çok değişecek ve en çok çalışacak yerleri hangileri, ve oradaki kod ona özgü hangi nedenle zor anlaşılır, gereksiz uzun ya da yavaş olabilir?"
   }
