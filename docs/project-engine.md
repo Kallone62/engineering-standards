@@ -328,14 +328,19 @@ python "$engine/project.py" loop --close
 
 **Kontroller nerede koşar.** Kopyadaki kontrol ön elemedir: kopyada geçmeyen düzeltme ürüne hiç değmez. Kopyada elenemeyen düzeltme kısa süre ürüne yazılır ve commit'ten önce bütün kontroller ürünün kendisinde koşar; tutmazsa dosyalar yedekten geri döner. Kopyada baştan çalışmayan kontrol (paket, `.env` ya da veri istiyorsa) orada atlanır; adı açılışta söylenir.
 
-**Düzeltme denenirken bu projede commit atma, aynı dosyaları kaydetme.** Öteki dosyalarda çalışmak serbesttir. Yine de olursa motor kendi commit'ini atmaz ve ne olduğunu söyler: kaydettiğin dosya kaydettiğin hâlde kalır ya da `saklanan` klasörüne alınır ve yeri yazılır; attığın commit denemeyi içine almışsa hangi dosyaları yeniden kaydetmen gerektiği söylenir.
+**Düzeltme denenirken bu projede commit atma, dal değiştirme, aynı dosyaları kaydetme.** Öteki dosyalarda çalışmak serbesttir. Yine de olursa motor kendi commit'ini atmaz ve ne olduğunu söyler:
+
+- Kontrol geçti ama düzeltmenin yazdığı bir dosya bu arada değişti: motor aynı kontrolü kopyada koşturur. Kopyada da aynı içerik çıkıyorsa değiştiren programdır (biçimlendirici gibi) ve o hâl commit edilir. Çıkmıyorsa dosya olduğu gibi bırakılır, gerisi geri alınır, döngü durur.
+- Kontrol tutmadı ya da kanca reddetti: dosyalar eski hâline döner. Deneme sırasında değişen içerik `saklanan` klasörüne alınır, yeri o anda yazılır, motor onu silmez.
+- Motor yarıda kesildikten sonra dosyayı kullanıcı değiştirdi: dosya yerinde kalır, döngü durur ve adını söyler.
+- Kullanıcının commit'i denemeyi içine almış: hangi dosyaları yeniden kaydetmesi gerektiği yazar.
 
 **Ürüne aktarma.** Ürüne yalnız motor yazar:
 
 - Yalnız işçinin değiştirdiği dosyalar aktarılır. İşçinin kopyada attığı commit'lere, dallara ve `stash`'lere bakılmaz; kopyada kullanıcının `stash`'i de yoktur.
 - Dosyalar tek hamlede yerine konur, yarım dosya kalmaz. Eski hâlleri yedeklenir; yedek, bütün dosyalar geri dönmeden silinmez.
 - Kullanıcı aynı dosyayı düzeltme hazırlanırken değiştirdiyse aktarma durur ve dosyayı söyler. Kendi değişikliğini commit edip aynı komutu verince düzeltme onun üstünde yeniden yapılır.
-- Kontrolün ya da commit kancasının kendisi dosya yazıyorsa tutmayan düzeltmeyle birlikte o da geri alınır. Geçen kontrol dosyayı düzelttiyse motor bir kez daha dener; aynı sonucu yazan programdır ve commit o hâliyle atılır.
+- Motor izlenen hiçbir dosyayı git'ten çıkarmaz. Düzeltmenin eklediği yok sayma kuralı izlenen dosyalara uyuyorsa özet onları adıyla söyler: hâlâ git'tedirler, çıkarmak kullanıcının işidir.
 - Gizli adlı dosya (`.env*`; `.env.example`, `.env.sample`, `.env.template` dışında), projede yok sayılan yol, git'in iç dosyaları, bağlar ve bağlı klasörlerin içi aktarılmaz; özet adlarını ve düzeltmenin bu yüzden eksik olabileceğini yazar.
 - Düzeltme ancak kullanıcının yapabileceği bir şey istiyorsa (izlenen gizli dosyayı git'ten çıkarmak gibi) bulgu "giderildi" sayılmaz; özet "Bunu kendin yapmalısın" diye söyler.
 - Projenin kayıtlarını (kararlar, iş dosyaları, plan) değiştiren ve `.gitignore` kuralı silen ya da daraltan düzeltme kabul edilmez; kural eklenebilir.

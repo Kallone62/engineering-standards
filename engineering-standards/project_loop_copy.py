@@ -4,6 +4,7 @@ The copy is a clone outside the product's folder. It holds what Git follows and 
 way to push. Only the difference of its files is looked at; whatever else a worker does in there goes away with it.
 """
 from contextlib import contextmanager
+import errno
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -13,6 +14,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from urllib.parse import unquote
 
 import goal
 import lifecycle as life
@@ -23,7 +25,6 @@ from project_runtime import journal_path, store
 from write_guard import private
 
 NAME = re.compile(r"(urun-\d+|yedek-[0-9a-f]+|fark-\w+)")
-UNTRACK = "kayıttan çıkar"  # Git is to forget the file; it stays where it is.
 OWN_STATE = ("dongu", "donguler", "kopyalar", "publish", "approval_pending")  # The product's, not the copy's.
 
 
@@ -67,9 +68,12 @@ def discard(root, repo, place):
 
 
 def clean(root, repo):
-    """Working folders left by an engine that was killed."""
+    """Working folders left by an engine that was killed, and places of kept content the user has emptied."""
     for place in area(root, repo).glob("fark-*"):
         delete(root, repo, place)
+    for folder, _, _ in os.walk(area(root, repo) / "saklanan", topdown=False):
+        if not os.listdir(folder):
+            os.rmdir(folder)
 
 
 def clone(root, repo, place):
@@ -90,11 +94,15 @@ def clone(root, repo, place):
 @contextmanager
 def unseen(repo):
     """The surroundings of a session that is not to be told where the product is."""
-    posix = repo.as_posix()
-    forms = {posix.casefold(), str(repo).casefold(), *(["/" + posix[0].casefold() + posix[2:].casefold()] if posix[1:2] == ":" else [])}
+    posix = repo.as_posix().casefold()
+    forms = {posix, *(["/" + posix[0] + posix[2:]] if posix[1:2] == ":" else [])}
+
+    def tells(text):
+        text = re.sub("/+", "/", unquote(text).replace("\\", "/")).casefold()
+        return any(form in text for form in forms)
     before = dict(os.environ)
     for name, value in before.items():
-        kept = [part for part in value.split(os.pathsep) if not any(form in part.casefold() for form in forms)]
+        kept = [part for part in value.split(os.pathsep) if not tells(part)]
         if name.upper() in ("PWD", "OLDPWD") or not kept:
             del os.environ[name]
         elif len(kept) < len(value.split(os.pathsep)):
@@ -138,7 +146,8 @@ def tree(repo, commit_):
 
 
 def difference(repo, base, place):
-    """What the files of the copy say otherwise than this commit of the product: rows of (name, new mode, old content).
+    """What the files of the copy say otherwise than this commit of the product: rows of (name, new mode, old content), and
+    the followed files that a new rule of the correction ignores. Git goes on following those.
 
     Git compares them with the product's settings and an index of its own, so commits, branches and stashes of the copy do
     not count, and what it writes for that is thrown away again."""
@@ -152,18 +161,16 @@ def difference(repo, base, place):
         git(place, "read-tree", base, env=env)
         git(place, "add", "-A", env=env)
         raw = parts(git(place, "diff-index", "--cached", "-z", "--no-renames", "--raw", base, env=env))
-        # A file Git follows although a new rule ignores it: the correction means Git to forget it.
-        forgotten = {*parts(git(place, *ignored, env=env))} - {*parts(git(repo, *ignored))}
+        followed = {*parts(git(place, *ignored, env=env))} - {*parts(git(repo, *ignored))}
     held = tree(repo, base)
     rows = {name: (name, told.split(" ")[1], held[name][1] if name in held else "") for told, name in zip(raw[::2], raw[1::2])}
-    rows.update({name: (name, UNTRACK, held[name][1]) for name in forgotten if name in held})
     for name, mode in marks(repo, place).items():
         if name in rows and rows[name][1].startswith("100"):
             rows[name] = (name, mode, rows[name][2])
         elif name in held and name not in rows and held[name][0] != mode:
             rows[name] = (name, mode, held[name][1])
     # The engine's own files are no part of a correction.
-    return [row for name, row in sorted(rows.items()) if not name.startswith(".engineering-submissions/") and name != CHECKS]
+    return [row for name, row in sorted(rows.items()) if not name.startswith(".engineering-submissions/") and name != CHECKS], sorted(followed & held.keys())
 
 
 def marks(repo, place):
@@ -189,7 +196,7 @@ def sort(repo, place, rows):
             refused[name] = "sürüm kaydının iç dosyası"
         elif private(name):
             refused[name] = "gizli dosya"
-        elif mode not in ("100644", "100755", "000000", UNTRACK) or linked(place / name):
+        elif mode not in ("100644", "100755", "000000") or linked(place / name):
             refused[name] = "bağ ya da iç içe proje"
         elif any(linked(base / folder) for base in (repo, place) for folder in above(name)):
             refused[name] = "başka bir yere bağlı klasörün içinde"
@@ -239,12 +246,12 @@ def digest(path):
 def plan(root, repo, place, rows, message):
     """What is about to be written, noted before the first file changes: old and new content, and the folders that come with it."""
     token = secrets.token_hex(6)
-    folders = {folder for name, mode, _ in rows if mode not in ("000000", UNTRACK) for folder in above(name) if not (repo / folder).is_dir()}
+    folders = {folder for name, mode, _ in rows if mode != "000000" for folder in above(name) if not (repo / folder).is_dir()}
     return {"uc": head(repo), "ileti": message, "isaret": token, "yedek": str(area(root, repo) / f"yedek-{token}"), "hazir": False,
-            "kaydedildi": False, "klasorler": sorted(folders, reverse=True), "cikan": [name for name, mode, _ in rows if mode == UNTRACK],
+            "kaydedildi": False, "klasorler": sorted(folders, reverse=True),
             "bit": {name: mode for name, mode, _ in rows if mode.startswith("100")},
             "dosyalar": {name: [digest(repo / name), None if mode == "000000" else digest(place / name)]
-                         for name, mode, _ in rows if mode != UNTRACK}}
+                         for name, mode, _ in rows}}
 
 
 def backup(root, repo, told):
@@ -265,16 +272,15 @@ def put(source, target, told):
         passing.unlink(missing_ok=True)
 
 
-def write(root, repo, place, told, only=None):
+def write(root, repo, place, told):
     """Put the correction into the product: first what goes, with the folders it leaves empty, then what comes."""
     kept = backup(root, repo, told)
-    if only is None:
-        for name, (old, _) in told["dosyalar"].items():
-            if old:
-                (kept / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(repo / name, kept / name)
+    for name, (old, _) in told["dosyalar"].items():
+        if old:
+            (kept / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(repo / name, kept / name)
     for name, (old, new) in told["dosyalar"].items():
-        if new is None and (only is None or name in only):
+        if new is None:
             (repo / name).unlink(missing_ok=True)
             for folder in above(name):
                 try:
@@ -282,7 +288,7 @@ def write(root, repo, place, told, only=None):
                 except OSError:
                     break  # Something else is in it.
     for name, (_, new) in told["dosyalar"].items():
-        if new is not None and (only is None or name in only):
+        if new is not None:
             put(place / name, repo / name, told)
             if os.name != "nt":
                 (repo / name).chmod(0o755 if told["bit"].get(name) == "100755" else 0o644)
@@ -290,7 +296,7 @@ def write(root, repo, place, told, only=None):
 
 def set_aside(root, repo, told, names):
     """Keep what these files say now where nobody deletes it: it may be the user's."""
-    kept = area(root, repo) / "saklanan" / told["isaret"]
+    kept, names = area(root, repo) / "saklanan" / told["isaret"], [name for name in names if (repo / name).is_file()]
     for name in names:
         (kept / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / name, kept / name)
@@ -299,7 +305,14 @@ def set_aside(root, repo, told, names):
 
 def strange(repo, told):
     """The files that say something neither the product nor the correction said: somebody wrote them meanwhile."""
-    return [name for name, known in told["dosyalar"].items() if digest(repo / name) not in (*known, None)]
+    return [name for name, known in told["dosyalar"].items() if digest(repo / name) not in known]
+
+
+def why(exc):
+    """What the operating system refused, in plain words."""
+    if isinstance(exc, PermissionError):
+        return "başka bir programda açık ya da yazmaya kapalı"
+    return "diskte yer yok" if exc.errno == errno.ENOSPC else str(exc)
 
 
 def restore(root, repo, told, leave=()):
@@ -313,7 +326,7 @@ def restore(root, repo, told, leave=()):
         try:
             step()
         except OSError as exc:
-            failed[name] = exc.strerror or str(exc)
+            failed[name] = why(exc)
     for folder in {(repo / name).parent for name in files}:
         tried(folder.name, lambda folder=folder: (folder / ("." + told["isaret"])).unlink(missing_ok=True) if folder.is_dir() else None)
     for name, old in files.items():
@@ -354,15 +367,12 @@ def taken_along(repo, told):
     return sorted({*names} & {*parts(git(repo, "diff", "--name-only", "--no-renames", "-z", told["uc"], "HEAD"))})
 
 
-def finish(root, repo, told):
-    """After the commit: the index follows it, and what a hook left otherwise in the files is set aside."""
-    names = [*told["dosyalar"], *told["cikan"]]
-    sync(repo, names)
+def follow_hook(root, repo, told):
+    """What a hook left otherwise in the files than in the commit it let pass is set aside."""
     left = [name for name in parts(git(repo, "diff", "--name-only", "--no-renames", "-z")) if name in told["dosyalar"] and (repo / name).is_file()]
     kept = set_aside(root, repo, told, left)
     if left:
         git(repo, "checkout", "--quiet", "HEAD", names=left)
-    delete(root, repo, backup(root, repo, told))
     return kept
 
 
