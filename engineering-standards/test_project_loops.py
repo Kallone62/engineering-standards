@@ -403,7 +403,9 @@ class Loops(test_project.ProjectRun):
                 self.assertEqual(self.loop(), 1)
                 self.work = lambda names, turn: self.fix("yeni\n")
                 for _ in range(2):
-                    self.assertEqual(self.loop("guvenlik", "--confirm-idle"), 1)
+                    with patch.object(project_loops, "refresh_reviewer") as renewed:
+                        self.assertEqual(self.loop("guvenlik", "--confirm-idle"), 1)
+                    renewed.assert_not_called()  # A renewed reviewer is a commit too.
                     self.assertIn(".git/hooks/pre-commit (eklendi)", self.reason())
                     self.assertEqual((self.git("rev-parse", "HEAD"), (self.repo / "kanca-calisti").exists()), (before, False))
                 (self.repo / ".git/hooks/pre-commit").unlink()
