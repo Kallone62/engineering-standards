@@ -244,6 +244,8 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
 | Sözlerin denetçisi | Yönergesinin sonunda | Ayırt edemediği yerler `run` çıktısında ve `status` içinde `ayirt_edilemeyen_sozler` alanında; planı durdurmaz |
+| Hazırlama döngüsünde ürüne özel soruları çıkaran | Yönergesinin sonunda | Hayır olan soru listeden çıkar |
+| Hazırlama döngüsünün denetçisi | Yönergesinin sonunda | Hayır olan bulgu listeden çıkar |
 | Planı denetleyen | Kurulum hedefinin yalnız denetçiye seslenen sınırında; kaynak sorusu yalnız araştırma açıkken | Ret eşiğini geçen kusur bulgu, gerisi `findings` notu |
 | İşi denetleyen, evet ya da hayır | Ürün ve düzeltme işlerinin kabul ölçütleri arasında; ekran sorusu yalnız ekran işinde | Her soruya kanıtıyla `goal_results` içinde |
 | İşi denetleyen, açık uçlu | İşin ve denetimlerin yalnız denetçiye seslenen sınırında; ürünün kararlara uymayan yeri yalnız son denetimde sorulur | Ret eşiğini geçen kusur bulgu, gerisi `findings` notu |
@@ -305,6 +307,30 @@ Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalı
 `standart` işlerde mevcut onaylı kontroller ve [modun gerektirdiği](#bağımsız-denetimin-üç-modu) bağımsız inceleme uygulanır. `tam` işlerde ek doğrulamanın türünü işin gereksinimleri belirler. Ara denetimler ihtiyaç varsa sıraya eklenir. Son denetim bütün işler ve düzeltmeler bittikten sonra çalışır. Önceki tamamlanmış bir işe ilişkin bulgu, bulgu girdisinden veya `[spec:<kayıt kimliği>]` ile bağlanmış bağımsız `finding_review.new` kanıtından alınır. Düzeltmenin yeniden üretim testi önce kırmızı, sonra yeşil olmalı. Açık bulgu kaldığında teslim özeti oluşmaz. Temiz son denetimden sonra özet, tamamlanan işleri ve kayıtta işaretlenen devir metnini gösterir.
 
 Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosyasını gerçek ürünün gözlenen davranışıyla karşılaştırır. Her dosya, yolundan türetilen bir `karar_…` kabul ölçütüyle bağımsız makbuza bağlanır. Bir ölçüt eksikse, geçmediyse veya kanıt yetersizse ürün hazır sayılmaz. Uyumsuzluklar mevcut bulgu ve düzeltme akışına girer. Karar karşılaştırmasının sonucu, açık sınırlar ve kullanıcının ürünü nasıl açacağı devirde ayrıca doğrulanır. Önceden tamamlanmış bir son denetim yeni ölçütlerle yeniden çalışır.
+
+## Beğenilen ürünü son kullanıma hazırlamak
+
+İşler ürünü kullanıcının beğendiği hâle getirir. Hazırlama döngüsü bunun üstüne gelir: tek bir işin değişikliğine değil bütün ürüne bakar ve kullanıcı başlatınca kendiliğinden yürür.
+
+```powershell
+python "$engine/project.py" loop guvenlik --minutes 240
+python "$engine/project.py" loop temiz-kod --minutes 240
+```
+
+1. Bir ajan ürüne bakıp o ürüne özel soruları çıkarır; bunlar profilin sabit sorularına eklenir. Her soru, yalnız okuyan ayrı bir denetime gider.
+2. Bulguların hepsi tek işçiye verilir. İşçi var olan iş oturumunun sınırlarıyla çalışır; projenin kayıtlarına, karar belgelerine ve iş dosyalarına yazamaz. Her turunda onaylı kontroller ve ekran işi olan üründe görüntü denetimi yeniden koşar.
+3. Gidermek görünüşü ya da davranışı değiştirecekse işçi yapmaz: soru, projenin soru kaydına hiçbir işi bekletmeyen bir soru olarak yazılır ve döngü sürer. Kullanıcı yapılmasını isterse `revise --feedback-text` ile yazar.
+4. Denetimler yeniden bakar. Düzeltilecek bulgu kalmayınca döngü biter ve bulunanı, düzeltileni, sorulanı ve düzeltilemeyeni söyler. Aynı bulgu üç denetimde çıkarsa döngü durur.
+
+- Döngü yalnız `run` ile bitmiş, commit edilmiş ve kontrollerinden geçen üründe başlar. Başlangıçtaki commit kaydedilir. Bir döngü açıkken başka döngü, `run`, `init` ve `revise` başlamaz.
+- Kontroller bozulursa işçi iki kez düzeltmeyi dener. Olmazsa o düzeltme `git revert` ile geri alınır; birden çok bulgu birlikte denendiyse bulgular tek tek yeniden denenir ve yalnız ürünü bozan bulgu geride kalır. Bağımsız incelemede takılan ya da projenin kayıtlarını değiştiren düzeltme de böyle geri alınır.
+- Motor yalnız kendi commit'lerini geri alır; bunları son satırlarındaki `Hazirlama-dongusu:` işaretinden tanır. Geçmişten hiçbir şey silinmez. Döngü durduktan sonra değişen dosya varsa sürmez ve adını söyler. Bir düzeltme oturumu çalışırken aynı klasöre yazma: motor o andaki değişikliği işçininkinden ayıramaz.
+- Kesilen döngü aynı komutla kaldığı yerden sürer. Kesilen bir oturumdan sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ekle. Durumu `status` çıktısında `hazirlama_dongusu`, bitenler `biten_donguler` altındadır.
+- Döngü ürünü değiştirdiği için sonraki `run` son denetimi yeniden yapar.
+- Çıkış kodları: 0 bitti ya da duraklatıldı, 1 durdu, 2 bitti ve kullanıcıya soru var.
+- Denetçi Claude ya da Codex ile çalışır; `--harness antigravity` ile yürüyen projede döngü açılmaz.
+
+Yeni döngü kod değildir: [loop-profiles.json](../engineering-standards/loop-profiles.json) dosyasına `konu`, her ürüne sorulan `sorular` ve ürüne özel soruları çıkaran ajana sorulan `urune_ozel` alanlarıyla bir profil eklenir ve kurulum güncellenir.
 
 ## Kaynaklar
 
