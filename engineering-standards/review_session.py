@@ -25,6 +25,10 @@ CODEX_FOLDER = ("--ignore-rules", *(part for option in (
     "features.apps=false", "features.plugins=false", "features.browser_use=false", "features.computer_use=false",
     "shell_environment_policy.ignore_default_excludes=false", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
     "sandbox_workspace_write.exclude_slash_tmp=true") for part in ("-c", option)))
+# A session that only reads needs its commands kept in the sandbox too: an "allow" rule of the user runs one outside it.
+# Codex itself leaves out names with KEY, SECRET or TOKEN when asked; PASSWORD is not on its list.
+CODEX_READ = ("--ignore-rules", "-c", "shell_environment_policy.ignore_default_excludes=false",
+              "-c", 'shell_environment_policy.exclude=["*PASSWORD*"]')
 CODEX_WEB = ("-c", 'web_search="cached"', "-c", "sandbox_workspace_write.network_access=true")
 CODEX_NO_WEB = ("-c", 'web_search="disabled"', "-c", "sandbox_workspace_write.network_access=false")
 CLAUDE_SYSTEM = ("You are an independent reviewer in a fresh read-only session. Read the project files you need with "
@@ -36,7 +40,7 @@ class TimedOut(ValueError):
     """The session was cut off by its time limit; the same request would be cut off again."""
 
 
-# Commands, connected apps and everything else that acts outside the prompt. Codex refuses a flag it does not know.
+# Commands first, then connected apps and everything else that acts outside the prompt. Codex refuses a flag it does not know.
 CODEX_TOOLS = ("shell_tool", "apps", "plugins", "view_image", "multi_agent", "image_generation", "computer_use", "browser_use",
                "browser_use_external", "in_app_browser")
 
@@ -44,7 +48,8 @@ CODEX_TOOLS = ("shell_tool", "apps", "plugins", "view_image", "multi_agent", "im
 def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=None, web=False, tools=True):
     """Fresh approved read-only session, or one that may write in the given folder; no prompt-size-derived deadline.
 
-    Without tools it has no command, web, app, browser or helper agent. Codex offers no switch for its file editing
+    Without tools it has no command, web, app, browser or helper agent. With tools="read" only its command tool stays,
+    because Codex reads files with it; the sandbox stays read-only. Codex offers no switch for its file editing
     tool; the read-only sandbox refuses the write."""
     with tempfile.TemporaryDirectory(prefix="engineering-review-") as own:
         base = Path(own)
@@ -59,9 +64,11 @@ def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=N
             argv.extend([*CODEX_FOLDER, *(CODEX_WEB if web else CODEX_NO_WEB)])
         if sys.platform == "win32":
             argv.extend(["-c", 'windows.sandbox="elevated"'])
-        if not tools:
+        if tools == "read":
+            argv.extend(CODEX_READ)
+        if tools is not True:
             argv.extend(["-c", 'web_search="disabled"'])
-            for name in CODEX_TOOLS:
+            for name in CODEX_TOOLS[1:] if tools == "read" else CODEX_TOOLS:
                 argv.extend(["-c", f"features.{name}=false"])
         argv.extend(["--sandbox", "workspace-write" if folder else "read-only", "--skip-git-repo-check",
                      "--output-schema", str(spec), "--output-last-message", str(result), "-"])
@@ -100,14 +107,15 @@ def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL,
                 folder=None, tools="", allowed=(), run=None):
     """Same contract as codex_call. Without a project or tools of its own the session has no tools at all.
 
+    Tools given together with a project replace the usual reading and web tools.
     run replaces subprocess.run for a caller that has to start or stop the session its own way."""
     argv = [str(executable), "-p", "--model", model, "--restricted", "--strict-mcp-config",
-            "--disable-slash-commands", "--tools", "Read,Grep,Glob," + WEB_TOOLS if project else tools,
+            "--disable-slash-commands", "--tools", tools or ("Read,Grep,Glob," + WEB_TOOLS if project else ""),
             "--settings", '{"disableAllHooks":true}', "--system-prompt", system,
             "--output-format", "json", "--json-schema", json.dumps(schema)]
     if project:
         # Nobody can answer a permission question in this session.
-        argv.extend(["--allowedTools", WEB_TOOLS, "--add-dir", str(project)])
+        argv.extend([*(() if tools else ("--allowedTools", WEB_TOOLS)), "--add-dir", str(project)])
     if allowed:
         argv.extend(["--allowedTools", *allowed])
     with nullcontext(folder) if folder else tempfile.TemporaryDirectory(prefix="engineering-review-") as place:

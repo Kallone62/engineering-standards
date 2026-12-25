@@ -53,7 +53,7 @@ class WorkerDrafts(Base):
         self.mode, self.tasks = "good", []
         patch.object(workers, "launch", self.launch).start()
         patch.object(workers, "read_lanes", return_value=(
-            {"first_step_seconds": 20, "silent_seconds": 20, "total_seconds": 30, "rest_seconds": 900,
+            {"first_step_seconds": 20, "silent_seconds": 20, "idle_seconds": 60, "rest_seconds": 900,
              "longest_rest_seconds": 900}, [{"id": "hat", "adapter": "fcc", "model": "serbest"}])).start()
 
     def git(self, *args):
