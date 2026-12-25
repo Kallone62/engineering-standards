@@ -86,10 +86,10 @@
 
   <rect class="box" x="560" y="60" width="330" height="140" rx="8"/>
   <text class="q" x="580" y="92">Bilebilir mi?</text>
-  <text class="note" x="580" y="116">Ağırlıklarda zaten bildiği çok şey var.</text>
-  <text class="note" x="580" y="136">Yazdığımız, bu işte ne istediğimizi,</text>
-  <text class="note" x="580" y="156">nedenini ve sınırlarını söyler. Doğru</text>
-  <text class="note" x="580" y="176">nöronları uyandıracağı garanti değildir.</text>
+  <text class="note" x="580" y="116">Bildikleri donmuş nöronlardan ibaret.</text>
+  <text class="note" x="580" y="136">Yazdığımız doğru nöronları uyandırarak</text>
+  <text class="note" x="580" y="156">bizi anlamasını sağlar ve bilemeyeceğini</text>
+  <text class="note" x="580" y="176">verir. Uyandıracağının garantisi yok.</text>
 
   <rect class="box" x="560" y="220" width="330" height="120" rx="8"/>
   <text class="q" x="580" y="252">Bulabilir mi?</text>

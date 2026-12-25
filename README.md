@@ -28,7 +28,7 @@ Bir ajana iş verdiğimde olan şey şu:
 
 Ağırlıklar ile algoritma birlikte LLM'dir. Model yalnız metin (token) aldığı için bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir. Bunu araçlar (tools) yapar; bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
 
-- **Bilebilir mi?** Ağırlıklarda zaten bildiği çok şey var. Benim yazdığım, bu işte ne istediğimi, nedenini ve sınırlarını söyler. Yazdığımın doğru nöronları uyandıracağının garantisi yok; bu yüzden ne anladığını ayrıca doğrularım.
+- **Bilebilir mi?** Kendi bildikleri o anda donmuş nöronlardan ibaret. Yazdığımla doğru nöronları uyandırarak beni anlamasını sağlarım ve donuk aklında bilemeyeceği şeyleri ona veririm. Doğru nöronları uyandıracağımın garantisi yok.
 - **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği bağlama eklenir.
 - **Görebilir mi?** Model kendiliğinden bakamaz. Bir araç ekranı, görseli ya da sonucu bağlama koyar; bağlamda her şey metindir.
 
