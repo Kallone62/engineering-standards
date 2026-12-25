@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 570" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 590" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title id="t">LLM, bağlam ve araçlar</title>
   <desc id="d">Bağlam donmuş ağırlıklardan geçer, algoritma ağın ürettiği olasılıklardan sonraki kelimeyi seçer, seçilen bağlama geri eklenir. Bilebilir mi, bulabilir mi, görebilir mi soruları araçların bağlama açtığı üç yoldur.</desc>
   <style>
@@ -34,9 +34,9 @@
   <g transform="translate(0,34)">
   <!-- the two groups -->
   <text class="glabel" x="14" y="0">LLM</text>
-  <rect class="group" x="14" y="12" width="302" height="464" rx="12"/>
+  <rect class="group" x="14" y="12" width="302" height="484" rx="12"/>
   <text class="glabel" x="544" y="0">ARAÇLAR (TOOLS)</text>
-  <rect class="group" x="544" y="12" width="362" height="464" rx="12"/>
+  <rect class="group" x="544" y="12" width="362" height="484" rx="12"/>
 
   <!-- 2: algorithm, after the weights -->
   <text class="head" x="30" y="48">2 · ALGORİTMA</text>
@@ -84,29 +84,30 @@
   <!-- 3: three questions -->
   <text class="head" x="560" y="48">3 · ÜÇ SORU</text>
 
-  <rect class="box" x="560" y="60" width="330" height="120" rx="8"/>
+  <rect class="box" x="560" y="60" width="330" height="140" rx="8"/>
   <text class="q" x="580" y="92">Bilebilir mi?</text>
   <text class="note" x="580" y="116">Ağırlıklarda zaten bildiği çok şey var.</text>
-  <text class="note" x="580" y="136">Yazdığımız eksiği verir ve doğru</text>
-  <text class="note" x="580" y="156">nöronları uyandırır.</text>
+  <text class="note" x="580" y="136">Yazdığımız, bu işte ne istediğimizi,</text>
+  <text class="note" x="580" y="156">nedenini ve sınırlarını söyler. Doğru</text>
+  <text class="note" x="580" y="176">nöronları uyandıracağı garanti değildir.</text>
 
-  <rect class="box" x="560" y="200" width="330" height="120" rx="8"/>
-  <text class="q" x="580" y="232">Bulabilir mi?</text>
-  <text class="note" x="580" y="256">Model dışarıya kendisi gidemez.</text>
-  <text class="note" x="580" y="276">Bir araç dosyayı, kaynağı getirir;</text>
-  <text class="note" x="580" y="296">getirdiği metne eklenir.</text>
+  <rect class="box" x="560" y="220" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="252">Bulabilir mi?</text>
+  <text class="note" x="580" y="276">Model dışarıya kendisi gidemez.</text>
+  <text class="note" x="580" y="296">Bir araç dosyayı, kaynağı getirir;</text>
+  <text class="note" x="580" y="316">getirdiği metne eklenir.</text>
 
-  <rect class="box" x="560" y="340" width="330" height="120" rx="8"/>
-  <text class="q" x="580" y="372">Görebilir mi?</text>
-  <text class="note" x="580" y="396">Model kendiliğinden bakamaz. Bir araç</text>
-  <text class="note" x="580" y="416">ekranı, görseli, sonucu bağlama koyar;</text>
-  <text class="note" x="580" y="436">bağlamda her şey metindir.</text>
+  <rect class="box" x="560" y="360" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="392">Görebilir mi?</text>
+  <text class="note" x="580" y="416">Model kendiliğinden bakamaz. Bir araç</text>
+  <text class="note" x="580" y="436">ekranı, görseli, sonucu bağlama koyar;</text>
+  <text class="note" x="580" y="456">bağlamda her şey metindir.</text>
 
   <!-- the three ways into the text -->
   <path class="line" d="M560 120 L516 300" marker-end="url(#a)"/>
-  <path class="line" d="M560 260 L516 345" marker-start="url(#a)" marker-end="url(#a)"/>
-  <path class="line" d="M560 400 L516 385" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="line" d="M560 280 L516 345" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="line" d="M560 420 L516 385" marker-start="url(#a)" marker-end="url(#a)"/>
 
-  <text class="note" x="460" y="512" text-anchor="middle">Model yalnız metin alır; bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir.</text>
+  <text class="note" x="460" y="530" text-anchor="middle">Model yalnız metin (token) alır; bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir.</text>
   </g>
 </svg>
