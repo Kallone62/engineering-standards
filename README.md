@@ -18,15 +18,21 @@ Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme h
 
 ## Temel fikir
 
-![Bağlam ve üç soru: model yalnız bağlamdaki metni görür; bağlama neyin gireceğini bilebilir mi, bulabilir mi, görebilir mi soruları belirler](docs/baglam-ve-uc-soru.svg)
+![Ağırlıklar, algoritma ve üç soru: model donmuş ağırlıklardan ve onların nasıl ateşleneceğini ayarlayan algoritmadan oluşur; aldığı tek şey metindir](docs/baglam-ve-uc-soru.svg)
 
-Model yalnız önündeki metni görür. Bir ajana iş yaptırırken o metne neyin gireceğini üç soruyla belirliyorum:
+Bir modelde üç şey var:
 
-- **Bilebilir mi?** Bilmesi gerekeni ben yazarım: ne istediğimi, nedenini ve sınırları.
-- **Bulabilir mi?** Kendisi bulacaksa aracını ve yolunu veririm; bulduğu metne döner.
-- **Görebilir mi?** Sonucu kendi gözüyle görür: çalıştırır, bakar; gördüğü metne döner.
+1. **Ağırlıklar.** Donmuş bir nöron ağı. Modelin bildiği her şey burada durur ve iş sırasında değişmez.
+2. **Algoritma.** Nöronların nasıl ateşleneceğini ayarlayan tetikleyici: temperature gibi parametreler ve kaynakların nasıl kullanılacağını belirleyen katmanlar.
+3. **Metin.** Modelin aldığı tek şey. Hangi nöronların ateşleneceğini önündeki metin belirler.
 
-Ajana bir iş yaptırmak, bu metne neyin girip neyin girmeyeceğine karar vermektir. Her ajan yalnız kendi işine gerekeni görür.
+Model yalnız metin aldığı için bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir. Bir ajana iş verirken sorduğum üç soru buradan çıkıyor:
+
+- **Bilebilir mi?** Ağırlıklarda zaten bildiği çok şey var. Benim yazdığım eksik olanı verir ve doğru nöronları uyandırır.
+- **Bulabilir mi?** Model dışarıya kendisi gidemez. Bir araç dosyayı ya da kaynağı getirir; getirdiği metne eklenir.
+- **Görebilir mi?** Model göremez. Bir görseli, ekranı ya da sonucu arada ayrı bir araç metne çevirir; model ancak o zaman görür.
+
+Amacım, kafamdaki ürünün şekliyle modelin o anda ateşlenen nöronlarının aynı şeyi göstermesi.
 
 ## İlkeler
 

@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title id="t">Bağlam ve üç soru</title>
-  <desc id="d">Model yalnız bağlamdaki metni görür. Bağlama neyin gireceğini üç soru belirler: bilebilir mi, bulabilir mi, görebilir mi.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 520" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Ağırlıklar, algoritma ve üç soru</title>
+  <desc id="d">Model donmuş ağırlıklardan ve onların nasıl ateşleneceğini ayarlayan algoritmadan oluşur; aldığı tek şey metindir. Bilebilir mi, bulabilir mi, görebilir mi soruları buradan doğar.</desc>
   <style>
     .box { fill: #ffffff; stroke: #1f2933; stroke-width: 2; }
     .soft { fill: #f3f5f7; stroke: #1f2933; stroke-width: 2; }
@@ -9,13 +9,16 @@
     .q { font-size: 17px; font-weight: 600; fill: #1f2933; }
     .note { font-size: 14px; fill: #5b6672; }
     .line { stroke: #1f2933; stroke-width: 2; fill: none; }
+    .thin { stroke: #5b6672; stroke-width: 1.2; fill: none; }
+    .node { fill: #ffffff; stroke: #1f2933; stroke-width: 1.5; }
     .tip { fill: #1f2933; }
     @media (prefers-color-scheme: dark) {
-      .box { fill: #161b22; stroke: #d0d7de; }
+      .box, .node { fill: #161b22; stroke: #d0d7de; }
       .soft { fill: #21262d; stroke: #d0d7de; }
       .head, .note { fill: #9aa4af; }
       .name, .q { fill: #e6edf3; }
       .line { stroke: #d0d7de; }
+      .thin { stroke: #9aa4af; }
       .tip { fill: #d0d7de; }
     }
   </style>
@@ -25,43 +28,69 @@
     </marker>
   </defs>
 
-  <!-- model -->
-  <text class="head" x="100" y="150" text-anchor="middle">MODEL</text>
-  <rect class="box" x="30" y="162" width="140" height="96" rx="8"/>
-  <text class="name" x="100" y="207" text-anchor="middle">LLM</text>
-  <text class="note" x="100" y="230" text-anchor="middle">yalnız metni görür</text>
+  <!-- 1: weights -->
+  <text class="head" x="30" y="48">1 · AĞIRLIKLAR</text>
+  <rect class="box" x="30" y="60" width="270" height="160" rx="8"/>
+  <text class="name" x="50" y="94">Nöron ağı</text>
+  <text class="note" x="50" y="118">Donmuş ağırlıklar. Bildiği her şey</text>
+  <text class="note" x="50" y="138">burada; iş sırasında değişmez.</text>
+  <g>
+    <path class="thin" d="M90 166 L165 158 M90 166 L165 180 M90 166 L165 202 M90 196 L165 158 M90 196 L165 180 M90 196 L165 202 M165 158 L240 180 M165 180 L240 180 M165 202 L240 180"/>
+    <circle class="node" cx="90" cy="166" r="6"/>
+    <circle class="node" cx="90" cy="196" r="6"/>
+    <circle class="node" cx="165" cy="158" r="6"/>
+    <circle class="node" cx="165" cy="180" r="6"/>
+    <circle class="node" cx="165" cy="202" r="6"/>
+    <circle class="node" cx="240" cy="180" r="6"/>
+  </g>
+
+  <!-- 2: algorithm -->
+  <text class="head" x="30" y="268">2 · ALGORİTMA</text>
+  <rect class="box" x="30" y="280" width="270" height="150" rx="8"/>
+  <text class="name" x="50" y="314">Tetikleyici</text>
+  <text class="note" x="50" y="338">Nöronların nasıl ateşleneceğini</text>
+  <text class="note" x="50" y="358">ayarlar: temperature gibi</text>
+  <text class="note" x="50" y="378">parametreler ve kaynak kullanımını</text>
+  <text class="note" x="50" y="398">belirleyen katmanlar.</text>
+
+  <!-- algorithm fires the weights -->
+  <path class="line" d="M165 280 L165 226" marker-end="url(#a)"/>
 
   <!-- context -->
-  <text class="head" x="345" y="150" text-anchor="middle">BAĞLAM</text>
-  <rect class="soft" x="245" y="162" width="200" height="96" rx="8"/>
-  <text class="name" x="345" y="207" text-anchor="middle">Metin</text>
-  <text class="note" x="345" y="230" text-anchor="middle">modelin önündeki her şey</text>
+  <text class="head" x="435" y="278" text-anchor="middle">BAĞLAM</text>
+  <rect class="soft" x="360" y="290" width="150" height="130" rx="8"/>
+  <text class="name" x="435" y="340" text-anchor="middle">Metin</text>
+  <text class="note" x="435" y="364" text-anchor="middle">modelin aldığı</text>
+  <text class="note" x="435" y="384" text-anchor="middle">tek şey</text>
 
-  <!-- context to model -->
-  <path class="line" d="M245 210 L176 210" marker-end="url(#a)"/>
+  <!-- context to algorithm -->
+  <path class="line" d="M360 355 L306 355" marker-end="url(#a)"/>
 
-  <!-- three questions -->
-  <text class="head" x="690" y="34" text-anchor="middle">ÜÇ SORU</text>
+  <!-- 3: three questions -->
+  <text class="head" x="560" y="48">3 · ÜÇ SORU</text>
 
-  <rect class="box" x="530" y="46" width="320" height="100" rx="8"/>
-  <text class="q" x="550" y="82">Bilebilir mi?</text>
-  <text class="note" x="550" y="106">Bilmesi gerekeni biz yazarız:</text>
-  <text class="note" x="550" y="126">ne istendiği, neden, sınırlar.</text>
+  <rect class="box" x="560" y="60" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="92">Bilebilir mi?</text>
+  <text class="note" x="580" y="116">Ağırlıklarda zaten bildiği çok şey var.</text>
+  <text class="note" x="580" y="136">Yazdığımız eksiği verir ve doğru</text>
+  <text class="note" x="580" y="156">nöronları uyandırır.</text>
 
-  <rect class="box" x="530" y="160" width="320" height="100" rx="8"/>
-  <text class="q" x="550" y="196">Bulabilir mi?</text>
-  <text class="note" x="550" y="220">Kendisi bulacaksa aracını ve</text>
-  <text class="note" x="550" y="240">yolunu veririz; bulduğu metne döner.</text>
+  <rect class="box" x="560" y="200" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="232">Bulabilir mi?</text>
+  <text class="note" x="580" y="256">Model dışarıya kendisi gidemez.</text>
+  <text class="note" x="580" y="276">Bir araç dosyayı, kaynağı getirir;</text>
+  <text class="note" x="580" y="296">getirdiği metne eklenir.</text>
 
-  <rect class="box" x="530" y="274" width="320" height="100" rx="8"/>
-  <text class="q" x="550" y="310">Görebilir mi?</text>
-  <text class="note" x="550" y="334">Sonucu kendi gözüyle görür:</text>
-  <text class="note" x="550" y="354">çalıştırır, bakar; gördüğü metne döner.</text>
+  <rect class="box" x="560" y="340" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="372">Görebilir mi?</text>
+  <text class="note" x="580" y="396">Model göremez. Görseli, ekranı, sonucu</text>
+  <text class="note" x="580" y="416">arada ayrı bir araç metne çevirir;</text>
+  <text class="note" x="580" y="436">ancak o zaman görür.</text>
 
-  <!-- arrows between the questions and the context -->
-  <path class="line" d="M530 96 L451 178" marker-end="url(#a)"/>
-  <path class="line" d="M530 210 L451 210" marker-start="url(#a)" marker-end="url(#a)"/>
-  <path class="line" d="M530 324 L451 242" marker-start="url(#a)" marker-end="url(#a)"/>
+  <!-- the three ways into the text -->
+  <path class="line" d="M560 120 L516 300" marker-end="url(#a)"/>
+  <path class="line" d="M560 260 L516 345" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="line" d="M560 400 L516 385" marker-start="url(#a)" marker-end="url(#a)"/>
 
-  <text class="note" x="430" y="404" text-anchor="middle">Ajana bir iş yaptırmak, bu metne neyin girip neyin girmeyeceğine karar vermektir.</text>
+  <text class="note" x="460" y="500" text-anchor="middle">Model yalnız metin alır; bilmesi, bulması ve görmesi gereken her şey önce metne dönmelidir.</text>
 </svg>
