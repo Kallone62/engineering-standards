@@ -12,9 +12,11 @@ from project_workers import IDENTITY
 MARK, UNDONE = "Hazirlama-dongusu: ", "Geri-alinan: "
 
 
-def git(repo, *args):
-    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", *args], env={**os.environ, **IDENTITY},
-                          stdin=subprocess.DEVNULL, capture_output=True, check=False)
+def git(repo, *args, names=None):
+    """Names are given apart, each as it is spelled, so that any number of them fits."""
+    given = [] if names is None else ["--pathspec-from-file=-", "--pathspec-file-nul"]
+    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", *(["--literal-pathspecs"] if given else []), *args, *given], env={**os.environ, **IDENTITY},
+                          input="\0".join(names or ()).encode("utf-8", "surrogateescape"), capture_output=True, check=False)
     if done.returncode:
         raise ValueError(f"git {args[0]} başarısız: " + (done.stderr or done.stdout).decode("utf-8", "replace").strip()[:500])
     return done.stdout.decode("utf-8", "surrogateescape")
@@ -43,7 +45,10 @@ def dirty(repo):
     for entry in git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames").split("\0"):
         if entry:
             path = repo / entry[3:]
-            found[entry[3:]] = sha_file(path) if path.is_file() and not path.is_symlink() else None
+            try:
+                found[entry[3:]] = sha_file(path) if path.is_file() and not path.is_symlink() else None
+            except OSError:
+                found[entry[3:]] = "bakilamadi"  # Another program holds it.
     return found
 
 
@@ -53,10 +58,9 @@ def changed_since(repo, base):
 
 def commit(repo, key, message, only=()):
     """Keep what the tree holds now, or only the named files, as a commit of this job; nothing when nothing is new."""
-    if dirty(repo):
-        paths = ["--", *(":(top,literal)" + name for name in only)] if only else []
-        git(repo, "add", "-A", *paths)
-        git(repo, "commit", "--quiet", "-m", f"{message}\n\n{MARK}{key}", *paths)
+    if names := only or [*dirty(repo)]:
+        git(repo, "add", "-A", names=names)
+        git(repo, "commit", "--quiet", "-m", f"{message}\n\n{MARK}{key}", names=only or None)
 
 
 def commits(repo, key, base):
@@ -76,6 +80,19 @@ def commits(repo, key, base):
         else:
             own.append(sha)
     return [sha for sha in own if sha not in undone], others
+
+
+def holds(repo, sha):
+    """Whether this commit is still in the history of what is checked out."""
+    done = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", sha, "HEAD"], stdin=subprocess.DEVNULL,
+                          capture_output=True, check=False)
+    return done.returncode == 0
+
+
+def made_since(repo, base):
+    """The commits after this one, each with the files it touched."""
+    return {sha: [name for name in git(repo, "show", "--format=", "--name-only", "--no-renames", "-m", "-z", sha).split("\0") if name.strip()]
+            for sha in git(repo, "rev-list", f"{base}..HEAD").split()}
 
 
 def take_back(repo, key, base):

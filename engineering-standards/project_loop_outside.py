@@ -29,32 +29,67 @@ def under(folder):
 
 
 def look(path):
-    info = path.lstat()
-    if path.is_symlink():
-        return ["link", os.readlink(path)]
-    return [info.st_size, sha_file(path) if info.st_size <= HASHED else info.st_mtime_ns]
+    """Size, time and digest; without a digest the size and the time tell."""
+    try:
+        info = path.lstat()
+        if path.is_symlink():
+            return [0, 0, "link " + os.readlink(path)]
+    except OSError:
+        return [-1, -1, None]
+    try:
+        return [info.st_size, info.st_mtime_ns, sha_file(path) if info.st_size <= HASHED else None]
+    except OSError:  # Another program holds it.
+        return [info.st_size, info.st_mtime_ns, None]
+
+
+def unread(seen):
+    return [name for name, (size, _, digest) in seen.items() if digest is None and size <= HASHED]
+
+
+def ignored(repo):
+    """What Git ignores, a wholly ignored folder as one entry that ends in a slash."""
+    return [name for name in git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0") if name]
+
+
+def among(name, entries):
+    """Whether a file is one of these, or lies in one of these folders."""
+    folders = name.split("/")
+    return name in entries or any("/".join(folders[:end]) + "/" in entries for end in range(1, len(folders)))
 
 
 def outside(repo):
-    """Every such file with what tells whether it is still the same."""
+    """Every file Git does not keep, with what tells whether it is still the same."""
     found = {}
-    for name in git(repo, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z").split("\0"):
-        if name:
-            paths = under(repo / name) if name.endswith("/") and Path(name).name not in REMADE else [] if name.endswith("/") else [repo / name]
-            found.update({path.relative_to(repo).as_posix(): path for path in paths})
+    for name in ignored(repo):
+        paths = [repo / name] if not name.endswith("/") else under(repo / name) if Path(name).name not in REMADE else []
+        found.update({path.relative_to(repo).as_posix(): path for path in paths})
     found = {name: path for name, path in found.items() if kept(name)}
-    for place in {(repo / git(repo, "rev-parse", option).strip()).resolve() for option in ("--git-dir", "--git-common-dir")}:
+    own, shared = ((repo / git(repo, "rev-parse", option).strip()).resolve() for option in ("--git-dir", "--git-common-dir"))
+    for place in {own, shared}:  # A worktree has a folder of its own inside the shared one.
         for path in (place / "config", place / "config.worktree", *under(place / "hooks"), *under(place / "info")):
-            found[SETTINGS + path.relative_to(place).as_posix()] = path
-    return {name: look(path) for name, path in sorted(found.items()) if path.is_file() or path.is_symlink()}
+            found[SETTINGS + path.relative_to(shared).as_posix()] = path
+    return {name: look(path) for name, path in sorted(found.items()) if os.path.lexists(path) and not path.is_dir()}
 
 
-def damage(repo, before, now):
-    """The files that no longer hold what they held; a new file took nothing away, except among Git's own settings."""
+def equal(one, other):
+    if one is None or other is None:
+        return one is other
+    if one[2] is not None and other[2] is not None:
+        return one[0] == other[0] and one[2] == other[2]
+    return one[:2] == other[:2]
+
+
+def damage(repo, before, now, free=()):
+    """The files that no longer hold what they held, and how; a new file took nothing away, except among Git's own settings.
+
+    What the product's own checks write by themselves is free."""
     def grown(name):
-        size, digest = before[name]
-        return (name.endswith(".log") and isinstance(digest, str) and isinstance(size, int) and isinstance(now[name][0], int)
-                and now[name][0] > size and sha_file(repo / name, prefix=size) == digest)
-    return ([f"{name} ({'silindi' if name not in now else 'değişti'})" for name in before
-             if now.get(name) != before[name] and not (name in now and grown(name))]
-            + [f"{name} (eklendi)" for name in now if name.startswith(SETTINGS) and name not in before])
+        size, digest = before[name][0], before[name][2]
+        try:
+            return (name.endswith(".log") and digest is not None and now[name][0] > size
+                    and sha_file(repo / name, prefix=size) == digest)
+        except OSError:
+            return False
+    found = {name: "silindi" if name not in now else "değişti" for name in before
+             if name not in free and not equal(before[name], now.get(name)) and not (name in now and grown(name))}
+    return {**found, **{name: "eklendi" for name in now if name.startswith(SETTINGS) and name not in before}}

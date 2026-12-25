@@ -12,8 +12,8 @@ from plan_files import QUESTIONS, compile_plan
 from project_escalation import native_paths, pick_agent
 from project_inputs import write_json, write_once
 from project_loop_audit import FIXED, HARD, STILL, Halt, all_questions, audit, profile
-from project_loop_git import branch, changed_since, commit, commits, dirty, head, submodules, take_back
-from project_loop_outside import SETTINGS, damage, outside
+from project_loop_git import branch, changed_since, commit, commits, dirty, head, holds, made_since, submodules, take_back
+from project_loop_outside import SETTINGS, among, damage, equal, ignored, outside, unread
 from project_loop_work import failing, protected, screens, tools, work
 from project_orchestrator import record_path
 from project_plan import check, decision_rows, path_in, read_json, registry
@@ -23,6 +23,7 @@ from review_session import KINDS
 from write_guard import private
 
 OPEN, ASKED, UNFIXED = "acik", "soruldu", "duzeltilemedi"
+YES, NO = "Yapılsın", "Kalsın"
 WARNING = ("Döngü sürerken bu klasöre yazma: motor o sırada kaydettiğini işçininkinden ayıramaz ve düzeltme tutmazsa klasörden "
            "kaldırır; hâli commit geçmişinde kalır.")
 OWN = "@dongu"  # Commits of the loop itself; those of a correction carry the key of that correction.
@@ -72,12 +73,19 @@ class Loop:
         self.renew_reviewer()
         approved_product_checks(self.root, self.repo)
         tools(screens(self.repo))  # A screen nobody can open is found out now, not after the first correction.
-        if broken := failing(self.root, self.repo):
+        before = outside(self.repo)
+        broken, after = failing(self.root, self.repo), outside(self.repo)
+        # The checks run again after every correction; what they write by themselves is no damage of the worker's.
+        output = [name for name in sorted({**before, **after}) if not name.startswith(SETTINGS) and not equal(before.get(name), after.get(name))]
+        if broken:
             raise ValueError("Ürün döngü başlamadan da kontrollerden geçmiyor: " + "; ".join(broken))
+        if output:
+            print("Kontrollerin kendi yazdığı, git'in tutmadığı dosyalar; değişmeleri kayıp sayılmayacak: " + ", ".join(output), flush=True)
         self.state["dongu"] = {
             "profil": name, "no": len(self.state.get("donguler", [])) + 1, "baslangic": head(self.repo), "tur": 1, "asama": "denetim",
             "sorular": None, "cevaplar": {}, "bulgular": {}, "gruplar": [], "sayac": 0, "tutulan": False, "is": None,
-            "birakilan": None, "yabanci": [], "dal": branch(self.repo), "geri_alinan": {}, "geri_gelmeyen": []}
+            "birakilan": None, "yabanci": [], "dal": branch(self.repo), "geri_alinan": {}, "geri_gelmeyen": {},
+            "kontrol_ciktisi": output, "kilitli": unread(after)}
         self.save()
 
     def check_tree(self):
@@ -113,7 +121,47 @@ class Loop:
         """Remember what the worker damaged so far; what the owner changes until the loop goes on is theirs."""
         job = self.loop["is"]
         if job and job["disarida"] is not None:
-            job.update(kayip=[*dict.fromkeys([*job["kayip"], *damage(self.repo, job["disarida"], outside(self.repo))])], disarida=None)
+            job.update(kayip={**job["kayip"], **self.fresh_damage(job, self.see())}, disarida=None)
+            self.note_commits(job)
+
+    def see(self):
+        """What Git does not keep, as it is now; a file another program holds is remembered by name."""
+        now = outside(self.repo)
+        self.loop["kilitli"] = [*dict.fromkeys([*self.loop["kilitli"], *unread(now)])]
+        return now
+
+    def fresh_damage(self, job, now):
+        return damage(self.repo, job["disarida"], now, self.loop["kontrol_ciktisi"])
+
+    def note_commits(self, job):
+        """A commit made while the worker worked is not the engine's, and nobody else should have made it."""
+        if head(self.repo) != job["uc"]:
+            job["isci_commit"] = [*dict.fromkeys([*job["isci_commit"], *commits(self.repo, job["anahtar"], job["uc"])[1]])]
+
+    def require_history(self, job):
+        """The engine builds only on the history it knows: its own commits and those the owner made while the loop rested."""
+        for sha in (job["bas"], job["uc"]):
+            if not holds(self.repo, sha):
+                raise ValueError(f"Projenin geçmişi döngü sürerken değişti: {sha[:12]} artık dalda değil. Motor commit atmadan durdu. O commit'e "
+                                 "dön, sonra sürdür ya da project.py loop --close ile kapat.")
+        touched = made_since(self.repo, job["bas"])
+        # After a crash nobody can tell whose a commit is; one that holds what may not be in Git stops the loop anyway.
+        made = [sha for sha in touched if sha in job["isci_commit"] or self.unfit(job, touched[sha])]
+        if made:
+            names = [name for sha in made for name in self.unfit(job, touched[sha])]
+            raise ValueError("Düzeltme sürerken motorun atmadığı bir commit atılmış, motor üstüne commit atmadan durdu: " + ", ".join(sha[:12] for sha in made)
+                             + (f". İçinde git'e girmemesi gereken dosya var: {', '.join(names)}" if names else "")
+                             + ". Commit'i kendin kaldır, sonra sürdür ya da project.py loop --close ile kapat.")
+
+    def unfit(self, job, names):
+        """Which of these files Git did not follow when the correction began, or never should."""
+        return [name for name in names if private(name) or among(name, job["yoksayilan"]) or name.endswith("/")]
+
+    def require_settings(self, job, now):
+        """A changed hook or setting may run a program with the next commit, so nothing is committed over one."""
+        if changed := [f"{name} ({how})" for name, how in damage(self.repo, job["ilk"], now).items() if name.startswith(SETTINGS)]:
+            raise ValueError("Düzeltme sürerken git'in kendi ayarları değişti, motor commit atmadan durdu: " + ", ".join(changed)
+                             + ". Eski hâline getir, sonra sürdür ya da project.py loop --close ile kapat.")
 
     def require_clean(self):
         self.require_branch()
@@ -147,8 +195,7 @@ class Loop:
             print("Bu ürüne özel sorular çıkarılıyor.", flush=True)
             loop["sorular"] = all_questions(self, chosen)
             self.save()
-        known = [{"kusur": row["kusur"], "durum": row["durum"]} for past in self.state.get("donguler", [])
-                 for row in past["bulgular"].values() if row["durum"] == ASKED]
+        known = [{"kusur": row["kusur"], "durum": row["durum"]} for row in self.asked_before()]
         known += [{"kusur": row["kusur"], "durum": row["durum"]} for row in found if row["durum"] in (ASKED, UNFIXED)]
         papers = [*(row["path"] for row in decision_rows(self.repo)), self.state["paths"]["sorular"]]
         for number, question in enumerate(loop["sorular"], 1):
@@ -159,6 +206,12 @@ class Loop:
                 loop["cevaplar"][question] = audit(self, question, fixed, known, papers)
                 self.save()
 
+    def asked_before(self):
+        """What earlier loops asked the owner, who has not said yes."""
+        said = {entry["id"]: entry.get("yanit") for entry in read_json(self.repo, self.state["paths"]["sorular"])}
+        return [row for past in self.state.get("donguler", []) for row in past["bulgular"].values()
+                if row["durum"] == ASKED and said.get(row["id"]) != YES]
+
     def settle(self):
         """Take the answers of a round; what would change the product goes to the owner, the rest is returned."""
         if asked := self.take_answers():
@@ -168,6 +221,7 @@ class Loop:
     def take_answers(self):
         """Put the answers there are into the list of findings; returns those the owner has to be asked."""
         loop, asked = self.loop, []
+        waiting = {plain(row["kusur"]) for row in self.asked_before()}
 
         def found(row, said):
             if row["durum"] != FIXED and not (row["durum"] == OPEN and said["degisen"]):
@@ -183,6 +237,8 @@ class Loop:
                 if said["durum"] == STILL:
                     found(loop["bulgular"][said["id"]], said)
             for said in answer["bulgular"]:
+                if plain(said["kusur"]) in waiting:
+                    continue  # The owner has that question already, or said no to it.
                 row = next((row for row in loop["bulgular"].values() if plain(row["kusur"]) == plain(said["kusur"])), None)
                 if row is None:
                     name = f"{loop['profil']}-{loop['no']}-{len(loop['bulgular']) + 1}"
@@ -200,7 +256,7 @@ class Loop:
         for row in rows:
             text = (f"{row['kusur']} Düzeltmek ürünü ya da git'in tutmadığı bir dosyanı değiştirir, bu yüzden hazırlama döngüsü dokunmadı. Yapılsın dersen isteğini "
                     "project.py revise --feedback-text ile yaz.")
-            options = {"Yapılsın": row["degisen"], "Kalsın": "Ürün bugünkü gibi kalır, kusur sürer."}
+            options = {YES: row["degisen"], NO: "Ürün bugünkü gibi kalır, kusur sürer."}
             if filed and not path_in(self.repo, f"{QUESTIONS}/{row['id']}.md").exists():
                 write_once(self.repo, f"{QUESTIONS}/{row['id']}.md", "---\nengelleyici: hayir\n---\n" + text.lstrip("-* ") + "\n\n"
                            + "".join(f"- {name}: {result}\n" for name, result in options.items()))
@@ -221,22 +277,36 @@ class Loop:
             loop["sayac"] += 1
             loop.update(birakilan=None, **{"is": {
                 "anahtar": f"{OWN}-{loop['profil']}-{loop['no']}-{loop['sayac']}", "bulgular": loop["gruplar"][0], "bas": head(self.repo),
-                "korunan": protected(self.repo), "disarida": outside(self.repo), "kayip": []}})
+                "korunan": protected(self.repo), "disarida": None, "kayip": {},
+                "yoksayilan": ignored(self.repo), "uc": head(self.repo), "isci_commit": []}})
+            job = loop["is"]
+            job["disarida"] = job["ilk"] = self.see()
             self.save()
         job = loop["is"]
         key, rows = job["anahtar"], [loop["bulgular"][name] for name in job["bulgular"]]
         names = ", ".join(job["bulgular"])
         print("Düzeltiliyor:", names, flush=True)
-        native, reason = work(self, key, rows, [row for row in loop["bulgular"].values() if row["durum"] == ASKED])
+        self.require_history(job)
+        job["uc"] = head(self.repo)
+        self.save()
+        native, reason = work(self, key, rows, [*self.asked_before(), *(row for row in loop["bulgular"].values() if row["durum"] == ASKED)])
         self.require_branch()
-        fresh = damage(self.repo, job["disarida"], outside(self.repo))
-        if settings := [name for name in fresh if name.startswith(SETTINGS)]:  # They may run a program with the next commit.
-            raise ValueError("Düzeltme git'in kendi ayarlarını değiştirdi, motor commit atmadan durdu: " + ", ".join(settings)
-                             + ". Bakıp düzelt, sonra sürdür ya da project.py loop --close ile kapat.")
-        if secret := [name for name in dirty(self.repo) if private(name)]:
+        seen = self.see()
+        self.require_settings(job, seen)
+        self.note_commits(job)
+        self.require_history(job)
+        changed = dirty(self.repo)
+        if loose := [name for name in changed if among(name, job["yoksayilan"]) or name.endswith("/")]:
+            raise ValueError("Git'in yok saydığı dosyalar artık git'e girecek durumda, motor commit atmadan durdu: " + ", ".join(loose[:20])
+                             + ". Yok sayma kuralını (.gitignore) geri koy ya da dosyayı git'ten çıkar (git rm --cached), sonra sürdür ya da "
+                               "project.py loop --close ile kapat.")
+        if secret := [name for name in changed if private(name)]:
             raise ValueError("Düzeltme gizli dosyaya dokundu, motor commit atmadan durdu: " + ", ".join(secret)
                              + ". Eski hâline getir, sonra sürdür ya da project.py loop --close ile kapat.")
-        lost = [*dict.fromkeys([*job["kayip"], *fresh])]
+        # What the owner put back as it was is lost no more.
+        gone = {name: how for name, how in {**job["kayip"], **self.fresh_damage(job, seen)}.items()
+                if not equal(job["ilk"].get(name), seen.get(name))}
+        lost = [f"{name} ({how})" for name, how in gone.items()]
         now = protected(self.repo)
         if touched := [name for name in {**job["korunan"], **now} if job["korunan"].get(name) != now.get(name)]:
             reason = "Düzeltme projenin kendi kayıtlarını değiştirdi: " + ", ".join(touched)
@@ -249,7 +319,7 @@ class Loop:
                 loop["geri_alinan"].setdefault(name, sha)
             if rest := [name for name in changed_since(self.repo, job["bas"]) if name != CHECKS] if not others else []:
                 raise ValueError(f"{names} geri alındı ama şu dosyalar eski hâline gelmedi: {', '.join(rest)}")
-            loop["geri_gelmeyen"] += [name for name in lost if name not in loop["geri_gelmeyen"]]
+            loop["geri_gelmeyen"].update(gone)
             if broken := failing(self.root, self.repo):
                 raise ValueError(f"{names} geri alındı ama ürün hâlâ kontrollerden geçmiyor: {'; '.join(broken)}"
                                  + (f". {reason}" if lost else ""))
@@ -301,8 +371,12 @@ class Loop:
                 goal.recover(native, self.confirm_idle)
                 native["status"] = "abandoned"
                 goal.store(self.root, self.repo, native)
-            self.pause_outside()
-            loop["geri_gelmeyen"] += [name for name in job["kayip"] if name not in loop["geri_gelmeyen"]]
+            try:
+                self.pause_outside()
+            except (OSError, ValueError) as exc:  # Closing must work in a project where nothing else does.
+                left["bakilamadi"] = str(exc)
+            loop["geri_gelmeyen"].update(job["kayip"])
+            left["isci_commit"] = [sha for sha in job["isci_commit"] if holds(self.repo, sha)]
         loop.update(bakilmayan=self.unseen(), kalan=left)
         for row in self.take_answers():
             row["durum"] = OPEN  # The question was never written down, so nobody may take it as asked.
@@ -338,6 +412,10 @@ def left_over(loop):
         lines += ["", "Commit edilmemiş dosyalar olduğu gibi duruyor" + (
             f"; {', '.join(left['bulgular'])} için yarım kalan düzeltme olabilir" if left["bulgular"] else "") + ". Bakıp kendin commit et ya da at:",
             *("- " + name for name in left["dosyalar"])]
+    if left.get("isci_commit"):
+        lines += ["", "İşçinin kendi attığı commit'ler duruyor: " + ", ".join(sha[:12] for sha in left["isci_commit"]) + ". Bakıp tut ya da kaldır."]
+    if left.get("bakilamadi"):
+        lines += ["", "Git'in tutmadığı dosyalara bakılamadı: " + left["bakilamadi"]]
     if left["commitler"]:
         lines += ["", f"{', '.join(left['bulgular'])} için kabulü kayda geçmemiş commit duruyor: "
                   + ", ".join(sha[:12] for sha in left["commitler"]) + ". İstemezsen git revert ile geri al."]
@@ -360,7 +438,9 @@ def summary(state, loop):
         lines += ["", f"Sorular {state['paths']['sorular']} kaydında. Yapılmasını istediğini project.py revise --feedback-text ile yaz."]
     if loop["geri_gelmeyen"]:
         lines += ["", "Geri getiremediğim: git bu dosyaları tutmuyor, işçi çalışırken değişti ya da silindi; kendi yedeğinden bak",
-                  *("- " + name for name in loop["geri_gelmeyen"])]
+                  *(f"- {name} ({how})" for name, how in loop["geri_gelmeyen"].items())]
+    if loop["kilitli"]:
+        lines += ["", "İçine bakılamadı, başka bir program kilitliyor olabilir; yalnız boyutu ve saati karşılaştırıldı: " + ", ".join(loop["kilitli"])]
     if loop["geri_alinan"]:
         lines += ["", "Geri alınan denemelerin dosyaları; o sırada sen de kaydettiysen hâlin yanındaki commit'te",
                   *(f"- {name} ({sha[:12]})" for name, sha in loop["geri_alinan"].items())]
@@ -387,9 +467,12 @@ def start(root, repo, state, name, deadline, confirm_idle=False):
     print(WARNING, flush=True)
     try:
         if opened:
+            if job := run.loop["is"]:
+                now = run.see()
+                run.require_settings(job, now)
+                if job["disarida"] is None:
+                    job["disarida"] = now
             run.renew_reviewer()
-            if run.loop["is"] and run.loop["is"]["disarida"] is None:
-                run.loop["is"]["disarida"] = outside(repo)
         run.loop["birakilan"] = None
         run.save()
         return "bitti", "", run.close(run.go(chosen))

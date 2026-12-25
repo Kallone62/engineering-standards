@@ -28,6 +28,8 @@ def targets(payload):
 def private(name):
     """Files with secrets; a finishing loop never touches one, whatever Git thinks of it."""
     last = Path(name).name.casefold()
+    if last in (".env.example", ".env.sample", ".env.template"):  # They show which secrets are needed, and hold none.
+        return False
     return last.startswith(".env") or last == "ayarlar.yerel.json"
 
 
