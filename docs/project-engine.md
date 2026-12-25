@@ -234,19 +234,22 @@ python "$engine/project.py" init --decisions ./kararlar --no-research --minutes 
 
 ### Her rol işine sorularla bakar
 
-Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar. Bütün sorular `goal_roles.py` içindeki `QUESTIONS` listesindedir: kimlik, soran roller, soru. Yeni soru tek satırla eklenir ve o rolün oturumlarına kendiliğinden gider.
+Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar. Bütün sorular `goal_roles.py` içindeki `QUESTIONS` listesindedir: kimlik, soran roller, soru. Yeni soru tek satırla eklenir ve o rolün oturumlarına kendiliğinden gider; yalnız bazı işlere uyan sorunun koşulu yönergeyi kuran yerdedir.
 
 | Rol | Soruyu nerede görür | Cevabı nereye gider |
 |---|---|---|
-| Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken, tepki sorusu yalnız kullanıcının geri bildiriminde | Tepki turunda karar belgesindeki eksiği tamamlar; haritayı düzeltmez, hayırsa neyin eksik kaldığı PLAN.md içinde düz cümle |
+| Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken, tepki sorusu yalnız kullanıcının geri bildiriminde, değişikliğin yalnız etkilenen işlere dokunup dokunmadığı yalnız revizyonda | Hayır dediği yeri planda düzeltir, tepki turunda karar belgesindeki eksiği tamamlar; haritayı düzeltmez, hayırsa neyin eksik kaldığı PLAN.md içinde düz cümle |
 | Kısa uyanan orkestratör | Yönergesinin sonunda; şimdilik sorusu yok | Kararının nedeni |
 | Araştırmacı | Yönergesinin sonunda | Oturumun notu; motor onu haritayla birlikte saklar ve planlayana veri olarak gösterir |
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
 | Sözlerin denetçisi | Yönergesinin sonunda | Ayırt edemediği yerler `run` çıktısında ve `status` içinde `ayirt_edilemeyen_sozler` alanında; planı durdurmaz |
-| İşi denetleyen | Ürün ve düzeltme işlerinin kabul ölçütleri arasında | Her soruya kanıtıyla `goal_results` içinde |
+| Planı denetleyen | Kurulum hedefinin yalnız denetçiye seslenen sınırında; kaynak sorusu yalnız araştırma açıkken | Ret eşiğini geçen kusur bulgu, gerisi `findings` notu |
+| İşi denetleyen, evet ya da hayır | Ürün ve düzeltme işlerinin kabul ölçütleri arasında; ekran sorusu yalnız ekran işinde | Her soruya kanıtıyla `goal_results` içinde |
+| İşi denetleyen, açık uçlu | İşin ve denetimlerin yalnız denetçiye seslenen sınırında; ürünün kararlara uymayan yeri yalnız son denetimde sorulur | Ret eşiğini geçen kusur bulgu, gerisi `findings` notu |
 
 - İşi yapan, denetçinin sorularını kendi hedefindeki ölçütlerde baştan görür; ücretsiz model de.
+- Ölçüt yalnız iyi cevabı "evet" olan sorudur. "Güvenmeyi engelleyen bir şey var mı" gibi sorular ölçüt olsaydı kusurlu işi geçirirdi; onlar açık uçlu sorulur ve cevapları tek başına reddetmez.
 - Denetçinin cevabı evetse ölçüt geçer, hayırsa kalır. Kanıtı boş cevap kabul edilmez. "Hayır" kanıtıyla bulgu olur ve genel hükmü olumlu olsa da işi geri döndürür; işi yapan bulguyu aynı oturumda ve sonraki turda görür. Açık kalan bulgu takılma kuralına girer.
 - Denetçiye gitmeyen işte bu sorulara kimse cevap vermez; işi yapan yine görür.
 - Dosya uzunluğu için sayı sınırı yoktur. Denetçi, bir sonraki ajanın işin dokunduğu kodda aradığını rahatça bulup değiştirebileceğine bakar.

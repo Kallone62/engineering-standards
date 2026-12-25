@@ -8,7 +8,7 @@ import time
 
 import goal
 from clean_session import DOCS, chosen
-from goal_roles import REVIEWER, WORKER, asked, heard
+from goal_roles import REVIEWER, SCREEN_QUESTION, WORKER, asked, heard
 from project_orchestrator import RECORD, record_path
 from project_plan import SOURCES, decision_rows, decisions_at, document, given_source, path_in, read_json, saved_paths, sha_file
 import workers
@@ -74,7 +74,8 @@ def task_text(repo, row, record):
     for name, path in chosen(row)[0].items():  # A free model sees only its own copy of the project.
         lines += ["", f"Bu iş için seçilen skill, {name}. İşine yarayan kısmını kullan; kararlarla çelişirse kararlar "
                   "geçerlidir:", path.read_text(encoding="utf-8", errors="replace").strip()]
-    lines += ["", "Kabul ölçütleri:", *("- " + item for item in {**target["acceptance_criteria"], **asked(REVIEWER)}.values()),
+    # A screen never goes to a free model.
+    lines += ["", "Kabul ölçütleri:", *("- " + item for item in {**target["acceptance_criteria"], **asked(REVIEWER, (SCREEN_QUESTION,))}.values()),
               "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: {RECORD} "
               "Testleri çalıştırmadığını açıkça belirt." + heard(WORKER)]

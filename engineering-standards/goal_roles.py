@@ -14,19 +14,42 @@ ROLE_ENV = "ENGINEERING_GOAL_ROLE"
 JOB = "is"
 PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER, WORDS_REVIEWER = (
     "planlayan", "orkestrator", "arastirmaci", "isci", "denetci", "aci_denetcisi", "soz_denetcisi")
+# The same reviewer, asked what no yes or no can pass: its questions are no criteria. The other one reads the plan.
+REVIEWER_VIEW, PLAN_REVIEWER = "denetci_bakisi", "plan_denetcisi"
+# Constraints with this opening speak to the reviewer, who receives the whole goal.
+REVIEWER_ONLY = "Bağımsız inceleme:"
 # The only list of the questions each role looks at its work with; a new one is one line here. The reviewer's are
-# acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back.
+# acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back:
+# only a question whose good answer is "yes" belongs to REVIEWER, every other one to REVIEWER_VIEW.
 QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
+    ("tek_basina_anlasilir", (PLANNER, PLAN_REVIEWER), "İşi hiç bilmeyen biri yalnız bu dosyayla, neyi neden yapacağını ve ne zaman bitmiş sayılacağını tahmin etmeden anlayabilir mi?"),
+    ("is_tam_parca", (PLANNER,), "Her iş, seçilen modelin baştan sona bitirip sınayabileceği ve ürünü ilerleten bir parça mı?"),
+    ("araclar_yeter", (PLANNER,), "İşi yapan, sonucu üretmek ve kendi gözüyle görmek için gereken araçlara sahip mi?"),
+    ("yalniz_etkilenen", (PLANNER,), "Bu plan değişikliği yalnız gerçekten etkilenen işlere mi dokunuyor?"),
+    ("kaynak_ulasti", (PLAN_REVIEWER,), "Plandaki kaynak seçimleri gerçekten açılıp okunmuş çözümlere dayanıyor ve alınan parça işi yapana ulaşıyor mu?"),
     ("tepki_listede", (PLANNER,), "Bu turda gelen geri bildirimlerdeki her yeni söz, ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?"),
     ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),
     ("sozler_karsilandi", (WORKER,), "Kullanıcının bu işe düşen sözlerinden karşılayamadıklarının hepsi kaydında yazıyor mu?"),
+    ("ekran_son_haliyle", (REVIEWER,), "Ekran, kullanıcının onu kullanacağı cihazlarda son haliyle görülüp onun sözleriyle karşılaştırıldı mı?"),
+    ("bagimsiz_kanit", (REVIEWER_VIEW,), "İstenen davranışın gerçekten sağlandığını, işi yapanın sözünden bağımsız hangi kanıt gösteriyor?"),
+    ("karara_uymayan", (REVIEWER_VIEW,), "Bitmiş ürün kullanıcının kararlarından herhangi birine nerede uymuyor?"),
+    ("gercek_zarar", (REVIEWER_VIEW,), "Bu kusur gerçek kullanımda ürünü, veriyi, güvenliği ya da bir ölçütü bozar mı?"),
+    ("yeniden_kullanilir", (WORKER, REVIEWER_VIEW), "Bu işten sonraki işlerin yeniden kullanacağı bir yetenek ya da öğrenim kaldı mı ve bulunabiliyor mu?"),
+    ("guveni_bozan", (REVIEWER_VIEW,), "İşin yapılış biçiminde sonuca güvenmeyi engelleyen bir şey var mı?"),
     ("bu_urunun_tanimi", (ANGLE_REVIEWER,), "Bu tanımlar herhangi bir ürüne değil, onun sözlerinden çıkan bu ürüne mi ait?"),
     ("soz_ayri", (WORDS_REVIEWER,), "Karar belgelerinde kullanıcının kendi söylediği ile ajanın onun yerine tamamladığı ayırt edilebiliyor mu?"),
 )
-LOOK = "Bitirmeden şu sorulara cevap ver; cevabı hayır olanı düzelt, düzeltemediğini {} yaz:"
-TOLD = {PLANNER: "Bitirmeden şu sorulara cevap ver; haritayı düzeltme, cevabın hayırsa neyin eksik kaldığını PLAN.md'ye düz cümleyle yaz:",
+# Which of them fit only some of the work; whoever builds a prompt leaves out the ones that do not.
+MAP_QUESTION, SOURCE_QUESTION, REACTION_QUESTION, CHANGE_QUESTION, SCREEN_QUESTION, PRODUCT_QUESTION = (
+    "harita_yeter", "kaynak_ulasti", "tepki_listede", "yalniz_etkilenen", "ekran_son_haliyle", "karara_uymayan")
+LOOK = "Bitirmeden şu sorulara cevap ver; cevabın gösterdiği eksiği düzelt, düzeltemediğini {} yaz:"
+JUDGE = (REVIEWER_ONLY + " hükmünü vermeden şu sorulara da cevap ver. Cevabın bir kusur gösteriyorsa ve kusur ret eşiğini geçiyorsa onu "
+         "bulgu olarak yaz, geçmiyorsa findings alanına not et:")
+TOLD = {PLANNER: "Bitirmeden şu sorulara cevap ver; cevabı hayır olan yeri planda düzelt. Haritayı düzeltme, onda neyin eksik kaldığını "
+                 "PLAN.md'ye düz cümleyle yaz:",
+        REVIEWER_VIEW: JUDGE, PLAN_REVIEWER: JUDGE,
         RESEARCHER: LOOK.format("not alanına"), WORKER: LOOK.format("kaydına"),
         ORCHESTRATOR: "Karar verirken şu sorulara bak, cevabını nedende söyle:",
         ANGLE_REVIEWER: "Tanım taşıyan her satırda şu sorulara da bak; cevabı hayır olan satırın hükmü dayanaksiz olur:",
@@ -44,8 +67,6 @@ def heard(role, skip=()):
     return "\n" + TOLD[role] + "".join("\n- " + text for text in texts) if texts else ""
 
 
-# Constraints with this opening speak to the reviewer, who receives the whole goal.
-REVIEWER_ONLY = "Bağımsız inceleme:"
 GOAL_ACTIONS = (
     "Inspect the actual state; choose the next useful, bounded development or repair task "
     "within the authorized objective and constraints. Execute, test and update existing "

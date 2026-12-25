@@ -12,7 +12,7 @@ import goal
 import lifecycle as life
 import owner_words
 from clean_session import menu
-from goal_roles import PLANNER, heard
+from goal_roles import CHANGE_QUESTION, MAP_QUESTION, PLAN_REVIEWER, PLANNER, REACTION_QUESTION, SOURCE_QUESTION, heard
 from hook_runtime import read_text
 from project_plan import MAP, QUEUE, SOURCES, StaleDecisions, decision_rows, digest_as, path_in, registry, sha_file, windows_name_reserved
 
@@ -593,7 +593,8 @@ def verify_existing(repo, baseline):
 def setup_definition(action, feedback, *, mode=None, half=None, research=False, writes=False):
     mode = mode or ("Kararları oku ve ürün projesini kur." if action == "init"
                     else f"Kullanıcının {feedback} dosyasındaki geri bildirimini uygula. Planı ve hedefleri güncelle.")
-    unasked = [key for key, on in (("harita_yeter", research), ("tepki_listede", writes)) if not on]
+    unasked = [key for key, on in ((MAP_QUESTION, research), (SOURCE_QUESTION, research), (REACTION_QUESTION, writes),
+                                   (CHANGE_QUESTION, action != "init")) if not on]
     constraints = Template(template("project-bootstrap.md")).substitute(
         feedback=Template(FEEDBACK).substitute(feedback=feedback) if writes else "",
         mode=mode, runtime=RUNTIME.as_posix(), desk=menu(), registry=QUEUE, action=action,
@@ -602,7 +603,7 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
     unsure = [f"Kullanıcı {asked[step]} kesin onay vermedi, sözü şuydu: \"{said}\"; bunu karar sayma, ilk ürün işi ucuz ve "
               "geri alınabilir bir prototip olsun ve Göster bölümü bu konuyu ona yeniden göstersin."
               for step, said in (half or {}).items()]
-    return goal.spec({"objective": mode, "constraints": [constraints, *unsure],
+    return goal.spec({"objective": mode, "constraints": [constraints, heard(PLAN_REVIEWER, unasked).strip(), *unsure],
                       "acceptance_criteria": {
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
                           "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu.",
