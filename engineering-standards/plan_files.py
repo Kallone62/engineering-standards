@@ -237,9 +237,8 @@ def research(plan):
         else:
             taken.append(f"{name}: {found[4]}")
             sources[source] = found[1].strip()
-    if len(sources) < 2:
-        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde en az iki ayrı kaynak gerekli, {len(sources)} var. Aynı deponun "
-                         f"dosyaları tek kaynaktır. {SOURCE_FORM}")
+    if not sources:
+        raise ValueError(f"{PLAN}: '## {RESEARCH}' bölümünde okunan hiçbir kaynak yok. {SOURCE_FORM}")
     if bool(taken) == nothing:
         raise ValueError(f"{PLAN}: {RESEARCH} bölümünde ya en az bir kaynak 'alındı' olmalı ya da hiçbirinden bir şey "
                          "alınmadıysa '- hiçbiri: neden sıfırdan yazıldığı' satırı bulunmalı; ikisi birlikte olmaz.")
@@ -273,8 +272,6 @@ def read_map(base):
         elif not line.startswith("# "):
             wrong.append(f"okunamayan satır: {line[:200]}")
     wrong += [f"{source}: eksik {', '.join(sorted(parts))}" for source, parts in missing.items() if parts]
-    if len(missing) < 2:
-        wrong.append(f"en az iki ayrı kaynak gerekli, {len(missing)} var")
     if not shown:
         wrong.append("indirilen hiçbir kaynak gösterilmiyor")
     if wrong:

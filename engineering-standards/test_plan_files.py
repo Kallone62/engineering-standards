@@ -302,15 +302,14 @@ class PlainPlan(unittest.TestCase):
         repo = "- `https://github.com/ornek/kasa` | `src/a.js` | alındı: x\n"
         other = "- `https://gitlab.com/baska/defter` | `README` | alınmadı: y\n"
         example = project_inputs.RESEARCH.split("```\n")[1]
-        missing, few, unread = "bölümü bulunamadı; başlık satırı tam olarak '## Araştırma'", "en az iki ayrı kaynak gerekli, ", "okunamayan satır"
+        missing, few, unread = "bölümü bulunamadı; başlık satırı tam olarak '## Araştırma'", "okunan hiçbir kaynak yok", "okunamayan satır"
         for text, said in (
                 ("", missing), ("## araştırma\n" + repo + other, missing), ("### Araştırma\n" + repo + other, missing),
                 ("## Araştırma:\n" + repo + other, missing), (example, unread),
-                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", few + "0 var"),
-                ("## Araştırma\n" + (repo + other).replace("- `", "1. `"), few + "0 var.*Her kaynak ayrı satırda: '- `https"),
+                ("## Araştırma\nAraştırdım, uygun bir şey yok.\n", few),
+                ("## Araştırma\n" + (repo + other).replace("- `", "1. `"), few + ".*Her kaynak ayrı satırda: '- `https"),
                 ("## Araştırma\n- Araştırdım, uygun bir şey yok.\n", unread),
-                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", few + "0 var"),
-                ("## Araştırma\n" + repo, few + "1 var"),
+                ("## Araştırma\n- hiçbiri: uygun bir şey yok\n", few),
                 ("## Araştırma\n" + repo + other.replace("`README`", "` `"), unread),
                 ("## Araştırma\n" + repo + other.replace(": y", ":"), unread),
                 ("## Araştırma\n" + repo.replace("alındı", "alınmadı") + other, "'- hiçbiri: neden"),
@@ -319,6 +318,15 @@ class PlainPlan(unittest.TestCase):
             with self.subTest(text), self.assertRaisesRegex(ValueError, said):
                 plan_files.compile_plan(self.repo, PLANNING)
         self.assertFalse((self.repo / "proje/uretilen").exists())
+
+    def test_how_many_sources_were_read_is_no_rule(self):
+        one = MAP.split("## https://github.com/baska")[0]
+        (self.repo / "proje/HARITA.md").write_bytes(one.encode())
+        self.assertEqual(plan_files.read_map(self.repo), {"github.com/ornek/kasa": True})
+        self.write("proje/PLAN.md", PLAN + SOURCES.split("- `https://github.com/baska")[0])
+        state = {**PLANNING, "harita": sha256(one.encode()).hexdigest()}
+        plan_files.compile_plan(self.repo, state)
+        check(self.repo, state=state, setup=True)
 
     def test_one_source_is_counted_once_and_two_repositories_are_two(self):
         same = (("https://github.com/ornek/kasa", "http://www.GitHub.com/Ornek/KASA/", "https://github.com/ornek/kasa.git",
@@ -464,7 +472,6 @@ class PlainPlan(unittest.TestCase):
                 (MAP.replace(entry, "`disarida.js:1`"), "proje/.kaynaklar/ dışında yol: disarida.js"),
                 (MAP.replace(entry, "`proje/.kaynaklar/../../disarida.js`"), "Geçersiz proje yolu"),
                 (MAP.replace("- " + entry, "Bunu al: " + entry), "okunamayan satır: Bunu al.*eksik yerel dosya gösteren madde"),
-                (MAP.split("## https://github.com/baska")[0], "en az iki ayrı kaynak gerekli, 1 var"),
                 (MAP.replace("https://github.com/ornek/kasa", "ornek/kasa"), "kaynak adresi değil")):
             path.write_text(text, encoding="utf-8")
             with self.subTest(said), self.assertRaisesRegex(ValueError, said):
@@ -577,7 +584,7 @@ class PlainPlan(unittest.TestCase):
         self.assertIn("Uyarı: Araştırma bölümü okunamadığı için kararlara işlenmedi.", said.getvalue())
         check(self.repo, state=between)
         self.assertEqual(self.made("sistem-kararlari.json"), entries)
-        with self.assertRaisesRegex(ValueError, "0 var"):
+        with self.assertRaisesRegex(ValueError, "okunan hiçbir kaynak yok"):
             check(self.repo, state=PLANNING)
         self.write("proje/PLAN.md", PLAN + SOURCES)
         plan_files.compile_plan(self.repo, between)
