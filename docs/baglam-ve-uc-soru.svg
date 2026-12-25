@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 610" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">LLM, bağlam ve araçlar</title>
+  <desc id="d">Bağlam donmuş ağırlıklardan geçer, algoritma ağın ürettiği olasılıklardan sonraki kelimeyi seçer, seçilen bağlama geri eklenir. Bilebilir mi, bulabilir mi, görebilir mi soruları araçların bağlama açtığı üç yoldur.</desc>
+  <style>
+    .box { fill: #ffffff; stroke: #1f2933; stroke-width: 2; }
+    .soft { fill: #f3f5f7; stroke: #1f2933; stroke-width: 2; }
+    .head { font-size: 13px; letter-spacing: .08em; fill: #5b6672; }
+    .name { font-size: 20px; font-weight: 600; fill: #1f2933; }
+    .q { font-size: 17px; font-weight: 600; fill: #1f2933; }
+    .note { font-size: 14px; fill: #5b6672; }
+    .line { stroke: #1f2933; stroke-width: 2; fill: none; }
+    .thin { stroke: #5b6672; stroke-width: 1.2; fill: none; }
+    .node { fill: #ffffff; stroke: #1f2933; stroke-width: 1.5; }
+    .tip { fill: #1f2933; }
+    .group { fill: none; stroke: #5b6672; stroke-width: 1.5; stroke-dasharray: 7 6; }
+    .glabel { font-size: 15px; font-weight: 700; letter-spacing: .08em; fill: #1f2933; }
+    @media (prefers-color-scheme: dark) {
+      .box, .node { fill: #161b22; stroke: #d0d7de; }
+      .soft { fill: #21262d; stroke: #d0d7de; }
+      .head, .note { fill: #9aa4af; }
+      .name, .q { fill: #e6edf3; }
+      .line { stroke: #d0d7de; }
+      .thin, .group { stroke: #9aa4af; }
+      .glabel { fill: #e6edf3; }
+      .tip { fill: #d0d7de; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="tip" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+
+  <g transform="translate(0,34)">
+  <!-- the two groups -->
+  <text class="glabel" x="14" y="0">LLM</text>
+  <rect class="group" x="14" y="12" width="302" height="504" rx="12"/>
+  <text class="glabel" x="544" y="0">ARAÇLAR (TOOLS)</text>
+  <rect class="group" x="544" y="12" width="362" height="504" rx="12"/>
+
+  <!-- 2: algorithm, after the weights -->
+  <text class="head" x="30" y="48">2 · ALGORİTMA</text>
+  <rect class="box" x="30" y="60" width="270" height="160" rx="8"/>
+  <text class="name" x="50" y="94">Seçici</text>
+  <text class="note" x="50" y="118">Ağın ürettiği olasılıklardan</text>
+  <text class="note" x="50" y="138">sonraki kelimeyi seçer:</text>
+  <text class="note" x="50" y="158">temperature gibi parametreler.</text>
+  <text class="note" x="50" y="178">Kaynak kullanımını belirleyen</text>
+  <text class="note" x="50" y="198">katmanlar da burada.</text>
+
+  <!-- 1: weights -->
+  <text class="head" x="30" y="268">1 · AĞIRLIKLAR</text>
+  <rect class="box" x="30" y="280" width="270" height="170" rx="8"/>
+  <text class="name" x="50" y="314">Nöron ağı</text>
+  <text class="note" x="50" y="338">Donmuş ağırlıklar. Bildiği her şey</text>
+  <text class="note" x="50" y="358">burada; iş sırasında değişmez.</text>
+  <g>
+    <path class="thin" d="M90 390 L165 382 M90 390 L165 404 M90 390 L165 426 M90 420 L165 382 M90 420 L165 404 M90 420 L165 426 M165 382 L240 404 M165 404 L240 404 M165 426 L240 404"/>
+    <circle class="node" cx="90" cy="390" r="6"/>
+    <circle class="node" cx="90" cy="420" r="6"/>
+    <circle class="node" cx="165" cy="382" r="6"/>
+    <circle class="node" cx="165" cy="404" r="6"/>
+    <circle class="node" cx="165" cy="426" r="6"/>
+    <circle class="node" cx="240" cy="404" r="6"/>
+  </g>
+
+  <!-- the weights hand their odds to the algorithm -->
+  <path class="line" d="M165 280 L165 226" marker-end="url(#a)"/>
+
+  <!-- context -->
+  <text class="head" x="435" y="278" text-anchor="middle">BAĞLAM (CONTEXT)</text>
+  <rect class="soft" x="360" y="290" width="150" height="130" rx="8"/>
+  <text class="name" x="435" y="340" text-anchor="middle">Metin (token)</text>
+  <text class="note" x="435" y="364" text-anchor="middle">modelin aldığı</text>
+  <text class="note" x="435" y="384" text-anchor="middle">tek şey</text>
+
+  <!-- context goes into the weights -->
+  <path class="line" d="M360 395 L306 395" marker-end="url(#a)"/>
+
+  <!-- what the algorithm picked goes back into the context -->
+  <path class="line" d="M300 140 H336 V315 H354" marker-end="url(#a)"/>
+  <text class="note" x="344" y="232">çıktı</text>
+
+  <!-- 3: three questions -->
+  <text class="head" x="560" y="48">3 · ÜÇ SORU</text>
+
+  <rect class="box" x="560" y="60" width="330" height="160" rx="8"/>
+  <text class="q" x="580" y="92">Bilebilir mi?</text>
+  <text class="note" x="580" y="116">Bildikleri donmuş nöronlardan ibaret.</text>
+  <text class="note" x="580" y="136">Sunduğumuz doğru nöronu uyandırıp bizi</text>
+  <text class="note" x="580" y="156">anlamasını sağlar, bilemeyeceğini verir.</text>
+  <text class="note" x="580" y="176">Sunduğumuzun doğru nöronu uyandıracağının</text>
+  <text class="note" x="580" y="196">garantisi yok.</text>
+
+  <rect class="box" x="560" y="240" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="272">Bulabilir mi?</text>
+  <text class="note" x="580" y="296">Model dışarıya kendisi gidemez.</text>
+  <text class="note" x="580" y="316">Bir araç dosyayı, kaynağı getirir;</text>
+  <text class="note" x="580" y="336">getirdiği metne eklenir.</text>
+
+  <rect class="box" x="560" y="380" width="330" height="120" rx="8"/>
+  <text class="q" x="580" y="412">Görebilir mi?</text>
+  <text class="note" x="580" y="436">Model kendiliğinden bakamaz. Bir araç</text>
+  <text class="note" x="580" y="456">ekranı, görseli, sonucu bağlama koyar;</text>
+  <text class="note" x="580" y="476">bağlamda her şey metindir.</text>
+
+  <!-- the three ways into the text -->
+  <path class="line" d="M560 120 L516 300" marker-end="url(#a)"/>
+  <path class="line" d="M560 300 L516 345" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="line" d="M560 440 L516 385" marker-start="url(#a)" marker-end="url(#a)"/>
+
+  <text class="note" x="460" y="550" text-anchor="middle">Model yalnız metin (token) alır; bilmesi, bulması ve görmesi gereken her şey önce bağlama girmelidir.</text>
+  </g>
+</svg>
