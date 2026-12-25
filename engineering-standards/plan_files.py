@@ -306,6 +306,18 @@ def addresses(text):
     return {origin(address.rstrip(".,;:!?*_)")) for address in found} | {origin(address) for address in found}
 
 
+LICENCE = re.compile(r"\b(?:MIT|ISC|CC0|Unlicense|(?:Apache|BSD|MPL|[AL]?GPL)(?:[- ]?v?[\d.]+)?(?:-Clause)?)\b(?:[ -](?:lisans\w*|[Ll]icen[sc]e))?")
+
+
+def says_why(line):
+    """Whether a line has words of its own besides an address, a file, a licence and the label before them."""
+    if line.lstrip().startswith((">", "#")) or re.match(r"(?:[-*] +)?dosya *:[^`]*$", line, re.I):
+        return False
+    text = re.sub(r"`[^`]*`|\[[^\]]*\]\(https?://\S*|https?://\S+", " ", line)
+    text = LICENCE.sub(" ", text)
+    return bool(re.search(r"[^\W\d_]", text)) and not re.search(r":[\W_]*$", text)
+
+
 def check_excerpt(name, text, wanted):
     """A job that builds on someone's code holds what it needs of it, or says where in the project it was saved."""
     lines = list(markdown_lines(need(name, sections(text), EXCERPT)))
@@ -316,11 +328,8 @@ def check_excerpt(name, text, wanted):
     missing = [f"kaynağın adresi ({address})" for source, address in wanted.items() if source not in addresses(prose)]
     if len(parts) + len(saved) < len(wanted):
         missing.append("alınan kısım (her kaynak için çitli kod bloğu, '>' ile alıntı ya da 'dosya: proje içi yol')")
-    # Said in any words, but on a line of its own: neither the address, the saved file nor the code tells why.
-    if not any(re.search(r"\w", re.sub(r"^(?:[-*] +)?neden *:", "", line, flags=re.I)) for line in prose.splitlines()
-               if not addresses(line) - {""} and not saved_paths(line) and not line.lstrip().startswith((">", "#"))
-               and not re.match(r"(?:[-*] +)?dosya *:", line, re.I)):
-        missing.append("neden alındığı (adresten ve koddan ayrı bir satırda, kendi sözünle)")
+    if not any(map(says_why, prose.splitlines())):
+        missing.append("neden alındığı (kendi sözünle; adres, dosya yolu ve kod nedeni söylemez)")
     if missing:
         raise ValueError(f"{name}: '## {EXCERPT}' bölümünde eksik: {'; '.join(missing)}.")
 
