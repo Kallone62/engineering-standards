@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import tempfile
@@ -7,6 +8,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import decisions
 from hook_runtime import dispatch
 from lifecycle.models import GOAL_ATTEMPT_ENV
 import owner_words
@@ -133,6 +135,28 @@ class OwnerWords(unittest.TestCase):
                            ("Bearer abcdefghijkl/token=Abc123xyz!Def456", "Bearer [gizli]/token=[gizli]")):
             with self.subTest(said):
                 self.assertEqual(owner_words.without_secrets(said), kept)
+
+    def test_nothing_the_first_rules_masked_is_ever_shown(self):
+        # A fixed copy of the rules from before the second pass.
+        first = (r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+                 r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}",
+                 r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+", r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}",
+                 r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})")
+        parts = ("http://", "postgres://", "u:x", "ali:", "h:80", "localhost:3000", "/", "?", "&", "@", "ali@ornek.com", "bearer ", "Bearer ",
+                 "token=", "password: ", "api_key=", "şifre:", "secret = ", "=", "+", "!", ",", '"', " ", " ", "abcdefghijkl", "Abc123xyz",
+                 "Gizli", "sk-abcdefghijklmnop", "eyJhbGciOiJI.eyJzdWIiOiIx.abc", "olsun", "çalışma", "[gizli]")
+        chance = random.Random(1)
+        for _ in range(20000):
+            text = "".join(chance.choices(parts, k=chance.randint(2, 9)))
+            before = text
+            for rule in first[:-1]:
+                before = re.sub(rule, "[gizli]", before)
+            before = re.sub(first[-1], r"\1[gizli]", before).replace("[gizli]", "")
+            left = iter(before)  # What is shown now must be found, in order, in what was shown before.
+            self.assertTrue(all(sign in left for sign in owner_words.without_secrets(text).replace("[gizli]", "")), text)
+        said = "http://u:x?token=ab@cdefgh"
+        self.assertEqual(owner_words.without_secrets(said), "http://u:x?token=[gizli]")
+        self.assertEqual(decisions.clean("postgres://u:Gizli1@h/db").text, "- postgres://[gizli]@h/db")
 
     def test_ordinary_text_is_not_masked(self):
         for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer token gönder", "Bearer auth", "Bearer abcdefghijk", "Bearer abc+def/12=",
