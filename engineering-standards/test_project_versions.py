@@ -15,6 +15,7 @@ from lifecycle import review_evidence, storage
 import plan_files
 import project
 import project_inputs
+import project_loops
 import project_runtime
 from project_plan import registry
 from project_policy import config_hash, policy_hash
@@ -30,6 +31,7 @@ from test_project_roles import only_own_tests
 # Before the shared fixtures replace them.
 REAL = ((life, "git", storage.git), (life, "fingerprint", storage.fingerprint), (goal, "goal_base", review_evidence.goal_base),
         (project, "open_update", project.open_update))
+PROJECT = storage.project
 OLD, NEW, GIVEN = "cikti/eski.txt", "cikti/yeni.txt", "kış kampanyası <1>"
 PAIR = f"- `{OLD}` | `{NEW}` | {GIVEN}\n"
 JOB = "---\nekran: hayir\nhassas: hayir\nzorluk: zor\nkararlar: {}\n---\n# {} - {}\n## Neden\nKullanıcı istedi.\n## İş\nYap.\n## Yazar\n{}\n## Bitti\n- Çalışıyor.\n"
@@ -125,6 +127,80 @@ class Update(policy.ProjectApprovals):
     def files(self):
         return {path.relative_to(self.repo).as_posix(): path.read_bytes() for path in self.repo.rglob("*")
                 if path.is_file() and ".git" not in path.relative_to(self.repo).parts}
+
+    def loop(self, *argv, halt=False):
+        """A finishing loop with stand-ins for its sessions; copy, delivery and commit are the real ones."""
+        found = [{"bulgular": [{"kusur": "Kötü", "yer": "urun1.py:1", "kanit": "duruyor", "degisen": ""}], "onceki": []}]
+
+        def audit(run, *_):
+            if halt:
+                raise project_loops.Halt("paused", "ara")
+            return found.pop() if found else {"bulgular": [], "onceki": []}
+
+        def work(run, *_):
+            (run.copy / "urun1.py").write_text("surum = 1  # düzeltildi\n", encoding="utf-8", newline="\n")
+            return ""
+        with patch.object(life, "project", PROJECT), patch.object(project_loops, "all_questions", return_value=["Açık var mı?"]), patch.object(project_loops, "audit", side_effect=audit), \
+                patch.object(project_loops, "work", side_effect=work), patch.object(project_loops, "failing", return_value={}):
+            return self.run_command("loop", *(argv or ("guvenlik", "--minutes", "5")))
+
+    def saved(self):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Kullanıcının")
+
+    def test_going_back_takes_back_the_update_and_keeps_what_a_loop_corrected_before_it(self):
+        self.finished()
+        self.saved()
+        self.assertIn("Düzeltilen", self.loop())
+        self.assertEqual(self.code, 0)
+        files, head, past = self.files(), self.git("rev-parse", "HEAD"), self.state()["donguler"]
+        self.assertIn(b"d\xc3\xbczeltildi", files["urun1.py"])
+        self.also = lambda: self.write("urun1.py", "güncellendi\n")
+        self.revise()
+        self.assertEqual(self.state()["last"]["status"], "owner_question", self.state()["last"])
+        mark = self.state()["guncelleme"]
+        printed = self.back()
+        self.assertEqual((self.code, self.files(), self.git("rev-parse", "HEAD")), (0, files, head), printed)
+        self.assertEqual((self.git("status", "--porcelain"), self.state()["donguler"]), ("", past))
+        self.run_command("run", "--minutes", "5")  # The loop changed the product, so the last audit comes again.
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+        if self.git("status", "--porcelain"):
+            self.saved()
+        self.assertIn("Düzeltilen", self.loop())  # A loop after it leaves the kept states alone.
+        self.assertIn(KEEP + mark["eski"], self.git("for-each-ref", "--format=%(refname)"))
+
+    def test_no_loop_opens_while_an_update_is_open(self):
+        self.finished()
+        self.revise()
+        self.saved()
+        before = self.files()
+        with self.assertRaisesRegex(ValueError, "güncelleme açık.*accept.*rollback"):
+            self.loop()
+        state = self.state()
+        state["last"] = {"status": "ready", "reason": ""}  # Whatever else the record says.
+        project_runtime.store(self.root, self.repo, state)
+        with self.assertRaisesRegex(ValueError, "güncelleme açık"):
+            self.loop()
+        state["guncelleme"]["geri_aliniyor"] = True
+        project_runtime.store(self.root, self.repo, state)
+        with self.assertRaisesRegex(ValueError, "Eskiye dönüş yarım kaldı"):
+            self.loop()
+        self.assertEqual((self.files(), self.state().get("dongu")), (before, None))
+
+    def test_no_update_moves_while_a_loop_is_open(self):
+        self.finished()
+        self.saved()
+        self.loop("guvenlik", "--minutes", "5", halt=True)
+        self.assertTrue(self.state()["dongu"])
+        before = self.files()
+        for command in (("revise", "--minutes", "5", "--feedback-text", "Kısa olsun."), ("accept", "--answer", "tamam"),
+                        ("rollback", "--answer", "tamam"), ("run", "--minutes", "5")):
+            with self.subTest(command[0]), self.assertRaisesRegex(ValueError, "guvenlik hazırlama döngüsü açık. Önce onu bitir"):
+                self.run_command(*command)
+        self.assertEqual((self.files(), "guncelleme" in self.state()), (before, False))
+        self.loop("--close")
+        self.revise()
+        self.assertEqual(self.state()["last"]["status"], "owner_question", self.state()["last"])
 
     def test_a_new_product_and_its_prototype_are_compared_with_nothing(self):
         self.finished()

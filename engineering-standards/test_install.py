@@ -57,7 +57,7 @@ class InstallerTests(unittest.TestCase):
         for name in ("experiments", "improvement", "independent_eval", "autonomy", "harbor_eval", "goal", "goal_cli",
                      "methods", "method_admission", "review_findings", "suite_paths", "project",
                      "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
-                     "project_workers", "project_escalation", "project_orchestrator", "project_research", "project_review", "project_modules", "project_angles", "project_angle_review", "project_words_review", "project_versions", "goal_roles", "goal_worker", "workers", "reminders"):
+                     "project_workers", "project_escalation", "project_orchestrator", "project_research", "project_review", "project_modules", "project_angles", "project_angle_review", "project_words_review", "project_versions", "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops", "goal_roles", "goal_worker", "workers", "reminders"):
             self.assertIn(name + "_sha256", old)
             p = self.target / "engineering" / (name + ".py")
             self.assertTrue(p.is_file())
@@ -80,7 +80,7 @@ class InstallerTests(unittest.TestCase):
         manifest = json.loads(files[MANIFEST])
         for name in ("project-bootstrap.md", "project-context.md", "project-spec.md", "project-handoff.md",
                      "project-questions.md", "project-repair.md", "project-icm-license.txt", "project-engine.md",
-                     "worker_lanes.json", "workers.md", "model-astra.md", "model-opus.md", "model-sol.md",
+                     "worker_lanes.json", "loop-profiles.json", "workers.md", "model-astra.md", "model-opus.md", "model-sol.md",
                      "model-sonnet.md", "model-ucretsiz.md", "project-understanding.md", "project-research.md"):
             self.assertIn("engineering/" + name, files)
             self.assertIn(name + "_sha256", manifest)

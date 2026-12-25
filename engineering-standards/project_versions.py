@@ -134,9 +134,7 @@ def look(path):
 
 def unsaved(repo):
     """The files the snapshots leave out (ignored, secret, or of a repository inside this one), with what they say now, and
-    the folders of tools, whose files are not looked at.
-
-    The finishing loop looks at such files too (project_loop_outside.py); when both are on one branch, one look is enough."""
+    the folders of tools, whose files are not looked at."""
     names = [*listed(repo, "--others", "--ignored", "--exclude-standard", "--directory"),
              *(name for name in listed(repo, "--cached", "--others", "--exclude-standard") if secret(name) or (repo / name).is_dir())]
     files, remade = {}, set()

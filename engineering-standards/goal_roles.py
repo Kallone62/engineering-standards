@@ -16,6 +16,8 @@ PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER, WORDS_REVIE
     "planlayan", "orkestrator", "arastirmaci", "isci", "denetci", "aci_denetcisi", "soz_denetcisi")
 # The same reviewer, asked what no yes or no can pass: its questions are no criteria. The other one reads the plan.
 REVIEWER_VIEW, PLAN_REVIEWER = "denetci_bakisi", "plan_denetcisi"
+# A finishing loop: one looks for the questions only this product raises, one audits the whole product with one question.
+LOOP_SCOUT, LOOP_AUDITOR = "dongu_kasifi", "dongu_denetcisi"
 # Constraints with these openings speak to one side of a project session: to its reviewer, or to the planner.
 REVIEWER_ONLY, PLANNER_ONLY = "Bağımsız inceleme:", "Planlayana:"
 # The only list of the questions each role looks at its work with; a new one is one line here. The reviewer's are
@@ -42,6 +44,8 @@ QUESTIONS = (
     ("guveni_bozan", (REVIEWER_VIEW,), "İşin yapılış biçiminde sonuca güvenmeyi engelleyen bir şey var mı?"),
     ("bu_urunun_tanimi", (ANGLE_REVIEWER,), "Bu tanımlar herhangi bir ürüne değil, onun sözlerinden çıkan bu ürüne mi ait?"),
     ("soz_ayri", (WORDS_REVIEWER,), "Karar belgelerinde kullanıcının kendi söylediği ile ajanın onun yerine tamamladığı ayırt edilebiliyor mu?"),
+    ("bu_urunun_sorusu", (LOOP_SCOUT,), "Yazdığın her soru herhangi bir ürüne değil, bu ürünün kendisine mi ait?"),
+    ("kusur_gorulur", (LOOP_AUDITOR,), "Bu ürünü ilk kez gören biri, gösterdiğin yere bakınca kusuru kendi gözüyle görebilir mi?"),
 )
 # Which of them fit only some of the work; whoever builds a prompt leaves out the ones that do not.
 MAP_QUESTION, SOURCE_QUESTION, REACTION_QUESTION, CHANGE_QUESTION, SCREEN_QUESTION, PRODUCT_QUESTION, DIRECTION_QUESTION, COMPARE_QUESTION = (
@@ -55,7 +59,9 @@ TOLD = {PLANNER: PLANNER_ONLY + " bitirmeden şu sorulara cevap ver; cevabı hay
         ORCHESTRATOR: "Karar verirken şu sorulara bak, cevabını nedende söyle:",
         ANGLE_REVIEWER: "Tanım taşıyan her satırda şu sorulara da bak; cevabı hayır olan satırın hükmü dayanaksiz olur:",
         WORDS_REVIEWER: "Satırların bitince, onları değiştirmeden şu soruya da bak; cevabı hayırsa ayırt edemediğin yerleri ayirt_edilemeyen listesine yaz, "
-                        "evetse listeyi boş bırak:"}
+                        "evetse listeyi boş bırak:",
+        LOOP_SCOUT: "Bitirmeden şu soruya bak; cevabı hayır olan soruyu listenden çıkar:",
+        LOOP_AUDITOR: "Bitirmeden her bulgunda şu soruya bak; cevabı hayır olan bulguyu listenden çıkar:"}
 
 
 def asked(role, skip=()):

@@ -1,0 +1,28 @@
+{
+  "guvenlik": {
+    "konu": "güvenlik",
+    "sorular": [
+      "Şifre, anahtar ya da kişisel veri kodda, depoda, kayıtlarda ya da tarayıcıya giden dosyalarda açıkta duruyor mu?",
+      "Biri kendisine ait olmayan bir veriyi görebilir, değiştirebilir ya da silebilir mi?",
+      "Dışarıdan gelen bir metin, dosya ya da adres ürüne istenmeyen bir şey yaptırabilir mi?",
+      "Giriş, oturum ya da yetki adımlarından biri atlanabilir veya başkasının adına kullanılabilir mi?",
+      "Hazır paketler, dış servisler ya da yayın ayarları gereğinden fazla yetki veya açık kapı bırakıyor mu?",
+      "Bir hata olduğunda ya da biri ürünü art arda zorladığında veri kaybolur, sızar ya da ürün kullanılamaz hâle gelir mi?"
+    ],
+    "urune_ozel": "Bu ürün, yaptığı işten, tuttuğu veriden ya da dışarı açılan yerlerinden dolayı ona özgü hangi yollardan zarar görebilir ya da veri sızdırabilir?"
+  },
+  "temiz-kod": {
+    "konu": "temiz kod",
+    "sorular": [
+      "Bu kodu ilk kez gören biri aradığını bulup güvenle değiştirebilir mi?",
+      "Aynı işi daha az kodla yapabilir miyiz?",
+      "Aynı işi ikinci kez yapan kod, dosya veya paket var mı?",
+      "Ürün aynı sonucu daha hızlı ya da daha az kaynakla verebilir mi?",
+      "Kod bir hatayı yutuyor ya da yanlış sonucu doğruymuş gibi gösteriyor mu?",
+      "Hangi önemli davranış bozulsa testler bunu fark etmez?",
+      "Var gibi görünen ama işini yapmayan kod var mı: yarım bırakılmış, sahte ya da sabit sonuç döndüren?",
+      "Kodda kalmış ama hiçbir iş yapmayan, ürünün akışına bağlı olmayan kod var mı?"
+    ],
+    "urune_ozel": "Bu ürünün en çok değişecek ve en çok çalışacak yerleri hangileri, ve oradaki kod ona özgü hangi nedenle zor anlaşılır, gereksiz uzun ya da yavaş olabilir?"
+  }
+}

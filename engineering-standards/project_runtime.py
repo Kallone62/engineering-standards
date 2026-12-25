@@ -258,6 +258,8 @@ def snapshot(repo, state):
             "surum_karsilastirmasi": PAGE if waiting(state) else None,
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
+            "hazirlama_dongusu": state.get("dongu"),
+            "biten_donguler": state.get("donguler", []),
             "kalan_saniye": state["remaining_seconds"]}
 
 

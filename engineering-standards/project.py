@@ -17,7 +17,8 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review", "project_versions"):
+               "project_angles", "project_angle_review", "project_words_review", "project_versions",
+               "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
@@ -26,6 +27,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
+import project_loops
 from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
@@ -110,6 +112,12 @@ def parser():
         command.add_argument("--research", action=argparse.BooleanOptionalAction, default=None,
                              help="Plandan önce ayrı bir ajan açık kaynak çözümleri araştırır; plan onun haritası olmadan kabul edilmez. Yeni projede açık, "
                                   "önceden kurulmuş projede kapalı. Seçim korunur")
+    loop = commands.add_parser("loop", help="Beğenilen ürünü son kullanıma hazırlayan döngü: ayrı denetimler, tek işçi, yeniden "
+                                            "denetim; bulgu kalmayınca kendiliğinden biter. Kesilirse aynı komut sürdürür; --close olduğu yerde kapatır")
+    loop.add_argument("profile", metavar="profil", nargs="?", help="loop-profiles.json içindeki ad: guvenlik, temiz-kod")
+    loop.add_argument("--minutes", type=int, help="Döngüyü başlatırken ve sürdürürken gerekli")
+    loop.add_argument("--close", action="store_true", help="Açık döngüyü kapat; tutan düzeltmeler kalır, kopya silinir")
+    loop.set_defaults(at=None)
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
@@ -138,11 +146,26 @@ def parser():
     return cli
 
 
+def run_loop(root, repo, state, args, started):
+    if args.close:
+        print(project_loops.close(root, repo, state))
+        return 0
+    status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60)
+    if ended is None:
+        print("Döngü duraklatıldı: " if status == "paused" else "Döngü durdu: ", reason, sep="")
+        return 0 if status == "paused" else CHECK_ERROR
+    print(project_loops.summary(state, ended))
+    if any(row["durum"] == project_loops.ASKED for row in ended["bulgular"].values()):
+        return OWNER_QUESTION
+    return CHECK_ERROR if ended["sonuc"] != "temiz" or project_loops.unmended(ended) else 0
+
+
 def execute(root, repo, args, started):
     if args.action == "check":
         return check_command(repo, args.lifecycle, load(root, repo))
     if args.action == "plan":
         state = load(root, repo)
+        project_loops.refuse_open(state)
         print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo, state)))
         return check_command(repo, True, state)
     if args.action == "status":
@@ -160,6 +183,7 @@ def execute(root, repo, args, started):
     if args.action in ("accept", "rollback"):
         with engine_lock(root, repo):
             state = load(root, repo)
+            project_loops.refuse_open(state)
             if args.action == "accept":
                 restore_publish(root, repo, state)
                 accept(root, repo, state, args.answer, store)
@@ -182,6 +206,8 @@ def execute(root, repo, args, started):
                          "Kesin onay için kullanıcının son mesajı, alıntısız ve tek başına şu olmalı: "
                          + " veya ".join(f'"{text}"' for text in owner_words.FULL_APPROVAL)}[level])
         return 0
+    if args.action == "loop" and (args.profile or args.minutes is not None if args.close else not args.profile or args.minutes is None):
+        raise ValueError("Döngüyü başlatmak ya da sürdürmek için: loop <profil> --minutes <N>. Kapatmak için yalnız: loop --close")
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
@@ -195,7 +221,7 @@ def execute(root, repo, args, started):
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
             time.sleep(min(30, left))
         started = time.monotonic()
-    if args.action in ("init", "run"):
+    if args.action in ("init", "run") or args.action == "loop" and not args.close:  # Closing shares nothing.
         sync = life.assurance.synchronize(life.vault_path(), preflight=True)
         if sync["status"] != "synced" and not sync.get("untracked_notes_only"):
             raise ValueError("Hafıza eşitlemesi başarısız. Hafıza deposunun origin adresini, main dalını "
@@ -206,6 +232,9 @@ def execute(root, repo, args, started):
         state = load(root, repo)
         refuse_half_way(state)
         restore_publish(root, repo, state)
+        if args.action == "loop":
+            return run_loop(root, repo, state, args, started)
+        project_loops.refuse_open(state)
         if args.orchestrator or args.harness or not state["harness"]:
             state["orchestrator"] = None if args.harness else args.orchestrator or ORCHESTRATORS[0]
         chosen = state.get("orchestrator")
@@ -334,6 +363,8 @@ def main(argv=None):
         try:
             repo = life.project(Path.cwd())
         except ValueError as exc:
+            if args.action == "loop" and args.close and (found := project_loops.folder_of(Path.cwd())):
+                return execute(life.ROOT, found, args, started)
             raise ValueError(f"{Path.cwd()} git deposu olarak açılamadı. Komutu proje klasöründe çalıştır; yeni klasörde önce "
                              f"`git init` gerekir. ({exc})") from exc
         return execute(life.ROOT, repo, args, started)

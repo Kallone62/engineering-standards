@@ -31,7 +31,8 @@ DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-aj
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
                    "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
                    "project_orchestrator.py", "project_research.py", "project_review.py", "project_modules.py", "project_angles.py",
-                   "project_angle_review.py", "project_words_review.py", "project_versions.py", "plan_files.py",
+                   "project_angle_review.py", "project_words_review.py", "project_versions.py", "project_loop_git.py", "project_loop_copy.py", "project_loop_audit.py",
+                   "project_loop_work.py", "project_loops.py", "loop-profiles.json", "plan_files.py",
                    "project-bootstrap.md", "project-context.md",
                    "project-spec.md", "project-handoff.md", "project-questions.md", "project-repair.md",
                    "project-icm-license.txt")
@@ -75,6 +76,9 @@ def export_runtime(repo,revision,folder,deadline=None):
                                         "engineering-standards/project_angle_review.py",
                                         "engineering-standards/project_words_review.py",
                                         "engineering-standards/project_versions.py",
+                                        *("engineering-standards/" + name for name in (
+                                            "project_loop_git.py", "project_loop_copy.py", "project_loop_audit.py", "project_loop_work.py", "project_loops.py",
+                                            "loop-profiles.json")),
                                         "engineering-standards/project_modules.py"}
     if optional & project_files and not (original_project | {goal_module, goal_cli}) <= optional:
         raise ValueError("Frozen project runtime missing files")
