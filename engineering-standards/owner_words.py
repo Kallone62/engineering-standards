@@ -40,7 +40,8 @@ SECRETS = (
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
     # A token with + or / looks like a file path; its length, a digit and no file ending tell them apart.
     re.compile(r"(?i)(?<=bearer )(?:(?=\S*\d)[A-Za-z0-9_~+/\-]{32,}=*(?!\w|\.\w)|[A-Za-z0-9._\-]{12,})"),
-    re.compile(r"(?<=://)[^\s/:@]*:[^\s/]+(?=@)"),  # The user name and password in a connection address.
+    # The user name and password in a connection address; "host:80;" before a mail address is only a port.
+    re.compile(r"(?<=://)[^\s/?#\"'`,<>:]*:(?!\d{1,5}[;)\]}|])[^\s/?#\"'`,<>]+(?=@)"),
     re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
 )
 

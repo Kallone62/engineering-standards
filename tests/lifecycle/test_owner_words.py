@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -98,7 +99,12 @@ class OwnerWords(unittest.TestCase):
                            (f"Bearer ab+/{value}.", "Bearer [gizli]."), (f"Bearer {value}+/zz=", "Bearer [gizli]"),
                            ("ŞİFRE: Gizli123", "ŞİFRE: [gizli]"), ("sifre:Gizli123", "sifre:[gizli]"), ("password=Gizli123", "password=[gizli]"),
                            ("parola: Gizli123", "parola: [gizli]"), ("postgres://ali:Gizli123@db.example:5432/x", "postgres://[gizli]@db.example:5432/x"),
-                           ("redis://:Giz@li@db", "redis://[gizli]@db")):
+                           ("redis://:Giz@li@db", "redis://[gizli]@db"),
+                           ("postgresql://ali@sunucu:Gizli123@h/db", "postgresql://[gizli]@h/db"),
+                           ("smtp://ben@gmail.com:Gizli123@smtp.gmail.com", "smtp://[gizli]@smtp.gmail.com"),
+                           ("mongodb+srv://u:p%40ss@host/db", "mongodb+srv://[gizli]@host/db"),
+                           ("https://user:tok_abc123XYZ@github.com/a/b.git", "https://[gizli]@github.com/a/b.git"),
+                           ("ftp://ali:12345@h", "ftp://[gizli]@h"), ("ftp://ali:80abc@h", "ftp://[gizli]@h")):
             with self.subTest(said):
                 self.assertEqual(owner_words.without_secrets(f"şu {said} olsun"), f"şu {kept} olsun")
                 self.assertEqual(owner_words.without_secrets(f"şu {kept} olsun"), f"şu {kept} olsun")
@@ -106,9 +112,18 @@ class OwnerWords(unittest.TestCase):
     def test_ordinary_text_is_not_masked(self):
         for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "bearer src/lib/auth/token_reader_v2.py",
                      "C:/Users/ali/proje/dosya.py", "commit " + "0123abcd" * 5, "550e8400-e29b-41d4-a716-446655440000",
+                     '{"url":"http://host:80","mail":"ali@ornek.com"}', "http://example.com:8080?to=ali@ornek.com",
+                     "http://localhost:3000,admin@ornek.com", "http://localhost:3000;admin@ornek.com", "bkz http://h:80#bolum@2",
+                     "[site](http://localhost:3000)ali@ornek.com", "<http://h:80>ali@ornek.com", "http://h/a:b@c", "http://h/ali@b:c@d",
                      "https://github.com/a/b/issues/3", "http://localhost:3000/a@b", "ssh://git@github.com:22/a", "ali@example.com"):
             with self.subTest(text):
                 self.assertEqual(owner_words.without_secrets(text), text)
+
+    def test_a_long_message_is_masked_quickly(self):
+        for text in ("a:" * 50000, "://" + "a:" * 20000, "://a:" * 20000, "bearer " + "a/" * 50000, "bearer " * 20000):
+            started = time.monotonic()
+            owner_words.without_secrets(text)
+            self.assertLess(time.monotonic() - started, .5, text[:12])
 
     def test_worktrees_share_a_file_and_other_folders_do_not(self):
         self.git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "ilk")
