@@ -274,7 +274,7 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
                 try:
                     raw = lines.get(timeout=max(0.01, due - now))
                 except queue.Empty:
-                    if time.monotonic() < silent:
+                    if ended or time.monotonic() < silent:
                         continue
                     return "closed", "Hat ilerlemedi" if working else "Hat ilk adımı atmadı"
                 if raw is None:
