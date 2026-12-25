@@ -101,10 +101,9 @@ class RoleQuestions(unittest.TestCase):
         self.carries(self.research_prompt(), goal_roles.RESEARCHER)
         self.carries(project_angle_review.SYSTEM, goal_roles.ANGLE_REVIEWER)
         self.carries(project_words_review.SYSTEM, goal_roles.WORDS_REVIEWER)
-        planner, reviewer = setup_definition("revise", "geri.md", research=True, writes=True)["constraints"]
+        planner, reviewer = self.sides(setup_definition("revise", "geri.md", research=True, writes=True))
         self.carries(planner, goal_roles.PLANNER)
         self.carries(reviewer, goal_roles.PLAN_REVIEWER)
-        self.assertTrue(reviewer.startswith(goal_roles.REVIEWER_ONLY))
         for told in (project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM):
             self.assertEqual(self.told(told), set())  # The direction of the plan is no question of every wake-up.
         for reviewed in (True, False):
@@ -114,6 +113,32 @@ class RoleQuestions(unittest.TestCase):
     def told(self, text):
         return {key for key, _, question in goal_roles.QUESTIONS if question in text}
 
+    def sides(self, spec):
+        """What the planning session is told, and what its reviewer reads of the same goal."""
+        state = {"role": None, "desk": {}, "spec": spec, "history": [], "attempt": "a", "prompt_format": 4}
+        before = json.dumps(spec)
+        planner = goal.prompt_for(state)
+        self.assertEqual(json.dumps(spec), before)
+        return planner, "\n".join([*goal_roles.constraints_for(state, reviewer=True), *spec["acceptance_criteria"].values()])
+
+    def test_a_goal_the_user_started_alone_is_told_whole(self):
+        spec = {"objective": "x", "constraints": ["Bağımsız inceleme: a", "Planlayana: b"], "acceptance_criteria": {"a": "b"}}
+        state = {"spec": spec, "history": [], "attempt": "a", "prompt_format": 4}
+        self.assertIn("Bağımsız inceleme: a", goal.prompt_for(state))
+        self.assertEqual(goal_roles.constraints_for(state, reviewer=True), spec["constraints"])
+
+    def test_the_map_is_spoken_of_only_when_there_is_one(self):
+        told = "harita sorusunun cevabı hayırsa neyin eksik kaldığını PLAN.md'ye düz cümleyle yaz"
+        for research in (True, False):
+            planner = self.sides(setup_definition("init", None, research=research))[0]
+            self.assertEqual(told in planner, research)
+            self.assertEqual("harita sorusu" in planner or "Haritayı" in planner, research)
+
+    def test_a_role_without_questions_adds_no_empty_constraint(self):
+        with patch.object(goal_roles, "QUESTIONS", ()):
+            self.assertEqual(goal_roles.as_constraint(goal_roles.PLANNER), [])
+            self.assertEqual(len(setup_definition("init", None)["constraints"]), 1)
+
     def test_the_planner_and_the_plans_reviewer_are_asked_only_what_this_turn_has(self):
         always = {"tek_basina_anlasilir", "is_tam_parca", "araclar_yeter"}
         for action, options, planner, reviewer in (
@@ -122,7 +147,7 @@ class RoleQuestions(unittest.TestCase):
                 ("revise", {}, {"yalniz_etkilenen"}, set()),
                 ("revise", {"writes": True}, {"yalniz_etkilenen", "tepki_listede"}, set())):
             with self.subTest(action=action, **options):
-                first, second = setup_definition(action, "geri.md", **options)["constraints"]
+                first, second = self.sides(setup_definition(action, "geri.md", **options))
                 self.assertEqual(self.told(first), always | planner)
                 self.assertEqual(self.told(second), {"tek_basina_anlasilir"} | reviewer)
 
@@ -137,7 +162,7 @@ class RoleQuestions(unittest.TestCase):
         self.assertIn("düzeltemediğini not alanına yaz:", goal_roles.heard(goal_roles.RESEARCHER))
         self.assertIn("düzeltemediğini kaydına yaz:", goal_roles.heard(goal_roles.WORKER))
         planner = goal_roles.heard(goal_roles.PLANNER)
-        self.assertIn("cevabı hayır olan yeri planda düzelt. Haritayı düzeltme, onda neyin eksik kaldığını PLAN.md'ye düz cümleyle yaz:", planner)
+        self.assertIn("cevabı hayır olan yeri planda düzelt:", planner)
         # The worker meets the reviewer's question as a criterion, not as one it answers itself.
         self.assertNotIn("okunur_kod", goal_roles.asked(goal_roles.WORKER))
         with patch.object(goal_roles, "QUESTIONS", ()):
@@ -158,7 +183,7 @@ class RoleQuestions(unittest.TestCase):
             exec(compile(text.replace(start, start + line), roles.__file__, "exec"), vars(roles))
             import project_angle_review, project_inputs, project_orchestrator
             told = [roles.JOB_INSTRUCTIONS, project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM, project_angle_review.SYSTEM,
-                    *project_inputs.setup_definition("init", None)["constraints"], roles.heard(roles.REVIEWER_VIEW), roles.heard(roles.RESEARCHER), roles.asked(roles.REVIEWER)["yeni"]]
+                    *project_inputs.setup_definition("init", None)["constraints"][1:], roles.heard(roles.REVIEWER_VIEW), roles.heard(roles.RESEARCHER), roles.asked(roles.REVIEWER)["yeni"]]
             print(sum("Yeni soru mu?" in text for text in told), len(told))
         '''
         done = subprocess.run([sys.executable, "-B", "-c", code, str(Path(goal_roles.__file__).parent)], capture_output=True, text=True)
@@ -210,6 +235,14 @@ class Orchestrated(test_project.ProjectRun):
                 self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if any(text in item for item in given)}, looked)
                 self.assertNotIn(goal_roles.asked(goal_roles.REVIEWER_VIEW)["guveni_bozan"], json.dumps(
                     [text for text in spec["constraints"] if text not in given], ensure_ascii=False))
+                state = {"role": JOB if criteria else None, "desk": {}, "spec": spec, "history": [], "attempt": "a", "prompt_format": 4}
+                self.assertLessEqual(set(given), set(goal_roles.constraints_for(state, reviewer=True)))
+                self.assertNotIn(goal_roles.REVIEWER_ONLY, goal.prompt_for(state))
+                if not criteria:  # Whoever does an audit is not told what its own reviewer looks for.
+                    self.assertFalse({key for key, _, text in goal_roles.QUESTIONS if text in goal.prompt_for(state)})
+                self.assertEqual(any("ekran_son_haliyle ölçütünde de aynısı geçerlidir" in text for text in given), "ekran" in row)
+                with patch.object(goal_roles, "QUESTIONS", ()):
+                    self.assertTrue(all(definition(self.repo, row, LOCATIONS)["constraints"]))
                 if criteria:  # The maker knows its criteria and its own questions, not what the reviewer looks for besides.
                     prompt = goal.prompt_for({"role": JOB, "spec": spec, "history": [], "attempt": "a", "prompt_format": 4})
                     self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in prompt},
@@ -328,6 +361,25 @@ class Orchestrated(test_project.ProjectRun):
                 else:
                     project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9)
                 self.assertEqual(question in self.wake.call_args.kwargs["system"], asked)
+
+    def test_a_spoiled_count_starts_again(self):
+        self.install_plan()
+        rows, state = queue_rows(self.repo)[0], load(self.root, self.repo)
+        for spoiled in ("2", "x", None, [1], -5, 2.5, True):
+            state.update(yon_sayaci=spoiled, uyanis={"is": PRODUCT, "sorular": []})
+            with self.subTest(spoiled):
+                project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9)
+                self.assertEqual((self.wake.call_args.kwargs["system"], state["yon_sayaci"]), (project_orchestrator.SYSTEM, 1))
+
+    def test_the_question_about_the_plan_comes_with_the_decisions_it_is_measured_by(self):
+        self.install_plan()
+        rows, state = queue_rows(self.repo)[0], load(self.root, self.repo)
+        for count, shown in ((0, False), (2, True)):
+            state.update(yon_sayaci=count, uyanis={"is": PRODUCT, "sorular": []})
+            project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9)
+            text = self.wake.call_args.args[2]
+            self.assertEqual(f"[{DECISION}]\nÜrün özet göstersin." in text, shown)
+            self.assertNotIn("Denetçinin sorusu", text)
 
     def test_wake_up_may_read_the_project_but_not_write_run_or_browse(self):
         self.doCleanups()  # Use the real call instead of the shared stand-in.

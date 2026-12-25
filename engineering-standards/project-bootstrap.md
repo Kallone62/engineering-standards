@@ -90,6 +90,5 @@ Kullanıcının baktığı işin yanıtını yaz, yalnız etkilenen iş dosyalar
 
 $risk
 $review
-$questions
 
 Kapanışta project.py check --lifecycle geçmeli; bağımsız inceleme, öğrenim ve hafıza kapıları tamamlanmalı. Kod kökünde plan dışında belge üretme.

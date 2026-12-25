@@ -78,7 +78,7 @@ def preferred(rows, state):
     return {**{name: rows[name] for name in state.get("siradaki") or [] if name in rows}, **rows}
 
 
-def message(repo, rows, state, wake):
+def message(repo, rows, state, wake, direction=False):
     def line(name, row):
         status = "bitti" if name in state["done"] else "başladı" if name in state["jobs"] else "bekliyor"
         needs = ", ".join(row.get("depends_on", [])) or "-"
@@ -89,8 +89,10 @@ def message(repo, rows, state, wake):
             "", f"Biten iş: {key}", "İşi yapanın kaydı:",
             path.read_text(encoding="utf-8-sig").strip() if path.is_file() else "Kayıt yazılmamış."]
     if wake["sorular"]:
-        text += ["", "Denetçinin sorusu:", *("- " + item for item in wake["sorular"]), "", "Kullanıcının ilgili kararları:"]
-        names = rows[key].get("karar_atiflari") or [row["path"] for row in decision_rows(repo, verify=False)]
+        text += ["", "Denetçinin sorusu:", *("- " + item for item in wake["sorular"])]
+    if wake["sorular"] or direction:  # The rest of the plan is measured by all of them, a job by its own.
+        names = not direction and rows[key].get("karar_atiflari") or [row["path"] for row in decision_rows(repo, verify=False)]
+        text += ["", "Kullanıcının ilgili kararları:"]
         text += [f"[{name}]\n{read(repo, name).strip()}" for name in names]
     return "\n".join(text)
 
@@ -121,10 +123,11 @@ def consult(repo, rows, state, agent, executable, deadline):
     wake = state["uyanis"]
     # An unreviewed job must not be described to the orchestrator as approved.
     reviewed = not state["done"].get(wake["is"], {}).get("denetim")
-    count = state.get("yon_sayaci", 0) + 1
+    saved = state.get("yon_sayaci")
+    count = (saved if type(saved) is int and saved > 0 else 0) + 1
     direction = count >= DIRECTION_EVERY
     try:
-        answer = ask(agent, executable, message(repo, rows, state, wake), min(WAKE_SECONDS, goal.time_left(deadline)),
+        answer = ask(agent, executable, message(repo, rows, state, wake, direction), min(WAKE_SECONDS, goal.time_left(deadline)),
                      project=repo, system=instructions(reviewed, direction))
         if (not isinstance(answer, dict) or answer.get("plan") not in ("surdur", "duzelt")
                 or not isinstance(answer.get("neden"), str) or not isinstance(answer.get("siradaki"), list)):

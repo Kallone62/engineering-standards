@@ -93,6 +93,12 @@ class GoalTests(unittest.TestCase):
             request = goal.review_request(self.root, self.repo, binding)
             self.assertEqual(request.get("acceptance_criteria"),
                              self.spec["acceptance_criteria"])
+            # The reviewer and the session itself, also after its context was compacted, each read their own side.
+            self.state.update(desk={}, spec={**self.spec, "constraints": ["Bağımsız inceleme: a", "Planlayana: b", "c"]})
+            self.state["spec_sha256"] = binding["spec_sha256"] = goal.json_hash(self.state["spec"])
+            goal.store(self.root, self.repo, self.state)
+            self.assertEqual(goal.review_request(self.root, self.repo, binding, turn={})["constraints"], ["Bağımsız inceleme: a", "c"])
+            self.assertEqual(goal.review_request(self.root, self.repo, binding)["constraints"], ["Planlayana: b", "c"])
             self.state["spec"]["objective"] = "unauthorized change"
             goal.store(self.root, self.repo, self.state)
             with self.assertRaises(ValueError):
