@@ -546,12 +546,12 @@ class PlanningTurn(policy.ProjectApprovals):
         self.assertNotIn("changed_outside_turn", self.evidence[-1])
         for path, ends in ((first, b"\r"), (second, b"\n")):
             path.write_bytes(path.read_bytes().replace(b"\r\n", ends))
-
-        def rewrite_archive():
-            for path in (self.repo / project_inputs.ARCHIVE).iterdir():
-                path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
-        self.assertEqual(self.reacted("revise", "--feedback-text", "d sözü.", text="d", after=rewrite_archive), "ready")
+        self.assertEqual(self.reacted("revise", "--feedback-text", "d sözü.", text="d"), "ready")
         self.assertEqual(self.times(), ["tur başında"])
+        text = project_inputs.text_now(self.repo, policy.fixtures.DECISION, "") | {"metin": "a\r\nb\r\n", "arsiv": "proje/karar-arsivi/x.md"}
+        project_inputs.archive(self.repo, text)
+        (self.repo / text["arsiv"]).write_bytes(b"a\nb\n")
+        project_inputs.archive(self.repo, text)  # Git may rewrite the archive as well.
         first.write_bytes(first.read_bytes() + b"ek")
         with self.assertRaisesRegex(ValueError, "tur dışında değişmiş"):
             self.reacted()
