@@ -104,10 +104,11 @@ def review_notes(request, kind):
 
 
 def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL, system=CLAUDE_SYSTEM, project=None,
-                folder=None, tools="", allowed=()):
+                folder=None, tools="", allowed=(), run=None):
     """Same contract as codex_call. Without a project or tools of its own the session has no tools at all.
 
-    Tools given together with a project replace the usual reading and web tools."""
+    Tools given together with a project replace the usual reading and web tools.
+    run replaces subprocess.run for a caller that has to start or stop the session its own way."""
     argv = [str(executable), "-p", "--model", model, "--restricted", "--strict-mcp-config",
             "--disable-slash-commands", "--tools", tools or ("Read,Grep,Glob," + WEB_TOOLS if project else ""),
             "--settings", '{"disableAllHooks":true}', "--system-prompt", system,
@@ -119,8 +120,8 @@ def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL,
         argv.extend(["--allowedTools", *allowed])
     with nullcontext(folder) if folder else tempfile.TemporaryDirectory(prefix="engineering-review-") as place:
         try:
-            proc = subprocess.run(argv, cwd=Path(place), input=prompt.encode("utf-8"), capture_output=True,
-                                  timeout=timeout, check=False)
+            proc = (run or subprocess.run)(argv, cwd=Path(place), input=prompt.encode("utf-8"), capture_output=True,
+                                           timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Claude session timed out; no verified evidence") from None
     if proc.returncode or len(proc.stdout) > 1024 * 1024:

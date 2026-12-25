@@ -86,7 +86,7 @@ def is_automated(harness, payload):
 
 
 def record(root, harness, payload):
-    """Append one message. A failure is reported and never blocks the owner's turn."""
+    """Append one message and return its file, or None when nothing was added. A failure is reported and never blocks the owner's turn."""
     if os.environ.get(_models.GOAL_ATTEMPT_ENV) or payload.get("agent_id"):
         return
     if harness == "antigravity" and (payload.get("invocationNum") != 0 or payload.get("continuationActive")):
@@ -111,6 +111,7 @@ def record(root, harness, payload):
             with path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(("" if previous else HEADER) + "\n## " + time.strftime("%Y-%m-%d %H:%M") + mark
                              + "\n\n" + without_secrets(text.strip()) + "\n")
+        return path
     except (OSError, ValueError) as exc:
         print("Owner words not recorded: " + type(exc).__name__, file=sys.stderr)
 
