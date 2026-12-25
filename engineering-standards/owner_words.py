@@ -38,7 +38,9 @@ SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
-    re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}"),
+    # A token with + or / looks like a file path; its length, a digit and no file ending tell them apart.
+    re.compile(r"(?i)(?<=bearer )(?:(?=\S*\d)[A-Za-z0-9_~+/\-]{32,}=*(?!\w|\.\w)|[A-Za-z0-9._\-]{12,})"),
+    re.compile(r"(?<=://)[^\s/:@]*:[^\s/]+(?=@)"),  # The user name and password in a connection address.
     re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
 )
 

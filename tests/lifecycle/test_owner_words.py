@@ -90,6 +90,26 @@ class OwnerWords(unittest.TestCase):
         self.assertNotIn("abc123", self.words())
         self.assertIn("sonra", self.words())
 
+    def test_every_common_kind_of_secret_is_masked(self):
+        value = "a1B2" * 9
+        for said, kept in ((f"sk-ant-api03-{value}", "[gizli]"), (f"gho_{value}", "[gizli]"), (f"github_pat_{value}", "[gizli]"),
+                           ("AKIAIOSFODNN7EXAMPLE", "[gizli]"), (f"xoxb-1234-{value}", "[gizli]"), (f"Bearer {value}", "Bearer [gizli]"),
+                           (f"Authorization: Bearer ab+/{value}==", "Authorization: Bearer [gizli]"),
+                           (f"Bearer ab+/{value}.", "Bearer [gizli]."), (f"Bearer {value}+/zz=", "Bearer [gizli]"),
+                           ("ŞİFRE: Gizli123", "ŞİFRE: [gizli]"), ("sifre:Gizli123", "sifre:[gizli]"), ("password=Gizli123", "password=[gizli]"),
+                           ("parola: Gizli123", "parola: [gizli]"), ("postgres://ali:Gizli123@db.example:5432/x", "postgres://[gizli]@db.example:5432/x"),
+                           ("redis://:Giz@li@db", "redis://[gizli]@db")):
+            with self.subTest(said):
+                self.assertEqual(owner_words.without_secrets(f"şu {said} olsun"), f"şu {kept} olsun")
+                self.assertEqual(owner_words.without_secrets(f"şu {kept} olsun"), f"şu {kept} olsun")
+
+    def test_ordinary_text_is_not_masked(self):
+        for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "bearer src/lib/auth/token_reader_v2.py",
+                     "C:/Users/ali/proje/dosya.py", "commit " + "0123abcd" * 5, "550e8400-e29b-41d4-a716-446655440000",
+                     "https://github.com/a/b/issues/3", "http://localhost:3000/a@b", "ssh://git@github.com:22/a", "ali@example.com"):
+            with self.subTest(text):
+                self.assertEqual(owner_words.without_secrets(text), text)
+
     def test_worktrees_share_a_file_and_other_folders_do_not(self):
         self.git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "ilk")
         self.git("worktree", "add", "-q", str(self.base / "agac"))
