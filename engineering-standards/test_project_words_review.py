@@ -1,18 +1,22 @@
 """When a planning turn is finished, an independent reader looks for the owner's words that reached no job."""
+import contextlib
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import os
+import shlex
 import subprocess
 import time
 import unittest
 from unittest.mock import patch
 
 import goal
+import lifecycle as life
 import project
 import project_angle_review
 import project_escalation
 import project_inputs
-from project_plan import QUEUE, queue_rows, registry, sha_file
+from project_plan import QUEUE, digest_as, queue_rows, registry, sha_file
 import project_policy
 import project_repairs
 import project_runtime
@@ -508,7 +512,7 @@ class PlanningTurn(policy.ProjectApprovals):
             self.reacted("revise", "--feedback", second)
         names = [path.relative_to(self.repo).as_posix() for path in (first, second)]
         self.assertIn(f'değişmiş veya silinmiş: {names[0]}.', str(told.exception))
-        self.assertIn(f'`revise --feedback "{second}" "{names[0]}"`', str(told.exception))  # The command that works, whole.
+        self.assertIn(f'`revise --feedback "{second.as_posix()}" "{first.as_posix()}"`', str(told.exception))  # The command that works, whole.
         self.assertIn(f"Silinen: {names[0]}; önce aynı adla yeniden yaz", str(told.exception))
         first.write_text("a yeniden.\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "değişmiş veya silinmiş: " + ", ".join(names)):
@@ -555,6 +559,102 @@ class PlanningTurn(policy.ProjectApprovals):
         first.write_bytes(first.read_bytes() + b"ek")
         with self.assertRaisesRegex(ValueError, "tur dışında değişmiş"):
             self.reacted()
+
+    def test_the_command_of_a_refusal_works_from_any_folder(self):
+        first, second = self.two_raw_files()
+        for path in (first, second):
+            path.write_text("düzeltildi.\n", encoding="utf-8")
+        with self.assertRaises(ValueError) as told:
+            self.reacted()
+        command = shlex.split(str(told.exception).split("`")[1])
+        folder = self.repo / "alt klasör"
+        folder.mkdir()
+        with contextlib.chdir(folder):
+            self.assertEqual(self.reacted(*command), "ready")
+
+    def test_line_ends_of_a_known_text_whatever_they_were(self):
+        path = self.repo / "x.md"
+        for known in (b"a\nb\n", b"a\r\nb\r\n", b"a\rb\r"):
+            for now in (b"a\nb\n", b"a\r\nb\r\n", b"a\rb\r", b"a\nb\r\n"):
+                path.write_bytes(now)
+                self.assertEqual(digest_as(path, life.sha(known)), life.sha(known))
+            path.write_bytes(b"a\nc\n")
+            self.assertEqual(digest_as(path, life.sha(known)), life.sha(b"a\nc\n"))
+
+    def test_a_typed_reaction_keeps_one_kind_of_line_end_and_a_given_file_its_bytes(self):
+        self.assertEqual(self.start(), "ready")
+        self.assertEqual(self.reacted(feedback="a\r\nb\nc\rd"), "ready")
+        self.assertEqual(self.raw().read_bytes(), b"a\nb\nc\nd\n")
+        mixed = self.repo / "geri.md"
+        mixed.write_bytes(b"a\r\nb\n")
+        self.assertEqual(self.reacted("revise", "--feedback", mixed, text="iki"), "ready")
+        self.assertEqual(mixed.read_bytes(), b"a\r\nb\n")
+
+    def test_a_file_that_cannot_be_taken_stops_the_revision_before_anything_is_written(self):
+        self.assertEqual(self.start(), "ready")
+        good = self.root / "dis.md"
+        good.write_text("Dış söz.\n", encoding="utf-8")
+        known = self.root / "eski.md"
+        known.write_text("Eski söz.\n", encoding="utf-8")
+        self.assertEqual(self.reacted("revise", "--feedback", known), "ready")
+        known.write_text("Dışarıda değişti.\n", encoding="utf-8")
+        folder, text, broken = self.root / "klasör", self.root / "not.txt", self.root / "bozuk.md"
+        folder.mkdir()
+        text.write_text("x", encoding="utf-8")
+        broken.write_bytes("Şık".encode("cp1254"))
+        self.decision.write_text("Elle değişti.\n", encoding="utf-8")
+
+        def everything():
+            return ({path: path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}, load(self.root, self.repo))
+        before = everything()
+        for bad, reason in ((folder, "Markdown dosyası olmalı"), (text, ".md dosyası olmalı"), (broken, "UTF-8 değil"),
+                            (self.root / "yok.md", "dosyası yok"), (known, "tek kopyasını güncelle")):
+            with self.subTest(bad=bad.name), self.assertRaisesRegex(ValueError, reason):
+                self.reacted("revise", "--feedback", good, bad)
+            self.assertEqual(everything(), before)
+        self.decision.write_bytes("Şık".encode("cp1254"))  # A decision the owner saved wrongly stops it just as early.
+        before = everything()
+        with self.assertRaisesRegex(ValueError, "UTF-8 değil"):
+            self.reacted("revise", "--feedback", good)
+        self.assertEqual(everything(), before)
+
+    def test_every_new_file_given_together_is_the_owners_own(self):
+        self.assertEqual(self.start(), "ready")
+        inside, outside = self.write("geri.md", "Bir.\n"), self.root / "dis.md"
+        outside.write_text("İki.\n", encoding="utf-8")
+        self.assertEqual(self.reacted("revise", "--feedback", self.decision, inside, outside), "ready")
+        names = [row["path"] for row in registry(self.repo)["kararlar"][1:]]
+        self.assertEqual(sorted(self.evidence[-1]["feedback"]), sorted(names))  # The decision given along is none.
+        self.assertEqual(len(names), 2)
+        self.assertIn(project_inputs.FEEDBACK_CRITERION, self.definition["acceptance_criteria"])
+        for name in names:
+            path = self.repo / name
+            before = path.read_bytes()
+            path.write_text("SAHTE\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ham geri bildirimi tur dışında"):
+                self.reacted()
+            path.write_bytes(before.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        # Given once more, a file whose line ends alone were rewritten keeps its digest, here or outside.
+        rows = registry(self.repo)["kararlar"][1:]
+        outside.write_bytes("İki.\n".encode())
+        self.assertEqual(self.reacted("revise", "--feedback", inside, outside, text="son"), "ready")
+        self.assertEqual(registry(self.repo)["kararlar"][1:], rows)
+
+    def test_a_decision_and_a_reaction_given_together_to_an_unread_plan(self):
+        self.assertEqual(self.start(), "ready")
+        self.answers(*[TimedOut("timed out")] * 9)
+        self.assertEqual(self.reacted(), "blocked")
+        path = self.raw()
+        path.write_text("Kısa ve sade olsun.\n", encoding="utf-8")
+        self.decision.write_text("Elle yazdım.\n", encoding="utf-8")
+        self.assertEqual(self.reacted("revise", "--feedback", self.decision, path), "blocked")
+        self.assertIn("ham geri bildirimdeki yeni sözleri karar belgesine de ekle, kullanıcının karar belgesine yazdığı yeni sözleri koru", self.told)
+        path.unlink()
+        for kept in (self.repo / project_inputs.ARCHIVE).iterdir():
+            kept.unlink()
+        with self.assertRaisesRegex(ValueError, "Karar dosyası silinmiş"):
+            self.reacted()
+        self.assertEqual(self.archive(), {("Kısa ve sade olsun." + os.linesep).encode()})  # What the owner gave last, not first.
 
     def test_a_deleted_decision_is_told_plainly_and_leaves_no_trace(self):
         self.assertEqual(self.start(), "ready")
@@ -648,7 +748,7 @@ class PlanningTurn(policy.ProjectApprovals):
             self.raw().write_bytes(forged)
         self.assertEqual(self.reacted(also=forge), "blocked")
         path, original = state[0]
-        self.assertRegex(self.reason(), "düzelttiyse değişikliğini tur bitince `revise --feedback " + path.relative_to(self.repo).as_posix())
+        self.assertRegex(self.reason(), "düzelttiyse değişikliğini tur bitince `revise --feedback \"" + path.as_posix() + "\"`")
         path.unlink()
         for kept in (self.repo / project_inputs.ARCHIVE).iterdir():
             kept.unlink()

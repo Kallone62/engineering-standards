@@ -74,12 +74,32 @@ def note_feedback(repo, state, rows, source):
         state["tepkiler"] = [*dict.fromkeys([*state.get("tepkiler", []), name])]
 
 
+def check_feedback(repo, rows, given):
+    """Refuse what cannot be taken before anything is written, so that a refused revision leaves nothing behind."""
+    if missing := [str(path) for path in given if not path.exists()]:
+        raise ValueError(f"Geri bildirim dosyası yok: {', '.join(missing)}. Silindiyse aynı adla yeniden yazıp yeniden ver.")
+    if folders := [str(path) for path in given if not path.is_file()]:
+        raise ValueError(f"Geri bildirim bir Markdown dosyası olmalı: {', '.join(folders)}")
+    known = {row["path"]: path_in(repo, row["path"]) for row in rows}
+    for path in (*(sources(given) if given else ()), *filter(Path.is_file, known.values())):
+        try:
+            path.read_bytes().decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"Dosya UTF-8 değil: {path}. UTF-8 olarak kaydedip yeniden ver.") from exc
+    for row in rows:
+        source, copy = Path(row.get("source") or ""), known[row["path"]]
+        if source in [path.resolve() for path in given] and copy.is_file():
+            digest = sha_file(source)
+            if digest_as(copy, digest) != digest:
+                raise ValueError(f"Alınmış kararın proje içindeki tek kopyasını güncelle: {row['path']}")
+
+
 def changed_outside(repo, state, rows, given):
     """The decisions that changed while no feedback turn was open, besides the files the owner gives now, each with the
     digest it had; a revision that broke off after renewing the records does not hide what changed before it.
 
     The owner may well have corrected one by hand, so it is taken and told; their raw feedback comes again only by name."""
-    seen, changed, raw, gone = state.get("tur_disi", {}), {}, [str(path) for path in given], []
+    seen, changed, raw, gone = state.get("tur_disi", {}), {}, [path.as_posix() for path in given], []
     for row in rows:
         path, before = path_in(repo, row["path"]), seen.get(row["path"], row["sha256"])
         if any(source in (path, Path(row.get("source") or "")) for source in given):
@@ -93,9 +113,10 @@ def changed_outside(repo, state, rows, given):
         else:
             changed[row["path"]] = before
     if others := raw[len(given):]:
+        # Whole paths: the command is typed in whatever folder the owner stands in.
+        command = " ".join(f'"{name}"' for name in (*raw[:len(given)], *(path_in(repo, name).as_posix() for name in others)))
         raise ValueError(f"Kullanıcının ham geri bildirimi tur dışında değişmiş veya silinmiş: {', '.join(others)}. Aslını geri koy; "
-                         "sen değiştirdiysen hepsini birlikte ver: `revise --feedback "
-                         + " ".join(f'"{name}"' for name in raw) + "`."
+                         "sen değiştirdiysen hepsini birlikte ver: `revise --feedback " + command + "`."
                          + (f" Silinen: {', '.join(gone)}; önce aynı adla yeniden yaz." if gone else ""))
     if gone:
         raise ValueError(f"Karar belgesi silinmiş: {', '.join(gone)}. Aynı adla yeniden yaz; artık geçerli değilse içine bunu yaz.")
@@ -172,7 +193,7 @@ def renew_decisions(repo, record, state):
             archive(repo, original)
             raise StaleDecisions(f"Kararlar değişti: {row['path']} kullanıcının ham sözüdür, değiştirilemez ve silinemez. "
                                  f"Aslı {original['arsiv']} dosyasında; aynen geri koy ve project.py plan çalıştır. Kullanıcı "
-                                 f"düzelttiyse değişikliğini tur bitince `revise --feedback {row['path']}` ile verir.")
+                                 f"düzelttiyse değişikliğini tur bitince `revise --feedback \"{path_in(repo, row['path']).as_posix()}\"` ile verir.")
         if now["sha256"] is None:
             raise ValueError(f"Karar belgesi silinmiş: {row['path']}")
         if first and now["sha256"] != first["sha256"]:
@@ -246,6 +267,7 @@ def write_once(repo, name, content):
 def save_feedback_text(repo, text):
     if not text.strip():
         raise ValueError("Geri bildirim metni boş olamaz.")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # Mixed line ends would not survive a Git checkout.
     date = datetime.now(timezone.utc).date().isoformat()
     name = f"{FEEDBACK_FOLDER}/{date}-{secrets.token_hex(4)}.md"
     write_once(repo, name, text if text.endswith("\n") else text + "\n")

@@ -19,7 +19,7 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
                "project_angles", "project_angle_review", "project_words_review"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
-from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, close_understanding,
+from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
                             deciding, existing_files, feedback_name, note_feedback, prepare_inputs, refuse_missing, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
@@ -230,11 +230,10 @@ def execute(root, repo, args, started):
             if state.get("research") and registry(repo).get("plan_ozeti") is None:
                 raise ValueError("Bu proje eski plan biçiminde; planlamada araştırma onda denetlenemez. Aynı revise komutunu "
                                  "--no-research ile çalıştır.")
-            if missing := [str(path) for path in args.feedback or () if not path.exists()]:
-                raise ValueError(f"Geri bildirim dosyası yok: {', '.join(missing)}. Silindiyse aynı adla yeniden yazıp yeniden ver.")
+            rows = decision_rows(repo, verify=False)
+            check_feedback(repo, rows, args.feedback or [])
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
-            rows = decision_rows(repo, verify=False)
             refuse_missing(repo, state)
             if not deciding(state):  # An open turn remembers every text itself.
                 changed = changed_outside(repo, state, rows, [path.resolve() for path in args.feedback or ()])
