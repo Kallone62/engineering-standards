@@ -87,7 +87,7 @@ Motor itirazı onaydan ayıramaz. Kullanıcı düzeltme istiyorsa adımı kapatm
 
 Ardından kararları orkestratöre ver: `project.py init --decisions <karar belgeleri>`. Bu cevaplarla yalnız bir proje kurulur.
 
-Kullanıcı prototipe veya bitmiş ürüne bakarken iş kayıtlarını ve sistem kararlarını oku. Onun yerine yapılmış seçimlerden ürünü en çok etkileyen birkaçını sade dille, sonucuyla söyle ve böyle isteyip istemediğini sor; fark etmediği bir seçimi onaylamış sayma. Geri bildirim verdiğinde aynı yoldan anla ve `project.py revise` ile ilet. "Bunu istemezdim" dediği her seçim, "Kullanıcı böyle seçer" bölümüne yeni bir satırdır. Bütün projelerinde geçerli bir alışkanlık gördüğünde `kullanici-profili.md` için öner, onaylarsa yaz.
+Kullanıcı prototipe veya bitmiş ürüne bakarken iş kayıtlarını ve sistem kararlarını oku. Onun yerine yapılmış seçimlerden ürünü en çok etkileyen birkaçını sade dille, sonucuyla söyle ve böyle isteyip istemediğini sor; fark etmediği bir seçimi onaylamış sayma. Geri bildirim verdiğinde aynı yoldan anla ve `project.py revise` ile ilet. Sözünü karar belgesine planlayan ekler, önceki hâlini motor arşivler; kurulumdan sonra belgeyi kendin değiştirme, yoksa eski hâli saklanmaz. "Bunu istemezdim" dediği her seçimi de ilet: "Kullanıcı böyle seçer" bölümüne yeni bir satırdır. Bütün projelerinde geçerli bir alışkanlık gördüğünde `kullanici-profili.md` için öner, onaylarsa yaz.
 
 ## Büyük iş bitince
 
