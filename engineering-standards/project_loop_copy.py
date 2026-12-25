@@ -307,6 +307,8 @@ def aside(root, repo, told):
 def set_aside(root, repo, told, names):
     """Keep what these files say now where nobody deletes it: it may be the user's."""
     kept, names = aside(root, repo, told), [name for name in names if (repo / name).is_file()]
+    while any((kept / name).exists() for name in names):
+        kept = kept.with_name(kept.name + "-")  # What was kept before stays.
     for name in names:
         (kept / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / name, kept / name)
@@ -378,36 +380,6 @@ def committed(repo, told):
     changed = sorted(name for name in told["dosyalar"] if old.get(name) != now.get(name))
     along = [name for name in changed if now.get(name, ("", None))[1] in told["denenen"][name]]
     return along, [name for name in changed if name not in along]
-
-
-def formed_by_hook(repo, place, told):
-    """Whether the product's hook makes of the tried files what the commit holds, here in a fresh copy where nobody else writes.
-
-    Only the hook before a commit runs, from the copy; one that names the product's folder would work there and is not run."""
-    hooks = (repo / git(repo, "rev-parse", "--git-path", "hooks").strip()).resolve()
-    named = [form.casefold() for form in (str(repo), repo.as_posix())]
-    if not (hooks / "pre-commit").is_file() or any(
-            form in path.read_text(encoding="utf-8", errors="replace").casefold() for path in hooks.iterdir() if path.is_file() for form in named):
-        return False
-    own = place / (hooks.relative_to(repo) if hooks.is_relative_to(repo) else ".git/hooks")
-    git(place, "reset", "--hard", "--quiet", told["uc"])
-    for name, (_, new) in told["dosyalar"].items():  # What goes makes room first.
-        if new is None:
-            (place / name).unlink(missing_ok=True)
-    for name, (_, new) in told["dosyalar"].items():
-        if new is not None:
-            if (place / name).is_dir():
-                shutil.rmtree(place / name)  # Only empty folders are left of what went.
-            (place / name).parent.mkdir(parents=True, exist_ok=True)
-            (place / name).write_bytes(git(repo, "cat-file", "--filters", f"{told['agac']}:{name}").encode("utf-8", "surrogateescape"))
-    git(place, "add", "-A", "-f", names=[*told["dosyalar"]])
-    for name, mode in told["bit"].items():
-        git(place, "update-index", "--chmod=" + ("+x" if mode == "100755" else "-x"), "--", name)
-    shutil.copytree(hooks, own, dirs_exist_ok=True)
-    with unseen(repo):
-        git(place, "-c", f"core.hooksPath={own}", "hook", "run", "pre-commit")
-    here = {row.partition("\t")[2]: tuple(row.split()[:2]) for row in parts(git(place, "ls-files", "--stage", "-z"))}
-    return here == tree(repo, told["kaydedildi"])
 
 
 def follow(repo, uc, names, env=None):

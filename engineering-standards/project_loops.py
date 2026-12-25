@@ -16,7 +16,7 @@ from project_escalation import native_paths, pick_agent
 from project_inputs import write_json, write_once
 from project_loop_audit import FIXED, HARD, STILL, Halt, all_questions, audit, profile
 import project_loop_copy as copies
-from project_loop_git import AGAIN, branch, busy, commit, dirty, head, listed, stop, submodules, sync
+from project_loop_git import AGAIN, branch, busy, commit, dirty, follows, head, listed, stop, submodules, sync
 from project_loop_work import ATTEMPTS, failing, protected, screens, tools, work
 from project_orchestrator import record_path
 from project_plan import check, decision_rows, path_in, read_json, registry
@@ -32,7 +32,7 @@ HAND = "Bunu kendin yapmalısın: "
 
 
 FIELDS = {"profil", "no", "baslangic", "tur", "asama", "sorular", "cevaplar", "bulgular", "gruplar", "sayac", "tutulan", "is", "dal", "kopya",
-          "kopya_kontrolleri", "aktarim", "aktarilmayan", "saklanan", "yerinde", "kayitta", "farkli", "bicimlenen"}
+          "kopya_kontrolleri", "aktarim", "aktarilmayan", "saklanan", "yerinde", "kayitta", "farkli", "degisik"}
 JOB = {"anahtar", "bulgular", "deneme", "teslim", "elle", "cakisan"}
 DELIVERY = {"uc", "ileti", "isaret", "yedek", "agac", "kaydedildi", "klasorler", "bit", "dosyalar", "denenen", "anahtar", "elle", "kayitta"}
 ROW = {"id", "soru", "kusur", "yer", "neden", "kayit", "tur", "gorulme", "durum", "degisen", "kanit"}
@@ -135,7 +135,7 @@ class Loop:
             "profil": name, "no": len(self.state.get("donguler", [])) + 1, "baslangic": head(self.repo), "tur": 1, "asama": "denetim",
             "sorular": None, "cevaplar": {}, "bulgular": {}, "gruplar": [], "sayac": 0, "tutulan": False, "is": None,
             "dal": branch(self.repo), "kopya": None, "kopya_kontrolleri": checks, "aktarim": None, "aktarilmayan": {}, "saklanan": {}, "yerinde": [], "kayitta": [],
-            "farkli": [], "bicimlenen": []}
+            "farkli": [], "degisik": []}
         self.save()
 
     def follow_late(self):
@@ -186,7 +186,8 @@ class Loop:
     def enter_copy(self):
         """The copy to work in: the one at hand while it still fits, or a new one of the product's last commit."""
         now = self.loop["kopya"]
-        if now and (not Path(now["yol"]).is_dir() or not self.loop["is"] and now["bas"] != head(self.repo) or self.cut_off(Path(now["yol"]))):
+        if now and (not Path(now["yol"]).is_dir() or not self.loop["is"] and now["bas"] != head(self.repo)
+                    or not follows(self.repo, now["bas"]) or self.cut_off(Path(now["yol"]))):
             now = None
         if now is None:
             base = head(self.repo)
@@ -245,6 +246,9 @@ class Loop:
         if not rows:
             return ""
         self.require_place()
+        if not follows(self.repo, base):
+            raise stop("Düzeltme hazırlanırken projenin geçmişini değiştirdin; düzeltme artık orada olmayan bir hâlin üstüne kurulmuştu. Ürüne "
+                       "yazılmadı, yeni hâlin üstünde yeniden denenecek.")
         copies.require_untouched(self.repo, base, rows)
         told = {**copies.plan(self.root, self.repo, self.copy, rows, message), "anahtar": key, "elle": HAND + "; ".join(secret) if secret else "",
                 "kayitta": followed}
@@ -296,6 +300,9 @@ class Loop:
 
     def require_tip(self, told):
         """The commit is made on the commit and the branch it was tried on, or not at all."""
+        if not follows(self.repo, told["uc"]):
+            raise stop("Düzeltme denenirken projenin geçmişini değiştirdin (geri aldın ya da yeniden yazdın). Motor kendi commit'ini atmadı; "
+                       "düzeltme yeni hâlin üstünde yeniden denenecek.")
         if head(self.repo) != told["uc"]:
             raise stop("Düzeltme denenirken projede commit atılmış. Motor kendi commit'ini atmadı.")
         if branch(self.repo) != self.loop["dal"]:
@@ -313,29 +320,43 @@ class Loop:
     def finish_delivery(self, sha, hook=False):
         """The commit is made; what is left can be done again after a cut. Files are touched only right after a hook ran."""
         told = {**self.loop["aktarim"], "kaydedildi": sha}
-        other, formed = copies.otherwise(self.repo, told), []
-        if other and {*other} <= told["dosyalar"].keys() and self.by_hook(told):
-            other, formed = [], other
+        other = copies.otherwise(self.repo, told)
         text = (f"Commit'e giren hâl denediğimden farklı: {listed(other)}. Kanca ya da sen değiştirdin; bak ve gerekiyorsa düzelt") if other else ""
         job = {"is": {**self.loop["is"], "teslim": True, "elle": ". ".join(filter(None, (told["elle"], text)))}} if told["anahtar"] else {}
         told["kayitli"] = sorted({*told["dosyalar"], *other})  # Otherwise the user's next commit would take the hook's file out again.
-        self.note(aktarim=told, kayitta=sorted({*self.loop["kayitta"], *told["kayitta"]}),
-                  bicimlenen=sorted({*self.loop["bicimlenen"], *formed}), **job)
+        self.note(aktarim=told, kayitta=sorted({*self.loop["kayitta"], *told["kayitta"]}), **job)
         if not copies.delete(self.root, self.repo, copies.backup(self.root, self.repo, told)):
             self.state["kopyalar"] = [*self.state.get("kopyalar", []), told["yedek"]]  # Swept with the copies.
         copies.follow(self.repo, told["uc"], told["kayitli"])
         if hook:
             self.keep(copies.follow_hook(self.root, self.repo, told))
+        if other and {*other} <= told["dosyalar"].keys():
+            reason = self.fails_as_committed(told)
+            if hook:  # The check may have written too.
+                self.keep(copies.follow_hook(self.root, self.repo, told))
+            if not reason:
+                print(f"{ALTERED}: {listed(other)}; {STILL_GOOD}.", flush=True)
+                self.note(degisik=sorted({*self.loop["degisik"], *other}), **({"is": {**self.loop["is"], "elle": told["elle"]}} if job else {}))
+                other = []
+            text += f" ({reason})"
         self.note(aktarim=None)
         if other:
             raise copies.Altered(text + "." + AGAIN)
 
-    def by_hook(self, told):
-        """What the copy cannot show is not known, and is treated as the user's."""
+    def fails_as_committed(self, told):
+        """Why the product's checks do not vouch for what the commit holds; empty when they pass over exactly that."""
+        def unlike():
+            return {*told["dosyalar"]} & {*dirty(self.repo)}
+        if unlike():
+            return "dosyaların klasördeki hâli commit'ten farklı, kontroller koşulmadı"
         try:
-            return copies.formed_by_hook(self.repo, self.make_copy(), told)
-        except (OSError, ValueError):
-            return False
+            if not copies.approved(self.repo):
+                return "projede onu deneyecek kontrol yok"
+            if broken := failing(self.root, self.repo):
+                return "kontroller bu hâlde geçmiyor: " + "; ".join(broken.values())
+        except (OSError, ValueError) as exc:
+            return f"kontroller koşulamadı: {str(exc).removesuffix(AGAIN)}"
+        return "kontrol koşarken dosyalar yine değişti" if unlike() else ""
 
     def keep(self, kept):
         """Say at once where the content is that a file had while a check or a hook ran."""
@@ -357,26 +378,36 @@ class Loop:
             along, mine, unread = [], [], exc  # The files go back also where Git no longer works.
         theirs = [name for name in mine if copies.digest(self.repo / name) != told["dosyalar"][name][1]]
         others = [name for name in copies.strange(self.repo, told) if name not in theirs]
+        saved = [*others]
         if self.running:
             self.keep(copies.set_aside(self.root, self.repo, told, [name for name in told["dosyalar"] if name not in theirs] if whole else others))
             others = []
+        back = {name: old for name, (old, _) in told["dosyalar"].items() if name not in (*others, *theirs) and copies.digest(self.repo / name) != old}
+        # What the user made of the other files may need these.
+        kept = copies.set_aside(self.root, self.repo, told, [name for name in back if name not in saved]) if theirs and not whole else {}
+        self.note(saklanan={**self.loop["saklanan"], **kept})
         if failed := copies.restore(self.root, self.repo, told, [*others, *theirs]):
             raise stop("Denenen düzeltme üründen tam geri alınamadı: " + listed(f"{name} ({why})" for name, why in failed.items())
                        + f". Dosyaların eski hâlleri burada duruyor: {told['yedek']}. Engeli gider.")
-        self.note(aktarim=None, yerinde=sorted({*self.loop["yerinde"], *others}),
+        self.note(aktarim=None, yerinde=sorted({*self.loop["yerinde"], *others, *theirs}),
                   farkli=sorted({*self.loop["farkli"], *along, *mine} - {*others, *theirs}))
         if unread:
             raise unread
         if others:
             raise copies.Touched(others, f"Şu dosyalar motorun yazdığından sonra değişmiş: {listed(others)}. Olduğu gibi bırakıldılar; içlerinde "
                                          "denenen düzeltmeden parçalar olabilir. Dosyalara bak, istediğin hâliyle kaydet (commit et).")
+        added = follows(self.repo, told["uc"]) if along or theirs else True
+        mixed = (f" Şu dosyalarda senin değişikliğinle birlikte denenen düzeltmeden parçalar olabilir; dokunmadım: {listed(theirs)}." if theirs else "") + (
+            " Denemenin öteki dosyaları eski hâline döndü. Seninkiler onlara dayanıyorsa denenen hâllerini buradan geri koy: "
+            + listed(f"{name}{'' if back[name] else ' (yeni dosyaydı)'} → {place}" for name, place in kept.items()) + "." if kept else "")
         if along:
-            raise copies.Touched([*along, *theirs], f"Düzeltme denenirken attığın commit denemeyi de içine almış: {listed(along)}. Klasördeki dosyalar denemeden "
+            raise copies.Touched([*along, *theirs], ("Düzeltme denenirken attığın commit" if added else "Düzeltme denenirken projenin geçmişini "
+                                        "değiştirdin; son commit") + f" denemeyi de içine almış: {listed(along)}. Klasördeki dosyalar denemeden "
                                         "önceki hâline döndürüldü, ama commit'in içinde deneme duruyor. Dosyalara bak ve doğru hâlleriyle yeniden "
-                                        "kaydet (commit et)." + (f" Senin değiştirip commit ettiğin şu dosyalara dokunmadım: {listed(theirs)}." if theirs else ""))
+                                        "kaydet (commit et)." + mixed)
         if theirs:
-            raise copies.Touched(theirs, f"Düzeltme denenirken commit attın: {listed(theirs)}. Senin dosyalarına dokunmadım, commit'in olduğu gibi "
-                                         "duruyor; denemenin öteki dosyaları eski hâline döndü. Düzeltmeyi senin yeni hâlinin üstünde yeniden deneyeceğim.")
+            raise copies.Touched(theirs, "Düzeltme denenirken " + ("commit attın." if added else "projenin geçmişini değiştirdin.") + mixed
+                                 + " Düzeltme senin yeni hâlinin üstünde yeniden denenecek.")
 
     def recover(self):
         """The engine was cut off while it wrote into the product: the commit is there and is finished, or nothing of it stays."""
@@ -533,6 +564,7 @@ class Loop:
             self.loop["bulgular"][name].update(durum=BY_HAND if job["elle"] else FIXED, neden=job["elle"],
                                                kayit=record_path(self.state["paths"], job["anahtar"].lstrip("@")))
         self.loop["tutulan"] = True
+        self.loop["yerinde"] = []  # The correction that holds was made from what the user made of them.
 
     def attempt(self, job, rows, names, record):
         """The worker's correction with its two attempts to mend it. Returns why it did not hold, if so."""
@@ -664,6 +696,10 @@ ENDS = {"temiz": "Denetimlerde düzeltilecek bulgu kalmadı.",
 HALTS = {"interrupted": "İşçi oturumu yarıda kesildi", "budget_exhausted": "Verilen süre bitti", "stalled": "İşçi ilerleyemiyor"}
 
 
+ALTERED = "Commit'e giren hâl denediğimden farklıydı (bir kanca ya da sen değiştirdin)"
+STILL_GOOD = "kontroller bu hâlde de geçti"
+
+
 def unmended(loop):
     return bool(loop["yarim"] or loop["yerinde"]) or any(row["durum"] in (UNFIXED, BY_HAND, OPEN) for row in loop["bulgular"].values())
 
@@ -698,9 +734,9 @@ def summary(state, loop):
                   "alanı eski kaldı. Kilidi kaldırıp yeni bir döngü açana ya da yeniden project.py loop --close verene dek bu projede commit atma; "
                   "yoksa commit'in düzeltmeyi geri alabilir."]
     add("Motorun yazdığından sonra değişen dosyalar; olduğu gibi duruyorlar, içlerinde denenen düzeltmeden parçalar olabilir", loop["yerinde"])
-    add("Düzeltme denenirken attığın commit denemeyi de içeriyor. Şu dosyaların klasördeki hâli denemeden önceki hâl ve son commit'le aynı değil; "
+    add("Düzeltme denenirken commit attın ya da projenin geçmişini değiştirdin. Şu dosyaların klasördeki hâli denemeden önceki hâl ve son commit'le aynı değil; "
         "bak ve doğru hâlini kaydet (commit et)", loop["farkli"])
-    add("Commit kancasının biçimlendirdiği dosyalar", loop["bicimlenen"])
+    add(f"{ALTERED}; {STILL_GOOD}", loop["degisik"])
     if loop["sonuc"] == "kapatildi" and not (half or loop["yerinde"] or loop["farkli"] or loop["teslim"]):
         lines += ["", "Yarım kalan iş yalnız kopyadaydı; ürün klasöründe ondan bir şey yok."]
     if loop["sonuc"] == "kapatildi":
@@ -713,7 +749,7 @@ def summary(state, loop):
         (f"{row['id']}: {row['kusur']}" for row in loop["bekleyen"]))
     add("İşçinin yazdığı ama ürüne aktarılamayan dosyalar; bu yüzden düzeltme eksik olabilir", (f"{name} ({why})" for name, why in loop["aktarilmayan"].items()))
     add("Bu dosyalar hâlâ git'te; yeni yok sayma kuralı onları çıkarmaz, çıkarmak istersen kendin yapmalısın", gathered(loop["kayitta"]))
-    add("Deneme sırasında değişen içerik; seninse buradan al, motor silmez", (f"{name}: {place}" for name, place in loop["saklanan"].items()))
+    add("Deneme sırasında saklanan içerik: senin değişikliğin ya da denenen hâl; gerekiyorsa buradan al, motor silmez", (f"{name}: {place}" for name, place in loop["saklanan"].items()))
     add("Silinemeyen kopya ya da yedek klasörü; bir program kullanıyor olabilir, sonraki döngü yeniden dener", loop["silinemeyen"])
     if loop["bakilamadi"]:
         lines += ["", "Döngü kapandı ama projeye tam bakılamadı; bu özet eksik olabilir. " + loop["bakilamadi"]]

@@ -1,5 +1,5 @@
 """Finishing loops with real repositories, real checks, and stand-ins for the auditor and the worker."""
-from contextlib import redirect_stdout
+from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 import json
 import os
@@ -1110,7 +1110,8 @@ class Loops(test_project.ProjectRun):
         self.product()
         self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki"), finding("Üç")]}]}
         texts = {"guvenlik-1-1": (SOURCE, "işçinin\n"), "guvenlik-1-2": ("not.txt", "not\n"), "guvenlik-1-3": ("src/uc.py", "uc\n")}
-        self.work = lambda names, turn: [self.put(*texts[name]) for name in names]
+        told = []
+        self.work = lambda names, turn: (told.append("\n".join(self.native["spec"]["constraints"])), [self.put(*texts[name]) for name in names])
         whole = project_loops.failing
 
         def tries(root, repo):
@@ -1122,6 +1123,7 @@ class Loops(test_project.ProjectRun):
             self.assertEqual(self.loop(), 1)
         self.assertEqual(self.states(), {"guvenlik-1-1": "elle", "guvenlik-1-2": "giderildi", "guvenlik-1-3": "giderildi"})
         self.assertEqual((len(self.jobs), self.said(SOURCE), self.said("not.txt"), dirty(self.repo)), (4, "ilk\n", "not\n", []))
+        self.assertNotIn("kaydedemedim", "".join(told))  # Nothing the worker could use.
 
     def test_the_same_text_saved_by_the_user_at_every_run_is_not_taken_for_a_programs(self):
         self.product()
@@ -1151,57 +1153,68 @@ class Loops(test_project.ProjectRun):
     def hook(self, text):
         self.write(".git/hooks/pre-commit", "#!/bin/sh\n" + text).chmod(0o755)
 
-    def test_a_hook_that_formats_what_it_commits_is_known_by_what_it_does_in_a_copy(self):
-        for cut in (False, True):
-            with self.subTest(cut=cut):
-                self.again()
-                self.hook("sed -i 's/ *= */ = /' 'src/İş 0.py'\ngit add 'src/İş 0.py'\n")
-                self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir")]}, {"bulgular": [finding("İki")]}]}
-                self.work = lambda names, turn: (self.fix(f"a={len(self.jobs)}\n"), self.put("src/ek.py", f"b={len(self.jobs)}\n"))
-                if cut:
-                    self.killed("commit", True)
-                self.assertEqual(self.loop(), 0, self.output.getvalue())
-                self.assertEqual({*self.states().values()}, {"giderildi"})
-                self.assertEqual((self.said(SOURCE), self.said("src/ek.py"), self.git("status", "--porcelain")), ("a = 2\n", "b=2\n", ""))
-                self.assertIn("Commit kancasının biçimlendirdiği dosyalar\n- " + SOURCE, self.output.getvalue())
-                self.assertEqual((len(self.git("log", "--format=%s").splitlines()), self.copies()), (3, []))
+    def test_what_a_hook_or_the_user_put_into_the_commit_is_checked_once_more_and_told(self):
+        """The hook adds to the commit what lies in the file; it formats it, or the user has saved it meanwhile."""
+        for text, there in (("sed -i 's/ *= */ = /' 'src/İş 0.py'\n", "a = 1\n"), ("cp .git/kullanici 'src/İş 0.py'\n", "kullanıcının\n")):
+            for cut in (False, True):
+                with self.subTest(there, cut=cut):
+                    self.again()
+                    self.hook(text + "echo x >> .git/kosu\ngit add 'src/İş 0.py'\n")
+                    self.write(".git/kullanici", "kullanıcının\n")
+                    self.finds_one(lambda names, turn: (self.fix("a=1\n"), self.put("src/ek.py", "b=1\n")))
+                    if cut:  # The engine dies before it can look at its commit.
+                        self.killed("commit", True)
+                    self.assertEqual(self.loop(), 0, self.output.getvalue())
+                    self.assertEqual((self.states(), len(self.jobs), self.said(SOURCE)), ({"guvenlik-1-1": "giderildi"}, 1, there))
+                    self.assertEqual((self.git("status", "--porcelain"), self.said(".git/kosu")), ("", "x\n"))  # The hook ran once.
+                    said = self.output.getvalue()
+                    self.assertIn(f"Commit'e giren hâl denediğimden farklıydı (bir kanca ya da sen değiştirdin): {SOURCE}; kontroller bu hâlde de geçti", said)
+                    self.assertIn("kontroller bu hâlde de geçti\n- " + SOURCE, said)
 
-    def test_a_hook_that_formats_and_a_file_the_user_saved_meanwhile_stop_the_loop(self):
-        self.product()
-        self.hook("[ -f .git/kullanici ] && cp .git/kullanici 'src/İş 0.py'\nsed -i 's/ *= */ = /' 'src/İş 0.py'\ngit add 'src/İş 0.py'\n")
-        self.write(".git/kullanici", "k=1\n")
-        self.finds_one(lambda names, turn: self.fix("a=1\n"))
-        self.assertEqual(self.loop(), 1)
-        self.assertIn("Commit'e giren hâl denediğimden farklı: " + SOURCE, self.reason())
-
-    def test_a_hook_that_names_the_products_folder_is_not_run_in_the_copy(self):
-        self.product()
-        self.hook(f"echo x >> '{self.repo.as_posix()}/.git/kosu'\nsed -i 's/ *= */ = /' 'src/İş 0.py'\ngit add 'src/İş 0.py'\n")
-        self.finds_one(lambda names, turn: self.fix("a=1\n"))
-        self.assertEqual(self.loop(), 1)
-        self.assertEqual(self.said(".git/kosu"), "x\n")
-        self.assertIn("denediğimden farklı", self.reason())
-
-    def test_a_commit_that_holds_something_else_than_was_tried_is_told_and_not_called_corrected(self):
-        """The hook adds to the commit what lies in the file; here the user saves it meanwhile, in the product alone."""
+    def test_a_commit_that_does_not_hold_or_holds_a_foreign_file_is_told_and_not_called_corrected(self):
         for text, names in (("cp .git/kullanici 'src/İş 0.py' && git add 'src/İş 0.py'\n", SOURCE),
                             ("echo x > baska.txt\ngit add baska.txt\n", "baska.txt")):
             for cut in (False, True):
                 with self.subTest(names, cut=cut):
                     self.again()
                     self.hook(text)
-                    self.write(".git/kullanici", "kullanıcının\n")
+                    self.write(".git/kullanici", "BOZUK\n")
                     self.finds_one(lambda names, turn: self.fix("yeni\n"))
-                    if cut:  # The engine dies before it can look at its commit.
+                    if cut:
                         self.killed("commit", True)
                     self.assertEqual(self.loop(), 1)
                     self.assertIn("Commit'e giren hâl denediğimden farklı: " + names, self.reason())
+                    self.assertEqual("kontroller bu hâlde geçmiyor" in self.reason(), names == SOURCE)
                     self.assertEqual(len(self.git("log", "--format=%s").splitlines()), 2)  # The commit stays.
                     jobs = len(self.jobs)
                     (self.repo / ".git/hooks/pre-commit").unlink()
-                    self.assertEqual(self.loop(), 1, self.output.getvalue())
+                    self.assertEqual(self.close(), 0)
                     self.assertEqual((self.states(), len(self.jobs)), ({"guvenlik-1-1": "elle"}, jobs))
                     self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_a_commit_nobody_can_check_is_not_called_corrected(self):
+        def breaks(root, repo):
+            raise ValueError("kontrol açılamadı")
+
+        def formats(root, repo):
+            self.write(SOURCE, "kontrolün\n")
+            return {}
+        whole = project_loops.failing
+        for step in (breaks, formats, None):
+            with self.subTest(step and step.__name__):
+                self.again()
+                self.hook("sed -i 's/ *= */ = /' 'src/İş 0.py'\ngit add 'src/İş 0.py'\n")
+                self.finds_one(lambda names, turn: self.fix("a=1\n"))
+
+                def tries(root, repo, step=step):
+                    late = repo == self.repo and self.git("log", "-1", "--format=%s") != "Ürün"
+                    return step(root, repo) if late and step else whole(root, repo)
+                checks = project_loop_copy.approved
+                with patch.object(project_loops, "failing", side_effect=tries), patch.object(
+                        project_loop_copy, "approved", side_effect=lambda repo: checks(repo) if step or not self.jobs else []):
+                    self.assertEqual(self.loop(), 1)
+                self.assertIn("denediğimden farklı: " + SOURCE, self.reason())
+                self.assertEqual(self.said(SOURCE), "a = 1\n")  # As the commit has it; what the check wrote is kept.
 
     def test_a_file_a_hook_adds_does_not_leave_the_users_index_behind_the_commit(self):
         """Otherwise the user's next commit would delete it again; also when a lock was in the way at first."""
@@ -1339,18 +1352,94 @@ class Loops(test_project.ProjectRun):
                     for name, said in ((SOURCE, "kullanıcının\n"), ("src/ek.py", "kullanıcının eki\n"), ("src/kul.py", "yenisini ister\n")):
                         self.assertEqual(self.said(name), said)
                     self.assertEqual((dirty(self.repo), self.git("log", "-1", "--format=%s")), ([], "Kullanıcının"))
-                    self.assertIn("dosyalarına dokunmadım", self.reason())
-                    for wrong in ("içine almış", "yeniden kaydet"):
-                        self.assertNotIn(wrong, self.output.getvalue())
+                    self.assertIn("parçalar olabilir; dokunmadım: src/ek.py, " + SOURCE, self.reason())
+                    self.assertNotIn("içine almış", self.output.getvalue())
+                    self.assertFalse({SOURCE, "src/ek.py"} & load(self.root, self.repo)["dongu"]["saklanan"].keys())  # They are where they were.
                     if closing:
                         self.assertEqual(self.close(), 0)
-                        self.assertNotIn("aynı değil", self.output.getvalue())
+                        for wrong in ("aynı değil", "ondan bir şey yok"):
+                            self.assertNotIn(wrong, self.output.getvalue())
+                        self.assertIn("parçalar olabilir\n- src/ek.py\n- " + SOURCE, self.output.getvalue())
                         self.assertEqual(dirty(self.repo), [])
                     else:  # The correction is made again, from what they made of the files.
                         seen = []
                         self.work = lambda names, turn: (seen.append((self.place / SOURCE).read_text(encoding="utf-8")), self.fix("ikisi\n"))
                         self.assertEqual(self.loop(), 0, self.output.getvalue())
                         self.assertEqual((seen, self.said(SOURCE)), (["kullanıcının\n"], "ikisi\n"))
+
+    def test_what_the_user_built_on_the_attempt_and_committed_can_be_completed(self):
+        for every in (False, True):
+            with self.subTest(every=every):
+                self.again()
+                self.finds_one(lambda names, turn: (self.fix("import ek\n"), self.put("src/ek.py", "x = 1\n")))
+
+                def theirs(every=every):
+                    self.write(SOURCE, "import ek\nbenim = 7\n")
+                    if every:
+                        self.git("add", "-A")
+                    self.git("commit", "--quiet", "-am", "Kullanıcının")
+                with self.during(theirs):
+                    self.assertEqual(self.loop(), 1)
+                said = self.reason()
+                self.assertEqual((self.said(SOURCE), (self.repo / "src/ek.py").exists()), ("import ek\nbenim = 7\n", False))
+                self.assertIn("parçalar olabilir; dokunmadım: " + SOURCE, said)
+                self.assertNotIn("Senin dosyalarına", said)
+                self.assertEqual("denemeyi de içine almış: src/ek.py" in said, every)
+                kept = Path(load(self.root, self.repo)["dongu"]["saklanan"]["src/ek.py"])
+                self.assertEqual(kept.read_text(encoding="utf-8"), "x = 1\n")
+                self.assertIn(f"src/ek.py (yeni dosyaydı) → {kept}", said)
+                self.assertEqual(self.close(), 0)
+                self.assertNotIn("ondan bir şey yok", self.output.getvalue())
+                self.assertIn("parçalar olabilir\n- " + SOURCE, self.output.getvalue())
+                self.assertIn(f"- src/ek.py: {kept}", self.output.getvalue())
+
+    def test_a_history_the_user_changes_during_the_trial_is_told_as_that(self):
+        for how in ("--soft", "--hard"):
+            with self.subTest(how):
+                self.again()
+                self.write("not.txt", "geri alınacak\n")
+                self.write(SOURCE, "ikinci\n")
+                self.git("add", "-A")
+                self.git("commit", "--quiet", "-m", "İkinci")
+                self.finds_one(lambda names, turn: (self.fix("işçinin\n"), self.put("src/ek.py", "x\n")))
+                with self.during(lambda how=how: self.git("reset", "--quiet", how, "HEAD~1")):
+                    self.assertEqual(self.loop(), 1)
+                self.assertIn("geçmişini değiştirdin", self.reason())
+                for wrong in ("commit attın", "commit atılmış", "içine almış"):
+                    self.assertNotIn(wrong, self.output.getvalue())
+                self.assertEqual((self.said(SOURCE), (self.repo / "src/ek.py").exists()), ("ikinci\n" if how == "--soft" else "ilk\n", False))
+
+    def test_a_correction_made_from_what_the_user_took_back_is_made_again(self):
+        """The change that was taken back is in no file of the correction."""
+        for early in (False, True):
+            with self.subTest(early=early):
+                self.again()
+                self.write("not.txt", "geri alınacak\n")
+                self.git("add", "-A")
+                self.git("commit", "--quiet", "-m", "İkinci")
+                back, seen = (lambda: self.git("reset", "--quiet", "--hard", "HEAD~1")), []
+
+                def work(names, turn, early=early):
+                    seen.append((self.place / "not.txt").exists())
+                    self.fix("işçinin\n")
+                    if early and len(seen) == 1:
+                        back()
+                self.finds_one(work)
+                with nullcontext() if early else self.during(back):
+                    self.assertEqual(self.loop(), 1)
+                self.assertIn("geçmişini değiştirdin", self.reason())
+                self.assertEqual(self.said(SOURCE), "ilk\n")
+                self.assertEqual(self.loop(), 0, self.output.getvalue())
+                self.assertEqual((seen, self.said(SOURCE), dirty(self.repo)), ([True, False], "işçinin\n", []))
+
+    def test_what_git_does_not_tell_about_the_users_commits_is_said_after_the_files_are_back(self):
+        self.product()
+        self.finds_one(lambda names, turn: self.fix("yeni\n"))
+        self.killed("write", True)
+        with patch.object(project_loop_copy, "committed", side_effect=ValueError("geçmiş okunamadı")):
+            self.assertEqual(self.loop(), 1)
+        self.assertIn("geçmiş okunamadı", self.reason())
+        self.assertEqual(self.said(SOURCE), "ilk\n")
 
     def test_what_the_user_changed_again_after_their_commit_stays_too(self):
         self.product()
@@ -1376,6 +1465,15 @@ class Loops(test_project.ProjectRun):
         self.assertIn("son commit'le aynı değil", self.output.getvalue())
         self.assertIn("\n- " + SOURCE, self.output.getvalue())
         self.assertNotIn("ondan bir şey yok", self.output.getvalue())
+
+    def test_closing_does_not_name_what_the_user_has_seen_to(self):
+        self.product()
+        self.finds_one(lambda names, turn: self.fix("işçinin\n"))
+        with self.during(lambda: self.git("commit", "--quiet", "-am", "Kullanıcının")):
+            self.assertEqual(self.loop(), 1)
+        self.git("commit", "--quiet", "-am", "Doğru hâli")
+        self.assertEqual(self.close(), 0)
+        self.assertNotIn("aynı değil", self.output.getvalue())
 
     def test_a_commit_of_the_user_right_before_the_engines_stops_it(self):
         self.product()
@@ -1418,7 +1516,10 @@ class Loops(test_project.ProjectRun):
 
         def rows(state):
             state["dongu"]["bulgular"]["guvenlik-1-1"] = "bozuk"
-        for change in (delivery, field, nothing, list_, rows):
+
+        def job(state):
+            state["dongu"]["is"] = {"anahtar": "@dongu-x"}
+        for change in (delivery, field, nothing, list_, rows, job):
             with self.subTest(change.__name__):
                 patch.stopall()
                 self.setUp()
@@ -1878,7 +1979,7 @@ class PlainPlanLoops(test_plan_files.PlainPlan):
         project_loop_copy.clone(run.root, self.repo, run.copy)
         self.enterContext(patch.object(project_loops.Loop, "enter_copy"))
         row = {"id": "guvenlik-1-1", "kusur": "- Giriş: yok", "degisen": "Açılışta şifre sorulur: evet."}
-        run.state["dongu"] = {"bulgular": {row["id"]: row}, "dal": branch(self.repo), "aktarim": None, "aktarilmayan": {}, "saklanan": {}, "kayitta": [], "yerinde": [], "bicimlenen": [],
+        run.state["dongu"] = {"bulgular": {row["id"]: row}, "dal": branch(self.repo), "aktarim": None, "aktarilmayan": {}, "saklanan": {}, "kayitta": [], "yerinde": [], "degisik": [],
                               "kopya": {"yol": str(run.copy), "bas": head(self.repo)}}
         run.ask_owner([row])
         opened = check(self.repo)[2]["guvenlik-1-1"]

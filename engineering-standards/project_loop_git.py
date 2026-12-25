@@ -44,6 +44,11 @@ def head(repo):
     return git(repo, "rev-parse", "--verify", "HEAD").strip()
 
 
+def follows(repo, commit_):
+    """Whether the last commit still builds on this one; not so when the user has taken it back or written it anew."""
+    return git(repo, "merge-base", commit_, "HEAD", accept=(0, 1)).strip() == commit_
+
+
 def branch(repo):
     """The name of the branch; empty when none is checked out."""
     name = git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
