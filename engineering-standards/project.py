@@ -98,9 +98,10 @@ def parser():
                              help="Plandan önce ayrı bir ajan açık kaynak çözümleri araştırır; plan onun haritası olmadan kabul edilmez. Yeni projede açık, "
                                   "önceden kurulmuş projede kapalı. Seçim korunur")
     loop = commands.add_parser("loop", help="Beğenilen ürünü son kullanıma hazırlayan döngü: ayrı denetimler, tek işçi, yeniden "
-                                            "denetim; bulgu kalmayınca kendiliğinden biter. Kesilirse aynı komut sürdürür")
-    loop.add_argument("profile", metavar="profil", help="loop-profiles.json içindeki ad: guvenlik, temiz-kod")
-    loop.add_argument("--minutes", type=int, required=True)
+                                            "denetim; bulgu kalmayınca kendiliğinden biter. Kesilirse aynı komut sürdürür; --close olduğu yerde kapatır")
+    loop.add_argument("profile", metavar="profil", nargs="?", help="loop-profiles.json içindeki ad: guvenlik, temiz-kod")
+    loop.add_argument("--minutes", type=int, help="Döngüyü başlatırken ve sürdürürken gerekli")
+    loop.add_argument("--close", action="store_true", help="Açık döngüyü kapat; hiçbir şeyi geri alma, commit etme, silme")
     loop.add_argument("--confirm-idle", action="store_true")
     loop.set_defaults(at=None)
     commands.add_parser("status")
@@ -127,6 +128,9 @@ def parser():
 
 
 def run_loop(root, repo, state, args, started):
+    if args.close:
+        print(project_loops.summary(state, project_loops.close(root, repo, state, args.confirm_idle)))
+        return 0
     status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60, args.confirm_idle)
     print(json.dumps({"status": status, "reason": reason}, ensure_ascii=True))
     if ended is None:
@@ -171,6 +175,8 @@ def execute(root, repo, args, started):
                          "Kesin onay için kullanıcının son mesajı, alıntısız ve tek başına şu olmalı: "
                          + " veya ".join(f'"{text}"' for text in owner_words.FULL_APPROVAL)}[level])
         return 0
+    if args.action == "loop" and (args.profile or args.minutes is not None if args.close else not args.profile or args.minutes is None):
+        raise ValueError("Döngüyü başlatmak ya da sürdürmek için: loop <profil> --minutes <N>. Kapatmak için yalnız: loop --close")
     if args.minutes is not None and args.minutes <= 0:
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
@@ -184,7 +190,7 @@ def execute(root, repo, args, started):
         while (left := (args.at - datetime.now()).total_seconds()) > 0:
             time.sleep(min(30, left))
         started = time.monotonic()
-    if args.action in ("init", "run", "loop"):
+    if args.action in ("init", "run") or args.action == "loop" and not args.close:  # Closing shares nothing.
         sync = life.assurance.synchronize(life.vault_path(), preflight=True)
         if sync["status"] != "synced" and not sync.get("untracked_notes_only"):
             raise ValueError("Hafıza eşitlemesi başarısız. Hafıza deposunun origin adresini, main dalını "

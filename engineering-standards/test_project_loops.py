@@ -280,6 +280,62 @@ class Loops(test_project.ProjectRun):
             self.loop()
         self.assertEqual(self.loop("guvenlik", "--confirm-idle"), 0, self.output.getvalue())
 
+    def close(self, *more):
+        self.output = StringIO()
+        with redirect_stdout(self.output):
+            return project.execute(self.root, self.repo, project.parser().parse_args(["loop", "--close", *more]), time.monotonic())
+
+    def test_closing_leaves_a_half_done_correction_as_it_lies_and_frees_the_project(self):
+        self.cut_off()
+        before = self.git("rev-parse", "HEAD")
+        with self.assertRaisesRegex(ValueError, "--confirm-idle"):
+            self.close()
+        self.assertIsNotNone(load(self.root, self.repo)["dongu"])
+        with patch.object(goal, "native_path", side_effect=ValueError("araç yok")), \
+                patch("assurance.synchronize", side_effect=ValueError("hafıza yok")):  # What blocks the loop may not block this.
+            self.assertEqual(self.close("--confirm-idle"), 0)
+        said = self.output.getvalue()
+        for text in ("kullanıcı tarafından kapatıldı", "Açık kalan\n- guvenlik-1-1: Kötü", "guvenlik-1-1 için yarım kalan", "- " + SOURCE):
+            self.assertIn(text, said)
+        self.assertEqual((self.repo / SOURCE).read_text(encoding="utf-8"), "yarım\n")
+        self.assertEqual((self.git("rev-parse", "HEAD"), set(dirty(self.repo))), (before, {SOURCE}))
+        state = load(self.root, self.repo)
+        self.assertEqual((state["dongu"], state["jobs"], goal.load(self.root, self.repo)["status"]), (None, {}, "abandoned"))
+        self.git("commit", "--quiet", "-am", "Kullanıcı aldı")
+        self.assertEqual(self.loop(), 0, self.output.getvalue())  # Another loop starts,
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")  # and so does the engine itself.
+
+    def test_closing_keeps_what_was_corrected_and_tells_what_was_not_looked_at(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Anahtar açıkta")]}, {"bulgular": [finding("Giriş yok", "Şifre sorulur.")]}],
+                        FIXED_QUESTIONS[1]: [{}, ValueError("koptu")]}
+        self.assertEqual(self.loop(), 1)
+        self.assertEqual(self.close(), 0)
+        said = self.output.getvalue()
+        for text in ("Düzeltilen\n- guvenlik-1-1: Anahtar açıkta", "Açık kalan\n- guvenlik-1-2: Giriş yok (Şifre sorulur.)",
+                     "yeniden)\n- " + FIXED_QUESTIONS[1] + "\n- " + OWN_QUESTION):
+            self.assertIn(text, said)
+        self.assertNotIn("Sana sorulan", said)  # It never reached the record of questions.
+        self.assertNotIn("Commit edilmemiş", said)
+        self.assertEqual((self.repo / SOURCE).read_text(encoding="utf-8"), "temiz\n")
+        self.assertEqual(dirty(self.repo), {})
+
+    def test_closing_before_the_first_audit_and_without_an_open_loop(self):
+        self.product()
+        with self.assertRaisesRegex(ValueError, "Açık hazırlama döngüsü yok"):
+            self.close()
+        self.wake.side_effect = ValueError("koptu")
+        self.assertEqual(self.loop(), 1)
+        with patch.dict(os.environ, {goal.ENV: "x"}), self.assertRaisesRegex(ValueError, "managed goal"):
+            self.close()  # A worker cannot close the loop it works for.
+        self.assertEqual(self.close(), 0)
+        self.assertIn("hiçbir denetim yapılmadı", self.output.getvalue())
+
+    def test_a_loop_needs_its_profile_and_time_and_closing_takes_neither(self):
+        for command in (["loop"], ["loop", "guvenlik"], ["loop", "--minutes", "5"], ["loop", "guvenlik", "--close"]):
+            with self.subTest(command), self.assertRaisesRegex(ValueError, "Kapatmak için yalnız"):
+                project.execute(self.root, self.repo, project.parser().parse_args(command), time.monotonic())
+
     def test_an_answer_that_skips_an_earlier_finding_is_no_clean_audit(self):
         self.product()
         self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Kötü")]}]}

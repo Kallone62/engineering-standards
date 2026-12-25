@@ -27,7 +27,8 @@ OWN = "@dongu"  # Commits of the loop itself; those of a correction carry the ke
 def refuse_open(state):
     """Nothing else may change the product while a loop is open."""
     if loop := state.get("dongu"):
-        raise ValueError(f"{loop['profil']} hazırlama döngüsü açık. Önce onu bitir: project.py loop {loop['profil']} --minutes <N>")
+        raise ValueError(f"{loop['profil']} hazırlama döngüsü açık. Önce onu bitir: project.py loop {loop['profil']} --minutes <N>, "
+                         "ya da olduğu yerde kapat: project.py loop --close")
 
 
 def require_ready(root, repo, state):
@@ -46,7 +47,7 @@ class Loop:
     def __init__(self, root, repo, state, deadline, confirm_idle):
         self.root, self.repo, self.state, self.deadline, self.confirm_idle = root, repo, state, deadline, confirm_idle
         self.harness, self.key, self.store = state["harness"], OWN, store
-        self.paths = native_paths(state, self.harness)
+        self.paths = {}
 
     @property
     def loop(self):
@@ -139,7 +140,13 @@ class Loop:
                 self.save()
 
     def settle(self):
-        """Take the answers of a round together; what would change the product goes to the owner, the rest is returned."""
+        """Take the answers of a round; what would change the product goes to the owner, the rest is returned."""
+        if asked := self.take_answers():
+            self.ask_owner(asked)
+        return [row for row in self.loop["bulgular"].values() if row["durum"] == OPEN]
+
+    def take_answers(self):
+        """Put the answers there are into the list of findings; returns those the owner has to be asked."""
         loop, asked = self.loop, []
 
         def found(row, said):
@@ -149,8 +156,7 @@ class Loop:
             if said["degisen"]:
                 asked.append(row)
 
-        for question in loop["sorular"]:
-            answer = loop["cevaplar"][question]
+        for question, answer in loop["cevaplar"].items():
             for said in answer["onceki"]:
                 if said["durum"] == STILL and loop["bulgular"][said["id"]]["durum"] == FIXED:
                     found(loop["bulgular"][said["id"]], said)
@@ -163,9 +169,7 @@ class Loop:
                 elif row["durum"] != FIXED:
                     continue
                 found(row, said)
-        if asked:
-            self.ask_owner(asked)
-        return [row for row in loop["bulgular"].values() if row["durum"] == OPEN]
+        return asked
 
     def ask_owner(self, rows):
         """Put the questions where the project keeps the owner's questions; they hold up no job."""
@@ -239,10 +243,63 @@ class Loop:
         self.save()
         return self.state["donguler"][-1]
 
+    def unseen(self):
+        """The questions whose audit the product, as it stands now, has not been through."""
+        loop = self.loop
+        if loop["asama"] == "denetim":
+            return [text for text in loop["sorular"] or [] if text not in loop["cevaplar"]]
+        return loop["sorular"] if loop["tutulan"] else []
+
+    def abandon(self):
+        """The owner ends the loop where it stands: nothing is taken back, committed or deleted."""
+        loop, job, active = self.loop, self.loop["is"], goal.state_path(self.root, self.repo)
+        left = {"dosyalar": sorted(dirty(self.repo)), "bulgular": [], "commitler": []}
+        if job:
+            left.update(bulgular=job["bulgular"], commitler=commits(self.repo, job["anahtar"], job["bas"])[0])
+            started = self.state["jobs"].pop(job["anahtar"], None)
+            native = goal.load(self.root, self.repo) if started and active.exists() else None
+            if native and native["goal_id"] == started["goal_id"] and native["status"] not in goal.TERMINAL:
+                if native["status"] in ("running", "interrupted") and not self.confirm_idle:
+                    raise ValueError("Yarıda kesilen işçi oturumu hâlâ yazıyor olabilir. Önceki süreçlerin durduğunu doğrulayıp aynı "
+                                     "komuta --confirm-idle ekle.")
+                goal.recover(native, self.confirm_idle)
+                native["status"] = "abandoned"
+                goal.store(self.root, self.repo, native)
+        loop.update(bakilmayan=self.unseen(), kalan=left)
+        for row in self.take_answers():
+            row["durum"] = OPEN  # The question was never written down, so nobody may take it as asked.
+        loop["sorular"] = loop["sorular"] or []
+        return self.close("kapatildi")
+
+
+def close(root, repo, state, confirm_idle=False):
+    if not state.get("dongu"):
+        raise ValueError("Açık hazırlama döngüsü yok; kapatılacak bir şey yok.")
+    return Loop(root, repo, state, 0, confirm_idle).abandon()
+
 
 ENDS = {"temiz": "Denetimlerde düzeltilecek bulgu kalmadı.",
         "kalan": "Kalan bulgular ürünü bozmadan düzeltilemediği için döngü bitti.",
-        "takildi": f"Aynı bulgu {goal.STALL_LIMIT} denetimde de çıktığı için döngü durdu; aynı düzeltmeyi yinelemenin yararı yok."}
+        "takildi": f"Aynı bulgu {goal.STALL_LIMIT} denetimde de çıktığı için döngü durdu; aynı düzeltmeyi yinelemenin yararı yok.",
+        "kapatildi": "Döngü kullanıcı tarafından kapatıldı; tutan düzeltmeler yerinde, hiçbir şey geri alınmadı."}
+
+
+def left_over(loop):
+    """What a loop closed by its owner did not look at, and what it leaves in the project."""
+    lines, left = [], loop["kalan"]
+    if not loop["sorular"]:
+        lines += ["", "Bakılamayan", "- Sorular çıkarılmadan kapandı; hiçbir denetim yapılmadı."]
+    elif loop["bakilmayan"]:
+        again = loop["tur"] > 1 or loop["asama"] != "denetim"
+        lines += ["", "Bakılamayan" + (" (son düzeltmelerden sonra yeniden)" if again else ""), *("- " + text for text in loop["bakilmayan"])]
+    if left["dosyalar"]:
+        lines += ["", "Commit edilmemiş dosyalar olduğu gibi duruyor" + (
+            f"; {', '.join(left['bulgular'])} için yarım kalan düzeltme olabilir" if left["bulgular"] else "") + ". Bakıp kendin commit et ya da at:",
+            *("- " + name for name in left["dosyalar"])]
+    if left["commitler"]:
+        lines += ["", f"{', '.join(left['bulgular'])} için kabulü kayda geçmemiş commit duruyor: "
+                  + ", ".join(sha[:12] for sha in left["commitler"]) + ". İstemezsen git revert ile geri al."]
+    return lines
 
 
 def summary(state, loop):
@@ -253,8 +310,10 @@ def summary(state, loop):
                           (OPEN, "Açık kalan")):
         part = [row for row in rows if row["durum"] == status]
         if part:
-            extra = {ASKED: "degisen", UNFIXED: "neden"}.get(status)
-            lines += ["", title, *(f"- {row['id']}: {row['kusur']}" + (f" ({row[extra]})" if extra else "") for row in part)]
+            extra = {ASKED: "degisen", UNFIXED: "neden", OPEN: "degisen"}.get(status)
+            lines += ["", title, *(f"- {row['id']}: {row['kusur']}" + (f" ({row[extra]})" if extra and row[extra] else "") for row in part)]
+    if loop["sonuc"] == "kapatildi":
+        lines += left_over(loop)
     if any(row["durum"] == ASKED for row in rows):
         lines += ["", f"Sorular {state['paths']['sorular']} kaydında. Yapılmasını istediğini project.py revise --feedback-text ile yaz."]
     if loop["yabanci"]:
@@ -271,6 +330,7 @@ def start(root, repo, state, name, deadline, confirm_idle=False):
     if not state["harness"]:
         require_ready(root, repo, state)
     run = Loop(root, repo, state, deadline, confirm_idle)
+    run.paths = native_paths(state, run.harness)
     opened = bool(state.get("dongu"))
     if opened:
         run.check_tree()
