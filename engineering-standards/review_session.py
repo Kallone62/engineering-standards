@@ -1,10 +1,12 @@
-"""One fresh model session for an independent answer, from either native tool.
+"""One fresh model session for an independent answer, from any of the native tools.
 
 It is read-only unless its caller gives it a folder of its own to work in."""
 from contextlib import nullcontext
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -12,7 +14,11 @@ import tempfile
 from clean_session import WEB_TOOLS
 
 KINDS = ("codex", "claude")
+# The only place that says which tool is tried first; one that is not installed, is full or fails gives way to the next.
+RESEARCH_ORDER = ("antigravity", "claude", "codex")
+READER_ORDER = ("claude", "codex", "antigravity")
 CLAUDE_MODEL = "sonnet"
+AGY_MODEL = "gemini-helium-high"  # Every Antigravity plan has it.
 # In a folder of its own Codex may write there and nowhere else, not even in the shared temporary folder. The user's
 # connectors, plugins, screen, command permissions and secret environment variables stay out.
 CODEX_FOLDER = ("--ignore-rules", *(part for option in (
@@ -113,4 +119,105 @@ def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL,
     data = json.loads(proc.stdout.decode("utf-8")).get("structured_output")
     if not isinstance(data, dict):
         raise ValueError("Invalid independent Claude response")
+    return data
+
+
+# Antigravity has no switch that leaves the user's own rules, hooks, skills and connectors out. They all lie in the home
+# folder, so the session gets an empty one; the sign-in is kept by the operating system and stays.
+AGY_AGENT = "engineering"
+AGY_TOOLS = ("finish", "search_web", "read_file", "write_file", "edit_file", "run_command")
+# Its rules have no word for searching the web; the tool list and the gate keep a reader from that.
+AGY_SECRET = ("KEY", "SECRET", "TOKEN", "PASSWORD")
+AGY_CLOSED = ("read_file(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "mcp(*)")
+
+
+def agy_env(home):
+    """The empty home, without secrets and without what would tie the session to an Antigravity that is already running.
+
+    The sign-in needs none of these: the operating system keeps it."""
+    kept = {key: value for key, value in os.environ.items() if not key.upper().startswith(("ANTIGRAVITY_", "JETSKI_", "GEMINI_"))
+            and not any(word in key.upper() for word in AGY_SECRET)}
+    return {**kept, "HOME": str(home), "USERPROFILE": str(home), "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+
+
+def agy_refusal(call, folder, writes, commands):
+    """Why a tool call is refused; empty when it may run. Without a folder only the answer itself may."""
+    name, args = call["name"], call.get("args") or {}
+    if name == "finish":
+        return ""
+    if not folder:
+        return "Bu oturumda araç yok; cevabı finish ile ver."
+    if name in ("search_web", "manage_task"):  # The last one only follows the commands allowed here.
+        return ""
+    if name == "run_command":
+        known = any(re.fullmatch(pattern, args.get("CommandLine", "")) for pattern in commands)
+        return "" if known else "Yalnız yönergedeki komut, aynen o biçimde çalışır."
+    if name in ("read_file", "write_file", "edit_file"):
+        path = Path(os.path.normpath(args.get("Path", "")))
+        # Antigravity reads "~" and "file:" in its own way, so only a full path is judged. It is judged by its text first:
+        # resolving a network path already connects to that computer.
+        if path.is_relative_to(folder) and (path.resolve().is_relative_to(folder) if name == "read_file" else path.resolve() == folder / writes):
+            return ""
+        return f"Yalnız {folder.as_posix()} içi okunur ve yalnız {(folder / writes).as_posix()} yazılır; tam yol ver."
+    return "Bu oturumda bu araç yok."
+
+
+def agy_gate(folder, writes, commands):
+    """The hook of such a session. A question nobody can answer would end it; a refusal lets it go on.
+
+    It can only take away. Antigravity runs the call of a hook that breaks, so the file that starts this one refuses on every
+    error. Should the hook not start at all, Antigravity's own rules still stop commands and other folders, but not a write
+    inside the folder."""
+    reason = agy_refusal(json.loads(sys.stdin.buffer.read().decode("utf-8"))["toolCall"], folder and Path(folder), writes, commands)
+    print(json.dumps({"decision": "deny", "reason": reason} if reason else {"decision": "allow"}))
+
+
+def agy_home(home, system, folder, writes, commands):
+    config = home / ".gemini" / "config"
+    (config / "agents").mkdir(parents=True)
+    (home / ".gemini" / "antigravity-cli").mkdir()
+    (config / "agents" / (AGY_AGENT + ".md")).write_text(
+        f"---\nname: {AGY_AGENT}\ndescription: One isolated session.\nexcludeDefaultComponents: true\nsubagent: false\n"
+        f"tools: {json.dumps(AGY_TOOLS if folder else AGY_TOOLS[:1])}\n---\n\n{system}\n", encoding="utf-8")
+    settings = {"toolPermission": "request-review", "allowNonWorkspaceAccess": False}
+    if folder:
+        settings.update(trustedWorkspaces=[str(folder)], permissions={"allow": [f"command(regex:{pattern})" for pattern in commands]})
+    else:
+        settings["permissions"] = {"deny": list(AGY_CLOSED)}
+    refusal = json.dumps({"decision": "deny", "reason": "Motor bu çağrıya karar veremedi; çalışmadı."})
+    (config / "gate.py").write_text(
+        f"import sys\ntry:\n    sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n    import review_session\n"
+        f"    review_session.agy_gate({str(folder or '')!r}, {writes!r}, {list(commands)!r})\n"
+        f"except BaseException:\n    print({refusal!r})\n", encoding="utf-8")
+    # It runs beside this file. cmd keeps the quotes only when there is a single pair.
+    (config / "hooks.json").write_text(json.dumps({AGY_AGENT: {"PreToolUse": [{"matcher": "*", "hooks": [
+        {"type": "command", "command": f'"{sys.executable}" -B gate.py', "timeout": 30}]}]}}), encoding="utf-8")
+    (home / ".gemini" / "antigravity-cli" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
+def agy_call(executable, prompt, schema, *, timeout=None, model=AGY_MODEL, system=CLAUDE_SYSTEM, folder=None, writes="", commands=()):
+    """Same contract as codex_call. Without a folder the session has no tools at all.
+
+    With one it searches the web, reads that folder, writes the one named file and runs only the commands that match a pattern."""
+    folder = folder and Path(folder).resolve()
+    with tempfile.TemporaryDirectory(prefix="engineering-agy-", ignore_cleanup_errors=True) as own:
+        home, empty = Path(own) / "home", Path(own) / "work"
+        empty.mkdir()
+        agy_home(home, system, folder, writes, commands)
+        spec = home / "schema.json"
+        spec.write_text(json.dumps(schema), encoding="utf-8")
+        argv = [str(executable), "--no-server", "--agent", AGY_AGENT, "--model", model, "--mode", "accept-edits",
+                "--disable-slash-commands", "--json-schema", str(spec), "--input-format", "stream-json",
+                "--output-format", "stream-json"]
+        try:
+            proc = subprocess.run(argv, cwd=folder or empty, env=agy_env(home), capture_output=True, timeout=timeout, check=False,
+                                  input=(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n").encode("utf-8"))
+        except subprocess.TimeoutExpired:
+            raise TimedOut("Independent Antigravity session timed out; no verified evidence") from None
+    events = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.startswith("{")]
+    result = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
+    # A refused session may also end with SUCCESS, but then without the asked object.
+    data = result.get("structured_output") if isinstance(result, dict) and result.get("status") == "SUCCESS" else None
+    if proc.returncode or not isinstance(data, dict) or not data.keys() >= set(schema.get("required", ())):
+        raise ValueError(f"Independent Antigravity session failed or returned no evidence (exit {proc.returncode})")
     return data

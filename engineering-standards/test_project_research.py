@@ -56,9 +56,9 @@ class Desk(unittest.TestCase):
             self.write(name, body, folder)
         self.write(MAP, text, folder)
 
-    def gather(self, *steps):
+    def gather(self, *steps, paths=None, failed=None):
         """Each step is what one session does in its folder."""
-        steps = list(steps)
+        steps, self.failed = list(steps), [] if failed is None else failed
 
         def session(agent, executable, system, prompt, folder, timeout, fetch):
             self.assertEqual(executable, agent[0] + ".exe")
@@ -69,8 +69,8 @@ class Desk(unittest.TestCase):
             steps.pop(0)(folder)
             return {"not": "kısa not"}
         with patch.object(research, "session", side_effect=session):
-            research.gather(self.repo, self.repo, self.state, {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
-                            lambda *args: self.stored.append(dict(args[2])))
+            research.gather(self.repo, self.repo, self.state, paths or {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
+                            lambda *args: self.stored.append(dict(args[2])), self.failed)
         self.assertLessEqual(max(self.limits), 30)  # Half of the minute; the plan needs the rest.
         self.assertEqual(steps, [])
 
@@ -403,7 +403,7 @@ class Download(unittest.TestCase):
         with patch.object(research, "session", side_effect=lambda *args: told.append(args) or {"not": ""}), \
                 patch.object(research, "decision_rows", return_value=[]), patch.object(research, "note_limit", return_value=False), \
                 self.assertRaises(ValueError):
-            research.gather(self.folder, self.folder, state, {"claude": "", "codex": ""}, time.monotonic() + 60, None)
+            research.gather(self.folder, self.folder, state, {"claude": "", "codex": ""}, time.monotonic() + 60, None, ["claude"] if codex else [])
         _, _, system, _, folder, _, fetch = told[0]
         self.assertIn(fetch + " https://", system)
         self.assertTrue(fetch.endswith(f' "{folder.as_posix()}"'), fetch)
