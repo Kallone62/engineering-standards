@@ -277,7 +277,7 @@ Motor yalnız bu üç yere bakar. Adı hiçbirinde geçmeyen müşteri projesind
 - Kurulum ajanı zor işi çekirdeğe indirir. Aynı düzeni izleyen sayfalar, çeviriler ve küçük davranışlar ayrı kolay veya orta işlerdir. Sınanması komut gerektiren iş yalnız bu yüzden zor sayılmaz; kontrolleri motor çalıştırır.
 - Kurulum ajanı her işe `zorluk` alanında `kolay`, `orta` veya `zor` yazar. Alan yoksa iş zor sayılır.
 - Ekran işi ücretsiz modele verilmez; `zorluk` ne olursa olsun baştan ana ajan yapar.
-- Diğer kolay ve orta ürün işlerinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. `.env*` ve `ayarlar.yerel.json` kopyaya girmez. Diğer gizli dosyalar `.gitignore` içinde olmalıdır.
+- Diğer kolay ve orta ürün işlerinde motor işi [işçi hatlarına](workers.md) yaptırır. İşçi, o anki dosyaların ayrı bir kopyasında çalışır. Gizli dosyalar (`.env*`, `*.env`, `credentials`, `secrets.*`, `token.json`, servis hesabı dosyaları, `*.pem` ve `*.key` gibi anahtarlar, `.npmrc`; tam liste `project_workers.py` içindeki `PRIVATE`) kopyaya girmez, işçi bu adlarla dosya yazarsa ürüne alınmaz. `.env.example`, `.env.sample` ve `.env.template` gizli sayılmaz. Adı bu listeye uymayan gizli dosyalar `.gitignore` içinde olmalıdır.
 - Projeye yalnız işin `sahiplik` listesindeki dosyalar alınır. Bu sırada değişmiş bir dosyanın üstüne yazılmaz.
 - Ücretsiz modelin işi doğrudan aynı kapıya gider: onaylı kontroller ve bağımsız inceleme. Geçerse iş biter, Sol veya Sonnet hiç açılmaz. Geçmezse onlar ret gerekçesini görerek işi düzeltir. Makbuz ve bağımsız inceleme kuralları değişmez.
 - Kaydını ücretsiz model kendisi yazar. Dosyayı yazmadıysa kapanış iletisi aynen kayıt olur.

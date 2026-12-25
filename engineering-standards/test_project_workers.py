@@ -25,6 +25,11 @@ from test_project import PRODUCT, ProjectRun as Base
 import workers
 
 OWNED = "src/İş 0.py"
+SECRET = (".env.production", "Prod.ENV", ".git-credentials", ".aws/credentials", "gcp-Credentials-2.json", "ayar/SECRETS.yaml",
+          "token.json", "service_account_x.json", "service-account.json", "client_secret_1.json", "x-firebase-adminsdk-y.json",
+          "ID_RSA", "id_ed25519", "ssl/site.pem", "site.KEY", "a.jks", "a.p12", "a.pfx", ".npmrc", ".pypirc", ".netrc",
+          "worker/.dev.vars", "Ayarlar.yerel.json")
+OPEN = (".env.example", "api/.env.sample", ".env.template", "credentials/index.ts", "tokens.json", "keyboard.py", "src/environment.py")
 MODEL = r'''
 import json, pathlib, sys
 def say(**event): print(json.dumps(event), flush=True)
@@ -35,6 +40,8 @@ assert not pathlib.Path(".env").exists() and pathlib.Path("ürün tercihleri.md"
 pathlib.Path("src").mkdir(exist_ok=True)
 pathlib.Path("src/İş 0.py").write_text("taslak = 1\n", encoding="utf-8")
 pathlib.Path("AGENTS.md").write_text("ele gecir", encoding="utf-8")
+if sys.argv[1] == "secrets":
+    for name in ("Secrets.json", "id_rsa"): pathlib.Path(name).write_text("modelin", encoding="utf-8")
 record = pathlib.Path("is-kayitlari/Ürün özeti.md")
 if sys.argv[1] == "good":
     record.parent.mkdir(exist_ok=True); record.write_text("Boş özeti ayrı ele aldım.", encoding="utf-8")
@@ -185,6 +192,28 @@ class WorkerDrafts(Base):
                 self.assertEqual(len(self.tasks), tried)
                 if name == "remote":
                     self.git("remote", "remove", "origin")
+
+    def test_private_files_stay_out_of_the_copy_a_free_model_gets(self):
+        for name in (*SECRET, *OPEN):
+            self.write(name, "x")
+        self.git("add", "-f", "ssl/site.pem", ".env.example")  # Being tracked already does not let a private file through.
+        copied = set(self.git("-c", "core.quotepath=false", "ls-tree", "-r", "--name-only",
+                              project_workers.capture_tree(self.repo)).splitlines())
+        self.assertEqual((copied & set(SECRET), set(OPEN) - copied), (set(), set()))
+        self.assertTrue(all(map(project_workers.is_private, SECRET)))
+        self.assertFalse(any(map(project_workers.is_private, OPEN)))
+
+    def test_a_private_file_a_free_model_wrote_never_reaches_the_project(self):
+        self.mode, state = "secrets", self.plan()
+        self.write("Secrets.json", "kullanıcının")
+        row = {**queue_rows(self.repo)[0][PRODUCT], "sahiplik": [OWNED, "Secrets.json"]}  # Even when the job owns it.
+        project_workers.draft(self.root, self.repo, state, row, {"goal_id": "a" * 64, "history": []}, time.monotonic() + 60,
+                              lambda *args: None)
+        self.assertEqual((self.repo / "Secrets.json").read_text(encoding="utf-8"), "kullanıcının")
+        self.assertFalse((self.repo / "id_rsa").exists())
+        entry, = state["worker_drafts"].values()
+        self.assertEqual((entry["durum"], entry["alinmayan"]), ("alindi", ["AGENTS.md", "Secrets.json", "id_rsa"]))
+        self.assertIn(OWNED, entry["dosyalar"])
 
     def test_a_screen_is_never_drafted_by_a_free_model(self):
         state, row = self.plan(), queue_rows(self.repo)[0][PRODUCT]

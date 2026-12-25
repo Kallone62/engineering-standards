@@ -1,4 +1,5 @@
 """Let a free worker lane do an ordinary job; the main agent opens only if the gate rejects it."""
+from fnmatch import fnmatchcase
 import os
 from pathlib import Path
 import shutil
@@ -17,7 +18,11 @@ ORDINARY = ("kolay", "orta")
 # One customer name per line. It lives beside the engine, outside every repository and every update.
 CUSTOMERS = "customer-projects.txt"
 # These never reach an outside provider, even when the project forgot to ignore them.
-PRIVATE = (":(glob)**/.env*", ":(glob)**/ayarlar.yerel.json")
+# These are file names in any folder, and letter case does not count.
+PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "credentials", "*credentials*.json", "secrets.*",
+           "token.json", "service_account*.json", "service-account*.json", "client_secret*.json", "*adminsdk*.json",
+           "id_rsa", "id_ecdsa", "id_ed25519", "*.pem", "*.key", "*.jks", "*.p12", "*.pfx", ".npmrc", ".pypirc", ".netrc")
+NOT_PRIVATE = (".env.example", ".env.sample", ".env.template")
 IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-engine@localhost",
             "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
 
@@ -37,6 +42,11 @@ def kept_private(root, repo, state):
         text += [row["path"].encode(), (row.get("source") or "").encode(), path_in(repo, row["path"]).read_bytes()]
     text = b"\n".join(text).decode("utf-8", "replace").casefold()
     return "müşteri projesi" if any(name in text for name in names) else ""
+
+
+def is_private(name):
+    name = name.rsplit("/", 1)[-1].lower()
+    return name not in NOT_PRIVATE and any(fnmatchcase(name, pattern) for pattern in PRIVATE)
 
 
 def sources_of(row):
@@ -59,7 +69,8 @@ def capture_tree(repo, sources=()):
         if head:
             git("read-tree", head)
         git("add", "-A")
-        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *PRIVATE)
+        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *(":(glob,icase)**/" + name for name in PRIVATE),
+            *(":(exclude,glob,icase)**/" + name for name in NOT_PRIVATE))
         if sources:
             git("add", "-f", "--", *(":(literal)" + name for name in sources))
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))
@@ -87,9 +98,11 @@ def digest(path):
 
 
 def take(repo, before, record):
-    """Bring in only the files this job owns, unless someone changed them meanwhile."""
+    """Bring in only the files this job owns, unless someone changed them meanwhile.
+
+    A private one is never taken: the lane worked without seeing the real file."""
     tree = Path(record["worktree"])
-    names = [name for name in before if name in record["changed"]]
+    names = [name for name in before if name in record["changed"] and not is_private(name)]
     after = {name: digest(tree / name) for name in names}
     for name in names:
         if (after[name] is None and (tree / name).exists()) or digest(path_in(repo, name)) not in (before[name], after[name]):
