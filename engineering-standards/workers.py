@@ -257,7 +257,8 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
                     return "too_long", "Görevi verenin süresi doldu"
                 if not ended and now >= look:  # The copy is read again only when its last known change is old enough.
                     changed = last_change(cwd)
-                    idle = float("-inf") if changed is None else time.time() - max(began, changed)
+                    # A copy that cannot be read says nothing about the lane; it is looked at again later.
+                    idle = 0 if changed is None else time.time() - max(began, changed)
                     if idle >= limits["idle_seconds"]:
                         return "idle", "Hat konuştu ama %d saniyedir hiçbir dosyayı değiştirmedi" % limits["idle_seconds"]
                     look = now + limits["idle_seconds"] - idle
@@ -277,7 +278,8 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
                 kind, text = read_event(raw.decode("utf-8", "replace"))
                 if kind is None:
                     continue
-                latest = time.monotonic()
+                if not (ended and kind == "done"):  # Saying again that it is done is no progress.
+                    latest = time.monotonic()
                 message = text or message
                 if kind in ("error", "denied"):
                     return ("closed" if kind == "error" else "denied"), message
