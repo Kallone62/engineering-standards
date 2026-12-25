@@ -36,6 +36,8 @@ class ProjectFixture(ProjectTestSupport, unittest.TestCase):
         self.repo = self.root / "sandbox"
         self.repo.mkdir()
         self.isolate_harness_fixture()
+        # The real one reads the logs of this computer: a full subscription here would pause every test.
+        self.enterContext(patch("usage_limits.full_until", return_value=0))
 
     def write(self, name, body):
         path = self.repo / name

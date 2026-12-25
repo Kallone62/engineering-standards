@@ -243,6 +243,11 @@ def digest(path):
     return sha_file(path) if path.is_file() else None
 
 
+def blobs(repo, name, path):
+    """What Git would call this content as the file of this name: with the project's line ends, and byte for byte."""
+    return [git(repo, "hash-object", option, "--", str(path)).strip() for option in ("--path=" + name, "--no-filters")]
+
+
 def plan(root, repo, place, rows, message):
     """What is about to be written, noted before the first file changes: old and new content, and the folders that come with it."""
     token = secrets.token_hex(6)
@@ -251,7 +256,8 @@ def plan(root, repo, place, rows, message):
             "kaydedildi": "", "klasorler": sorted(folders, reverse=True),
             "bit": {name: mode for name, mode, _ in rows if mode.startswith("100")},
             "dosyalar": {name: [digest(repo / name), None if mode == "000000" else digest(place / name)]
-                         for name, mode, _ in rows}}
+                         for name, mode, _ in rows},
+            "denenen": {name: [None] if mode == "000000" else blobs(repo, name, place / name) for name, mode, _ in rows}}
 
 
 def backup(root, repo, told):
@@ -363,12 +369,45 @@ def made(repo, told):
     return ""
 
 
-def taken_along(repo, told):
-    """The files of the attempt that a commit of the user has taken in meanwhile."""
+def committed(repo, told):
+    """The files of the attempt that commits of the user have changed since: those they hold as they were tried, and those
+    they hold as the user made them."""
     if head(repo) == told["uc"]:
-        return []
-    names = [name for name, (old, new) in told["dosyalar"].items() if old != new]
-    return sorted({*names} & {*parts(git(repo, "diff", "--name-only", "--no-renames", "-z", told["uc"], "HEAD"))})
+        return [], []
+    old, now = tree(repo, told["uc"]), tree(repo, "HEAD")
+    changed = sorted(name for name in told["dosyalar"] if old.get(name) != now.get(name))
+    along = [name for name in changed if now.get(name, ("", None))[1] in told["denenen"][name]]
+    return along, [name for name in changed if name not in along]
+
+
+def formed_by_hook(repo, place, told):
+    """Whether the product's hook makes of the tried files what the commit holds, here in a fresh copy where nobody else writes.
+
+    Only the hook before a commit runs, from the copy; one that names the product's folder would work there and is not run."""
+    hooks = (repo / git(repo, "rev-parse", "--git-path", "hooks").strip()).resolve()
+    named = [form.casefold() for form in (str(repo), repo.as_posix())]
+    if not (hooks / "pre-commit").is_file() or any(
+            form in path.read_text(encoding="utf-8", errors="replace").casefold() for path in hooks.iterdir() if path.is_file() for form in named):
+        return False
+    own = place / (hooks.relative_to(repo) if hooks.is_relative_to(repo) else ".git/hooks")
+    git(place, "reset", "--hard", "--quiet", told["uc"])
+    for name, (_, new) in told["dosyalar"].items():  # What goes makes room first.
+        if new is None:
+            (place / name).unlink(missing_ok=True)
+    for name, (_, new) in told["dosyalar"].items():
+        if new is not None:
+            if (place / name).is_dir():
+                shutil.rmtree(place / name)  # Only empty folders are left of what went.
+            (place / name).parent.mkdir(parents=True, exist_ok=True)
+            (place / name).write_bytes(git(repo, "cat-file", "--filters", f"{told['agac']}:{name}").encode("utf-8", "surrogateescape"))
+    git(place, "add", "-A", "-f", names=[*told["dosyalar"]])
+    for name, mode in told["bit"].items():
+        git(place, "update-index", "--chmod=" + ("+x" if mode == "100755" else "-x"), "--", name)
+    shutil.copytree(hooks, own, dirs_exist_ok=True)
+    with unseen(repo):
+        git(place, "-c", f"core.hooksPath={own}", "hook", "run", "pre-commit")
+    here = {row.partition("\t")[2]: tuple(row.split()[:2]) for row in parts(git(place, "ls-files", "--stage", "-z"))}
+    return here == tree(repo, told["kaydedildi"])
 
 
 def follow(repo, uc, names, env=None):

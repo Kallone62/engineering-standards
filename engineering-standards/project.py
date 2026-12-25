@@ -148,8 +148,7 @@ def parser():
 
 def run_loop(root, repo, state, args, started):
     if args.close:
-        ended = project_loops.close(root, repo, state)
-        print(project_loops.summary(state, ended) if ended else "Sürüm kaydının hazırlık alanı düzeltildi; artık commit atabilirsin.")
+        print(project_loops.close(root, repo, state))
         return 0
     status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60)
     if ended is None:
@@ -166,6 +165,7 @@ def execute(root, repo, args, started):
         return check_command(repo, args.lifecycle, load(root, repo))
     if args.action == "plan":
         state = load(root, repo)
+        project_loops.refuse_open(state)
         print("Plan kayıtları üretildi: " + ", ".join(plan_files.compile_plan(repo, state)))
         return check_command(repo, True, state)
     if args.action == "status":
