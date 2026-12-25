@@ -39,7 +39,7 @@ SECRET = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials
 # Every file of these names is a secret but the ones a program or its documents are written in.
 SECRET_NAMES = ("secrets", "credentials")
 WRITTEN = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue", "svelte",
-           "md", "mdx", "rst", "html", "css"}
+           "sh", "sql", "tf", "c", "h", "cpp", "proto", "md", "mdx", "rst", "html", "css", "scss"}
 # Tools write these again by themselves; their files would only hide the ones that matter.
 REMADE = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", ".next", ".cache", ".vite"}
 HASHED = 16 * 1024 * 1024  # A larger file is known by its size and its time.
@@ -546,7 +546,7 @@ def roll_back(root, repo, state, answer, store, confirm_idle=False):
         raise ValueError(f"Dosyalar eski hâliyle eşleşmiyor: {names_in([*left])}. Eski hâl {KEEP}{old} altında duruyor; aynı komutu yinele.")
     managed = before["managed_policy"]
     given = (state["managed_policy"], (state["approval_pending"] or {}).get("policy_sha256"))
-    if managed and policy_hash(root, repo) in given:
+    if managed and (approved := policy_hash(root, repo)) and approved in given:  # One that was taken away stays away.
         # What the engine approved during the update ends with it, even if the old file happens to say the same; an approval
         # the owner gave by hand stays. A file that was already wrong before is not approved by this: run refuses it.
         life.save(life.policy_path(root, repo), {"project": str(repo), "checks_sha256": managed})

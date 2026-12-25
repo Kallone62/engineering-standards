@@ -513,6 +513,26 @@ class Update(policy.ProjectApprovals):
         self.run_command("run", "--minutes", "5")
         self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
 
+    def test_an_approval_that_was_taken_away_does_not_come_back(self):
+        path = life.policy_path(self.root, self.repo)
+        for number, take in enumerate((lambda: path.rename(path.with_suffix(f".{time.time_ns()}")),  # As disable leaves it.
+                                       lambda: life.save(path, {"project": str(self.repo), "checks_sha256": None}))):
+            with self.subTest(number):
+                if number:
+                    self.doCleanups()
+                    self.setUp()
+                    path = life.policy_path(self.root, self.repo)
+                files, _ = self.unfinished()
+                state = self.state()  # Stopped before the update's own checks were approved: nothing about them has changed.
+                before = state["guncelleme"]["durum"]["managed_policy"]
+                old = self.git("show", f"{state['guncelleme']['eski']}:{policy.CHECKS}") + "\n"
+                (self.repo / policy.CHECKS).write_text(old, encoding="utf-8", newline="\n")
+                project.store(self.root, self.repo, {**state, "managed_policy": before})
+                take()
+                self.says("eskiye dön")
+                self.run_command("rollback", "--answer", "eskiye dön", "--confirm-idle")
+                self.assertEqual((self.files(), policy_hash(self.root, self.repo)), (files, None))
+
     def test_the_hint_says_why_an_early_way_back_is_closed_or_could_not_be_read(self):
         self.unfinished(lambda: (self.forge_checks(), self.approve()))
         self.assertRegex(self.printed, "bitmeden de geri alınabilir, ama şimdi çalışmaz; .*motorun dışında onaylanmış")
@@ -643,7 +663,8 @@ class Update(policy.ProjectApprovals):
         self.assertFalse([spec for spec in seen if "surum_farki" in spec["acceptance_criteria"]])
 
     def test_source_code_is_no_secret_and_a_secret_left_behind_is_a_warning(self):
-        for name in ("secrets.py", "secrets.d.ts", "a/credentials.go", "secrets.md", "Credentials.TSX", "secrets.css", "secretsanta.xml"):
+        for name in ("secrets.py", "secrets.d.ts", "a/credentials.go", "secrets.md", "Credentials.TSX", "secrets.css", "secretsanta.xml",
+                     "secrets.sh", "secrets.sql", "secrets.tf", "secrets.c", "secrets.h", "secrets.cpp", "secrets.proto", "secrets.scss"):
             self.assertFalse(project_versions.secret(name), name)
         for name in ("secrets.json", "secrets.yaml", "Secrets.TOML", "credentials.ini", "credentials.csv", "secrets.env", "secrets.enc",
                      "secrets.properties", "secrets.xml", "secrets.tfvars", "secrets.local.json", "a/secrets.prod.yaml", "credentials.xml", "secrets"):
