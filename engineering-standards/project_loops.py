@@ -12,15 +12,15 @@ from plan_files import QUESTIONS, compile_plan
 from project_escalation import native_paths, pick_agent
 from project_inputs import write_json, write_once
 from project_loop_audit import FIXED, HARD, STILL, Halt, all_questions, audit, profile
-from project_loop_git import branch, changed_since, commit, commits, dirty, head, holds, made_since, submodules, take_back
-from project_loop_outside import SETTINGS, among, damage, equal, ignored, outside, unread
+from project_loop_git import MARK, UNDONE, branch, changed_since, commit, commits, dirty, git, head, holds, signed, submodules, take_back
+from project_loop_guard import AGAIN, LOCKED, listed, lost, own_data, require_fit, require_history, require_readable, require_settings, stop
+from project_loop_outside import SETTINGS, damage, equal, ignored, outside, unread
 from project_loop_work import failing, protected, screens, tools, work
 from project_orchestrator import record_path
 from project_plan import check, decision_rows, path_in, read_json, registry
 from project_policy import CHECKS, refresh_reviewer
 from project_runtime import approved_product_checks, load, ready_summary, store
 from review_session import KINDS
-from write_guard import private
 
 OPEN, ASKED, UNFIXED = "acik", "soruldu", "duzeltilemedi"
 YES, NO = "Yapılsın", "Kalsın"
@@ -52,7 +52,7 @@ class Loop:
     def __init__(self, root, repo, state, deadline, confirm_idle):
         self.root, self.repo, self.state, self.deadline, self.confirm_idle = root, repo, state, deadline, confirm_idle
         self.harness, self.key, self.store = state["harness"], OWN, store
-        self.paths = {}
+        self.paths, self.failed = {}, ""
 
     @property
     def loop(self):
@@ -80,42 +80,45 @@ class Loop:
         if broken:
             raise ValueError("Ürün döngü başlamadan da kontrollerden geçmiyor: " + "; ".join(broken))
         if output:
-            print("Kontrollerin kendi yazdığı, git'in tutmadığı dosyalar; değişmeleri kayıp sayılmayacak: " + ", ".join(output), flush=True)
+            print("DİKKAT: kontroller git'in tutmadığı şu dosyalara yazıyor; bu dosyalardaki kayıp fark edilmez: " + ", ".join(output), flush=True)
         self.state["dongu"] = {
             "profil": name, "no": len(self.state.get("donguler", [])) + 1, "baslangic": head(self.repo), "tur": 1, "asama": "denetim",
             "sorular": None, "cevaplar": {}, "bulgular": {}, "gruplar": [], "sayac": 0, "tutulan": False, "is": None,
             "birakilan": None, "yabanci": [], "dal": branch(self.repo), "geri_alinan": {}, "geri_gelmeyen": {},
-            "kontrol_ciktisi": output, "kilitli": unread(after)}
+            "kontrol_ciktisi": output, "kilitli": unread(after), "attigi": {}, "imza": ""}
         self.save()
 
     def check_tree(self):
         """What changed since the loop stopped is not the worker's, and must not be taken for it."""
         self.require_branch()
+        self.find_cut_commit()
         now, left = dirty(self.repo), self.loop["birakilan"]
+        require_readable(now)
         if not self.loop["is"]:
             left = {}
         elif left is None:  # The engine itself was cut off, so it cannot tell.
             if now and not self.confirm_idle:
                 raise ValueError("Döngü yarıda kesildi. Şu dosyalardaki değişiklik işçinin sayılacak ve düzeltme tutmazsa geri "
-                                 f"alınacak: {', '.join(sorted(now)[:20])}. Seninki varsa önce onu commit et; sonra önceki süreçlerin "
-                                 "durduğunu doğrulayıp --confirm-idle ile sürdür.")
+                                 f"alınacak: {listed(sorted(now))}. Seninki varsa önce onu commit et; sonra önceki süreçlerin "
+                                 "durduğunu doğrulayıp --confirm-idle ile sürdür ya da project.py loop --close ile kapat.")
             return
-        if strange := sorted(name for name in now if now[name] != left.get(name, "")):
-            raise ValueError("Döngü durduktan sonra döngü dışında değişen dosya var; commit et ya da eski hâline getir: "
-                             + ", ".join(strange[:20]))
+        if strange := sorted(name for name in now if left.get(name) != LOCKED and now[name] != left.get(name, "")):
+            raise stop(f"Döngü durduktan sonra döngü dışında değişen dosya var: {listed(strange)}. Commit et ya da eski hâline getir.")
 
     def renew_reviewer(self):
         """An updated tool changes the approved reviewer; that is no part of any correction."""
         refresh_reviewer(self.root, self.repo, self.state, {"action": "loop", "harness": self.harness, "id": secrets.token_hex(16)},
                          store, self.confirm_idle)
         if CHECKS in dirty(self.repo):
-            commit(self.repo, OWN, "Bağımsız inceleyici yenilendi", only=[CHECKS])
+            self.commit(OWN, "Bağımsız inceleyici yenilendi", [CHECKS])
+            if job := (self.state.get("dongu") or {}).get("is"):  # The engine changed it, not the worker.
+                job["korunan"][CHECKS] = protected(self.repo)[CHECKS]
 
     def require_branch(self):
         begun, now = self.loop["dal"], branch(self.repo)
         if now != begun:
-            raise ValueError(f"Döngü {begun or 'dalsız bir commit'} üzerinde başladı, proje şimdi {now or 'dalsız bir commit'} üzerinde. "
-                             "Döngünün dalına dön, sonra sürdür.")
+            raise stop(f"Döngü {begun or 'dalsız bir commit'} üzerinde başladı, proje şimdi {now or 'dalsız bir commit'} üzerinde. "
+                       "Döngünün dalına dön.")
 
     def pause_outside(self):
         """Remember what the worker damaged so far; what the owner changes until the loop goes on is theirs."""
@@ -136,38 +139,37 @@ class Loop:
     def note_commits(self, job):
         """A commit made while the worker worked is not the engine's, and nobody else should have made it."""
         if head(self.repo) != job["uc"]:
-            job["isci_commit"] = [*dict.fromkeys([*job["isci_commit"], *commits(self.repo, job["anahtar"], job["uc"])[1]])]
+            job["isci_commit"] = [*dict.fromkeys([*job["isci_commit"], *commits(self.repo, job["uc"], self.loop["attigi"], "")[1]])]
 
-    def require_history(self, job):
-        """The engine builds only on the history it knows: its own commits and those the owner made while the loop rested."""
-        for sha in (job["bas"], job["uc"]):
-            if not holds(self.repo, sha):
-                raise ValueError(f"Projenin geçmişi döngü sürerken değişti: {sha[:12]} artık dalda değil. Motor commit atmadan durdu. O commit'e "
-                                 "dön, sonra sürdür ya da project.py loop --close ile kapat.")
-        touched = made_since(self.repo, job["bas"])
-        # After a crash nobody can tell whose a commit is; one that holds what may not be in Git stops the loop anyway.
-        made = [sha for sha in touched if sha in job["isci_commit"] or self.unfit(job, touched[sha])]
-        if made:
-            names = [name for sha in made for name in self.unfit(job, touched[sha])]
-            raise ValueError("Düzeltme sürerken motorun atmadığı bir commit atılmış, motor üstüne commit atmadan durdu: " + ", ".join(sha[:12] for sha in made)
-                             + (f". İçinde git'e girmemesi gereken dosya var: {', '.join(names)}" if names else "")
-                             + ". Commit'i kendin kaldır, sonra sürdür ya da project.py loop --close ile kapat.")
+    def note(self, **fields):
+        """Write these fields into the durable record at once, without anything half-made that is only in memory."""
+        if self.state.get("dongu"):
+            durable = load(self.root, self.repo)
+            for state in (durable, self.state):
+                state["dongu"].update(fields)
+            store(self.root, self.repo, durable)
 
-    def unfit(self, job, names):
-        """Which of these files Git did not follow when the correction began, or never should."""
-        return [name for name in names if private(name) or among(name, job["yoksayilan"]) or name.endswith("/")]
+    def commit(self, key, message, names, undoes=""):
+        """Make a commit and note that it is the engine's. The one-time sign tells it after a cut between the two."""
+        token = secrets.token_hex(16)
+        self.note(imza=token)
+        message += "\n\n" + (f"{UNDONE}{undoes}\n" if undoes else "") + f"{MARK}{key} {token}"
+        if undoes:
+            git(self.repo, "commit", "--quiet", "--allow-empty", "-m", message)
+        sha = head(self.repo) if undoes else commit(self.repo, message, names)
+        if self.state.get("dongu"):
+            self.note(imza="", attigi={**self.loop["attigi"], **({sha: [key, undoes]} if sha else {})})
 
-    def require_settings(self, job, now):
-        """A changed hook or setting may run a program with the next commit, so nothing is committed over one."""
-        if changed := [f"{name} ({how})" for name, how in damage(self.repo, job["ilk"], now).items() if name.startswith(SETTINGS)]:
-            raise ValueError("Düzeltme sürerken git'in kendi ayarları değişti, motor commit atmadan durdu: " + ", ".join(changed)
-                             + ". Eski hâline getir, sonra sürdür ya da project.py loop --close ile kapat.")
+    def find_cut_commit(self):
+        if self.loop["imza"]:
+            found = signed(self.repo, self.loop["baslangic"], self.loop["imza"])
+            self.note(imza="", attigi={**self.loop["attigi"], **({found[0]: found[1]} if found else {})})
 
     def require_clean(self):
         self.require_branch()
         if changed := dirty(self.repo):
-            raise ValueError("Döngü sürerken döngü dışında değişen dosya var; commit et ya da eski hâline getir: "
-                             + ", ".join(sorted(changed)[:20]))
+            require_readable(changed)
+            raise stop(f"Döngü sürerken döngü dışında değişen dosya var: {listed(sorted(changed))}. Commit et ya da eski hâline getir.")
 
     def go(self, chosen):
         """Audit, correct, audit again; returns how it ended."""
@@ -267,7 +269,7 @@ class Loop:
         else:
             write_json(self.repo, place, entries)
         check(self.repo, state=self.state)
-        commit(self.repo, OWN, "Hazırlama döngüsünün kullanıcıya soruları: " + ", ".join(row["id"] for row in rows))
+        self.commit(OWN, "Hazırlama döngüsünün kullanıcıya soruları: " + ", ".join(row["id"] for row in rows), dirty(self.repo))
 
     def correct(self):
         """One group of findings through the worker. What breaks the product is taken back, then tried one by one."""
@@ -286,50 +288,42 @@ class Loop:
         key, rows = job["anahtar"], [loop["bulgular"][name] for name in job["bulgular"]]
         names = ", ".join(job["bulgular"])
         print("Düzeltiliyor:", names, flush=True)
-        self.require_history(job)
+        require_history(self.repo, job, loop["attigi"])
         job["uc"] = head(self.repo)
         self.save()
         native, reason = work(self, key, rows, [*self.asked_before(), *(row for row in loop["bulgular"].values() if row["durum"] == ASKED)])
         self.require_branch()
         seen = self.see()
-        self.require_settings(job, seen)
+        require_settings(self.repo, job, seen)
         self.note_commits(job)
-        self.require_history(job)
+        require_history(self.repo, job, loop["attigi"])
         changed = dirty(self.repo)
-        if loose := [name for name in changed if among(name, job["yoksayilan"]) or name.endswith("/")]:
-            raise ValueError("Git'in yok saydığı dosyalar artık git'e girecek durumda, motor commit atmadan durdu: " + ", ".join(loose[:20])
-                             + ". Yok sayma kuralını (.gitignore) geri koy ya da dosyayı git'ten çıkar (git rm --cached), sonra sürdür ya da "
-                               "project.py loop --close ile kapat.")
-        if secret := [name for name in changed if private(name)]:
-            raise ValueError("Düzeltme gizli dosyaya dokundu, motor commit atmadan durdu: " + ", ".join(secret)
-                             + ". Eski hâline getir, sonra sürdür ya da project.py loop --close ile kapat.")
-        # What the owner put back as it was is lost no more.
-        gone = {name: how for name, how in {**job["kayip"], **self.fresh_damage(job, seen)}.items()
-                if not equal(job["ilk"].get(name), seen.get(name))}
-        lost = [f"{name} ({how})" for name, how in gone.items()]
+        gone = lost(self.repo, job, seen, self.fresh_damage(job, seen))
+        require_fit(self.repo, job, seen, gone, changed)
+        told = listed(f"{name} ({how})" for name, how in gone.items())
         now = protected(self.repo)
         if touched := [name for name in {**job["korunan"], **now} if job["korunan"].get(name) != now.get(name)]:
             reason = "Düzeltme projenin kendi kayıtlarını değiştirdi: " + ", ".join(touched)
-        if lost:
-            reason = "Git'in tutmadığı dosyalar değişti ya da silindi, git geri getiremez: " + ", ".join(lost) + (f"; {reason}" if reason else "")
+        if gone:
+            reason = "Git'in tutmadığı dosyalar değişti, git geri getiremez: " + told + (f"; {reason}" if reason else "")
         if reason:
-            commit(self.repo, key, f"Hazırlama döngüsü denemesi, geri alınacak: {names}")
-            others = commits(self.repo, key, job["bas"])[1]
-            for name, sha in take_back(self.repo, key, job["bas"]).items():
+            self.commit(key, f"Hazırlama döngüsü denemesi, geri alınacak: {names}", changed)
+            own, others = commits(self.repo, job["bas"], loop["attigi"], key)
+            for name, sha in take_back(self.repo, own, lambda sha: self.commit(key, f"Geri al: {sha[:12]} ürünü bozuyordu", (), sha)).items():
                 loop["geri_alinan"].setdefault(name, sha)
             if rest := [name for name in changed_since(self.repo, job["bas"]) if name != CHECKS] if not others else []:
-                raise ValueError(f"{names} geri alındı ama şu dosyalar eski hâline gelmedi: {', '.join(rest)}")
+                raise stop(f"{names} geri alındı ama şu dosyalar eski hâline gelmedi: {listed(rest)}. Bak ve düzelt.")
             loop["geri_gelmeyen"].update(gone)
             if broken := failing(self.root, self.repo):
-                raise ValueError(f"{names} geri alındı ama ürün hâlâ kontrollerden geçmiyor: {'; '.join(broken)}"
-                                 + (f". {reason}" if lost else ""))
+                raise stop(f"{names} geri alındı ama ürün hâlâ kontrollerden geçmiyor: {'; '.join(broken)}. "
+                           + (f"{reason}. " if gone else "") + "Ürünü kontrollerden geçer hâle getir.")
             for row in rows:
                 row.update(neden=reason, **({"durum": UNFIXED} if len(rows) == 1 else {}))
             loop["gruplar"][:1] = [[name] for name in job["bulgular"]] if len(rows) > 1 else []
-            print("Yalnız git'teki dosyalar geri alındı:" if lost else "Geri alındı:", names, "-", reason, flush=True)
+            print("Yalnız git'teki dosyalar geri alındı:" if gone else "Geri alındı:", names, "-", reason, flush=True)
         else:
-            commit(self.repo, key, f"Hazırlama döngüsü: {names} giderildi")
-            others = commits(self.repo, key, job["bas"])[1]
+            self.commit(key, f"Hazırlama döngüsü: {names} giderildi", changed)
+            others = commits(self.repo, job["bas"], loop["attigi"], key)[1]
             for row in rows:
                 row.update(durum=FIXED, neden="", kayit=record_path(self.state["paths"], key.lstrip("@")))
             loop["tutulan"] = True
@@ -343,11 +337,25 @@ class Loop:
         self.save()
 
     def close(self, result):
-        loop = {key: value for key, value in self.loop.items() if key not in ("cevaplar", "gruplar", "is", "birakilan")}
-        self.state["donguler"] = [*self.state.get("donguler", []), {**loop, "sonuc": result, "bitis": head(self.repo)}]
+        loop = {key: value for key, value in self.loop.items() if key not in ("cevaplar", "gruplar", "is", "birakilan", "attigi", "imza")}
+        end = {"sonuc": result, "bitis": self.told(lambda: head(self.repo), ""), "bekleyen": self.told(self.waiting, [])}
+        self.state["donguler"] = [*self.state.get("donguler", []), {**loop, **end}]
         self.state["dongu"] = None
         self.save()
         return self.state["donguler"][-1]
+
+    def told(self, ask, otherwise):
+        """What a closing loop would like to say; closing works in a project where nothing else does."""
+        try:
+            return ask()
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            self.failed = str(exc)
+            return otherwise
+
+    def waiting(self):
+        """Questions of earlier loops that are in the project's record and still have no answer."""
+        said = {entry["id"]: entry.get("yanit") for entry in read_json(self.repo, self.state["paths"]["sorular"])}
+        return [{"id": row["id"], "kusur": row["kusur"]} for row in self.asked_before() if row["id"] in said and said[row["id"]] is None]
 
     def unseen(self):
         """The questions whose audit the product, as it stands now, has not been through."""
@@ -359,9 +367,13 @@ class Loop:
     def abandon(self):
         """The owner ends the loop where it stands: nothing is taken back, committed or deleted."""
         loop, job, active = self.loop, self.loop["is"], goal.state_path(self.root, self.repo)
-        left = {"dosyalar": sorted(dirty(self.repo)), "bulgular": [], "commitler": []}
+        self.told(self.find_cut_commit, None)
+        changed = self.told(lambda: dirty(self.repo), {})
+        left = {"dosyalar": sorted(changed), "verin": [], "bulgular": [], "commitler": []}
         if job:
-            left.update(bulgular=job["bulgular"], commitler=commits(self.repo, job["anahtar"], job["bas"])[0])
+            left.update(bulgular=job["bulgular"], verin=self.told(lambda: own_data(self.repo, job, changed), []),
+                        commitler=self.told(lambda: commits(self.repo, job["bas"], loop["attigi"], job["anahtar"])[0], []))
+            left["dosyalar"] = [name for name in left["dosyalar"] if name not in left["verin"]]
             started = self.state["jobs"].pop(job["anahtar"], None)
             native = goal.load(self.root, self.repo) if started and active.exists() else None
             if native and native["goal_id"] == started["goal_id"] and native["status"] not in goal.TERMINAL:
@@ -371,17 +383,21 @@ class Loop:
                 goal.recover(native, self.confirm_idle)
                 native["status"] = "abandoned"
                 goal.store(self.root, self.repo, native)
-            try:
-                self.pause_outside()
-            except (OSError, ValueError) as exc:  # Closing must work in a project where nothing else does.
-                left["bakilamadi"] = str(exc)
+            self.told(self.pause_outside, None)
             loop["geri_gelmeyen"].update(job["kayip"])
             left["isci_commit"] = [sha for sha in job["isci_commit"] if holds(self.repo, sha)]
         loop.update(bakilmayan=self.unseen(), kalan=left)
         for row in self.take_answers():
             row["durum"] = OPEN  # The question was never written down, so nobody may take it as asked.
         loop["sorular"] = loop["sorular"] or []
+        left["bakilamadi"] = self.failed
         return self.close("kapatildi")
+
+
+def folder_of(place):
+    """The project's folder found without Git, so that a loop can be closed where Git itself no longer works."""
+    place = place.resolve()
+    return next((folder for folder in (place, *place.parents) if (folder / ".git").exists()), None)
 
 
 def close(root, repo, state, confirm_idle=False):
@@ -412,10 +428,13 @@ def left_over(loop):
         lines += ["", "Commit edilmemiş dosyalar olduğu gibi duruyor" + (
             f"; {', '.join(left['bulgular'])} için yarım kalan düzeltme olabilir" if left["bulgular"] else "") + ". Bakıp kendin commit et ya da at:",
             *("- " + name for name in left["dosyalar"])]
+    if left["verin"]:
+        lines += ["", "DİKKAT: git'in başlangıçta izlemediği dosyalar şimdi git'e girecek durumda. Bunlar senin verin: atma, commit etme. "
+                  "Yerinden oynadıysa geri koy, .gitignore kuralını geri yaz", *("- " + name for name in left["verin"])]
     if left.get("isci_commit"):
         lines += ["", "İşçinin kendi attığı commit'ler duruyor: " + ", ".join(sha[:12] for sha in left["isci_commit"]) + ". Bakıp tut ya da kaldır."]
     if left.get("bakilamadi"):
-        lines += ["", "Git'in tutmadığı dosyalara bakılamadı: " + left["bakilamadi"]]
+        lines += ["", "Döngü kapatıldı ama projeye tam bakılamadı, bu özet eksik olabilir. " + left["bakilamadi"]]
     if left["commitler"]:
         lines += ["", f"{', '.join(left['bulgular'])} için kabulü kayda geçmemiş commit duruyor: "
                   + ", ".join(sha[:12] for sha in left["commitler"]) + ". İstemezsen git revert ile geri al."]
@@ -436,6 +455,9 @@ def summary(state, loop):
         lines += left_over(loop)
     if any(row["durum"] == ASKED for row in rows):
         lines += ["", f"Sorular {state['paths']['sorular']} kaydında. Yapılmasını istediğini project.py revise --feedback-text ile yaz."]
+    if loop["bekleyen"]:
+        lines += ["", f"Şu sorular önceki bir döngüden beri cevabını bekliyor ({state['paths']['sorular']}); cevaplanana dek işçiye verilmez",
+                  *(f"- {row['id']}: {row['kusur']}" for row in loop["bekleyen"])]
     if loop["geri_gelmeyen"]:
         lines += ["", "Geri getiremediğim: git bu dosyaları tutmuyor, işçi çalışırken değişti ya da silindi; kendi yedeğinden bak",
                   *(f"- {name} ({how})" for name, how in loop["geri_gelmeyen"].items())]
@@ -446,7 +468,7 @@ def summary(state, loop):
                   *(f"- {name} ({sha[:12]})" for name, sha in loop["geri_alinan"].items())]
     if loop["yabanci"]:
         lines += ["", "Döngü sürerken başkasının yaptığı commit'lere dokunulmadı: " + ", ".join(sha[:12] for sha in loop["yabanci"])]
-    lines += ["", f"Döngüden önceki hâl: {loop['baslangic'][:12]}, şimdiki hâl: {loop['bitis'][:12]}."]
+    lines += ["", f"Döngüden önceki hâl: {loop['baslangic'][:12]}, şimdiki hâl: {loop['bitis'][:12] or 'okunamadı'}."]
     return "\n".join(lines)
 
 
@@ -469,7 +491,7 @@ def start(root, repo, state, name, deadline, confirm_idle=False):
         if opened:
             if job := run.loop["is"]:
                 now = run.see()
-                run.require_settings(job, now)
+                require_settings(repo, job, now)
                 if job["disarida"] is None:
                     job["disarida"] = now
             run.renew_reviewer()
@@ -483,7 +505,12 @@ def start(root, repo, state, name, deadline, confirm_idle=False):
     except (OSError, ValueError, TypeError, KeyError) as exc:
         run.state = load(root, repo)  # The durable record, without a half-made change.
         status, reason = "blocked", str(exc)
-    run.pause_outside()
-    run.loop["birakilan"] = dirty(repo) if run.loop["is"] else None
+        if isinstance(exc, OSError):
+            reason = f"Bir dosyaya ulaşılamadı: {exc.filename or 'adı bilinmiyor'}. Dosyayı kullanan programı kapat ya da iznine bak. Ayrıntı: {exc}."
+    try:
+        run.pause_outside()
+        run.loop["birakilan"] = dirty(repo) if run.loop["is"] else None
+    except (OSError, ValueError) as exc:  # The next start then asks whose the changes are.
+        reason = reason or str(exc)
     run.save()
-    return status, reason, None
+    return status, reason if "loop --close" in reason else (reason.rstrip(". ") + "." + AGAIN).lstrip(". "), None

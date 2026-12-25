@@ -1,7 +1,7 @@
 """The finishing loop's own commits in the project's repository, and nothing else in it.
 
-A commit of the loop is known by its last line. Only such commits are ever taken back, always with a new commit:
-nothing is reset, stashed or removed from the history.
+The engine notes every commit it makes. Only those are ever taken back, always with a new commit: nothing is
+reset, stashed or removed from the history.
 """
 import os
 import subprocess
@@ -15,11 +15,19 @@ MARK, UNDONE = "Hazirlama-dongusu: ", "Geri-alinan: "
 def git(repo, *args, names=None):
     """Names are given apart, each as it is spelled, so that any number of them fits."""
     given = [] if names is None else ["--pathspec-from-file=-", "--pathspec-file-nul"]
-    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", *(["--literal-pathspecs"] if given else []), *args, *given], env={**os.environ, **IDENTITY},
+    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+                           *(["--literal-pathspecs"] if given else []), *args, *given], env={**os.environ, **IDENTITY},
                           input="\0".join(names or ()).encode("utf-8", "surrogateescape"), capture_output=True, check=False)
     if done.returncode:
-        raise ValueError(f"git {args[0]} başarısız: " + (done.stderr or done.stdout).decode("utf-8", "replace").strip()[:500])
+        said = (done.stderr or done.stdout).decode("utf-8", "replace").strip()[:500]
+        raise ValueError(f"Git istenen adımı yapamadı (git {args[0]}). Aşağıdaki nedeni gider, sonra aynı komutu yeniden ver ya da "
+                         f"project.py loop --close ile kapat. Git'in iletisi: {said}")
     return done.stdout.decode("utf-8", "surrogateescape")
+
+
+def setting(repo, name):
+    done = subprocess.run(["git", "-C", str(repo), "config", "--get", name], stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    return done.stdout.decode("utf-8", "replace").strip()
 
 
 def head(repo):
@@ -56,30 +64,40 @@ def changed_since(repo, base):
     return [name for name in git(repo, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0") if name]
 
 
-def commit(repo, key, message, only=()):
-    """Keep what the tree holds now, or only the named files, as a commit of this job; nothing when nothing is new."""
-    if names := only or [*dirty(repo)]:
-        git(repo, "add", "-A", names=names)
-        git(repo, "commit", "--quiet", "-m", f"{message}\n\n{MARK}{key}", names=only or None)
+def commit(repo, message, names):
+    """Commit these files as they are now and nothing else; returns the commit, or nothing when nothing is new."""
+    rows = git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames").split("\0")
+    # What the index holds already, such as a file taken out of Git, is no path that could be added.
+    if loose := [row[3:] for row in rows if row and row[1] != " " and row[3:] in names]:
+        git(repo, "add", "-A", names=loose)
+    staged = {name for name in git(repo, "diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if name}
+    if strange := staged - {*names}:
+        raise ValueError(f"Commit'e hazırlanmış başka dosya var: {', '.join(sorted(strange)[:20])}. Motor commit atmadan durdu. Dosyayı hazırlıktan "
+                         "çıkar (git restore --staged), sonra aynı komutla sürdür ya da project.py loop --close ile kapat.")
+    if not staged:
+        return ""
+    git(repo, "commit", "--quiet", "-m", message)
+    return head(repo)
 
 
-def commits(repo, key, base):
-    """The job's own commits since its beginning, newest first, and those nobody in the loop made.
+def commits(repo, base, made, key):
+    """The job's own commits since its beginning, newest first, and those the engine did not make.
 
-    A commit that was taken back already is no longer the job's."""
-    own, others, undone = [], [], set()
+    The engine knows its commits by the record it keeps, not by what a message says."""
+    since = git(repo, "rev-list", f"{base}..HEAD").split()
+    undone = {made[sha][1] for sha in since if sha in made}
+    return [sha for sha in since if sha in made and made[sha] == [key, ""] and sha not in undone], [sha for sha in since if sha not in made]
+
+
+def signed(repo, base, token):
+    """The commit with this one-time sign, and what its last lines say; the engine was cut off before it could note it."""
     for entry in git(repo, "log", "--format=%H%n%B%x00", f"{base}..HEAD").split("\0"):
         sha, _, body = entry.strip().partition("\n")
-        lines = body.splitlines()
-        if not sha:
-            continue
-        if MARK + key not in lines:
-            others += [] if any(line.startswith(MARK) for line in lines) else [sha]
-        elif taken := [line.removeprefix(UNDONE) for line in lines if line.startswith(UNDONE)]:
-            undone.update(taken)
-        else:
-            own.append(sha)
-    return [sha for sha in own if sha not in undone], others
+        for line in body.splitlines():
+            if line.startswith(MARK) and line.endswith(" " + token):
+                taken = [row.removeprefix(UNDONE) for row in body.splitlines() if row.startswith(UNDONE)]
+                return sha, [line.removeprefix(MARK).removesuffix(" " + token), *(taken or [""])]
+    return None
 
 
 def holds(repo, sha):
@@ -90,18 +108,19 @@ def holds(repo, sha):
 
 
 def made_since(repo, base):
-    """The commits after this one, each with the files it touched."""
-    return {sha: [name for name in git(repo, "show", "--format=", "--name-only", "--no-renames", "-m", "-z", sha).split("\0") if name.strip()]
+    """The commits after this one, each with the files it wrote; one it took out of Git is none."""
+    return {sha: [name for name in git(repo, "show", "--format=", "--name-only", "--no-renames", "--diff-filter=d", "-m", "-z", sha).split("\0") if name.strip()]
             for sha in git(repo, "rev-list", f"{base}..HEAD").split()}
 
 
-def take_back(repo, key, base):
-    """Undo the job's commits with new ones. Returns the files they touched, each with the commit that still holds it."""
+def take_back(repo, shas, keep):
+    """Undo these commits, newest first, each with a new one that `keep` makes and notes. Returns the files they touched,
+    each with the commit that still holds it."""
     touched = {}
-    for sha in commits(repo, key, base)[0]:
+    for sha in shas:
         if changed := dirty(repo):  # Nothing of the owner's may lie in the way of a revert or of its abort.
             raise ValueError(f"{sha[:12]} geri alınmadı; commit edilmemiş değişiklik var: {', '.join(sorted(changed)[:20])}. "
-                             "Commit et ya da eski hâline getir, sonra sürdür.")
+                             "Commit et ya da eski hâline getir, sonra aynı komutla sürdür ya da project.py loop --close ile kapat.")
         try:
             git(repo, "revert", "--no-commit", sha)
         except ValueError as exc:
@@ -115,6 +134,5 @@ def take_back(repo, key, base):
         for name in git(repo, "show", "--format=", "--name-only", "--no-renames", "-z", sha).split("\0"):
             if name.strip():
                 touched.setdefault(name.strip(), sha)
-        git(repo, "commit", "--quiet", "--allow-empty", "-m",
-            f"Geri al: {sha[:12]} ürünü bozuyordu\n\n{UNDONE}{sha}\n{MARK}{key}")
+        keep(sha)
     return touched
