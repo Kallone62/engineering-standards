@@ -43,10 +43,6 @@ if mode in ("late", "noisy"):  # Says that it is done and takes its time to exit
     if mode == "late": time.sleep(1.5); print("kapaniyor", flush=True); time.sleep(1); sys.exit(0)
     end = time.monotonic() + 10
     while time.monotonic() < end: print("gurultu", flush=True); time.sleep(.001)
-if mode in ("done_again", "done_and_talk"):  # Says over and over that it is done, never exits in time and changes nothing.
-    for _ in range(100):
-        say(type="step_finish", part={"reason": "stop"}); time.sleep(.1)
-        if mode == "done_and_talk": say(type="tool_use", part={})
 if mode in ("done_again", "done_and_talk"):  # Says over and over that it is done, and changes nothing.
     for _ in range(100):
         say(type="step_finish", part={"reason": "stop"}); time.sleep(.1)
@@ -310,10 +306,11 @@ class Lanes(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 8)
 
     def test_a_copy_that_cannot_be_read_does_not_cost_the_lane_its_work(self):
-        self.extra = "8"
+        self.extra, started = "8", time.monotonic()
         with mock.patch.object(workers, "last_change", side_effect=lambda tree: None) as looked:
             self.assertEqual(self.attempt("slow", {**LIMITS, "idle_seconds": 1})[0], "done")
-        self.assertTrue(2 <= looked.call_count <= 5, looked.call_count)  # Looked at again, but not at every line.
+        self.assertGreater(looked.call_count, 1)
+        self.assertLessEqual(looked.call_count, time.monotonic() - started)  # Once in `idle_seconds`, not at every line.
 
     def test_one_failed_look_does_not_end_the_watch(self):
         real, looks = workers.last_change, []
