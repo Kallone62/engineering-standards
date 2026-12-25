@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 import re
 
 import goal
-from goal_roles import PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, asked, heard
+from goal_roles import PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
 from project_orchestrator import RECORD, record_path
@@ -139,7 +139,7 @@ def job_definition(repo, row, locations, spec, contract):
             "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "
             "yaptırır, sonra senin işini sürdürür. Sırayı ve bulgu sicilini değiştirme.",
             REVIEW,
-            heard(REVIEWER_VIEW, (PRODUCT_QUESTION,)).strip(),
+            *as_constraint(REVIEWER_VIEW, (PRODUCT_QUESTION,)),
         ],
         "acceptance_criteria": {
             **spec["acceptance_criteria"], **seen,
@@ -174,7 +174,7 @@ def definition(repo, row, locations):
             *spec["constraints"],
             f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
             f"Kullanıcı soruları {locations['sorular']}. Kayıt {QUEUE}.",
-            RISK, REVIEW, heard(REVIEWER_VIEW, () if row.get("tur") == "son-denetim" else (PRODUCT_QUESTION,)).strip(), *final,
+            RISK, REVIEW, *as_constraint(REVIEWER_VIEW, () if row.get("tur") == "son-denetim" else (PRODUCT_QUESTION,)), *final,
             (f"Ürün sonucunu veya sonraki işleri etkileyen teknik seçimlerini gerekçeleriyle "
              f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."
              if "sistem_kararlari" in locations else
