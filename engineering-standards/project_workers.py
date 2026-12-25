@@ -133,8 +133,12 @@ def note(entry):
     text = (f"\nThe free model {entry['model']} already wrote these files for this goal: " + ", ".join(entry["dosyalar"])
             + ". They have not been accepted; any check or review evidence is above. Keep what is correct, "
             "repair what is not, run the checks and finish the remaining criteria yourself.")
-    if entry["alinmayan"]:
-        text += " Its changes outside the job's own files were dropped: " + ", ".join(entry["alinmayan"]) + "."
+    private = [name for name in entry["alinmayan"] if name in entry["onceki"] and is_private(name)]
+    if outside := [name for name in entry["alinmayan"] if name not in private]:
+        text += " Its changes outside the job's own files were dropped: " + ", ".join(outside) + "."
+    if private:
+        text += (" These files of the job were not taken, because they are private by their names: " + ", ".join(private)
+                 + ". The free model never saw the real ones; write them yourself.")
     return text
 
 

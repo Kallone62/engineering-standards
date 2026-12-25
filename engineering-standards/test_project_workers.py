@@ -214,8 +214,10 @@ class WorkerDrafts(Base):
         self.mode, state = "secrets", self.plan()
         self.write("Secrets.json", "kullanıcının")
         row = {**queue_rows(self.repo)[0][PRODUCT], "sahiplik": [OWNED, "Secrets.json"]}  # Even when the job owns it.
-        project_workers.draft(self.root, self.repo, state, row, {"goal_id": "a" * 64, "history": []}, time.monotonic() + 60,
-                              lambda *args: None)
+        native = {"goal_id": "a" * 64, "history": []}
+        project_workers.draft(self.root, self.repo, state, row, native, time.monotonic() + 60, lambda *args: None)
+        self.assertIn("were dropped: AGENTS.md, id_rsa.", native["worker_draft"])
+        self.assertIn("private by their names: Secrets.json.", native["worker_draft"])
         self.assertEqual((self.repo / "Secrets.json").read_text(encoding="utf-8"), "kullanıcının")
         self.assertFalse((self.repo / "id_rsa").exists())
         entry, = state["worker_drafts"].values()
