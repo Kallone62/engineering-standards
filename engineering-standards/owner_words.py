@@ -34,19 +34,20 @@ FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "<cross-session-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
              "This is an app-generated request")
+NAMED = r"(?i:(?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)"
 SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
     # Twelve plain characters are enough. With a slash among them it may be a file path, unless it has + or =,
-    # or a capital letter and a digit.
-    re.compile(r"(?<=(?i:bearer) )(?:[A-Za-z0-9._\-]{12}|(?=[\w.~+/=\-]{12})"
-               r"(?:(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d)))[\w.~+/=\-]*", re.A),
+    # or a capital letter and a digit. In "Bearer token=..." only the plain characters go here; the last rule masks the value.
+    re.compile(r"(?<=(?i:bearer) )(?:(?![\w.~+/=\-]*" + NAMED + r")(?:[A-Za-z0-9._\-]{12}|(?=[\w.~+/=\-]{12})"
+               r"(?:(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d)))[\w.~+/=\-]*|[A-Za-z0-9._\-]{12,})", re.A),
     # The user name and password in a connection address. Up to five digits and then a sign are a port, as in
     # "localhost:3000, ali@ornek.com"; a password such as "12345)x" is taken for one and stays.
     # A quotation mark, comma or bracket before the colon ends the address.
-    re.compile(r"(?<=://)[^\s/:\"',<>(){}\[\]]*:(?!\d{1,5}(?:[^\w@]|$))[^\s/]+(?=@)"),
-    re.compile(r"(?i)((?:api[_ -]?key|secret|token|password|passwd|parola|şifre|sifre)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;]{6,})"),
+    re.compile(r"(?<=://)[^\s/:\"',<>(){}\[\]]*:(?!\d{1,5}[^\w@])[^\s/]+(?=@)"),
+    re.compile("(" + NAMED + r")([^\s\"',;]{6,})"),
 )
 
 

@@ -124,6 +124,16 @@ class OwnerWords(unittest.TestCase):
                     self.assertRegex(f"{word} {token}", simple)
                     self.assertEqual(owner_words.without_secrets(f"{word} {token} olsun"), f"{word} [gizli] olsun")
 
+    def test_a_named_value_after_bearer_is_masked_whole(self):
+        for said, kept in (("Authorization: Bearer token=Abc123xyz!Def456", "Authorization: Bearer token=[gizli]"),
+                           ("Bearer password=Gizli+Parola!2026", "Bearer password=[gizli]"),
+                           ("bearer api_key=AbCd1234EfGh@Zz99", "bearer api_key=[gizli]"),
+                           ("Bearer secret=ab/Cd12+x==!son", "Bearer secret=[gizli]"), ("Bearer a/token=Abc123xyz!Def456", "Bearer a/token=[gizli]"),
+                           ("Bearer a1+b/Token: Abc123xyz!Def456", "Bearer a1+b/Token: [gizli]"),
+                           ("Bearer abcdefghijkl/token=Abc123xyz!Def456", "Bearer [gizli]/token=[gizli]")):
+            with self.subTest(said):
+                self.assertEqual(owner_words.without_secrets(said), kept)
+
     def test_ordinary_text_is_not_masked(self):
         for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer token gönder", "Bearer auth", "Bearer abcdefghijk", "Bearer abc+def/12=",
                      "Bearer src/lib/auth2/very/long/path/to/the/token/reader", "bearer src/lib/auth/token_reader_v2.py",
