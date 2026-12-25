@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+from pathlib import Path
 import subprocess
 import time
 import unittest
@@ -41,6 +42,7 @@ class Update(policy.ProjectApprovals):
         for owner, name, real in REAL:
             self.enterContext(patch.object(owner, name, real))
         self.comparison, self.makes, self.rounds, self.seen = PAIR, (OLD, NEW), 0, []
+        self.also = lambda: None  # What else happens to the project while the job of an update runs.
 
     def git(self, *args):
         return subprocess.run(["git", "-c", "user.name=u", "-c", "user.email=u@localhost", "-C", str(self.repo), *args], check=True,
@@ -81,6 +83,8 @@ class Update(policy.ProjectApprovals):
             for name in self.makes if state.get("guncelleme") else ():
                 self.write(name, f"{name} {number}\n")
             self.seen.append(missing_sides(repo, native))
+            if state.get("guncelleme"):
+                self.also()
         return self.receipt(native)
 
     def run_command(self, *argv):
@@ -100,6 +104,18 @@ class Update(policy.ProjectApprovals):
 
     def revise(self, text="Daha kısa olsun."):
         return self.run_command("revise", "--minutes", "5", "--feedback-text", text)
+
+    def back(self, text="eskiye dön"):
+        self.says(text)
+        return self.run_command("rollback", "--answer", text)
+
+    def updated(self, also=lambda: None):
+        self.finished()
+        self.also = also
+        return self.revise()
+
+    def held(self, *names):
+        return [path.read_text(encoding="utf-8") if (path := self.repo / name).is_file() else None for name in names]
 
     def says(self, text):
         with (self.root / "owner-words" / "proje.md").open("a", encoding="utf-8") as handle:
@@ -139,7 +155,7 @@ class Update(policy.ProjectApprovals):
         rounds, seen = self.rounds, len(self.seen)
         self.run_command("run", "--minutes", "5")
         self.assertEqual((self.state()["last"]["status"], self.rounds, len(self.seen)), ("owner_question", rounds, seen))
-        with self.assertRaisesRegex(ValueError, "kullanıcının yazdıkları arasında yok"):
+        with self.assertRaisesRegex(ValueError, "Önce ona sor"):
             self.run_command("accept", "--answer", "tamam")
         self.assertIn("guncelleme", self.state())
         self.says("tamam, güzel olmuş")
@@ -169,6 +185,7 @@ class Update(policy.ProjectApprovals):
     def test_a_new_side_that_only_a_finished_job_makes_is_refused_after_a_no(self):
         self.finished()
         self.revise()
+        self.comparison = PAIR.replace("<1>", "<2>")
         self.makes = ("bos.txt",)  # Nobody would renew the new side: the job that made it is done.
         self.revise("Olmadı, daha koyu olsun.")
         self.assertIn(f"biten bir işin dosyası: {NEW}", self.said)
@@ -241,13 +258,13 @@ class Update(policy.ProjectApprovals):
         self.revise()
         self.says("eskiye dön")
         note = self.write("notum.md", "benim\n")
-        with self.assertRaisesRegex(ValueError, "kaydedilmemiş değişiklik var.*notum.md"):
+        with self.assertRaisesRegex(ValueError, "hiçbir yerde saklanmayan dosya var: notum.md"):
             self.run_command("rollback", "--answer", "eskiye dön")
         note.unlink()
         updated = self.files()
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "kullanıcının commit'i")
-        with self.assertRaisesRegex(ValueError, "motorun yapmadığı bir commit"):
+        with self.assertRaisesRegex(ValueError, "kullanıcının commit'i.*update-ref -d HEAD"):
             self.run_command("rollback", "--answer", "eskiye dön")
         self.assertEqual(self.files(), updated)
         self.assertIn("guncelleme", self.state())
@@ -267,9 +284,199 @@ class Update(policy.ProjectApprovals):
         self.finished()
         self.revise()
         updated = self.files()
-        with self.assertRaisesRegex(ValueError, "kullanıcının yazdıkları arasında yok"):
+        with self.assertRaisesRegex(ValueError, "Önce ona sor"):
             self.run_command("rollback", "--answer", "eskiye dön")
         self.assertEqual(self.files(), updated)
+
+    def test_an_answer_is_the_whole_last_message_written_after_the_page(self):
+        self.finished()
+        self.says("tamam süper")
+        self.revise()
+        for said, command, answer in ((None, "accept", "tamam süper"), ("sakın eskiye dönme, ama renk olmadı", "rollback", "eskiye dön"),
+                                      ("bu iş tamam değil", "accept", "tamam"), ("bakıyorum", "accept", "a"), ("bakıyorum", "accept", " ")):
+            with self.subTest(said=said):
+                if said:
+                    self.says(said)
+                updated = self.files()
+                with self.assertRaisesRegex(ValueError, "son mesajın tamamı değil"):
+                    self.run_command(command, "--answer", answer)
+                self.assertEqual((self.files(), "guncelleme" in self.state()), (updated, True))
+        self.says("eskiye dön")
+        self.says("yok vazgeçtim, tamam")
+        with self.assertRaisesRegex(ValueError, "vazgeçtim"):
+            self.run_command("rollback", "--answer", "eskiye dön")
+        self.run_command("accept", "--answer", "  yok vazgeçtim, tamam ")
+        self.assertEqual(self.state()["last"]["status"], "ready")
+
+    def test_going_back_never_deletes_what_git_ignored_before_the_update(self):
+        self.write(".gitignore", "veri.db\n")
+        self.write("veri.db", "kullanıcının verisi\n")
+        self.updated(lambda: self.write(".gitignore", "*.log\n"))
+        updated = self.files()
+        with self.assertRaisesRegex(ValueError, "silinecekti: veri.db"):
+            self.back()
+        self.assertEqual(self.files(), updated)
+        (self.repo / "veri.db").rename(self.root / "veri.db")  # As the message says.
+        self.back()
+        self.assertEqual(self.held(".gitignore", "veri.db"), ["veri.db\n", None])
+
+    def test_going_back_never_writes_over_what_no_snapshot_holds(self):
+        self.write("veri.json", "eski\n")
+        self.updated(lambda: self.write(".gitignore", "veri.json\n"))
+        self.write("veri.json", "sonradan girilen\n")
+        with self.assertRaisesRegex(ValueError, "saklanmayan dosya var: veri.json"):
+            self.back()
+        self.assertEqual(self.held("veri.json", ".gitignore"), ["sonradan girilen\n", "veri.json\n"])
+
+    def test_files_an_update_hides_from_git_do_not_stop_going_back(self):
+        self.updated(lambda: (self.write(".gitignore", "uret/\nnode_modules/\n"), self.write("uret/a.txt", "a"), self.write("node_modules/b.js", "b")))
+        self.assertIn("uret/a.txt (eklendi)", self.back())
+        self.assertEqual((self.held("uret/a.txt", ".gitignore"), "guncelleme" in self.state()), (["a", None], False))
+
+    def test_what_cannot_go_back_is_named_before_and_after_and_no_secret_is_kept(self):
+        self.write(".gitignore", "data/\n")
+        secrets = (".env", "prod.env", "credentials.json", "alt/ayarlar.yerel.json", "anahtar.pem")
+        for name in (*secrets, "data/x.db", "data/ayni.db"):
+            self.write(name, "v1\n")
+        shown = self.updated(lambda: [self.write(name, "v2\n") for name in (*secrets, "data/x.db", "data/yeni.db")])
+        mark = self.state()["guncelleme"]
+        for commit in (mark["eski"], mark["yeni"]):
+            self.assertFalse(set(secrets) & project_versions.entries(self.repo, commit).keys())
+        printed = self.back()
+        self.assertIn("her şey değil", printed)
+        for text in (shown, printed):
+            for name in (*secrets, "data/x.db"):
+                self.assertIn(f"{name} (değişti)", text)
+            self.assertIn("data/yeni.db (eklendi)", text)
+            self.assertNotIn("ayni.db", text)
+        self.assertEqual(self.held(".env", "data/x.db"), ["v2\n", "v2\n"])
+
+    def test_a_change_that_belongs_to_no_job_is_named_and_stays_in_the_ref(self):
+        self.write("ayar.txt", "eski\n")
+        shown = self.updated(lambda: (self.write("notum.md", "tur sırasında\n"), self.write("ayar.txt", "elle\n")))
+        printed = self.back()
+        for text in (shown, printed):
+            self.assertIn("ayar.txt, notum.md.", text)
+            self.assertNotIn("urun2.py", text)
+        self.assertEqual(self.held("ayar.txt", "notum.md"), ["eski\n", None])
+        self.assertEqual(self.git("show", printed.split("silinmedi: ")[1].split()[0] + ":notum.md"), "tur sırasında")
+
+    def test_bytes_come_back_whatever_git_thinks_of_line_ends(self):
+        self.write(".gitattributes", "* text=auto\n")
+        for name, data in (("lf.sh", b"a\nb\n"), ("crlf.txt", b"a\r\nb\r\n")):
+            (self.repo / name).write_bytes(data)
+        self.finished()
+        before = self.files()
+        self.also = lambda: [(self.repo / name).write_bytes(b"yeni\n") for name in ("lf.sh", "crlf.txt")]
+        self.revise()
+        self.back()
+        self.assertEqual(self.files(), before)
+
+    def test_a_file_open_elsewhere_is_named_and_the_same_command_goes_on(self):
+        self.write("acik.txt", "eski\n")
+        self.finished()
+        before = self.files()
+        self.also = lambda: (self.write("acik.txt", "yeni\n"), self.write("fazla.txt", "x\n"))
+        self.revise()
+        replace, unlink = project_versions.os.replace, project_versions.Path.unlink
+
+        def held(name):
+            def refuse(real):
+                def act(*args, **options):
+                    if Path(args[-1]).name == name:
+                        raise PermissionError(13, "kullanımda")
+                    return real(*args, **options)
+                return act
+            return refuse
+        with patch.object(project_versions.os, "replace", held("acik.txt")(replace)), \
+                patch.object(project_versions.Path, "unlink", held("fazla.txt")(unlink)), \
+                self.assertRaisesRegex(ValueError, r"yarım kaldı.*fazla.txt \(kullanımda\), acik.txt \(kullanımda\)"):
+            self.back()
+        self.assertEqual(self.held("acik.txt", "fazla.txt", "urun2.py"), ["yeni\n", "x\n", None])
+        for command in (("run", "--minutes", "5"), ("revise", "--feedback-text", "devam"), ("accept", "--answer", "eskiye dön")):
+            with self.assertRaisesRegex(ValueError, "yarım kaldı. Önce onu bitir"):
+                self.run_command(*command)
+        self.says("dosyayı kapattım")  # The decision was already made; it is not asked again.
+        self.run_command("rollback", "--answer", "dosyayı kapattım")
+        self.assertEqual((self.files(), "guncelleme" in self.state()), (before, False))
+
+    def test_a_file_that_did_not_go_back_is_not_called_restored(self):
+        self.updated()
+        with patch.object(project_versions, "put_back"), self.assertRaisesRegex(ValueError, "eşleşmiyor.*urun2.py"):
+            self.back()
+        self.assertTrue(self.state()["guncelleme"]["geri_aliniyor"])
+
+    def test_the_kept_states_survive_gits_own_cleaning(self):
+        self.updated()
+        mark = self.state()["guncelleme"]
+        self.git("-c", "gc.pruneExpire=now", "gc", "--prune=now", "-q")
+        for name in ("eski", "yeni"):
+            self.assertEqual(self.git("cat-file", "-t", mark[name]), "commit")
+
+    def test_a_job_that_was_retired_does_not_come_back_with_the_old_record(self):
+        self.finished()
+        self.write("urun1.py", "elle\n")  # The audit opens again and is left behind; the product was delivered all the same.
+
+        def stop(root, repo, native, deadline):
+            raise KeyboardInterrupt
+        with patch.object(self, "attempt", stop):
+            self.run_command("run", "--minutes", "5")
+        native = goal.load(self.root, self.repo)
+        native["status"] = "abandoned"
+        goal.store(self.root, self.repo, native)
+        self.assertEqual((self.state()["release_version"], len(self.state()["jobs"])), (None, 1))
+        self.revise()
+        self.assertEqual(self.state()["guncelleme"]["durum"]["jobs"], {})
+        self.back()
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+        self.revise("Yeniden.")
+        self.assertEqual(self.state()["last"]["status"], "owner_question", self.state()["last"])
+
+    def test_a_product_that_was_gone_back_to_is_not_owed_again(self):
+        self.updated()
+        self.back()
+        self.run_command("run", "--minutes", "5")
+        self.assertEqual(self.state()["last"]["status"], "ready")
+        self.assertEqual(project.owner_words.round_note(self.root, self.repo), "")
+
+    def test_a_no_takes_the_shown_state_out_of_waiting_at_once(self):
+        self.updated()
+        with patch.object(project, "drive", return_value={"status": "paused", "reason": ""}):
+            self.revise("Olmadı.")
+        self.assertNotIn("yeni", self.state()["guncelleme"])
+        self.says("tamam")
+        with self.assertRaisesRegex(ValueError, "bekleyen bir güncelleme yok"):
+            self.run_command("accept", "--answer", "tamam")
+
+    def test_a_reason_left_from_the_last_update_is_refused(self):
+        self.finished()
+        self.makes, self.comparison = (), "- yok: yalnız iç düzenleme\n"
+        self.revise()
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        self.revise("Başlık kırmızı olsun.")
+        self.assertEqual((self.compiled, self.state()["last"]["status"]), (1, "blocked"))
+        self.assertIn("önceki turdan aynen kalmış", self.said)
+
+    def test_the_page_escapes_every_text_and_says_which_old_side_was_made_now(self):
+        name = "a'&b.dat"
+        (self.repo / name).write_bytes(b"\0")
+        self.write("x.txt", "</pre><script>1</script>")
+        page = project_versions.page(self.repo, [["x.txt", name, "<i>g</i>"]], "", {})
+        for text in ("&lt;/pre&gt;&lt;script&gt;1", "Aç: a&#x27;&amp;b.dat", "&lt;i&gt;g", "Eski (bu turda üretildi)"):
+            self.assertIn(text, page)
+        self.assertNotIn("<script>", page)
+        self.assertNotIn("bu turda", project_versions.page(self.repo, [["x.txt", name, "g"]], "", {"x.txt"}))
+        self.assertIn("&lt;img onerror", project_versions.page(self.repo, [], "<img onerror=x>", {}))
+        self.updated()
+        self.assertIn("Eski (bu turda üretildi)", (self.repo / PAGE).read_text(encoding="utf-8"))
+
+    def test_an_empty_file_is_no_result(self):
+        self.write(OLD, "a")
+        self.write(NEW, "")
+        mark = {"eski": project_versions.now(self.repo), "zaman": 0}
+        self.assertEqual(project_versions.gaps(self.repo, [[OLD, NEW, GIVEN]], mark), [f"yeni taraf yok veya boş: {NEW}"])
 
     def test_an_update_with_nothing_to_show_says_why_and_still_asks(self):
         self.finished()
@@ -317,7 +524,7 @@ class Update(policy.ProjectApprovals):
     def test_a_picture_is_shown_as_a_picture_and_an_unreadable_result_as_a_link(self):
         for name, data in (("a b.png", b"\x89PNG"), ("ses.bin", b"\0\1"), ("sayfa.html", b"<b>x</b>")):
             (self.repo / name).write_bytes(data)
-        page = project_versions.page(self.repo, [["a b.png", "ses.bin", "g"], ["sayfa.html", "ses.bin", "h"]], "")
+        page = project_versions.page(self.repo, [["a b.png", "ses.bin", "g"], ["sayfa.html", "ses.bin", "h"]], "", {"a b.png", "sayfa.html"})
         self.assertIn('<img src="../../a%20b.png" alt="Eski">', page)
         self.assertIn('<a href="../../ses.bin">Aç: ses.bin</a>', page)
         self.assertNotIn("<b>x</b>", page)

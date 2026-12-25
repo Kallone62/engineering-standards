@@ -60,7 +60,7 @@ Bu tur bitmiş ürünün güncellemesidir. Sonunda kullanıcı ürünün üretti
 - `<eski sonucun dosyası>` | `<yeni sonucun dosyası>` | <ikisinin de üretildiği aynı girdi>
 ```
 
-Ürün ekransa sonuç aynı ekranın görüntüsü, otomasyonsa iki sürümün aynı girdiyle ürettiği çıktıdır. Yeni sonucu bu turda çalışacak bir iş üretir; eskisi zaten duran bir dosya olabilir (ör. önceki ekran görüntüsü), yoksa aynı iş onu da üretir. Üretilecek dosyalar işin Yazar listesinde dursun, ekran işinin kendi görüntüleri zaten onundur. Duran eski dosyanın üstüne yazılmaz. Nasıl üretileceğini işi yapan seçer; eski sürümün commit'ini ve girdiyi iş dosyasında ona söyle. Bölüm önceki güncellemeden kaldıysa yenile. Sonucu gösterilemeyen güncellemede (ör. yalnız iç düzenleme) satırların yerine `- yok: <neden>` yaz; kullanıcıya yine sorulur.
+Ürün ekransa sonuç aynı ekranın görüntüsü, otomasyonsa iki sürümün aynı girdiyle ürettiği çıktıdır. Yeni sonucu bu turda çalışacak bir iş üretir; eskisi zaten duran bir dosya olabilir (ör. önceki ekran görüntüsü), yoksa aynı iş onu da üretir. Üretilecek dosyalar işin Yazar listesinde dursun, ekran işinin kendi görüntüleri zaten onundur. Duran eski dosyanın üstüne yazılmaz. Nasıl üretileceğini işi yapan seçer; eski sürümün commit'ini ve girdiyi iş dosyasında ona söyle. Önceki turdan kalan bölüm geçmez, bu tur için yeniden yaz. Sonucu gösterilemeyen güncellemede (ör. yalnız iç düzenleme) satırların yerine `- yok: <neden>` yaz; kullanıcıya yine sorulur.
 
 """
 

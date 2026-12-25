@@ -166,13 +166,31 @@ def fully_approved(message):
     return plain(message).strip(" .…!,\"'“”„‘’«»") in map(plain, FULL_APPROVAL)
 
 
-def close_round(root, repo, answer):
-    """Only the owner's own words, written after the product was finished, close the round."""
+def answered(root, repo, version):
+    """The owner chose to keep this version, so nobody owes them its telling."""
+    path = round_path(root, repo)
+    if path is not None and path.is_file():
+        _storage.save(path, {**json.loads(path.read_text(encoding="utf-8")), "surum": version})
+
+
+def close_round(root, repo, answer, whole=False):
+    """Only the owner's own words, written after the product was finished, close the round.
+
+    An answer that decides something is the whole of their last message; a part of it may say the opposite."""
     path = round_path(root, repo)
     if path is None or not path.is_file():
         raise ValueError("Anlatılmayı bekleyen biten ürün yok")
     row = json.loads(path.read_text(encoding="utf-8"))
     words = words_path(root, "claude", {"cwd": str(repo)})
+    if whole:
+        wrote = messages(words, row["basla"])
+        last = typed(wrote[-1][1]) if wrote else ""
+        if not last or plain(without_secrets(answer)) != plain(last):
+            raise ValueError("Bu söz, karşılaştırma gösterildikten sonra kullanıcının yazdığı son mesajın tamamı değil. "
+                             + (f"Son mesajı: {json.dumps(last[:200], ensure_ascii=False)}. Kararını açıkça söylemiyorsa yeniden sor."
+                                if last else "Önce ona sor."))
+        _storage.save(path, {**row, "cevap": last})
+        return
     said = typed(words.read_bytes()[row["basla"]:].decode("utf-8"), ("## ", ">", "<!--")) if words.is_file() else ""
     answer = " ".join(without_secrets(answer).split())
     if not answer or answer not in said:

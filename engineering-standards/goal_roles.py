@@ -19,7 +19,7 @@ PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER, WORDS_REVIE
 # surum_farki only of the job that makes the comparison of an update.
 QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
-    ("surum_farki", (REVIEWER,), "Karşılaştırma, kullanıcının farkı kendi gözüyle görebileceği aynı girdinin eski ve yeni sonucunu gösteriyor mu?"),
+    ("surum_farki", (REVIEWER,), "Karşılaştırma, kullanıcının farkı kendi gözüyle görebileceği aynı girdinin eski ve yeni sonucunu gösteriyor mu, eski sonuç gerçekten güncellemeden önceki sürüm çalıştırılarak mı üretildi?"),
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
     ("tepki_listede", (PLANNER,), "Bu turda gelen geri bildirimlerdeki her yeni söz, ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?"),
     ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),

@@ -25,7 +25,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
-from project_versions import accept, open_update, roll_back, summary
+from project_versions import accept, open_update, refuse_half_way, roll_back, summary
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
@@ -103,7 +103,7 @@ def parser():
     for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
                           ("rollback", "Kullanıcı eskiye dönmeyi istedi: güncellemenin tamamını geri al")):
         commands.add_parser(name, help=meaning).add_argument(
-            "--answer", required=True, help="Kullanıcının karşılaştırmadan sonra yazdığı söz, aynen")
+            "--answer", required=True, help="Kullanıcının karşılaştırmadan sonra yazdığı son mesajın tamamı, aynen")
     understand = commands.add_parser("understand", help="Kurulumdan önce kullanıcıyı anlama adımları: "
                                                         "geri anlatım ve onay, tahmin sınavı, örnek")
     moves = understand.add_subparsers(dest="move", required=True)
@@ -150,7 +150,7 @@ def execute(root, repo, args, started):
                 accept(root, repo, state, args.answer, store)
                 print("Kullanıcı güncellemeyi onayladı.\n" + ready_summary(repo, load(root, repo)))
                 return 0
-            print(f"Ürün güncellemeden önceki hâline döndü. Geri alınan hâl silinmedi: {roll_back(root, repo, state, args.answer, store)}")
+            print(roll_back(root, repo, state, args.answer, store))
         return check_command(repo, True, load(root, repo))
     if args.action == "understand":
         if args.move == "begin":
@@ -189,6 +189,7 @@ def execute(root, repo, args, started):
                              + sync.get("reason", "Makbuz eksik"))
     with goal.lock(root, repo):
         state = load(root, repo)
+        refuse_half_way(state)
         restore_publish(root, repo, state)
         if args.orchestrator or args.harness or not state["harness"]:
             state["orchestrator"] = None if args.harness else args.orchestrator or ORCHESTRATORS[0]
@@ -247,8 +248,8 @@ def execute(root, repo, args, started):
                                  "--no-research ile çalıştır.")
             rows = decision_rows(repo, verify=False)
             check_feedback(repo, rows, args.feedback or [])
-            open_update(repo, state)
             retire_parked_jobs(root, repo, state)
+            open_update(repo, state)  # After the jobs are retired: what is kept must not name a goal that is gone.
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             refuse_missing(repo, state)
             if not deciding(state):  # An open turn remembers every text itself.
