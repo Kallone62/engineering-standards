@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" role="img" aria-labelledby="t d" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="t">Bağlam ve üç soru</title>
+  <desc id="d">Model yalnız bağlamdaki metni görür. Bağlama neyin gireceğini üç soru belirler: bilebilir mi, bulabilir mi, görebilir mi.</desc>
+  <style>
+    .box { fill: #ffffff; stroke: #1f2933; stroke-width: 2; }
+    .soft { fill: #f3f5f7; stroke: #1f2933; stroke-width: 2; }
+    .head { font-size: 13px; letter-spacing: .08em; fill: #5b6672; }
+    .name { font-size: 20px; font-weight: 600; fill: #1f2933; }
+    .q { font-size: 17px; font-weight: 600; fill: #1f2933; }
+    .note { font-size: 14px; fill: #5b6672; }
+    .line { stroke: #1f2933; stroke-width: 2; fill: none; }
+    .tip { fill: #1f2933; }
+    @media (prefers-color-scheme: dark) {
+      .box { fill: #161b22; stroke: #d0d7de; }
+      .soft { fill: #21262d; stroke: #d0d7de; }
+      .head, .note { fill: #9aa4af; }
+      .name, .q { fill: #e6edf3; }
+      .line { stroke: #d0d7de; }
+      .tip { fill: #d0d7de; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path class="tip" d="M0 0 L10 5 L0 10 z"/>
+    </marker>
+  </defs>
+
+  <!-- model -->
+  <text class="head" x="100" y="150" text-anchor="middle">MODEL</text>
+  <rect class="box" x="30" y="162" width="140" height="96" rx="8"/>
+  <text class="name" x="100" y="207" text-anchor="middle">LLM</text>
+  <text class="note" x="100" y="230" text-anchor="middle">yalnız metni görür</text>
+
+  <!-- context -->
+  <text class="head" x="345" y="150" text-anchor="middle">BAĞLAM</text>
+  <rect class="soft" x="245" y="162" width="200" height="96" rx="8"/>
+  <text class="name" x="345" y="207" text-anchor="middle">Metin</text>
+  <text class="note" x="345" y="230" text-anchor="middle">modelin önündeki her şey</text>
+
+  <!-- context to model -->
+  <path class="line" d="M245 210 L176 210" marker-end="url(#a)"/>
+
+  <!-- three questions -->
+  <text class="head" x="690" y="34" text-anchor="middle">ÜÇ SORU</text>
+
+  <rect class="box" x="530" y="46" width="320" height="100" rx="8"/>
+  <text class="q" x="550" y="82">Bilebilir mi?</text>
+  <text class="note" x="550" y="106">Bilmesi gerekeni biz yazarız:</text>
+  <text class="note" x="550" y="126">ne istendiği, neden, sınırlar.</text>
+
+  <rect class="box" x="530" y="160" width="320" height="100" rx="8"/>
+  <text class="q" x="550" y="196">Bulabilir mi?</text>
+  <text class="note" x="550" y="220">Kendisi bulacaksa aracını ve</text>
+  <text class="note" x="550" y="240">yolunu veririz; bulduğu metne döner.</text>
+
+  <rect class="box" x="530" y="274" width="320" height="100" rx="8"/>
+  <text class="q" x="550" y="310">Görebilir mi?</text>
+  <text class="note" x="550" y="334">Sonucu kendi gözüyle görür:</text>
+  <text class="note" x="550" y="354">çalıştırır, bakar; gördüğü metne döner.</text>
+
+  <!-- arrows between the questions and the context -->
+  <path class="line" d="M530 96 L451 178" marker-end="url(#a)"/>
+  <path class="line" d="M530 210 L451 210" marker-start="url(#a)" marker-end="url(#a)"/>
+  <path class="line" d="M530 324 L451 242" marker-start="url(#a)" marker-end="url(#a)"/>
+
+  <text class="note" x="430" y="404" text-anchor="middle">Ajana bir iş yaptırmak, bu metne neyin girip neyin girmeyeceğine karar vermektir.</text>
+</svg>

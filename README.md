@@ -16,6 +16,18 @@ Sistemin aynı kodu daha yavaş yazması veya biraz daha az performanslı kod ü
 
 Her projede kabul koşullarını koruyarak kaliteyi artırmak, hem geliştirme hem işletim maliyetini ve zamanını azaltmak hedeflenir. Bu depo genel kullanım için otonom mühendislik altyapısını dağıtır; bu altyapının kendi Ar-Ge ve sürüm kabulüne özgü kurallar dağıtım kapsamı dışındadır.
 
+## Temel fikir
+
+![Bağlam ve üç soru: model yalnız bağlamdaki metni görür; bağlama neyin gireceğini bilebilir mi, bulabilir mi, görebilir mi soruları belirler](docs/baglam-ve-uc-soru.svg)
+
+Model yalnız önündeki metni görür. Bir ajana iş yaptırırken o metne neyin gireceğini üç soruyla belirliyorum:
+
+- **Bilebilir mi?** Bilmesi gerekeni ben yazarım: ne istediğimi, nedenini ve sınırları.
+- **Bulabilir mi?** Kendisi bulacaksa aracını ve yolunu veririm; bulduğu metne döner.
+- **Görebilir mi?** Sonucu kendi gözüyle görür: çalıştırır, bakar; gördüğü metne döner.
+
+Ajana bir iş yaptırmak, bu metne neyin girip neyin girmeyeceğine karar vermektir. Her ajan yalnız kendi işine gerekeni görür.
+
 ## İlkeler
 
 - [AI mühendislik ilkeleri](docs/ai-muhendislik-ilkeleri.md)
