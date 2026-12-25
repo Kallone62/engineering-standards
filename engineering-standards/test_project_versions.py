@@ -397,7 +397,7 @@ class Update(policy.ProjectApprovals):
             with self.assertRaisesRegex(ValueError, "yarım kaldı. Önce onu bitir"):
                 self.run_command(*command)
         self.says("dosyayı kapattım")  # The decision was already made; it is not asked again.
-        self.run_command("rollback", "--answer", "dosyayı kapattım")
+        self.run_command("rollback", "--answer", "eskiye dön")
         self.assertEqual((self.files(), "guncelleme" in self.state()), (before, False))
 
     def test_a_file_that_did_not_go_back_is_not_called_restored(self):
