@@ -30,6 +30,7 @@ QUESTIONS = (
     ("yalniz_etkilenen", (PLANNER,), "Bu plan değişikliği yalnız gerçekten etkilenen işlere mi dokunuyor?"),
     ("kaynak_ulasti", (PLAN_REVIEWER,), "Plandaki kaynak seçimleri gerçekten açılıp okunmuş çözümlere dayanıyor ve alınan parça işi yapana ulaşıyor mu?"),
     ("tepki_listede", (PLANNER,), "Bu turda gelen geri bildirimlerdeki her yeni söz, ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?"),
+    ("plan_amaca_gider", (ORCHESTRATOR,), "Bu kayıt, kalan planın hâlâ kullanıcının amacına giden en iyi yol olduğunu gösteriyor mu?"),
     ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),
     ("sozler_karsilandi", (WORKER,), "Kullanıcının bu işe düşen sözlerinden karşılayamadıklarının hepsi kaydında yazıyor mu?"),
     ("ekran_son_haliyle", (REVIEWER,), "Ekran, kullanıcının onu kullanacağı cihazlarda son haliyle görülüp onun sözleriyle karşılaştırıldı mı?"),
@@ -42,8 +43,8 @@ QUESTIONS = (
     ("soz_ayri", (WORDS_REVIEWER,), "Karar belgelerinde kullanıcının kendi söylediği ile ajanın onun yerine tamamladığı ayırt edilebiliyor mu?"),
 )
 # Which of them fit only some of the work; whoever builds a prompt leaves out the ones that do not.
-MAP_QUESTION, SOURCE_QUESTION, REACTION_QUESTION, CHANGE_QUESTION, SCREEN_QUESTION, PRODUCT_QUESTION = (
-    "harita_yeter", "kaynak_ulasti", "tepki_listede", "yalniz_etkilenen", "ekran_son_haliyle", "karara_uymayan")
+MAP_QUESTION, SOURCE_QUESTION, REACTION_QUESTION, CHANGE_QUESTION, SCREEN_QUESTION, PRODUCT_QUESTION, DIRECTION_QUESTION = (
+    "harita_yeter", "kaynak_ulasti", "tepki_listede", "yalniz_etkilenen", "ekran_son_haliyle", "karara_uymayan", "plan_amaca_gider")
 LOOK = "Bitirmeden şu sorulara cevap ver; cevabın gösterdiği eksiği düzelt, düzeltemediğini {} yaz:"
 JUDGE = (REVIEWER_ONLY + " hükmünü vermeden şu sorulara da cevap ver. Cevabın bir kusur gösteriyorsa ve kusur ret eşiğini geçiyorsa onu "
          "bulgu olarak yaz, geçmiyorsa findings alanına not et:")

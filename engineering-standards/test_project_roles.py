@@ -106,7 +106,9 @@ class RoleQuestions(unittest.TestCase):
         self.carries(reviewer, goal_roles.PLAN_REVIEWER)
         self.assertTrue(reviewer.startswith(goal_roles.REVIEWER_ONLY))
         for told in (project_orchestrator.SYSTEM, project_orchestrator.UNREVIEWED_SYSTEM):
-            self.carries(told, goal_roles.ORCHESTRATOR)
+            self.assertEqual(self.told(told), set())  # The direction of the plan is no question of every wake-up.
+        for reviewed in (True, False):
+            self.carries(project_orchestrator.instructions(reviewed, direction=True), goal_roles.ORCHESTRATOR)
         self.assertNotIn("harita_yeter", goal_roles.asked(goal_roles.PLANNER, ("harita_yeter",)))
 
     def told(self, text):
@@ -307,6 +309,25 @@ class Orchestrated(test_project.ProjectRun):
         state["uyanis"] = {"is": PRODUCT, "sorular": []}
         project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9000)
         self.assertEqual(self.wake.call_args.args[3], 600)
+
+    def test_every_third_answered_wake_up_is_asked_whether_the_plan_still_leads_there(self):
+        self.install_plan()
+        rows, state = queue_rows(self.repo)[0], load(self.root, self.repo)
+        question, good = goal_roles.asked(goal_roles.ORCHESTRATOR)["plan_amaca_gider"], {"plan": "surdur", "siradaki": [], "neden": "x"}
+        silent = ValueError("yanıt yok")
+        for number, (answer, asked) in enumerate((
+                (good, False), (silent, False), (good, False),  # The one without an answer does not count.
+                (KeyboardInterrupt(), True), (silent, True), (good, True),  # The question waits until it is answered.
+                (good, False), (good, False), (good, True), (good, False))):
+            state = json.loads(json.dumps({**state, "uyanis": {"is": PRODUCT, "sorular": []}}))  # As the next run reads it.
+            self.wake.side_effect = [answer]
+            with self.subTest(number):
+                if isinstance(answer, KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt):
+                        project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9)
+                else:
+                    project_orchestrator.consult(self.repo, rows, state, ("claude", "opus"), "x", goal.time.monotonic() + 9)
+                self.assertEqual(question in self.wake.call_args.kwargs["system"], asked)
 
     def test_wake_up_may_read_the_project_but_not_write_run_or_browse(self):
         self.doCleanups()  # Use the real call instead of the shared stand-in.

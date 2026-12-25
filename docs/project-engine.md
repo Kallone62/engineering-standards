@@ -239,7 +239,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 | Rol | Soruyu nerede görür | Cevabı nereye gider |
 |---|---|---|
 | Planlayan orkestratör | Kurulum ve yeniden planlama yönergesinin sonunda; harita sorusu yalnız araştırma açıkken, tepki sorusu yalnız kullanıcının geri bildiriminde, değişikliğin yalnız etkilenen işlere dokunup dokunmadığı yalnız revizyonda | Hayır dediği yeri planda düzeltir, tepki turunda karar belgesindeki eksiği tamamlar; haritayı düzeltmez, hayırsa neyin eksik kaldığı PLAN.md içinde düz cümle |
-| Kısa uyanan orkestratör | Yönergesinin sonunda; şimdilik sorusu yok | Kararının nedeni |
+| Kısa uyanan orkestratör | Yönergesinin sonunda; kalan planın hâlâ amaca giden en iyi yol olup olmadığı yalnız cevaplanan her üçüncü uyanışta (`project_orchestrator.py` içindeki `DIRECTION_EVERY`) | Kararının nedeni; yanıtsız kalan uyanış sayılmaz, soru sonrakinde yine sorulur |
 | Araştırmacı | Yönergesinin sonunda | Oturumun notu; motor onu haritayla birlikte saklar ve planlayana veri olarak gösterir |
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
