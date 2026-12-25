@@ -98,7 +98,7 @@ class OwnerWords(unittest.TestCase):
                            ("AKIAIOSFODNN7EXAMPLE", "[gizli]"), (f"xoxb-1234-{value}", "[gizli]"), (f"Bearer {value}", "Bearer [gizli]"),
                            (f"Authorization: Bearer ab+/{value}==", "Authorization: Bearer [gizli]"),
                            (f"Bearer {value}+/zz=", "Bearer [gizli]"),
-                           ("Bearer abc+def/ghi==JKLmnop123", "Bearer [gizli]"), ("bearer dGhpcyBpcyBh+HRva2Vu/123==", "bearer [gizli]"),
+                           ("Bearer abc+def/ghi==JKLmnop123", "Bearer [gizli]"), ("Bearer abc+def/123=", "Bearer [gizli]"), ("bearer dGhpcyBpcyBh+HRva2Vu/123==", "bearer [gizli]"),
                            ("Bearer dGhpcyBpcyBh/HRva2Vu123", "Bearer [gizli]"), ("Bearer 0123abcd4567ef89", "Bearer [gizli]"),
                            ("ŞİFRE: Gizli123", "ŞİFRE: [gizli]"), ("sifre:Gizli123", "sifre:[gizli]"), ("password=Gizli123", "password=[gizli]"),
                            ("parola: Gizli123", "parola: [gizli]"), ("postgres://ali:Gizli123@db.example:5432/x", "postgres://[gizli]@db.example:5432/x"),
@@ -125,7 +125,7 @@ class OwnerWords(unittest.TestCase):
                     self.assertEqual(owner_words.without_secrets(f"{word} {token} olsun"), f"{word} [gizli] olsun")
 
     def test_ordinary_text_is_not_masked(self):
-        for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer token gönder", "Bearer auth", "Bearer abcdefghijk",
+        for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer token gönder", "Bearer auth", "Bearer abcdefghijk", "Bearer abc+def/12=",
                      "Bearer src/lib/auth2/very/long/path/to/the/token/reader", "bearer src/lib/auth/token_reader_v2.py",
                      "C:/Users/ali/proje/dosya.py", "commit " + "0123abcd" * 5, "550e8400-e29b-41d4-a716-446655440000",
                      '{"url":"http://host:80","mail":"ali@ornek.com"}', "http://example.com:8080?to=ali@ornek.com",
