@@ -27,14 +27,14 @@ import plan_files
 from project_escalation import AGENTS, EQUALS, note_limit
 from project_inputs import existing_files, researching, template
 from project_plan import MAP, SOURCES, StaleDecisions, decision_rows, path_in, sha_file
-from review_session import AGY_MODEL, RESEARCH_ORDER
+from review_session import AGY_RESEARCH_MODEL, RESEARCH_ORDER
 
 # Claude and Antigravity are held to the engine's commands. Codex cannot be: its shell has an open network and reads this
 # computer. The user accepted that for the time Claude is full (2026-12-24) and then said that any tool may do the research
 # (2026-12-24), so it also follows one that fails; its writes, its result and the map are still held to the same checks.
 NAME = "sonnet"
 HARNESS = AGENTS[NAME][0]
-LANES = {HARNESS: AGENTS[NAME], "codex": AGENTS[EQUALS[NAME]], "antigravity": ("antigravity", AGY_MODEL)}
+LANES = {HARNESS: AGENTS[NAME], "codex": AGENTS[EQUALS[NAME]], "antigravity": ("antigravity", AGY_RESEARCH_MODEL)}
 PLACE = {HARNESS: "Claude'da", "codex": "Codex'te", "antigravity": "Antigravity'de"}
 CODEX_RULE = ("Kabukta yalnız yukarıdaki indirme komutunu ve kendi klasöründeki dosyaları okuyan komutları çalıştır; ağa "
               "başka bir komutla çıkma, bu klasörün dışındaki hiçbir dosyayı okuma.")
