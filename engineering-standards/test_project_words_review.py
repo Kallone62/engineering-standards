@@ -495,7 +495,7 @@ class PlanningTurn(policy.ProjectApprovals):
     def two_raw_files(self):
         self.assertEqual(self.start(), "ready")
         for number in "ab":
-            self.assertEqual(self.reacted("revise", "--feedback-text", number + " sözü.", text=number), "ready")
+            self.assertEqual(self.reacted("revise", "--feedback-text", number + " sözü.", text=number + "\n"), "ready")
         return self.raw(1), self.raw(2)
 
     def test_several_raw_files_the_owner_changed_are_given_back_together(self):
@@ -546,7 +546,12 @@ class PlanningTurn(policy.ProjectApprovals):
         self.assertNotIn("changed_outside_turn", self.evidence[-1])
         for path, ends in ((first, b"\r"), (second, b"\n")):
             path.write_bytes(path.read_bytes().replace(b"\r\n", ends))
-        self.assertEqual(self.reacted("revise", "--feedback-text", "d sözü.", text="d"), "ready")
+
+        def rewrite_archive():
+            for path in (self.repo / project_inputs.ARCHIVE).iterdir():
+                path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+        self.assertEqual(self.reacted("revise", "--feedback-text", "d sözü.", text="d", after=rewrite_archive), "ready")
+        self.assertEqual(self.times(), ["tur başında"])
         first.write_bytes(first.read_bytes() + b"ek")
         with self.assertRaisesRegex(ValueError, "tur dışında değişmiş"):
             self.reacted()
