@@ -17,7 +17,7 @@ from hook_runtime import verify_runtime_module
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
                "project_angles", "project_angle_review", "project_words_review",
-               "project_loop_git", "project_loop_outside", "project_loop_guard", "project_loop_audit", "project_loop_work", "project_loops"):
+               "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
@@ -101,8 +101,7 @@ def parser():
                                             "denetim; bulgu kalmayınca kendiliğinden biter. Kesilirse aynı komut sürdürür; --close olduğu yerde kapatır")
     loop.add_argument("profile", metavar="profil", nargs="?", help="loop-profiles.json içindeki ad: guvenlik, temiz-kod")
     loop.add_argument("--minutes", type=int, help="Döngüyü başlatırken ve sürdürürken gerekli")
-    loop.add_argument("--close", action="store_true", help="Açık döngüyü kapat; hiçbir şeyi geri alma, commit etme, silme")
-    loop.add_argument("--confirm-idle", action="store_true")
+    loop.add_argument("--close", action="store_true", help="Açık döngüyü kapat; tutan düzeltmeler kalır, kopya silinir")
     loop.set_defaults(at=None)
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
@@ -129,9 +128,9 @@ def parser():
 
 def run_loop(root, repo, state, args, started):
     if args.close:
-        print(project_loops.summary(state, project_loops.close(root, repo, state, args.confirm_idle)))
+        print(project_loops.summary(state, project_loops.close(root, repo, state)))
         return 0
-    status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60, args.confirm_idle)
+    status, reason, ended = project_loops.start(root, repo, state, args.profile, started + args.minutes * 60)
     print(json.dumps({"status": status, "reason": reason}, ensure_ascii=True))
     if ended is None:
         return 0 if status == "paused" else CHECK_ERROR

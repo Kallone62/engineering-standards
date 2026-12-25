@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 
 FILES_ENV = "ENGINEERING_GOAL_FILES"
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch")
@@ -26,18 +25,11 @@ def targets(payload):
 
 
 def private(name):
-    """Files with secrets; a finishing loop never touches one, whatever Git thinks of it."""
+    """Files with secrets; a finishing loop never brings one into the product."""
     last = Path(name).name.casefold()
     if last in (".env.example", ".env.sample", ".env.template"):  # They show which secrets are needed, and hold none.
         return False
     return last.startswith(".env") or last == "ayarlar.yerel.json"
-
-
-def known_to_git(repo, name):
-    """Whether Git holds this very file, or would hold it. Ignored files, Git's own and other spellings of a name are not."""
-    done = subprocess.run(["git", "-C", str(repo), "-c", "core.fsmonitor=false", "--literal-pathspecs", "ls-files", "--cached", "--others",
-                           "--exclude-standard", "-z", "--", name], stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    return done.returncode == 0 and name in done.stdout.decode("utf-8", "replace").split("\0")
 
 
 def denied(reason):
@@ -58,15 +50,10 @@ def decide(event, payload, repo):
             continue  # The tool's own permissions decide about files outside the project.
         relative = path.relative_to(Path(repo).resolve())
         own = key(str(relative))
-        if plan.get("butun_urun"):  # A finishing loop works on the whole product, but never on the project's records.
+        if plan.get("butun_urun"):  # A finishing loop works on the whole copy of the product, but never on the project's records.
             if own in others:
                 return denied(f"{relative.as_posix()} projenin kaydıdır, ürünün parçası değil. Değiştirme; gerekiyorsa nedenini "
                               "kendi kaydına yaz.")
-            inside = any(part.casefold() == ".git" for part in relative.parts)
-            mine_now = own in mine or relative.parts[0].startswith(".engineering") or not path.exists()
-            if inside or private(own) or not (mine_now or known_to_git(repo, relative.as_posix())):
-                return denied(f"{relative.as_posix()} gizli ya da git'in geri getiremeyeceği bir dosya. Değiştirme. Bulgu bunu "
-                              "gerektiriyorsa neyin neden değişmesi gerektiğini kendi kaydına yaz; kullanıcıya motor sorar.")
             continue
         if own in mine or relative.parts[0].startswith(".engineering") or not (own in others or path.exists()):
             continue

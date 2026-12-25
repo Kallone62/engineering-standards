@@ -316,33 +316,44 @@ Son denetim, gerekçeli kapsam dışı kararlar hariç kayıtlı her karar dosya
 ```powershell
 python "$engine/project.py" loop guvenlik --minutes 240
 python "$engine/project.py" loop temiz-kod --minutes 240
+python "$engine/project.py" loop --close
 ```
 
-1. Bir ajan ürüne bakıp o ürüne özel soruları çıkarır; bunlar profilin sabit sorularına eklenir. Her soru, yalnız okuyan ayrı bir denetime gider.
-2. Bulguların hepsi tek işçiye verilir. İşçi var olan iş oturumunun sınırlarıyla çalışır; projenin kayıtlarına, karar belgelerine ve iş dosyalarına yazamaz. Her turunda onaylı kontroller ve ekran işi olan üründe görüntü denetimi yeniden koşar.
-3. Gidermek görünüşü ya da davranışı değiştirecekse işçi yapmaz: soru, projenin soru kaydına hiçbir işi bekletmeyen bir soru olarak yazılır ve döngü sürer. Kullanıcı yapılmasını isterse `revise --feedback-text` ile yazar.
-4. Denetimler yeniden bakar. Düzeltilecek bulgu kalmayınca döngü biter ve bulunanı, düzeltileni, sorulanı ve düzeltilemeyeni söyler. Aynı bulgu üç denetimde çıkarsa döngü durur.
+1. Motor ürünün son commit'inden, ürün klasörünün dışında ayrı bir kopya kurar. Kopyada yalnız git'in izlediği dosyalar vardır: `.env`, veritabanı, yok sayılan hiçbir şey yoktur; ürüne geri gönderecek bağlantısı da yoktur. Herkes bu kopyada çalışır.
+2. Bir ajan kopyaya bakıp o ürüne özel soruları çıkarır; bunlar profilin sabit sorularına eklenir. Her soru, yalnız okuyan ayrı bir denetime gider.
+3. Bulguların hepsi tek işçiye verilir. İşçi kopyada düzeltir. Kontroller tutmazsa iki kez daha dener.
+4. Tutan düzeltmeyi motor ürüne tek commit olarak aktarır. Tutmayan düzeltme ürünün geçmişine hiç girmez; kopya atılır ve yenisi kurulur. Birden çok bulgu birlikte denendiyse sonra tek tek denenir, yalnız ürünü bozan bulgu geride kalır.
+5. Gidermek görünüşü ya da davranışı değiştirecekse işçi yapmaz: soru, projenin soru kaydına hiçbir işi bekletmeyen bir soru olarak yazılır ve döngü sürer. Kullanıcı yapılmasını isterse `revise --feedback-text` ile yazar.
+6. Denetimler yeniden bakar. Düzeltilecek bulgu kalmayınca döngü biter ve bulunanı, düzeltileni, sorulanı ve düzeltilemeyeni söyler. Aynı bulgu üç denetimde çıkarsa döngü durur.
 
-- Döngü yalnız `run` ile bitmiş, commit edilmiş ve kontrollerinden geçen üründe başlar. Başlangıçtaki commit kaydedilir. Bir döngü açıkken başka döngü, `run`, `init` ve `revise` başlamaz.
-- Döngü bir engele takılırsa ya da vazgeçersen `project.py loop --close` onu olduğu yerde kapatır. Tutan düzeltmeler kalır. Yarım kalan deneme çalışma ağacında durur: motor onu geri almaz, commit etmez, silmez; hangi dosyalar olduğunu söyler. Özet, bakılamayan soruları da yazar. Sonra `run`, `revise` ya da yeni döngü açılabilir; yeni döngü için çalışma ağacı yine temiz olmalı. Kesilen bir işçi oturumu varsa `--confirm-idle` gerekir. Komutu yalnız kullanıcı çağırır; işçi oturumunda reddedilir.
-- Kontroller bozulursa işçi iki kez düzeltmeyi dener. Olmazsa o düzeltme `git revert` ile geri alınır; birden çok bulgu birlikte denendiyse bulgular tek tek yeniden denenir ve yalnız ürünü bozan bulgu geride kalır. Bağımsız incelemede takılan ya da projenin kayıtlarını değiştiren düzeltme de böyle geri alınır.
-- Motor yalnız kendi commit'lerini geri alır; kimliklerini durum kaydında tutar, commit iletisine güvenmez. Geçmişten hiçbir şey silinmez. Döngü durduktan sonra değişen dosya varsa sürmez ve adını söyler; yarım kalan dosyayı eski hâline getirirsen ya da commit edersen sürer. Bir düzeltme oturumu çalışırken aynı klasöre yazma: motor o andaki değişikliği işçininkinden ayıramaz, düzeltme tutmazsa klasörden kaldırır. Özet, geri alınan dosyaların adını ve hâllerinin durduğu commit'i yazar.
-- Git'in tutmadığını motor geri getiremez. Bu yüzden işçinin dosya araçları `.git` içine, `.env*` dosyalarına ve git'in yok saydığı var olan dosyalara yazamaz; bulgu bunu gerektiriyorsa kullanıcıya soru olur. Kabuk bu korumayı aşabildiği için motor yok sayılan dosyaları ve git ayarlarını her düzeltmeden önce ve sonra karşılaştırır. Değişen varsa düzeltme kabul edilmez ve özet dosyaları "Geri getiremediğim" başlığında söyler. Yok sayılan bir `.env` kabukla değişirse de böyle olur: düzeltme kabul edilmez, dosya "Geri getiremediğim" altında yazar. Dosyayı aynen geri koyup sürdürürsen kayıp sayılmaz. Araçların kendiliğinden yeniden yazdığı klasörler (`__pycache__`, `node_modules`, `dist`, `build` gibi; `project_loop_outside.py` içindeki `REMADE`), `.log` dosyasının sonuna eklenen satırlar ve yeni açılan yok sayılan dosyalar sayılmaz. Döngü açılırken kontrollerin kendiliğinden yazdığı yok sayılan dosyalar da sayılmaz: **bu dosyalardaki kayıp fark edilmez**, adları açılışta uyarı olarak yazar. 16 MB'tan büyük ya da başka programın kilitlediği dosyada boyuta ve saate bakılır.
-- Motor şu durumlarda, geri alınacak deneme için bile, commit atmadan ve hiçbir dosyaya dokunmadan durur; düzelmeden sürmez. İletideki yeri eski hâline getirip aynı komutu ver ya da `--close` ile kapat.
-  - Yok sayılan bir yol git'e girecek duruma geldi (örneğin `.gitignore` satırı silindi). Dosya sistemi harf farkına bakmıyorsa bu denetim de bakmaz.
-  - Yok sayılan bir dosya yerinde değil; başka yerde bulunursa yeri de yazar.
-  - Commit'e girecek bir dosyanın içeriği yok sayılan bir dosyanınkiyle aynı (kopya). İçerik git'te zaten varsa sayılmaz.
-  - Git'in ayarı ya da kancası değişti; `core.hooksPath` ürünün içini gösteriyorsa (Husky gibi) oradaki dosyalar da kancadır. `branch.*` ve `remote.*` ayarları ile git'in kendi yazdığı dosyalar sayılmaz. İleti değişen ayarın adını yazar, değerini yazmaz.
-  - Commit'e girecekler arasında gizli dosya var (`.env.example`, `.env.sample` ve `.env.template` gizli sayılmaz), motorun atmadığı bir commit atıldı ya da projenin geçmişi değişti.
-- **Yakalanmayan:** yok sayılan verinin içeriği değiştirilmiş kopyası, özeti alınmayan 16 MB üstü dosyanın kopyası, `REMADE` klasörlerindeki dosyaların kopyası ve kancanın çağırdığı başka bir betik.
-- `--close` git'in çalışmadığı projede de kapatır ve bunu söyler. Git'in başlangıçta izlemediği dosyaları ayrı başlıkta "atma, commit etme" diye yazar.
-- Önceki bir döngüde sorulmuş ve "Yapılsın" denmemiş bulgu yeni döngüde işçiye gitmez; cevabını bekleyen soru her özetin sonunda yeniden yazar.
-- Bir denetçi bile gidermenin ürünü değiştireceğini söylerse bulgu kullanıcıya sorulur; işçi, sorulanların listesini "dokunma" diye görür.
-- Döngü başladığı dalda sürer; dal değiştiyse durur. Git submodule olan projede başlamaz.
-- Kesilen döngü aynı komutla kaldığı yerden sürer. Kesilen bir oturumdan sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ekle. Durumu `status` çıktısında `hazirlama_dongusu`, bitenler `biten_donguler` altındadır.
-- Döngü ürünü değiştirdiği için sonraki `run` son denetimi yeniden yapar.
+**Kontroller nerede koşar.** Döngü açılırken kontroller bir kez kopyada denenir. Hepsi geçerse her düzeltme yalnız kopyada denenir ve bozuk bir düzeltme ürüne hiç değmez. Kopyada olmayan bir şey (paket, `.env`, veri) isteyen kontrol varsa bütün kontroller üründe koşar: motor farkı commit etmeden ürüne yazar, dener, tutarsa commit eder, tutmazsa yalnız kendi yazdığı dosyaları eski içeriğine döndürür. Hangisinin geçerli olduğu açılışta söylenir.
+
+**Ürüne aktarma.** Ürüne yalnız motor yazar:
+
+- Yalnız işçinin değiştirdiği dosyalar aktarılır. İşçinin kopyada attığı commit'lere, dallara ve `stash`'lere bakılmaz.
+- Kullanıcı aynı dosyayı bu arada değiştirdiyse aktarma durur ve dosyayı söyler. Kullanıcı kendi değişikliğini commit edip aynı komutu verince düzeltme onun üstünde yeniden yapılır. Öteki dosyalarda çalışmak serbesttir.
+- Gizli adlı dosya (`.env*`; `.env.example`, `.env.sample`, `.env.template` dışında), projede yok sayılan yol, git'in iç dosyaları, bağlar ve proje dışına çıkan yollar aktarılmaz; özet adlarını yazar.
+- Projenin kayıtlarını (kararlar, iş dosyaları, plan) değiştiren düzeltme ile kullanıcının yok sayılan verisini git'e açan düzeltme (örneğin silinen bir `.gitignore` satırı) kabul edilmez.
+- Projenin kendi commit kuralı (hook) commit'i reddederse dosyalar eski hâline döner ve döngü nedenini söyleyip durur.
+
+**Başlama, durma, kapatma.**
+
+- Döngü yalnız `run` ile bitmiş, commit edilmiş ve kontrollerinden geçen üründe başlar. Git submodule olan projede ve `--harness antigravity` ile yürüyen projede açılmaz. Bir döngü açıkken başka döngü, `run`, `init` ve `revise` başlamaz.
+- Duran döngü aynı komutla sürer. Süre bittiyse işçi kopyada kaldığı yerden devam eder; oturum yarıda kesildiyse ya da kopya yoksa ürünün son commit'inden yeni kopya kurulur ve o düzeltme baştan yapılır.
+- `loop --close` açık döngüyü her duruştan kapatır, git çalışmasa da. Aktarılmış düzeltmeler kalır, yarım kalan iş kopyayla birlikte silinir, ürün klasöründe döngüden kalan commit edilmemiş bir şey olmaz. Özet, bakılamayan soruları da yazar.
+- Motor yalnız kendi kurduğu ve kaydettiği kopyayı siler. Bir program kopyayı kullanıyorsa özet yerini söyler, sonraki döngü yeniden dener.
+- Bir denetçi bile gidermenin ürünü değiştireceğini söylerse bulgu kullanıcıya sorulur; işçi, sorulanların listesini "dokunma" diye görür. Önceki bir döngüde sorulmuş ve "Yapılsın" denmemiş bulgu işçiye gitmez; cevabını bekleyen soru her özetin sonunda yeniden yazar.
+- Döngü ürünü değiştirdiği için sonraki `run` son denetimi yeniden yapar. Açık döngü `status` çıktısında `hazirlama_dongusu`, bitenler `biten_donguler` altındadır.
 - Çıkış kodları: 0 temiz bitti, duraklatıldı ya da kapatıldı; 1 durdu ya da düzeltilemeyen bulguyla bitti; 2 bitti ve kullanıcıya soru var.
-- Denetçi Claude ya da Codex ile çalışır; `--harness antigravity` ile yürüyen projede döngü açılmaz.
+
+**Bilinen sınırlar.**
+
+- Tasarım kazayı önler, kötü niyeti değil: kabuk kullanabilen işçi, bilgisayardaki tam yolu bilirse ürünün gerçek klasörüne ulaşabilir. İşçiye bu yol söylenmez.
+- Kontroller üründe koşuyorsa kontrolün kendisinin yazdıkları (veritabanı, çıktı dosyası) motorun işi değildir; izlenmez ve geri alınmaz.
+- Git'e girmeyen `.claude/settings.local.json` kopyada yoktur. İşçinin yazma ve komut izinleri kullanıcı düzeyinde ya da git'teki `.claude/settings.json` içinde olmalıdır.
+- Harf büyüklüğüne bakmayan dosya sisteminde (Windows) yalnız adının harfi değişen dosyanın yeni adı aktarılmaz; içerik değişikliği aktarılır.
+- `goal.py pause` ürün klasöründen verilince kopyada çalışan işçiyi duraklatmaz; döngü süresi bitince ya da komut kesilince durur.
+- Paketleri kurulu olmayan kopyada ürünü açamayan işçi, ekran işi olan üründe görüntü alamaz ve düzeltmesi kabul edilmez.
 
 Yeni döngü kod değildir: [loop-profiles.json](../engineering-standards/loop-profiles.json) dosyasına `konu`, her ürüne sorulan `sorular` ve ürüne özel soruları çıkaran ajana sorulan `urune_ozel` alanlarıyla bir profil eklenir ve kurulum güncellenir.
 
