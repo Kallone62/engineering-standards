@@ -47,6 +47,9 @@ if mode in ("done_again", "done_and_talk"):  # Says over and over that it is don
     for _ in range(100):
         say(type="step_finish", part={"reason": "stop"}); time.sleep(.1)
         if mode == "done_and_talk": say(type="tool_use", part={})
+if mode == "done_and_work":  # Says over and over that it is done and still changes a file each time.
+    for n in range(12): pathlib.Path("is.txt").write_text(str(n)); say(type="step_finish", part={"reason": "stop"}); time.sleep(.5)
+    sys.exit(0)
 if mode == "writer":  # Changes one file again and again, deep in the copy, and talks in between.
     deep = pathlib.Path("a/b"); deep.mkdir(parents=True)
     for n in range(12):
@@ -304,6 +307,10 @@ class Lanes(unittest.TestCase):
         started = time.monotonic()
         self.assertEqual(self.attempt("noisy", left=2), ("closed", "Hat ilerlemedi"))  # It never exits.
         self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_changed_file_is_progress_even_after_it_said_it_is_done(self):
+        self.assertEqual(self.attempt("done_and_work")[0], "done")
+        self.assertEqual(self.attempt("done_and_work", left=1), ("closed", "Hat ilerlemedi"))  # Not past the caller's time.
 
     def test_a_copy_that_cannot_be_read_does_not_cost_the_lane_its_work(self):
         self.extra, started = "8", time.monotonic()

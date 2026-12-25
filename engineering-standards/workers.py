@@ -263,7 +263,12 @@ def attempt(argv, env, cwd, log, limits, left=float("inf")):
                         return "idle", "Hat konuştu ama %d saniyedir hiçbir dosyayı değiştirmedi" % limits["idle_seconds"]
                     look = now + limits["idle_seconds"] - idle
                 silent = latest + limits["silent_seconds" if working else "first_step_seconds"]
-                if ended and now >= silent:  # Lines that mean nothing must not keep it open.
+                if ended and now >= silent:  # Lines that mean nothing must not keep it open; a changed file does.
+                    changed = last_change(cwd) if now - started < left else None
+                    age = limits["silent_seconds"] if changed is None else max(0, time.time() - changed)
+                    if age < limits["silent_seconds"]:
+                        latest = now - age
+                        continue
                     return "closed", "Hat ilerlemedi"
                 due = silent if ended else min(silent, look, started + left)
                 try:
