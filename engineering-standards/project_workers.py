@@ -19,10 +19,17 @@ ORDINARY = ("kolay", "orta")
 CUSTOMERS = "customer-projects.txt"
 # These never reach an outside provider, even when the project forgot to ignore them.
 # These are file names in any folder, and letter case does not count.
-PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "credentials", "*credentials*.json", "secrets.*",
-           "token.json", "service_account*.json", "service-account*.json", "client_secret*.json", "*adminsdk*.json",
-           "id_rsa", "id_ecdsa", "id_ed25519", "*.pem", "*.key", "*.jks", "*.p12", "*.pfx", ".npmrc", ".pypirc", ".netrc")
-NOT_PRIVATE = (".env.example", ".env.sample", ".env.template")
+DATA = ("json", "yaml", "yml", "toml", "env", "ini", "txt", "csv", "enc")
+PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "credentials", "*credentials*.json",
+           "secrets", ".secrets", *(f"{name}.{part}{end}" for name in ("secrets", ".secrets", "credentials") for part in ("", "*.") for end in DATA),
+           "secret.json", "secret.yaml", "secret.yml", "token.json", "service_account*.json", "service-account*.json",
+           "serviceaccount*.json", "client_secret*.json", "*adminsdk*.json", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+           "*.pem", "*.key", "*.p8", "*.jks", "*.keystore", "*.p12", "*.pfx", "*.ppk", "*.tfstate*", "*.tfvars", "kubeconfig",
+           ".npmrc", ".yarnrc.yml", ".pypirc", ".netrc", ".pgpass", ".htpasswd")
+# A template only of a data file: "www.example.com.key" is a real key.
+NOT_PRIVATE = (".env.example", ".env.sample", ".env.template", ".env.dist", "id_*.pub",
+               *(f"*.{kind}.{end}" for kind in ("example", "sample", "template") for end in DATA))
+PRIVATE_FOLDERS = {"secrets", ".envs", ".env.d", ".kube"}
 IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-engine@localhost",
             "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
 
@@ -45,8 +52,11 @@ def kept_private(root, repo, state):
 
 
 def is_private(name):
-    name = name.rsplit("/", 1)[-1].lower()
-    return name not in NOT_PRIVATE and any(fnmatchcase(name, pattern) for pattern in PRIVATE)
+    *folders, name = name.lower().split("/")
+    if PRIVATE_FOLDERS & set(folders) or [*folders[-1:], name] == [".docker", "config.json"]:
+        return True
+    return (any(fnmatchcase(name, pattern) for pattern in PRIVATE)
+            and not any(fnmatchcase(name, pattern) for pattern in NOT_PRIVATE))
 
 
 def sources_of(row):
@@ -61,16 +71,16 @@ def capture_tree(repo, sources=()):
     with tempfile.TemporaryDirectory() as folder:
         env = {**os.environ, **IDENTITY, "GIT_INDEX_FILE": str(Path(folder) / "index")}
 
-        def git(*args, check=True):
-            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], env=env, check=check,
-                                  capture_output=True, text=True, encoding="utf-8").stdout.strip()
+        def git(*args, check=True, given=None):
+            return subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *args], env=env, check=check, input=given,
+                                  capture_output=True, text=True, encoding="utf-8", errors="surrogateescape").stdout.rstrip("\n")
 
         head = git("rev-parse", "--verify", "--quiet", "HEAD", check=False)
         if head:
             git("read-tree", head)
         git("add", "-A")
-        git("rm", "-r", "-f", "--cached", "--quiet", "--ignore-unmatch", "--", *(":(glob,icase)**/" + name for name in PRIVATE),
-            *(":(exclude,glob,icase)**/" + name for name in NOT_PRIVATE))
+        git("update-index", "-z", "--force-remove", "--stdin",
+            given="".join(name + "\0" for name in git("ls-files", "-z").split("\0") if name and is_private(name)))
         if sources:
             git("add", "-f", "--", *(":(literal)" + name for name in sources))
         return git("commit-tree", git("write-tree"), "-m", "Project Engine worker input", *(["-p", head] if head else []))

@@ -28,8 +28,16 @@ OWNED = "src/İş 0.py"
 SECRET = (".env.production", "Prod.ENV", ".git-credentials", ".aws/credentials", "gcp-Credentials-2.json", "ayar/SECRETS.yaml",
           "token.json", "service_account_x.json", "service-account.json", "client_secret_1.json", "x-firebase-adminsdk-y.json",
           "ID_RSA", "id_ed25519", "ssl/site.pem", "site.KEY", "a.jks", "a.p12", "a.pfx", ".npmrc", ".pypirc", ".netrc",
-          "worker/.dev.vars", "Ayarlar.yerel.json")
-OPEN = (".env.example", "api/.env.sample", ".env.template", "credentials/index.ts", "tokens.json", "keyboard.py", "src/environment.py")
+          "worker/.dev.vars", "Ayarlar.yerel.json", "serviceAccountKey.json", "AuthKey.p8", "app/release.keystore", "a.ppk", "id_dsa",
+          "id_ecdsa", "id_rsa_is", "id_ed25519.old", "terraform.tfstate", "terraform.tfstate.backup", "prod.tfvars", ".secrets",
+          "k/secrets", "secret.json", "secret.YAML", "secret.yml", ".htpasswd", ".pgpass", "kubeconfig", ".yarnrc.yml",
+          "credentials.yaml", "credentials.yml", "credentials.csv", "credentials.yml.enc", "secrets.toml", "secrets.prod.ini",
+          ".secrets.toml", "deploy/Secrets/db.ts", "secrets.d/secrets/a.example.json", ".envs/yerel/django", ".env.d/a", ".kube/config",
+          "ev/.docker/config.json", ".env.example.local", "www.example.com.key", "a.sample.pem")
+OPEN = (".env.example", "api/.env.sample", ".env.template", ".env.dist", "credentials/index.ts", "tokens.json", "keyboard.py",
+        "src/environment.py", "secrets.py", "lib/secrets.ts", "docs/secrets.md", "credentials.py", "secrets.example.json",
+        "secrets.sample.yaml", "credentials.template.json", "id_rsa.pub", "id_ed25519_is.pub", "docker/config.json", "secretary.json",
+        " bosluk/a.txt")
 MODEL = r'''
 import json, pathlib, sys
 def say(**event): print(json.dumps(event), flush=True)
@@ -196,12 +204,11 @@ class WorkerDrafts(Base):
     def test_private_files_stay_out_of_the_copy_a_free_model_gets(self):
         for name in (*SECRET, *OPEN):
             self.write(name, "x")
-        self.git("add", "-f", "ssl/site.pem", ".env.example")  # Being tracked already does not let a private file through.
-        copied = set(self.git("-c", "core.quotepath=false", "ls-tree", "-r", "--name-only",
-                              project_workers.capture_tree(self.repo)).splitlines())
+        self.git("add", "-f", "ssl/site.pem", ".env.example", ".kube/config")  # Being tracked already does not let a private file through.
+        copied = set(self.git("ls-tree", "-r", "-z", "--name-only", project_workers.capture_tree(self.repo)).split("\0"))
         self.assertEqual((copied & set(SECRET), set(OPEN) - copied), (set(), set()))
-        self.assertTrue(all(map(project_workers.is_private, SECRET)))
-        self.assertFalse(any(map(project_workers.is_private, OPEN)))
+        # What is left out of the copy and what is not taken back are the same files.
+        self.assertEqual([name for name in (*SECRET, *OPEN) if project_workers.is_private(name) == (name in copied)], [])
 
     def test_a_private_file_a_free_model_wrote_never_reaches_the_project(self):
         self.mode, state = "secrets", self.plan()
