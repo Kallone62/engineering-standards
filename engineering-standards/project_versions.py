@@ -33,11 +33,11 @@ KEEP = "refs/project-engine/"
 KEPT = ("harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds")
 TEXT_LIMIT = 200_000
 FEW = 5  # So many changed files of one folder are named one by one; more are told as the folder and their number.
-SECRET = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "*credentials*.json",
-          "token.json", "*service-account*.json", "*service_account*.json", "client_secret*.json", "*adminsdk*.json", "*.pem", "*.key",
-          "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
+PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "*credentials*.json",
+           "token.json", "*service-account*.json", "*service_account*.json", "client_secret*.json", "*adminsdk*.json", "*.pem", "*.key",
+           "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
 # Every file of these names is a secret but the ones a program or its documents are written in.
-SECRET_NAMES = ("secrets", "credentials")
+PRIVATE_NAMES = ("secrets", "credentials")
 WRITTEN = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue", "svelte",
            "sh", "sql", "tf", "c", "h", "cpp", "proto", "md", "mdx", "rst", "html", "css", "scss"}
 # Tools write these again by themselves; their files would only hide the ones that matter.
@@ -65,7 +65,7 @@ def secret(name):
     """Names that usually hold a key or a password; what they say never enters a commit of the engine."""
     last = PurePosixPath(name).name.casefold()
     parts = last.split(".")
-    return parts[0] in SECRET_NAMES and parts[-1] not in WRITTEN or any(fnmatchcase(last, form) for form in SECRET)
+    return parts[0] in PRIVATE_NAMES and parts[-1] not in WRITTEN or any(fnmatchcase(last, form) for form in PRIVATE)
 
 
 def file_in(repo, name):
