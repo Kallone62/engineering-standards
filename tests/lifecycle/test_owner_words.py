@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -96,7 +97,7 @@ class OwnerWords(unittest.TestCase):
         for said, kept in ((f"sk-ant-api03-{value}", "[gizli]"), (f"gho_{value}", "[gizli]"), (f"github_pat_{value}", "[gizli]"),
                            ("AKIAIOSFODNN7EXAMPLE", "[gizli]"), (f"xoxb-1234-{value}", "[gizli]"), (f"Bearer {value}", "Bearer [gizli]"),
                            (f"Authorization: Bearer ab+/{value}==", "Authorization: Bearer [gizli]"),
-                           (f"Bearer ab+/{value}.", "Bearer [gizli]."), (f"Bearer {value}+/zz=", "Bearer [gizli]"),
+                           (f"Bearer {value}+/zz=", "Bearer [gizli]"),
                            ("Bearer abc+def/ghi==JKLmnop123", "Bearer [gizli]"), ("bearer dGhpcyBpcyBh+HRva2Vu/123==", "bearer [gizli]"),
                            ("Bearer dGhpcyBpcyBh/HRva2Vu123", "Bearer [gizli]"), ("Bearer 0123abcd4567ef89", "Bearer [gizli]"),
                            ("ŞİFRE: Gizli123", "ŞİFRE: [gizli]"), ("sifre:Gizli123", "sifre:[gizli]"), ("password=Gizli123", "password=[gizli]"),
@@ -113,9 +114,19 @@ class OwnerWords(unittest.TestCase):
                 self.assertEqual(owner_words.without_secrets(f"şu {said} olsun"), f"şu {kept} olsun")
                 self.assertEqual(owner_words.without_secrets(f"şu {kept} olsun"), f"şu {kept} olsun")
 
+    def test_every_bearer_token_of_the_simple_rule_stays_masked(self):
+        simple = re.compile(r"(?i)(?<=bearer )[A-Za-z0-9._\-]{12,}")
+        for token in ("abcdefghijklmnopqrstuvwxyz", "mysupersecrettoken", "test_token_secret_key", "abcd-efgh-ijkl-mnop",
+                      "correct-horse-battery-staple", "ABCDEFGHIJKL", "abcdefghijkl", "authentication", "0123456789ab", "a.b.c.d.e.f.g",
+                      "abcdefgh1234/ijklmnop456", "abcdefghijkl+x", "abcdefghijklmn."):
+            for word in ("Bearer", "bearer", "BEARER"):
+                with self.subTest(token):
+                    self.assertRegex(f"{word} {token}", simple)
+                    self.assertEqual(owner_words.without_secrets(f"{word} {token} olsun"), f"{word} [gizli] olsun")
+
     def test_ordinary_text_is_not_masked(self):
-        for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer authentication", "Bearer token gönder",
-                     "Bearer kimliklendirmesi olsun", "Bearer src/lib/auth2/very/long/path/to/the/token/reader", "bearer src/lib/auth/token_reader_v2.py",
+        for text in ("Şifre lazım mı, parola ne olsun?", "şifre: yok", "Bearer kullanalım mı", "Bearer token gönder", "Bearer auth", "Bearer abcdefghijk",
+                     "Bearer src/lib/auth2/very/long/path/to/the/token/reader", "bearer src/lib/auth/token_reader_v2.py",
                      "C:/Users/ali/proje/dosya.py", "commit " + "0123abcd" * 5, "550e8400-e29b-41d4-a716-446655440000",
                      '{"url":"http://host:80","mail":"ali@ornek.com"}', "http://example.com:8080?to=ali@ornek.com",
                      "http://localhost:3000,admin@ornek.com", "http://localhost:3000;admin@ornek.com", "bkz http://h:80#bolum@2",

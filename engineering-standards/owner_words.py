@@ -38,9 +38,10 @@ SECRETS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
     re.compile(r"\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abprs]-|nvapi-|AIza|AKIA|hf_)[A-Za-z0-9_\-]{12,}"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]+"),
-    # A plain word has neither a digit nor mixed letters; a file path has slashes but no +, = or capital letters.
-    re.compile(r"(?<=(?i:bearer) )(?=[\w.~+/=\-]{12})(?=[\w.~+/=\-]*(?:\d|[a-z][A-Z]))"
-               r"(?:(?![\w.~+=\-]*/)|(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d))[\w.~+/=\-]*[\w~+/=\-]", re.A),
+    # Twelve plain characters are enough. With a slash among them it may be a file path, unless it has + or =,
+    # or a capital letter and a digit.
+    re.compile(r"(?<=(?i:bearer) )(?:[A-Za-z0-9._\-]{12}|(?=[\w.~+/=\-]{12})"
+               r"(?:(?=[\w.~/\-]*[+=])|(?=[\w.~/\-]*[A-Z])(?=[\w.~/\-]*\d)))[\w.~+/=\-]*", re.A),
     # The user name and password in a connection address. Up to five digits and then a sign are a port, as in
     # "localhost:3000, ali@ornek.com"; a password such as "12345)x" is taken for one and stays.
     re.compile(r"(?<=://)[^\s/:]*:(?!\d{1,5}(?:[^\w@]|$))[^\s/]+(?=@)"),
