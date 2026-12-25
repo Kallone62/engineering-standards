@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workers
 
-LIMITS = {"first_step_seconds": 3, "silent_seconds": 3, "total_seconds": 20,
+LIMITS = {"first_step_seconds": 3, "silent_seconds": 3, "idle_seconds": 60,
           "rest_seconds": 900, "longest_rest_seconds": 3600}
 FAKE = r'''
 import json, pathlib, subprocess, sys, time
@@ -28,13 +28,107 @@ say(type="tool_use", part={})
 if mode == "half":
     pathlib.Path("yarim.txt").write_text("x"); say(type="error", error={"message": "koptu"}); sys.exit(1)
 if mode == "stall": time.sleep(60)
-if mode == "endless":
-    while True: say(type="tool_use", part={}); time.sleep(.1)
+if mode == "endless":  # Ends by itself after all, so a limit that no longer works fails a test instead of hanging it.
+    for _ in range(100): say(type="tool_use", part={}); time.sleep(.1)
+if mode == "flood":
+    end = time.monotonic() + 8
+    while time.monotonic() < end: say(type="tool_use", part={})
+if mode == "slow":  # Works far longer than the silence limit, but never falls silent.
+    for _ in range(int(sys.argv[2])): say(type="tool_use", part={}); time.sleep(.5)
+if mode == "once":  # Changes a file at the start and only talks afterwards.
+    pathlib.Path("is.txt").write_text("x")
+    for _ in range(100): say(type="tool_use", part={}); time.sleep(.1)
+if mode in ("late", "noisy"):  # Says that it is done and takes its time to exit.
+    time.sleep(1); say(type="step_finish", part={"reason": "stop"})
+    if mode == "late": time.sleep(1.5); print("kapaniyor", flush=True); time.sleep(1); sys.exit(0)
+    end = time.monotonic() + 10
+    while time.monotonic() < end: print("gurultu", flush=True); time.sleep(.001)
+if mode == "writer":  # Changes one file again and again, deep in the copy, and talks in between.
+    deep = pathlib.Path("a/b"); deep.mkdir(parents=True)
+    for n in range(12):
+        if n % 3 == 0: (deep / "is.txt").write_text(str(n))
+        say(type="tool_use", part={}); time.sleep(.5)
+if mode == "slow_then_stall":
+    for _ in range(8): say(type="tool_use", part={}); time.sleep(.5)
+    time.sleep(60)
 if mode == "unfinished": sys.exit(0)
 if mode == "good": pathlib.Path("yeni dosya.txt").write_text("tamam")
 say(type="text", part={"text": "bitti"})
 say(type="step_finish", part={"reason": "stop"})
 '''
+
+
+class LastChange(unittest.TestCase):
+    OLD = 1_000_000_000
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.tree = self.base / "kopya"
+        (self.tree / "a").mkdir(parents=True)
+        (self.tree / "a" / "is.txt").write_text("x")
+        self.age()
+
+    def age(self):
+        for path in (self.tree / "a" / "is.txt", self.tree / "a", self.tree):
+            if path.exists():
+                os.utime(path, (self.OLD, self.OLD))
+
+    def test_a_removed_file_is_a_change(self):
+        self.assertEqual(workers.last_change(self.tree), self.OLD)
+        (self.tree / "a" / "is.txt").unlink()
+        self.assertGreater(workers.last_change(self.tree), self.OLD)
+
+    def test_a_file_that_vanishes_while_it_is_read_is_passed_over(self):
+        real = os.lstat
+
+        def lstat(path, **options):
+            if str(path).endswith("is.txt"):
+                raise FileNotFoundError(path)
+            return real(path, **options)
+
+        with mock.patch.object(workers.os, "lstat", lstat):
+            self.assertEqual(workers.last_change(self.tree), self.OLD)
+
+    def test_a_change_beyond_the_usual_length_of_a_windows_path_is_seen(self):
+        deep = self.tree / "a" / ("k" * 120) / ("m" * 120)
+        os.makedirs(workers.long_path(deep))
+        os.utime(workers.long_path(deep.parent), (self.OLD, self.OLD))
+        with open(workers.long_path(deep / "uzun.txt"), "w") as handle:
+            handle.write("x")
+        os.utime(workers.long_path(deep), (self.OLD, self.OLD))
+        self.age()
+        with mock.patch.object(workers.os, "walk", side_effect=os.walk) as walk:
+            self.assertGreater(workers.last_change(self.tree), self.OLD)
+        # Some computers open long names without this form too, so the result alone would not show that it is used.
+        walk.assert_called_once_with(workers.long_path(self.tree))
+
+    def test_nothing_behind_a_link_counts_and_a_loop_ends(self):
+        outside = self.base / "disari"
+        outside.mkdir()
+        for name, target in (("bag", outside), ("dongu", self.tree)):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(target), str(self.tree / name))
+            else:
+                os.symlink(target, self.tree / name)
+        before = workers.last_change(self.tree)
+        later = time.time() + 2
+        (outside / "yeni.txt").write_text("x")
+        os.utime(outside / "yeni.txt", (later, later))
+        self.assertEqual(workers.last_change(self.tree), before)
+
+    def test_a_relative_path_is_read_and_a_missing_one_is_unknown(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.base)
+        self.assertEqual(workers.last_change("kopya"), self.OLD)
+        self.assertIsNone(workers.last_change("yok"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows paths")
+    def test_a_network_folder_keeps_its_name(self):
+        for path, full in ((r"\\sunucu\pay\is", r"\\?\UNC\sunucu\pay\is"), (r"C:\is", r"\\?\C:\is"), (r"\\?\C:\is", r"\\?\C:\is")):
+            self.assertEqual(workers.long_path(path), full)
 
 
 class Lanes(unittest.TestCase):
@@ -68,6 +162,10 @@ class Lanes(unittest.TestCase):
     def run_task(self, *modes, skip=(), limits=LIMITS, step=workers.work):
         lanes = [{"id": "%d-%s" % (n, mode), "adapter": "fcc", "model": mode} for n, mode in enumerate(modes)]
         return workers.start(self.root, self.repo, "Görev", skip, limits, lanes, step=step)
+
+    def attempt(self, mode, limits=LIMITS, **options):
+        return workers.attempt([sys.executable, str(self.fake), mode, self.extra], dict(os.environ), self.repo,
+                               self.root / "deneme.log", limits, **options)
 
     def assert_project_untouched(self):
         self.assertEqual(self.git("status", "--porcelain"), "")
@@ -126,13 +224,111 @@ class Lanes(unittest.TestCase):
         result = self.run_task("stall", "unfinished", "good")
         self.assertEqual([row["outcome"] for row in result["attempts"]], ["closed", "closed", "done"])
 
-    def test_total_time_moves_on_without_resting_the_lane(self):
-        result = self.run_task("endless", "good", limits={**LIMITS, "total_seconds": 2})
-        self.assertEqual(result["attempts"][0]["outcome"], "too_long")
+    def test_a_lane_that_keeps_working_is_not_cut_however_long_it_takes(self):
+        class Clock:  # Every real second counts as five minutes.
+            monotonic = staticmethod(lambda: time.monotonic() * 300)
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+        class Lines(workers.queue.Queue):
+            def get(self, block=True, timeout=None):
+                return super().get(block, timeout / 300)
+
+        shipped = workers.read_lanes(workers.LANES)[0]
+        limits = {**shipped, "first_step_seconds": 3000, "silent_seconds": 600}
+        self.extra = "16"  # Eight real seconds: 2400 on the clock.
+        with mock.patch.object(workers, "time", Clock()), mock.patch.object(workers.queue, "Queue", Lines):
+            result = self.run_task("slow", limits=limits)
+            alone = self.attempt("slow", limits)  # Without a caller's time there is no limit either.
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["done"])
+        self.assertEqual(alone[0], "done")
+
+    def test_a_lane_that_falls_silent_after_long_work_is_still_cut(self):
+        result = self.run_task("slow_then_stall", "good")
+        self.assertEqual([(row["outcome"], row["message"]) for row in result["attempts"]],
+                         [("closed", "Hat ilerlemedi"), ("done", "bitti")])
+
+    def test_the_callers_deadline_cuts_working_lanes_without_resting_them(self):
+        result = self.run_task("endless", "good", limits={**LIMITS, "stop_at": time.time() + 3})
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["too_long"])
         self.assertEqual(workers.lane_state(workers.state_dir(self.root)), {})
 
+    def test_the_callers_time_cuts_a_lane_that_never_pauses_and_one_that_is_silent(self):
+        for mode in ("flood", "stall"):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, left=1.0), ("too_long", "Görevi verenin süresi doldu"))
+                self.assertLess(time.monotonic() - started, 6)
+
+    def test_a_lane_that_talks_but_changes_nothing_is_closed_and_the_next_one_works(self):
+        result = self.run_task("endless", "good", limits={**LIMITS, "idle_seconds": 2})
+        self.assertEqual([(row["outcome"], row["message"]) for row in result["attempts"]],
+                         [("idle", "Hat konuştu ama 2 saniyedir hiçbir dosyayı değiştirmedi"), ("done", "bitti")])
+        self.assertEqual(workers.lane_state(workers.state_dir(self.root)), {})  # The lane itself is not shut.
+
+    def test_a_lane_that_changes_a_file_now_and_then_is_not_closed(self):
+        with mock.patch.object(workers, "last_change", side_effect=workers.last_change) as looked:
+            result = self.run_task("writer", limits={**LIMITS, "idle_seconds": 3})
+        self.assertEqual([row["outcome"] for row in result["attempts"]], ["done"])
+        self.assertTrue(1 <= looked.call_count <= 4, looked.call_count)  # Not at every line.
+
+    def test_the_first_step_and_the_silence_have_limits_of_their_own(self):
+        for mode, first, silent, said in (("stall", 9, 2, "Hat ilerlemedi"), ("silent", 2, 9, "Hat ilk adımı atmadı")):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, {**LIMITS, "first_step_seconds": first, "silent_seconds": silent}),
+                                 ("closed", said))
+                self.assertLess(time.monotonic() - started, 7)
+
+    def test_idle_time_counts_from_the_last_change_and_needs_no_new_line(self):
+        for mode, idle in (("once", 4), ("stall", 2)):
+            started = time.monotonic()
+            with self.subTest(mode=mode):
+                self.assertEqual(self.attempt(mode, {**LIMITS, "silent_seconds": 9, "idle_seconds": idle})[0], "idle")
+                self.assertLess(time.monotonic() - started, 7)
+
+    def test_a_file_dated_in_the_future_does_not_keep_a_talking_lane_open(self):
+        later = time.time() + 365 * 86400
+        for path in (self.repo / "kod.txt", self.repo):
+            os.utime(path, (later, later))
+        self.assertEqual(self.attempt("endless", {**LIMITS, "idle_seconds": 2})[0], "idle")
+
+    def test_a_lane_that_said_it_is_done_keeps_its_work_until_it_exits(self):
+        self.assertEqual(self.attempt("late", {**LIMITS, "idle_seconds": 2})[0], "done")
+        self.assertEqual(self.attempt("late", left=2)[0], "done")
+        started = time.monotonic()
+        self.assertEqual(self.attempt("noisy", left=2), ("closed", "Hat ilerlemedi"))  # It never exits.
+        self.assertLess(time.monotonic() - started, 8)
+
+    def test_a_copy_that_cannot_be_read_does_not_cost_the_lane_its_work(self):
+        self.extra = "8"
+        with mock.patch.object(workers, "last_change", side_effect=lambda tree: None) as looked:
+            self.assertEqual(self.attempt("slow", {**LIMITS, "idle_seconds": 1})[0], "done")
+        looked.assert_called_once()
+
+    def test_a_lane_that_only_talked_does_not_get_the_same_task_again(self):
+        with mock.patch.object(workers, "pause_until", side_effect=AssertionError("Bekledi")):
+            result = self.run_task("endless", limits={**LIMITS, "idle_seconds": 2}, step=workers.work_until_open)
+        self.assertEqual((result["status"], len(result["attempts"])), ("stuck", 1))
+        path = workers.state_dir(self.root) / result["id"] / "run.json"
+        workers.life.save(path, {**result, "status": "waiting"})
+        lanes = [{"id": "0-endless", "adapter": "fcc", "model": "good"}]
+        self.assertEqual(workers.resume(self.root, LIMITS, lanes, step=workers.work)[0]["status"], "stuck")
+
+    def test_a_lane_cut_only_by_time_is_tried_again_on_resume(self):
+        result = self.run_task("limit")
+        path = workers.state_dir(self.root) / result["id"] / "run.json"
+        lanes = [{"id": name, "adapter": "fcc", "model": "good"} for name in ("reddeden", "yavas")]
+        result["attempts"] = [{**result["attempts"][0], "lane": "reddeden", "outcome": "denied"},
+                              {**result["attempts"][0], "lane": "yavas", "outcome": "too_long"}]
+        workers.life.save(path, result)
+        resumed = workers.resume(self.root, LIMITS, lanes)[0]
+        self.assertEqual((resumed["status"], resumed["lane"]), ("review", "yavas"))
+
     def test_stuck_task_returns_to_the_caller_instead_of_repeating(self):
-        result = self.run_task("endless", limits={**LIMITS, "total_seconds": 2}, step=workers.work_until_open)
+        with mock.patch.object(workers, "pause_until", side_effect=AssertionError("Bekledi")):
+            result = self.run_task("endless", limits={**LIMITS, "stop_at": time.time() + 3}, step=workers.work_until_open)
         self.assertEqual((result["status"], len(result["attempts"])), ("stuck", 1))
         lanes = [{"id": "0-endless", "adapter": "fcc", "model": "good"}]
         self.assertEqual(workers.resume(self.root, LIMITS, lanes), [])
@@ -230,11 +426,20 @@ class Lanes(unittest.TestCase):
 
 
 class Configuration(unittest.TestCase):
-    def read(self, *lanes):
+    def read(self, *lanes, limits=LIMITS):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "lanes.json"
-            path.write_text(json.dumps({"limits": LIMITS, "lanes": list(lanes)}), encoding="utf-8")
+            path.write_text(json.dumps({"limits": limits, "lanes": list(lanes)}), encoding="utf-8")
             return workers.read_lanes(path)
+
+    def test_a_lane_file_from_an_older_version_still_loads(self):
+        lane = {"id": "a", "adapter": "zen", "model": "opencode/x-free"}
+        old = {name: value for name, value in LIMITS.items() if name != "idle_seconds"}
+        self.assertEqual(self.read(lane, limits={**old, "total_seconds": 1800})[0], {**old, "idle_seconds": 1800})
+        self.assertEqual(workers.read_lanes(workers.LANES)[0]["idle_seconds"], 1800)
+        for broken in ({**LIMITS, "idle_seconds": 0}, {"idle_seconds": 5}, None):
+            with self.subTest(limits=broken), self.assertRaises(ValueError):
+                self.read(lane, limits=broken)
 
     def test_shipped_order(self):
         _, lanes = workers.read_lanes(workers.LANES)
