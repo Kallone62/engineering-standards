@@ -176,9 +176,9 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         if value.get("goal_binding") is not None:
             import goal
             from project_review import missing_looks
+            from project_versions import missing_sides
             job = goal.load(root, repo)
-            if unseen := missing_looks(repo, job):
-                failures.append(unseen)
+            failures.extend(filter(None, (missing_looks(repo, job), missing_sides(repo, job))))
         try:
             value["observations"] = observations.summary(root, value)
         except (OSError, ValueError, TypeError, KeyError):

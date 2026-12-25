@@ -199,6 +199,24 @@ class JobClose(LifecycleFixture):
                     self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
+    def test_a_comparison_with_one_side_is_not_finished_in_any_mode(self):
+        for review in (True, False):
+            with self.subTest(review=review):
+                self.setUp()
+                self.prepare(review=review)
+                self.goal["desk"].update(yazabilir=["app.txt", RECORD, "eski.txt", "yeni.txt"], karsilastirma={
+                    "ciftler": [["eski.txt", "yeni.txt", "aynı girdi"]], "eski": "HEAD", "zaman": 0})
+                goal.store(self.root, self.repo, self.goal)
+                (self.repo / "eski.txt").write_text("v1", encoding="utf-8")
+                self.work()
+                reason = self.event("Stop")["reason"]
+                self.assertIn("yeni taraf yok veya boş: yeni.txt", reason)
+                self.assertNotIn("eski taraf", reason)
+                (self.repo / "yeni.txt").write_text("v2", encoding="utf-8")
+                self.hand_in()
+                self.assertEqual(self.event("Stop"), {})
+                self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
+
     def test_a_long_file_closes_in_any_mode(self):
         for review in (True, False):
             with self.subTest(review=review):
@@ -213,8 +231,8 @@ class JobClose(LifecycleFixture):
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
     def test_a_question_answered_no_sends_the_job_back_until_the_answer_is_yes(self):
-        (key, question), = asked(REVIEWER).items()
-        self.prepare(asked(REVIEWER))
+        key, question = next(iter(asked(REVIEWER).items()))
+        self.prepare({key: question})
         self.assertIn(question, self.payload["prompt"])  # The worker knows it from the start.
         reviewer = self.root / "reviewer.py"
         real = life.assurance.review

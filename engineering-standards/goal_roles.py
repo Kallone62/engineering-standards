@@ -15,9 +15,11 @@ JOB = "is"
 PLANNER, ORCHESTRATOR, RESEARCHER, WORKER, REVIEWER, ANGLE_REVIEWER, WORDS_REVIEWER = (
     "planlayan", "orkestrator", "arastirmaci", "isci", "denetci", "aci_denetcisi", "soz_denetcisi")
 # The only list of the questions each role looks at its work with; a new one is one line here. The reviewer's are
-# acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back.
+# acceptance criteria of every product job, so the worker knows them from the start and a "no" sends the job back;
+# surum_farki only of the job that makes the comparison of an update.
 QUESTIONS = (
     ("okunur_kod", (REVIEWER,), "Bir sonraki ajan bu işin dokunduğu kodda aradığını rahatça bulup okuyabilir ve değiştirebilir mi?"),
+    ("surum_farki", (REVIEWER,), "Karşılaştırma, kullanıcının farkı kendi gözüyle görebileceği aynı girdinin eski ve yeni sonucunu gösteriyor mu?"),
     ("harita_yeter", (RESEARCHER, PLANNER), "Planlayıcı bu haritadan neyin nerede olduğunu anlayıp kararı kendisi verebilir mi?"),
     ("tepki_listede", (PLANNER,), "Bu turda gelen geri bildirimlerdeki her yeni söz, ham geri bildirim dosyasının kendisi ve aynı turda sonraki bir geri bildirimin geçersiz kıldığı söz sayılmadan, bir karar belgesine onun sözleriyle girdi mi?"),
     ("kayit_yeter", (WORKER,), "Senden sonra gelen ajan ve kullanıcı bu kayıttan onun yerine neyi seçtiğini ve neyi denemediğini görebilir mi?"),

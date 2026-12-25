@@ -152,14 +152,15 @@ class JobBeginning(Base):
             with patch.object(assurance, "claude_call", side_effect=KeyboardInterrupt) as call, self.assertRaises(KeyboardInterrupt):
                 assurance.codex_review("claude", request, "a" * 64, kind="claude")
             prompt = json.dumps(json.loads(call.call_args.args[1].split("\nReview scope: ")[1].split("\nRequest data: ")[0]), ensure_ascii=False)
-            self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in prompt}, set(asked(REVIEWER)))
+            self.assertEqual({key for key, _, text in goal_roles.QUESTIONS if text in prompt},
+                             set(asked(REVIEWER, ("surum_farki",))))
 
 
 @only_own_tests
 class Draft(test_project_workers.WorkerDrafts):
     def test_a_free_model_knows_the_questions_before_it_writes(self):
         self.assertEqual(self.run_queue(self.plan())["status"], "ready")
-        for question in (*asked(REVIEWER).values(), *asked(WORKER).values()):
+        for question in (*asked(REVIEWER, ("surum_farki",)).values(), *asked(WORKER).values()):
             self.assertIn(question, self.tasks[0])
 
 

@@ -16,7 +16,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review"):
+               "project_angles", "project_angle_review", "project_words_review", "project_versions"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
@@ -25,6 +25,7 @@ from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
+from project_versions import accept, open_update, roll_back, summary
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
 from project_runtime import (drive, load, ready_summary, restore_publish, retire_parked_jobs, snapshot,
@@ -99,6 +100,10 @@ def parser():
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
+    for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
+                          ("rollback", "Kullanıcı eskiye dönmeyi istedi: güncellemenin tamamını geri al")):
+        commands.add_parser(name, help=meaning).add_argument(
+            "--answer", required=True, help="Kullanıcının karşılaştırmadan sonra yazdığı söz, aynen")
     understand = commands.add_parser("understand", help="Kurulumdan önce kullanıcıyı anlama adımları: "
                                                         "geri anlatım ve onay, tahmin sınavı, örnek")
     moves = understand.add_subparsers(dest="move", required=True)
@@ -137,6 +142,16 @@ def execute(root, repo, args, started):
         owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
         return 0
+    if args.action in ("accept", "rollback"):
+        with goal.lock(root, repo):
+            state = load(root, repo)
+            restore_publish(root, repo, state)
+            if args.action == "accept":
+                accept(root, repo, state, args.answer, store)
+                print("Kullanıcı güncellemeyi onayladı.\n" + ready_summary(repo, load(root, repo)))
+                return 0
+            print(f"Ürün güncellemeden önceki hâline döndü. Geri alınan hâl silinmedi: {roll_back(root, repo, state, args.answer, store)}")
+        return check_command(repo, True, load(root, repo))
     if args.action == "understand":
         if args.move == "begin":
             absent = begin_understanding(root, repo, args.step, args.decisions, args.conversation)
@@ -232,6 +247,7 @@ def execute(root, repo, args, started):
                                  "--no-research ile çalıştır.")
             rows = decision_rows(repo, verify=False)
             check_feedback(repo, rows, args.feedback or [])
+            open_update(repo, state)
             retire_parked_jobs(root, repo, state)
             state.pop("replanned_at", None)  # The owner's new input earns a new plan.
             refuse_missing(repo, state)
@@ -245,7 +261,8 @@ def execute(root, repo, args, started):
             for path in given:
                 note_feedback(repo, state, rows, path.resolve())
             store(root, repo, state)  # The records change next; a stop in between must not forget whose words these are.
-            definition = prepare_inputs(repo, "revise", given, research=state.get("research"), raw=state.get("tepkiler", []))
+            definition = prepare_inputs(repo, "revise", given, research=state.get("research"), raw=state.get("tepkiler", []),
+                                        compare=(state.get("guncelleme") or {}).get("eski"))
             names = [feedback_name(repo, decision_rows(repo), path.resolve()) for path in given]
             if unread:  # The same planning goal goes on with the owner's new words.
                 replan_unread(root, repo, state, unread, names, store)
@@ -281,7 +298,10 @@ def execute(root, repo, args, started):
             print(ready_summary(repo, load(root, repo)))
             owner_words.owe_round(root, repo, load(root, repo)["release_version"])
         if result["status"] == "owner_question":
-            print(round_summary(repo, load(root, repo)))
+            state = load(root, repo)
+            if update := summary(repo, state):
+                owner_words.owe_round(root, repo, state["release_version"])  # Its answer is looked for in what they write from now on.
+            print(update or round_summary(repo, state))
             return OWNER_QUESTION
         return 0 if result["status"] in ("ready", "paused") else CHECK_ERROR
 

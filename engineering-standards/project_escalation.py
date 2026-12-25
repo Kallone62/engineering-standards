@@ -171,8 +171,10 @@ def replan(root, repo, state, harness, action, mode, store):
     """Open one full planning turn for the orchestrator."""
     retire_parked_jobs(root, repo, state)
     # Hand-written records of an older project have no place for research.
-    research = state.get("research") and registry(repo).get("plan_ozeti") is not None
-    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode, research=research),
+    plain = registry(repo).get("plan_ozeti") is not None
+    research = state.get("research") and plain
+    compare = plain and (state.get("guncelleme") or {}).get("eski")
+    state["setup"] = {"action": "revise", "definition": setup_definition("revise", None, mode=mode, research=research, compare=compare),
                       "owner_call": {"id": secrets.token_hex(16), "action": action, "harness": harness, "minutes": None,
                                      "inputs_sha256": state["inputs"]}}
     store(root, repo, state)
