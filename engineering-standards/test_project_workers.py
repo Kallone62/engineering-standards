@@ -33,11 +33,17 @@ SECRET = (".env.production", "Prod.ENV", ".git-credentials", ".aws/credentials",
           "k/secrets", "secret.json", "secret.YAML", "secret.yml", ".htpasswd", ".pgpass", "kubeconfig", ".yarnrc.yml",
           "credentials.yaml", "credentials.yml", "credentials.csv", "credentials.yml.enc", "secrets.toml", "secrets.prod.ini",
           ".secrets.toml", "deploy/Secrets/db.ts", "secrets.d/secrets/a.example.json", ".envs/yerel/django", ".env.d/a", ".kube/config",
-          "ev/.docker/config.json", ".env.example.local", "www.example.com.key", "a.sample.pem")
+          "ev/.docker/config.json", ".env.example.local", "www.example.com.key", "a.sample.pem",
+          "secrets.properties", "secrets.xml", "secrets.sh", "secrets.conf", "secrets.plist", "secrets.yaml.bak", "secrets.json.old",
+          "secrets.yaml~", "secret.txt", "credentials.xml", ".secrets.baseline", ".secret", "gcp-key-1.json", "is-key.json", "keys.json",
+          "app-secrets.yaml", "my.secrets.json", "app_secrets.toml", "local.settings.json", "appsettings.json",
+          "Web/appsettings.Development.json", "local.properties", "env.production", "env.local", "env.prod", "env.staging",
+          ".env-files/web", "src/secrets/index.ts")
 OPEN = (".env.example", "api/.env.sample", ".env.template", ".env.dist", "credentials/index.ts", "tokens.json", "keyboard.py",
         "src/environment.py", "secrets.py", "lib/secrets.ts", "docs/secrets.md", "credentials.py", "secrets.example.json",
         "secrets.sample.yaml", "credentials.template.json", "id_rsa.pub", "id_ed25519_is.pub", "docker/config.json", "secretary.json",
-        " bosluk/a.txt")
+        " bosluk/a.txt", "secrets.test.tsx", "secret.go", "credentials.html", "env.d.ts", "gradle.properties", "monkey.json",
+        "settings.json", "app-secrets.md")
 MODEL = r'''
 import json, pathlib, sys
 def say(**event): print(json.dumps(event), flush=True)

@@ -20,16 +20,22 @@ CUSTOMERS = "customer-projects.txt"
 # These never reach an outside provider, even when the project forgot to ignore them.
 # These are file names in any folder, and letter case does not count.
 DATA = ("json", "yaml", "yml", "toml", "env", "ini", "txt", "csv", "enc")
+CODE = ("py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue",
+        "svelte", "md", "mdx", "rst", "html", "css")
+SECRET_NAMES = ("secrets", "secret", "credentials", ".secrets")  # Private with any ending except source code and documents.
 PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "credentials", "*credentials*.json",
-           "secrets", ".secrets", *(f"{name}.{part}{end}" for name in ("secrets", ".secrets", "credentials") for part in ("", "*.") for end in DATA),
-           "secret.json", "secret.yaml", "secret.yml", "token.json", "service_account*.json", "service-account*.json",
+           "secrets", "secret", ".secrets", ".secret", *(name + ".*" for name in SECRET_NAMES),
+           *("*secrets*." + end for end in ("json", "yaml", "yml", "toml", "env")), "gcp-key*.json", "*-key.json", "keys.json",
+           "local.settings.json", "appsettings.json", "appsettings.*.json", "local.properties",
+           *("env." + end for end in ("production", "prod", "staging", "local")), "token.json", "service_account*.json", "service-account*.json",
            "serviceaccount*.json", "client_secret*.json", "*adminsdk*.json", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
            "*.pem", "*.key", "*.p8", "*.jks", "*.keystore", "*.p12", "*.pfx", "*.ppk", "*.tfstate*", "*.tfvars", "kubeconfig",
            ".npmrc", ".yarnrc.yml", ".pypirc", ".netrc", ".pgpass", ".htpasswd")
 # A template only of a data file: "www.example.com.key" is a real key.
 NOT_PRIVATE = (".env.example", ".env.sample", ".env.template", ".env.dist", "id_*.pub",
-               *(f"*.{kind}.{end}" for kind in ("example", "sample", "template") for end in DATA))
-PRIVATE_FOLDERS = {"secrets", ".envs", ".env.d", ".kube"}
+               *(f"*.{kind}.{end}" for kind in ("example", "sample", "template") for end in DATA),
+               *(f"{name}.{part}{end}" for name in SECRET_NAMES for part in ("", "*.") for end in CODE))
+PRIVATE_FOLDERS = {"secrets", ".envs", ".env.d", ".env-files", ".kube"}
 IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-engine@localhost",
             "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
 
