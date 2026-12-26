@@ -367,8 +367,8 @@ def recover(state, confirm_idle):
     legacy_blocked_attempt = state["status"] == "blocked" and state.get("attempt") is not None
     if state["status"] in ("running", "interrupted") or legacy_blocked_attempt:
         if not confirm_idle:
-            since = state.get("attempt_at") or state.get("started_at")
-            left = session_watch.leftovers(since) if since else None
+            began = state.get("attempt_clock")
+            left = session_watch.leftovers(began) if began else None
             if left is None:
                 raise ValueError("Önceki oturumun süreçlerinin kapandığı anlaşılamadı. Kapandıklarından emin ol, sonra aynı komutu "
                                  "--confirm-idle ekleyerek yinele.")
@@ -429,7 +429,7 @@ def run_attempt(root, repo, state, deadline):
         argv, data = goal_worker.command(root, state), prompt_for(state).encode("utf-8")
     env = {**os.environ, **keys, ENV: GOAL_SESSION_SCOPE + state["attempt"], **goal_roles.environment(state)}
     state.update(status="running", started_at=time.time(), remaining_seconds=time_left(deadline))
-    state["attempt_at"] = state["started_at"]  # Kept after the attempt, to look for what it left behind.
+    state["attempt_clock"] = session_watch.moment()  # Kept after the attempt, to look for what it left behind.
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
     try:

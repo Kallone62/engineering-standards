@@ -365,9 +365,9 @@ def waiting_for_repairs(state, key, rows, blocked):
         for item in state["findings"])
 
 
-def report_open_servers(root, repo, key, since):
+def report_open_servers(root, repo, key, began):
     """Name what may still listen after a job's sessions. Nothing is closed: it could be the user's own."""
-    left = [row for row in session_watch.leftovers(since) or [] if row["ports"]]
+    left = [row for row in session_watch.leftovers(began) or [] if row["ports"]]
     if left:
         print(f"{key}: bu iş sürerken başlamış ve hâlâ dinleyen süreç var: {session_watch.named(left)}. İşin açık bıraktığı sunucu "
               "olabilir; motor kapatmaz.", flush=True)
@@ -521,7 +521,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 witness(repo, state, UNKNOWN if state["setup"].get("oturum") else OUTSIDE)
                 state["setup"]["oturum"] = True
                 store(root, repo, state)
-            opened = time.time()
+            opened = session_watch.moment()
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
             report_open_servers(root, repo, key, opened)
             if key == SETUP:

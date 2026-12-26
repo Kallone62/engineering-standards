@@ -52,14 +52,46 @@ def last_step(cwd, started):
     return max((path.stat().st_mtime for path in files), default=None)
 
 
-def booted_at():
-    """When this computer started, or None where that cannot be told. After a fast start Windows still gives the older moment."""
+def started_marks(kernel):
+    """Two signs of this start of Windows that setting the clock does not change: how many starts there were, and when
+    the System process was born. After a fast start the second one stays, because Windows itself was only asleep."""
+    import ctypes
+    from ctypes import wintypes
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters") as key:
+            count = winreg.QueryValueEx(key, "BootId")[0]
+    except OSError:
+        return None
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    if not (system := wintypes.HANDLE(kernel.OpenProcess(0x1000, False, 4))):  # Limited query; its number is always 4.
+        return None
+    times = [wintypes.FILETIME() for _ in range(4)]
+    read = kernel.GetProcessTimes(system, *map(ctypes.byref, times))
+    kernel.CloseHandle(system)
+    return [count, (times[0].dwHighDateTime << 32) + times[0].dwLowDateTime] if read else None
+
+
+def moment():
+    """Now by the clock, by the running time of the computer and by this start of it, with the processes alive."""
     if os.name == "nt":
         import ctypes
-        ticks = ctypes.windll.kernel32.GetTickCount64
-        ticks.restype = ctypes.c_ulonglong
-        return time.time() - ticks() / 1000
-    return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else None
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetTickCount64.restype = ctypes.c_ulonglong
+        numbers, size = (wintypes.DWORD * 65536)(), wintypes.DWORD()
+        listed = kernel.K32EnumProcesses(numbers, ctypes.sizeof(numbers), ctypes.byref(size))
+        return {"an": time.time(), "calisma": kernel.GetTickCount64() / 1000, "acilis": started_marks(kernel),
+                "surecler": numbers[:size.value // ctypes.sizeof(wintypes.DWORD)] if listed else []}
+    start = Path("/proc/sys/kernel/random/boot_id")
+    return {"an": time.time(), "calisma": time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else None,
+            "acilis": [start.read_text().strip()] * 2 if start.is_file() else None, "surecler": []}
+
+
+def restarted(then, now):
+    """Only what cannot come from a clock that was set: a shorter running time, or both signs of another start."""
+    return now["calisma"] < then["calisma"] or bool(then["acilis"] and now["acilis"]
+                                                   and all(old != new for old, new in zip(then["acilis"], now["acilis"])))
 
 
 def processes():
@@ -82,15 +114,20 @@ def processes():
         return None
 
 
-def leftovers(since):
-    """What a session that began then may have left alive now that it has ended; None when that cannot be told.
+def leftovers(then):
+    """What a session that began at that moment() may have left alive now that it has ended; None when that cannot be told.
 
     A restart of the computer ends everything. Otherwise Windows remembers the number of the process that started another:
     whatever leads back to a program older than the session, or to this run, is not the session's. What remains leads to a
     starter that is gone, as everything of a session whose engine or CLI ended does."""
-    boot = booted_at()
-    if boot is not None and boot > since:
+    now = moment()
+    if None in (then.get("calisma"), now["calisma"]):
+        return None
+    if restarted(then, now):
         return []
+    # A clock that was set meanwhile makes young processes look old and old ones young.
+    if abs((now["an"] - now["calisma"]) - (then["an"] - then["calisma"])) > 60:
+        return None
     rows = processes()
     if not rows or os.getpid() not in rows:
         return None
@@ -102,9 +139,12 @@ def leftovers(since):
             if starter is None or starter is row or starter["created"] > row["created"]:
                 return row
             row = starter
-    me, since = rows[os.getpid()], since - 60  # The clock may have been set back a little meanwhile.
+    me, alive = rows[os.getpid()], set(then["surecler"])
+
+    def older(row):
+        return row["pid"] in alive and row["created"] <= then["an"]
     # Git Bash cuts the line between a shell and what it starts, so the rest of the command line that began this run looks alone.
-    return [row for row in rows.values() if (start := first(row))["created"] >= since and start is not first(me)
+    return [row for row in rows.values() if not older(start := first(row)) and start is not first(me)
             and abs(row["created"] - me["created"]) > 2]
 
 

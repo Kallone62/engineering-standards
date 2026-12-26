@@ -91,10 +91,10 @@ class Frictions(test_project.ProjectRun):
                 config.write_text(text, encoding="utf-8")
                 clean_session.require_trust(self.repo)
         self.trust(False)
-        main = self.root / "asıl"
-        (self.root / ".claude.json").write_text(json.dumps({"projects": {main.as_posix(): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
-        with patch.object(clean_session, "main_checkout", return_value=main):
-            clean_session.require_trust(self.repo)
+        for text in ('{"permissions": null}', "{", "[]"):
+            with self.subTest(text):
+                self.write(".claude/settings.json", text)
+                clean_session.require_trust(self.repo)
 
     def plain_round(self, *questions):
         """A real plan written in files; the prototype is finished and waits for the owner's look."""
@@ -219,7 +219,7 @@ class Frictions(test_project.ProjectRun):
     def left_running(self, state, left):
         """The computer or the terminal closed while a session was open."""
         def cut(root, repo, native, deadline):
-            native.update(status="running", started_at=time.time(), attempt="c" * 64)
+            native.update(status="running", started_at=time.time(), attempt="c" * 64, attempt_clock={"an": 1})
             goal.store(root, repo, native)
             raise SystemExit
         with self.assertRaises(SystemExit):
@@ -301,33 +301,6 @@ class Frictions(test_project.ProjectRun):
         self.assertIn("project.py run", shown["reason"])
 
 
-def table(*rows):
-    return {pid: {"pid": pid, "ppid": ppid, "name": name, "created": created, "ports": []} for pid, ppid, name, created in rows}
-
-
-class Leftovers(unittest.TestCase):
-    """The engine (50) began the session at 1000 and is gone; a new one (90) asks."""
-    DESK = ((4, 0, "System", 1), (10, 7, "explorer.exe", 5), (80, 10, "cmd.exe", 5000), (90, 80, "python.exe", 5001))
-
-    def left(self, *rows, boot=0):
-        with patch.object(session_watch, "booted_at", return_value=boot), patch.object(session_watch.os, "getpid", return_value=90), \
-                patch.object(session_watch, "processes", return_value=table(*self.DESK, *rows)):
-            return [row["pid"] for row in session_watch.leftovers(1000)]
-
-    def test_what_a_dead_session_left_is_found_and_the_users_own_programs_are_not(self):
-        self.assertEqual(self.left((20, 10, "chrome.exe", 3000), (21, 20, "chrome.exe", 3001), (30, 6, "old.exe", 900), (31, 30, "x.exe", 3000)), [])
-        self.assertEqual(self.left((91, 7, "tee.exe", 5001.5), (92, 7, "node.exe", 4990)), [92])  # Only the first began with this run.
-        self.assertEqual(self.left((60, 50, "claude.exe", 1001), (61, 60, "node.exe", 1002)), [60, 61])
-        self.assertEqual(self.left((62, 61, "node.exe", 1002)), [62])  # Every process between has ended.
-        self.assertEqual(self.left((50, 10, "notepad.exe", 4000), (60, 50, "claude.exe", 1001)), [60])  # The number was used again.
-
-    def test_a_restart_ends_everything_and_an_unread_list_answers_nothing(self):
-        self.assertEqual(self.left((60, 50, "claude.exe", 1001), boot=2000), [])
-        with patch.object(session_watch, "booted_at", return_value=0), patch.object(session_watch, "processes", return_value=None):
-            self.assertIsNone(session_watch.leftovers(1000))
-
-    def test_the_start_of_this_computer_is_in_the_past(self):
-        boot = session_watch.booted_at()
 class Worktree(unittest.TestCase):
     def test_a_real_worktree_is_trusted_through_its_main_checkout(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -346,12 +319,59 @@ class Worktree(unittest.TestCase):
         clean_session.require_trust(tree)
 
 
-        self.assertTrue(boot is None or 0 < boot < time.time())
+def table(*rows):
+    return {pid: {"pid": pid, "ppid": ppid, "name": name, "created": created, "ports": []} for pid, ppid, name, created in rows}
+
+
+class Leftovers(unittest.TestCase):
+    """The engine (50) began the session at 1000 and is gone; a new one (90) asks. The computer started at 500."""
+    DESK = ((4, 0, "System", 500), (10, 7, "explorer.exe", 505), (30, 6, "old.exe", 900), (80, 10, "cmd.exe", 5000), (90, 80, "python.exe", 5001))
+    THEN = {"an": 1000, "calisma": 500, "acilis": [7, 500], "surecler": [4, 10, 30, 50]}
+    LIVING = ((60, 50, "claude.exe", 1001), (61, 60, "node.exe", 1002))
+
+    def left(self, *rows, **now):
+        """now: what the clock, the uptime and the start of the computer say at the time of asking."""
+        now = {"an": 6000, "calisma": 5500, "acilis": [7, 500], "surecler": [], **now}
+        with patch.object(session_watch, "moment", return_value=now), patch.object(session_watch.os, "getpid", return_value=90), \
+                patch.object(session_watch, "processes", return_value=table(*self.DESK, *rows)):
+            found = session_watch.leftovers(self.THEN)
+        return found if found is None else [row["pid"] for row in found]
+
+    def test_what_a_dead_session_left_is_found_and_the_users_own_programs_are_not(self):
+        self.assertEqual(self.left((20, 10, "chrome.exe", 3000), (21, 20, "chrome.exe", 3001), (31, 30, "x.exe", 3000)), [])
+        self.assertEqual(self.left((91, 7, "tee.exe", 5001.5), (92, 7, "node.exe", 4990)), [92])  # Only the first began with this run.
+        self.assertEqual(self.left(*self.LIVING), [60, 61])
+        self.assertEqual(self.left((62, 61, "node.exe", 1002)), [62])  # Every process between has ended.
+        self.assertEqual(self.left((50, 10, "notepad.exe", 4000), (60, 50, "claude.exe", 1001)), [60])  # The number was used again.
+
+    def test_a_clock_that_was_set_never_hides_a_living_session(self):
+        self.assertIsNone(self.left(*self.LIVING, an=6900))  # Set forward by 900 seconds, which once looked like a restart.
+        self.assertIsNone(self.left((60, 50, "claude.exe", 1001), (61, 70, "node.exe", 200), an=5100))  # Set back: a child looks old.
+        self.assertEqual(self.left((61, 70, "node.exe", 200)), [61])  # Set back and forward again: it was not there before.
+
+    def test_only_a_proven_restart_ends_everything(self):
+        self.assertEqual(self.left(*self.LIVING, calisma=30, acilis=[8, 5970]), [])
+        self.assertEqual(self.left(*self.LIVING, an=99000, calisma=9000, acilis=[8, 90000]), [])  # Up for longer than last time.
+        for start in ([8, 500], [7, 90000], None):  # One sign alone proves nothing.
+            self.assertIsNone(self.left(*self.LIVING, an=99000, calisma=9000, acilis=start))
+
+    def test_an_unread_list_or_an_older_record_answers_nothing(self):
+        with patch.object(session_watch, "processes", return_value=None):
+            self.assertIsNone(session_watch.leftovers(session_watch.moment()))
+        self.assertIsNone(session_watch.leftovers({"an": 1000}))
+
+    def test_the_engine_records_the_moment_an_attempt_begins(self):
+        now = session_watch.moment()
+        self.assertTrue(now["acilis"] is None or len(now["acilis"]) == 2)
+        if os.name == "nt":
+            self.assertTrue(all(now["acilis"]) and 0 < now["calisma"] < now["an"])
+            self.assertIn(os.getpid(), now["surecler"])
+        self.assertEqual(json.loads(json.dumps(now)), now)
 
     @unittest.skipUnless(os.name == "nt", "Only Windows remembers who started an orphan")
     def test_a_real_orphan_that_listens_is_found_until_it_ends(self):
         time.sleep(2.5)  # What began together with this process counts as its own command line.
-        started = time.time()
+        started = session_watch.moment()
         server = "import socket,time;s=socket.create_server(('127.0.0.1',0));print(s.getsockname()[1],flush=True);time.sleep(120)"
         starter = ("import subprocess,sys;p=subprocess.Popen([sys.executable,'-c',sys.argv[1]],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True);"
                    "print(p.pid,p.stdout.readline().strip())")

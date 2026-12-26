@@ -10,6 +10,7 @@ import friction
 import goal
 from clean_session import BROWSER, connectors, desk, with_choices
 from goal_roles import DAY_LIVER, JOB, PRODUCT_QUESTION, REVIEWER_ONLY, REVIEWER_VIEW, as_constraint, heard
+import session_watch
 from plan_files import before, sections
 from project_escalation import out_of_limit, pick_agent, wait_for_limit
 from project_inputs import existing_files
@@ -169,7 +170,7 @@ def live(root, repo, state, rows, key, question, harness, paths, deadline, confi
         deadline += waited
         if reason:
             return deadline, ("paused", reason)
-        started, opened = time.monotonic(), time.time()
+        started, opened = time.monotonic(), session_watch.moment()
         native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, role=JOB, desk=given,
                       review=needed(state, own, {}), review_closed=mode(state) == "kapali")
         native.setdefault("onceki", existing_files(repo))
