@@ -199,6 +199,8 @@ def execute(root, repo, args, started):
         with engine_lock(root, repo):
             state = load(root, repo)
             state["gun_devri"] = not args.stop
+            # Said once more, the days that could not be lived are tried again.
+            state["yasanan"] = {key: row for key, row in state.get("yasanan", {}).items() if "olmadi" not in row}
             store(root, repo, state)
         print("Devir geri alındı; motor her durakta kullanıcıya sorar." if args.stop else
               "Bu projede günü motorun görevlisi yaşar ve bulgu yazar. İlk bakış, yön ve beğeni soruları yine kullanıcıya sorulur. "

@@ -3,6 +3,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
+from pathlib import Path
+import subprocess
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -32,7 +35,7 @@ TOLD = "# Gün\n## Yaşadıklarım\nKasayı açtım, rapora baktım.\n## Göreme
 class LivedDay(test_project.ProjectRun):
     def setUp(self):
         super().setUp()
-        for module in (clean_session, plan_files):
+        for module in (clean_session, plan_files, project_day):  # The user's own file says nothing about these tests.
             self.enterContext(patch.object(module, "connectors", return_value=plain.BROWSER))
 
     def command(self, *args):
@@ -68,7 +71,7 @@ class LivedDay(test_project.ProjectRun):
 
     def live(self, *findings, told=TOLD, complete=True):
         """The agents without a model; whoever lives the day writes its record and these findings."""
-        self.days = []
+        self.days, self.refused = [], []
 
         def attempt(root, repo, native, deadline):
             if native["spec"]["objective"] == project_day.OBJECTIVE:
@@ -76,7 +79,8 @@ class LivedDay(test_project.ProjectRun):
                 self.write(RECORD, told)
                 write_json(repo, INTAKE, [*read_json(repo, INTAKE), *findings])
                 self.calls.append((project_day.OBJECTIVE, deadline))
-                return self.receipt(native, completed=complete)
+                self.refused.append(project_day.missing(repo, native))  # As the closing hook would.
+                return self.receipt(native, completed=complete and not self.refused[-1])
             return self.attempt(root, repo, native, deadline)
         return attempt
 
@@ -187,6 +191,10 @@ class LivedDay(test_project.ProjectRun):
         lived = len(self.days)
         self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")  # It is not tried over and over.
         self.assertEqual((lived > 0, self.days), (True, []))
+        self.assertEqual(self.command("delegate")[0], 0)  # The obstacle is gone and the user says so once more.
+        with patch.object(goal.time, "sleep"):
+            self.assertEqual(self.run_queue(self.state(), self.live(complete=False))["status"], "owner_question")
+        self.assertTrue(self.days)
         self.command("answer", DAY, "devam")
         self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
 
@@ -198,15 +206,17 @@ class LivedDay(test_project.ProjectRun):
         def cut(root, repo, native, deadline):
             row = live(root, repo, native, deadline)
             if native["spec"]["objective"] == project_day.OBJECTIVE:
-                native.update(status="running", started_at=time.time(), attempt="c" * 64)
+                self.assertEqual(self.refused.pop(), "")
+                native.update(status="running", started_at=time.time(), attempt="c" * 64, attempt_clock={"an": 1})
                 goal.store(root, repo, native)
                 raise SystemExit
             return row
         with self.assertRaises(SystemExit):
             self.run_queue(self.state(), cut)
+        self.assertEqual(self.refused, [])
         with patch.object(goal.session_watch, "leftovers", return_value=[]):
             self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
-        self.assertEqual(len(self.days), 1)
+        self.assertEqual((len(self.days), self.refused), (1, [""]))
         self.assertEqual(self.names()[-3:], [project_day.OBJECTIVE.split(" ")[0], "gun-1", "Bitmiş"])
 
     def test_the_owner_may_take_the_days_back(self):
@@ -223,8 +233,86 @@ class LivedDay(test_project.ProjectRun):
         rows = {"02_rapor": {"id": "02_rapor", "gosterim": DAY}}
         opened = {DAY: read_json(self.repo, "proje/uretilen/sorular.json")[1]}
         self.assertEqual(project_day.unlived(rows, opened, state), {})
+        asked = {DAY: {**opened[DAY], "soru": "Bu kez iki dükkânla yaşa."}}
+        self.assertEqual([*project_day.unlived(rows, asked, state)], [DAY])  # A new question is a new day.
         state["done"]["02_rapor"]["goal_id"] = "0" * 64
         self.assertEqual([*project_day.unlived(rows, opened, state)], [DAY])
+
+    def test_a_missing_browser_is_told_and_the_day_is_tried_again_once_it_is_there(self):
+        self.handed_over()
+        with patch.object(project_day, "connectors", return_value={}):
+            self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")
+        self.assertIn("playwright", round_summary(self.repo, self.state()))
+        self.assertEqual(self.command("delegate")[0], 0)
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
+        self.assertEqual(len(self.days), 1)
+
+    def replanned(self, name, text):
+        """A planning turn accepted a plan with one more job."""
+        self.write(f"proje/isler/{name}.md", text)
+        plan_files.compile_plan(self.repo)
+        state = self.state()
+        state["setup"], state["jobs"][SETUP] = {"action": "revise"}, {"goal_id": "c" * 64}
+        project_runtime.sync_plan(self.root, self.repo, state, finished=SETUP, setup=True)
+
+    def test_the_first_new_look_of_every_planning_turn_is_the_owners(self):
+        self.handed_over()
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
+        third = ((self.repo / "proje/isler/02_rapor.md").read_text(encoding="utf-8").replace("once: 01_prototip", "once: 02_rapor")
+                 .replace("02_rapor -", "03_yeni -").replace("rapor.js", "yeni.js").replace("Dükkânı açıp", "Yeni görünüşle"))
+        self.replanned("03_yeni", third)
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")
+        self.assertEqual((self.stop()[0], self.days), ("bakis-03_yeni", []))
+        self.assertEqual(self.command("answer", "bakis-03_yeni", "devam")[0], 0)
+        # A look that was already there keeps what it was; the one after the turn's own prototype may be lived.
+        fourth = (third.replace("03_yeni -", "04_son -").replace("once: 02_rapor", "once: 03_yeni").replace("yeni.js", "son.js")
+                  .replace("Yeni görünüşle", "Son hâliyle"))
+        self.write("proje/isler/04_son.md", fourth)
+        self.replanned("05_gun", fourth.replace("04_son -", "05_gun -").replace("once: 03_yeni", "once: 04_son")
+                       .replace("son.js", "gun.js").replace("Son hâliyle", "Bir gün daha"))
+        self.assertEqual({key: entry["yon"] for key, entry in self.state()["bakislar"].items()},
+                         {LOOK: True, DAY: False, "bakis-03_yeni": True, "bakis-04_son": True, "bakis-05_gun": False})
+
+    def test_a_look_no_planning_turn_accepted_is_the_owners(self):
+        question = {"soru": "Yaşa.", "secenekler": {"a": "b", "c": "d"}, "bakis": "gun"}
+        state = {"bakislar": {DAY: {"soru": project_day.question_hash(question), "yon": False}}}
+        self.assertTrue(project_day.may_be_lived(state, DAY, question))
+        self.assertFalse(project_day.may_be_lived(state, DAY, {**question, "soru": "Beğendin mi?"}))
+        self.assertFalse(project_day.may_be_lived({}, DAY, question))
+
+
+class IgnoredFiles(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        for name, text in ((".gitignore", "veri/\ndist/\n.env\nnode_modules/\n*.log\nyeni.txt\n"), ("app.js", "1"), ("veri/k.json", "1"),
+                           ("dist/app.js", "1"), (".env", "A=1"), ("node_modules/p/i.js", "1"), ("sunucu.log", "1"),
+                           ("gun.md", "## Yaşadıklarım\nx\n## Göremediklerim\ny\n")):
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        files, self.skipped = project_day.ignored_files(self.repo)
+        self.native = {"desk": {"gun": "gun.md", "yazabilir": ["gun.md"]}, "history": [], "yoksayilan": files,
+                       "onceki": project_day.existing_files(self.repo)}
+
+    def test_a_product_file_git_does_not_follow_counts_too(self):
+        for name in ("node_modules/p/i.js", "sunucu.log", "yeni.txt"):  # Running a product writes such files.
+            (self.repo / name).write_text("2", encoding="utf-8")
+        self.assertEqual(project_day.missing(self.repo, self.native), "")
+        for name in ("veri/k.json", "dist/app.js", ".env"):
+            path = self.repo / name
+            before = path.read_bytes()
+            path.write_text("2", encoding="utf-8")
+            self.assertIn(name, project_day.missing(self.repo, self.native))
+            path.unlink()
+            self.assertIn(name, project_day.missing(self.repo, self.native))
+            path.write_bytes(before)
+        self.assertEqual((project_day.missing(self.repo, self.native), self.skipped), ("", []))
+
+    def test_a_folder_too_large_to_compare_is_named(self):
+        with patch.object(project_day, "MANY", 0):
+            files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((sorted(files), sorted(skipped)), ([".env"], ["dist/", "veri/"]))
 
 
 class DayExam(unittest.TestCase):

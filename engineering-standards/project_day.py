@@ -1,19 +1,22 @@
 """Live the user's day with the product in their place, once they have said that such stops are the engine's.
 
-The plan marks a stop that tries how the product works with 'bakis: gun'. The first stop of a plan asks for the
-direction and an unmarked one may ask for taste, so both stay with the user. Whoever lives the day only looks: it
+The plan marks a stop that tries how the product works with 'bakis: gun'. The first new stop of every planning turn asks
+for the direction and an unmarked one may ask for taste, so both stay with the user. Whoever lives the day only looks: it
 writes its own record and findings, and the ordinary repairs do the rest.
 """
+import hashlib
+import os
 import time
 
 import friction
 import goal
+import session_watch
 from clean_session import BROWSER, connectors, desk, with_choices
 from goal_roles import DAY_LIVER, JOB, PRODUCT_QUESTION, REVIEWER_ONLY, REVIEWER_VIEW, as_constraint, heard
-import session_watch
 from plan_files import before, sections
 from project_escalation import out_of_limit, pick_agent, wait_for_limit
 from project_inputs import existing_files
+from project_modules import belongs
 from project_orchestrator import record_path
 from project_plan import decision_rows, path_in, question_hash, read_json
 from project_repairs import owned, shots_folder, shown
@@ -29,7 +32,12 @@ LIVE = (
     "gördüğün, yaşadığının yerine geçmez. Takıldığın, beklenenden farklı çıkan ya da bir karara uymayan her yeri bulgu olarak yaz. "
     "Ürünü düzeltme, hiçbir dosyasını değiştirme; düzeltmeyi başkası yapar. Görmediğini geçti sayma: bu oturumda göremediğin her "
     "adımı (ör. gerçek telefona gelen bildirim) nedeniyle Göremediklerim bölümüne yaz. Beğeni ve yön kullanıcınındır, onlar "
-    "hakkında hüküm verme.")
+    "hakkında hüküm verme. Günü ürünün gerçek verisiyle değil, proje dışındaki geçici bir kopyasıyla yaşa; ürün veri yerini "
+    "değiştirmeye izin vermiyorsa gerçek veriyi değiştirecek adımı atma, nedeniyle Göremediklerim bölümüne yaz.")
+# Git does not follow these, but the product may live on them; what tools make for themselves is not compared.
+TOOLS_OWN = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".next", ".turbo", ".pytest_cache", "coverage", "test-results",
+             "playwright-report", ".playwright-mcp", "target", "vendor"}
+MANY, LARGE = 5000, 20_000_000
 
 
 def job_of(rows, key):
@@ -53,10 +61,19 @@ def unlived(rows, opened, state):
             if not (entry := record_of(state or {"done": {}}, rows, key, question)) or "olmadi" in entry}
 
 
-def may_be_lived(rows, key, question):
-    """Only a marked stop after an earlier one; whatever is unsure is asked of the user."""
-    name = job_of(rows, key)
-    return question.get("bakis") == DAY and name is not None and any(rows[other].get("gosterim") for other in before(rows, name) - {name})
+def looks(rows, asked, state):
+    """The stops of an accepted plan. Of those that are new or ask something else than before this planning turn, the first
+    shows the user what the turn is after: its direction is theirs, whatever the plan calls it."""
+    known = state.get("bakislar", {})
+    new = {name for name, question in asked.items() if known.get(question["id"], {}).get("soru") != question_hash(question)}
+    return {question["id"]: {"soru": question_hash(question), "yon": not (before(rows, name) - {name}) & new} if name in new
+            else known[question["id"]] for name, question in asked.items()}
+
+
+def may_be_lived(state, key, question):
+    """Only a marked stop that a planning turn accepted and that is not its first; whatever is unsure is asked of the user."""
+    look = state.get("bakislar", {}).get(key)
+    return bool(look) and question.get("bakis") == DAY and look["soru"] == question_hash(question) and not look["yon"]
 
 
 def due(state, rows, opened):
@@ -64,7 +81,7 @@ def due(state, rows, opened):
     if not state.get("gun_devri"):
         return None
     return next((key for key, question in opened.items() if job_of(rows, key) in state["done"]
-                 and may_be_lived(rows, key, question) and not record_of(state, rows, key, question)), None)
+                 and may_be_lived(state, key, question) and not record_of(state, rows, key, question)), None)
 
 
 def begun(state):
@@ -119,6 +136,32 @@ def parts(repo, record):
     return sections(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
 
 
+def ignored_files(repo):
+    """The product's files that Git passes over, with their content, and the folders too large to compare."""
+    if not (repo / ".git").exists():
+        return {}, []
+    from project_versions import listed  # It builds on this module.
+    files, skipped = {}, []
+    for entry in listed(repo, "--others", "--ignored", "--exclude-standard", "--directory"):
+        top, found = repo / entry, []
+        if TOOLS_OWN & set(entry.split("/")) or top.is_symlink() or top.resolve() != top:
+            continue
+        for folder, inner, names in os.walk(top) if top.is_dir() else [(top.parent, [], [top.name])]:
+            inner[:] = [name for name in inner if name not in TOOLS_OWN | {".git"}]
+            found += [path for name in names if not (path := os.path.join(folder, name)).endswith((".log", ".tsbuildinfo"))]
+            if top.is_dir() and len(found) > MANY:
+                break
+        if top.is_dir() and len(found) > MANY:
+            skipped.append(entry)
+            continue
+        for path in found:
+            size = os.path.getsize(path)
+            with open(path, "rb") as handle:
+                sign = hashlib.file_digest(handle, "sha256").hexdigest() if size <= LARGE else os.stat(path).st_mtime_ns
+            files[os.path.relpath(path, repo).replace(os.sep, "/")] = [size, sign]
+    return files, skipped
+
+
 def missing(repo, native):
     """What the engine can see for itself when such a session ends."""
     record = (native.get("desk") or {}).get(DAY)
@@ -126,8 +169,13 @@ def missing(repo, native):
         return ""
     told = parts(repo, record)
     gaps = [f"{record} içinde '## {title}' bölümü eksik veya boş" for title in (SEEN, UNSEEN) if not told.get(title)]
-    if changed := strayed(repo, {**native, "history": []}):  # What was put back no longer counts.
-        gaps.append("ürünü yalnız dene; değişen dosyaları eski hâline getir: " + ", ".join(changed[:20]))
+    changed = strayed(repo, {**native, "history": []})  # What was put back no longer counts.
+    if earlier := native.get("yoksayilan"):  # New ones are not counted: a running product leaves such files.
+        now, own = ignored_files(repo)[0], {name.casefold() for name in native["desk"]["yazabilir"]}
+        changed += [name for name, sign in earlier.items() if now.get(name) != sign and not belongs(name, own) and not name.startswith(".engineering")]
+    if changed:
+        gaps.append("ürünü yalnız dene; şu dosyalar gün başladığından beri değişti: " + ", ".join(changed[:20])
+                    + ". Sen değiştirdiysen eski hâline getir; sen değiştirmediysen dokunma ve kaydına yaz")
     return "Gün kaydı kabul edilmedi: " + "; ".join(gaps) if gaps else ""
 
 
@@ -173,7 +221,9 @@ def live(root, repo, state, rows, key, question, harness, paths, deadline, confi
         started, opened = time.monotonic(), session_watch.moment()
         native.update(status="paused", reason="", remaining_seconds=goal.time_left(deadline), model=model, role=JOB, desk=given,
                       review=needed(state, own, {}), review_closed=mode(state) == "kapali")
-        native.setdefault("onceki", existing_files(repo))
+        if "onceki" not in native:
+            files, skipped = ignored_files(repo)
+            native.update(onceki=existing_files(repo), yoksayilan=files, bakilmayan=skipped)
         goal.store(root, repo, native)
         native = goal.run(root, repo, native, started=started)
         report_open_servers(root, repo, own, opened)
@@ -183,12 +233,13 @@ def live(root, repo, state, rows, key, question, harness, paths, deadline, confi
         store(root, repo, state)
         if native["status"] == "stalled":
             drop(root, repo, state, key, confirm_idle, store)
-            return to_the_user(native.get("reason", ""))
+            return to_the_user("; ".join((native["history"] or [{}])[-1].get("failures", [])) or native.get("reason", ""))
         if native["status"] != "completed":
             return deadline, (native["status"], job["reason"])
     told, last = parts(repo, given["kayit"]), native["history"][-1]
     friction.from_record(root, repo, own, path_in(repo, given["kayit"]).read_text(encoding="utf-8-sig"))
     state.setdefault("yasanan", {})[key] = {**entry, "kayit": given["kayit"], "goremedikleri": told[UNSEEN],
+                                            **({"bakilmayan": native["bakilmayan"]} if native.get("bakilmayan") else {}),
                                             **({"denetlenmedi": True} if last.get("unreviewed") else {})}
     state["jobs"].pop(own)
     sync_plan(root, repo, state, history=native["history"])
@@ -202,5 +253,7 @@ def told(state, rows):
     for entry in state.get("yasanan", {}).values():
         if "olmadi" not in entry and entry["is"] in rows and entry["hedef"] == state["done"].get(entry["is"], {}).get("goal_id"):
             lines += [f"- {entry['is']} | kayıt {entry['kayit']}" + (" | bağımsız denetimden geçmedi" if entry.get("denetlenmedi") else ""),
-                      "  Göremedikleri:", *("  " + line for line in entry["goremedikleri"].splitlines() if line.strip())]
+                      "  Göremedikleri:", *("  " + line for line in entry["goremedikleri"].splitlines() if line.strip()),
+                      *(["  Motor çok büyük olduğu için değişip değişmediğine bakamadı: " + ", ".join(entry["bakilmayan"])]
+                        if entry.get("bakilmayan") else [])]
     return ["", "Senin yerine motorun yaşadığı günler", *lines] if lines else []

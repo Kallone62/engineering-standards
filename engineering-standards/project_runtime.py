@@ -16,7 +16,7 @@ from hook_runtime import configured_checks
 from goal_roles import JOB
 from project_inputs import (GIVEN, IN_SESSION, OUTSIDE, UNKNOWN, archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
                             write_json)
-from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
+from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions, showings,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
@@ -176,6 +176,8 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
             raise ValueError("Ürün kontrol listesi değişti. revise ile yeniden doğrula.")
     locations = record_paths(repo, record)
     rows, final, opened, found, intake, entries = check(repo, record, state=state, setup=setup)
+    if project_day.begun(state):  # A repair would change the product under the day that found the defect.
+        intake = {key: row for key, row in intake.items() if key in found}
     decisions = decision_rows(repo, record=record)
     if not same_decisions(decisions, state):
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
@@ -224,6 +226,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished:
         state["jobs"].pop(finished)
     if setup:
+        state["bakislar"] = project_day.looks(rows, showings(repo, rows, locations), state)
         state["inputs"] = goal.json_hash(decisions)
         state["setup"] = None
         state.pop("tur_disi", None)
@@ -454,7 +457,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             day, open_day = project_day.due(state, rows, opened), project_day.begun(state)
             if open_day and open_day != day:
                 project_day.drop(root, repo, state, open_day, confirm_idle, store)
-            elif open_day:  # What it has already written waits until its day is over.
+                continue
+            if open_day:  # sync_plan holds back what it has already written until its day is over.
                 deadline, stop = project_day.live(root, repo, state, rows, day, opened[day], harness, paths, deadline, confirm_idle, store)
                 if stop:
                     return stop_status(root, repo, state, deadline, *stop)

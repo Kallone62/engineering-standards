@@ -575,7 +575,7 @@ def round_summary(repo, state):
             if tried:
                 warning += f"Görevli bu günü yaşayamadı: {tried['olmadi']}\n"
             hand_over = ("\nBu tür günleri bu projede senin yerine motor yaşasın istersen: project.py delegate"
-                         if project_day.may_be_lived(rows, question["id"], question) and not state.get("gun_devri") else "")
+                         if project_day.may_be_lived(state, question["id"], question) and not state.get("gun_devri") else "")
             return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n{warning}\n"
                     f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {reply(question, rows[name]['spec'])}, sonra project.py run ile sürdür; "
                     "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz." + hand_over)
