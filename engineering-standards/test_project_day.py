@@ -219,6 +219,32 @@ class LivedDay(test_project.ProjectRun):
         self.assertEqual((len(self.days), self.refused), (1, [""]))
         self.assertEqual(self.names()[-3:], [project_day.OBJECTIVE.split(" ")[0], "gun-1", "Bitmiş"])
 
+    def test_a_difference_nobody_can_undo_goes_to_the_owner_after_the_second_refusal(self):
+        self.handed_over()
+        live, count = self.live(), []
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] != project_day.OBJECTIVE:
+                return live(root, repo, native, deadline)
+            count.append(1)
+            self.assertLess(len(count), 6, "it went round and round")
+            self.write("index.html", f"açık ürün yazdı {len(count)}")  # Somebody else's hand; the record changes a little each time.
+            self.write(f"baska{len(count)}.txt", "x")
+            row = live(root, repo, native, deadline)
+            self.write(RECORD, TOLD + f"Deneme {len(count)}.\n")
+            return {**row, "status": "unverified", "version": str(len(count)), "failures": [self.refused[-1]], "results": {}}
+        with patch.object(goal.time, "sleep"):
+            self.assertEqual(self.run_queue(self.state(), attempt)["status"], "owner_question")
+        self.assertEqual((len(count), self.stop()[0]), (2, DAY))
+        self.assertIn("index.html", round_summary(self.repo, self.state()))
+        self.assertIsNone(project_day.begun(self.state()))
+
+    def test_the_summary_names_what_could_not_be_compared(self):
+        self.handed_over()
+        with patch.object(project_day, "ignored_files", return_value=({}, ["veri/buyuk.db"])):
+            self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
+        self.assertIn("veri/buyuk.db", project_runtime.ready_summary(self.repo, self.state()))
+
     def test_the_owner_may_take_the_days_back(self):
         self.handed_over()
         code, said = self.command("delegate", "--stop")
@@ -273,32 +299,6 @@ class LivedDay(test_project.ProjectRun):
         self.assertEqual({key: entry["yon"] for key, entry in self.state()["bakislar"].items()},
                          {LOOK: True, DAY: False, "bakis-03_yeni": True, "bakis-04_son": True, "bakis-05_gun": False})
 
-    def test_a_look_no_planning_turn_accepted_is_the_owners(self):
-        question = {"soru": "Yaşa.", "secenekler": {"a": "b", "c": "d"}, "bakis": "gun"}
-        state = {"bakislar": {DAY: {"soru": project_day.question_hash(question), "yon": False}}}
-        self.assertTrue(project_day.may_be_lived(state, DAY, question))
-        self.assertFalse(project_day.may_be_lived(state, DAY, {**question, "soru": "Beğendin mi?"}))
-        self.assertFalse(project_day.may_be_lived({}, DAY, question))
-
-
-class IgnoredFiles(unittest.TestCase):
-    def setUp(self):
-        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
-        for name, text in ((".gitignore", "veri/\ndist/\n.env\nnode_modules/\n*.log\nyeni.txt\n"), ("app.js", "1"), ("veri/k.json", "1"),
-                           ("dist/app.js", "1"), (".env", "A=1"), ("node_modules/p/i.js", "1"), ("sunucu.log", "1"),
-                           ("gun.md", "## Yaşadıklarım\nx\n## Göremediklerim\ny\n")):
-            path = self.repo / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        files, self.skipped = project_day.ignored_files(self.repo)
-        self.native = {"desk": {"gun": "gun.md", "yazabilir": ["gun.md"]}, "history": [], "yoksayilan": files,
-                       "onceki": project_day.existing_files(self.repo)}
-
-    def test_a_product_file_git_does_not_follow_counts_too(self):
-        for name in ("node_modules/p/i.js", "sunucu.log", "yeni.txt"):  # Running a product writes such files.
-            (self.repo / name).write_text("2", encoding="utf-8")
-        self.assertEqual(project_day.missing(self.repo, self.native), "")
     def test_the_owners_feedback_brings_the_first_look_after_it_back_to_them(self):
         """Even when the plan adds no look and asks the old one in the same words."""
         look = lambda text: {"id": text, "soru": text, "secenekler": {"a": "b", "c": "d"}, "bakis": "gun"}
@@ -328,6 +328,32 @@ class IgnoredFiles(unittest.TestCase):
         self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")
         self.assertEqual((self.stop()[0], self.days), (DAY, []))
 
+    def test_a_look_no_planning_turn_accepted_is_the_owners(self):
+        question = {"soru": "Yaşa.", "secenekler": {"a": "b", "c": "d"}, "bakis": "gun"}
+        state = {"bakislar": {DAY: {"soru": project_day.question_hash(question), "yon": False}}}
+        self.assertTrue(project_day.may_be_lived(state, DAY, question))
+        self.assertFalse(project_day.may_be_lived(state, DAY, {**question, "soru": "Beğendin mi?"}))
+        self.assertFalse(project_day.may_be_lived({}, DAY, question))
+
+
+class IgnoredFiles(unittest.TestCase):
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        for name, text in ((".gitignore", "veri/\ndist/\n.env\nnode_modules/\n*.log\nyeni.txt\n"), ("app.js", "1"), ("veri/k.json", "1"),
+                           ("dist/app.js", "1"), (".env", "A=1"), ("node_modules/p/i.js", "1"), ("sunucu.log", "1"),
+                           ("gun.md", "## Yaşadıklarım\nx\n## Göremediklerim\ny\n")):
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        files, self.skipped = project_day.ignored_files(self.repo)
+        self.native = {"desk": {"gun": "gun.md", "yazabilir": ["gun.md"]}, "history": [], "yoksayilan": files,
+                       "onceki": project_day.existing_files(self.repo)}
+
+    def test_a_product_file_git_does_not_follow_counts_too(self):
+        for name in ("node_modules/p/i.js", "sunucu.log", "yeni.txt"):  # Running a product writes such files.
+            (self.repo / name).write_text("2", encoding="utf-8")
+        self.assertEqual(project_day.missing(self.repo, self.native), "")
         for name in ("veri/k.json", "dist/app.js", ".env"):
             path = self.repo / name
             before = path.read_bytes()
@@ -341,7 +367,49 @@ class IgnoredFiles(unittest.TestCase):
     def test_a_folder_too_large_to_compare_is_named(self):
         with patch.object(project_day, "MANY", 0):
             files, skipped = project_day.ignored_files(self.repo)
-        self.assertEqual((sorted(files), sorted(skipped)), ([".env"], ["dist/", "veri/"]))
+            self.assertEqual((sorted(files), sorted(skipped)), ([".env"], ["dist/", "veri/"]))
+            self.assertEqual(project_day.missing(self.repo, self.native), "")  # It grew during the day; nothing in it is called changed.
+        for limit in ("LARGE", "TOTAL"):
+            with patch.object(project_day, limit, 0):
+                files, skipped = project_day.ignored_files(self.repo)
+                self.assertEqual((files, {name.rstrip("/").split("/")[0] for name in skipped}), ({}, {".env", "dist", "veri"}), limit)
+                self.assertEqual(project_day.missing(self.repo, self.native), "")
+
+    def test_the_total_stops_the_reading_and_not_the_day(self):
+        with patch.object(project_day, "TOTAL", 3):  # Enough for the first of them only.
+            files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((len(files), len(skipped)), (1, 2))
+
+    def test_a_file_nobody_can_read_is_named_and_stops_nothing(self):
+        real = open
+
+        def locked(path, *args, **options):
+            if str(path).endswith("k.json"):
+                raise PermissionError(13, "kilitli")
+            return real(path, *args, **options)
+        with patch("builtins.open", side_effect=locked):
+            files, skipped = project_day.ignored_files(self.repo)
+            self.assertEqual((sorted(files), skipped), ([".env", "dist/app.js"], ["veri/k.json"]))
+            self.assertEqual(project_day.missing(self.repo, self.native), "")
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows locks a file against reading")
+    def test_a_file_another_program_holds_is_named(self):
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        handle = kernel.CreateFileW(str(self.repo / "veri/k.json"), 0x80000000, 0, None, 3, 0, None)  # Shared with nobody.
+        try:
+            files, skipped = project_day.ignored_files(self.repo)
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+        self.assertEqual((sorted(files), skipped), ([".env", "dist/app.js"], ["veri/k.json"]))
+
+    @unittest.skipIf(os.name == "nt", "Needs links and pipes")
+    def test_a_broken_link_and_a_pipe_are_passed_without_opening(self):
+        (self.repo / "veri/kirik").symlink_to("yok")
+        os.mkfifo(self.repo / "veri/boru")
+        files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((sorted(files), sorted(skipped)), ([".env", "dist/app.js", "veri/k.json"], ["veri/boru", "veri/kirik"]))
 
 
 class DayExam(unittest.TestCase):

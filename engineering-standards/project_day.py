@@ -4,8 +4,10 @@ The plan marks a stop that tries how the product works with 'bakis: gun'. The fi
 for the direction and an unmarked one may ask for taste, so both stay with the user. Whoever lives the day only looks: it
 writes its own record and findings, and the ordinary repairs do the rest.
 """
+from functools import partial
 import hashlib
 import os
+import stat
 import time
 
 import friction
@@ -37,7 +39,7 @@ LIVE = (
 # Git does not follow these, but the product may live on them; what tools make for themselves is not compared.
 TOOLS_OWN = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".next", ".turbo", ".pytest_cache", "coverage", "test-results",
              "playwright-report", ".playwright-mcp", "target", "vendor"}
-MANY, LARGE = 5000, 20_000_000
+MANY, LARGE, TOTAL = 5000, 20_000_000, 500_000_000  # Files of one folder; bytes of one file and of all together.
 
 
 def job_of(rows, key):
@@ -144,29 +146,66 @@ def parts(repo, record):
 
 
 def ignored_files(repo):
-    """The product's files that Git passes over, with their content, and the folders too large to compare."""
+    """The product's files that Git passes over, with their content, and what could not be compared: a folder ends with '/'."""
     if not (repo / ".git").exists():
         return {}, []
     from project_versions import listed  # It builds on this module.
-    files, skipped = {}, []
-    for entry in listed(repo, "--others", "--ignored", "--exclude-standard", "--directory"):
-        top, found = repo / entry, []
-        if TOOLS_OWN & set(entry.split("/")) or top.is_symlink() or top.resolve() != top:
+    files, skipped, left = {}, [], TOTAL
+
+    def named(path):
+        return os.path.relpath(path, repo).replace(os.sep, "/")
+    for entry in sorted(listed(repo, "--others", "--ignored", "--exclude-standard", "--directory")):
+        if TOOLS_OWN & set(entry.split("/")):
             continue
-        for folder, inner, names in os.walk(top) if top.is_dir() else [(top.parent, [], [top.name])]:
-            inner[:] = [name for name in inner if name not in TOOLS_OWN | {".git"}]
-            found += [path for name in names if not (path := os.path.join(folder, name)).endswith((".log", ".tsbuildinfo"))]
-            if top.is_dir() and len(found) > MANY:
-                break
-        if top.is_dir() and len(found) > MANY:
+        top, found, unread = repo / entry, [], []
+        if entry.endswith("/"):
+            for folder, inner, names in os.walk(top, onerror=lambda exc: unread.append(named(exc.filename) + "/")):
+                linked = [name for name in inner if os.path.islink(os.path.join(folder, name))]
+                inner[:] = sorted(name for name in inner if name not in TOOLS_OWN | {".git", *linked})
+                found += [os.path.join(folder, name) for name in sorted([*names, *linked]) if not name.endswith((".log", ".tsbuildinfo"))]
+                if len(found) > MANY:
+                    break
+        elif not entry.endswith((".log", ".tsbuildinfo")):
+            found = [top]
+        if entry.endswith("/") and len(found) > MANY:
             skipped.append(entry)
             continue
+        sizes = {}
         for path in found:
-            size = os.path.getsize(path)
-            with open(path, "rb") as handle:
-                sign = hashlib.file_digest(handle, "sha256").hexdigest() if size <= LARGE else os.stat(path).st_mtime_ns
-            files[os.path.relpath(path, repo).replace(os.sep, "/")] = [size, sign]
+            try:
+                about = os.lstat(path)
+                if stat.S_ISREG(about.st_mode) and about.st_size <= LARGE:  # A link, a pipe or a device is never opened.
+                    sizes[path] = about.st_size
+                    continue
+            except OSError:
+                pass  # It has gone since it was listed.
+            unread.append(named(path))
+        if sum(sizes.values()) > left:
+            skipped.append(entry)
+            continue
+        left -= sum(sizes.values())
+        for path, size in sizes.items():
+            try:
+                with open(path, "rb") as handle:
+                    files[named(path)] = [size, hashlib.file_digest(handle, "sha256").hexdigest()]
+            except OSError:  # Another program holds it.
+                unread.append(named(path))
+        skipped += unread
     return files, skipped
+
+
+def changes(repo, native):
+    """The product's files that are not as they were when the day began, and what could not be compared."""
+    changed = strayed(repo, {**native, "history": []})  # What was put back no longer counts.
+    earlier, skipped = native.get("yoksayilan"), [*native.get("bakilmayan", [])]
+    if earlier is not None:  # New ones are not counted: a running product leaves such files.
+        now, unread = ignored_files(repo)
+        own = {name.casefold() for name in native["desk"]["yazabilir"]}
+        unseen = lambda name: any(name == item or item.endswith("/") and name.startswith(item) for item in unread)
+        changed += [name for name, sign in earlier.items() if now.get(name) != sign and not unseen(name)
+                    and not belongs(name, own) and not name.startswith(".engineering")]
+        skipped += unread
+    return changed, sorted({*skipped})
 
 
 def missing(repo, native):
@@ -176,14 +215,30 @@ def missing(repo, native):
         return ""
     told = parts(repo, record)
     gaps = [f"{record} içinde '## {title}' bölümü eksik veya boş" for title in (SEEN, UNSEEN) if not told.get(title)]
-    changed = strayed(repo, {**native, "history": []})  # What was put back no longer counts.
-    if earlier := native.get("yoksayilan"):  # New ones are not counted: a running product leaves such files.
-        now, own = ignored_files(repo)[0], {name.casefold() for name in native["desk"]["yazabilir"]}
-        changed += [name for name, sign in earlier.items() if now.get(name) != sign and not belongs(name, own) and not name.startswith(".engineering")]
-    if changed:
-        gaps.append("ürünü yalnız dene; şu dosyalar gün başladığından beri değişti: " + ", ".join(changed[:20])
+    if changed := changes(repo, native)[0]:
+        gaps.append("ürünü yalnız dene; şu dosyalar gün başladığından beri değişti: " + few(changed)
                     + ". Sen değiştirdiysen eski hâline getir; sen değiştirmediysen dokunma ve kaydına yaz")
     return "Gün kaydı kabul edilmedi: " + "; ".join(gaps) if gaps else ""
+
+
+def few(names):
+    return ", ".join(names[:20]) + (f" ve {len(names) - 20} tane daha" if len(names) > 20 else "")
+
+
+def beyond_help(repo, native):
+    """Stop before another session when the last two were refused for the same files or the same words: whoever lives the day
+    cannot mend that, and a record that reads a little differently each time would look like progress for ever."""
+    turns = len(native["history"])
+    before_now = native.get("gun_reddi") or {"tur": 0, "dosyalar": [], "neden": ""}
+    if turns <= before_now["tur"]:
+        return False
+    refused = {"tur": turns, "neden": missing(repo, native), "dosyalar": changes(repo, native)[0]}
+    native["gun_reddi"] = refused
+    if same := [name for name in refused["dosyalar"] if name in before_now["dosyalar"]]:
+        native["birakildi"] = "ürünün şu dosyaları gün sürerken değişti ve eski hâline dönmedi: " + few(same)
+    elif refused["neden"] and refused["neden"] == before_now["neden"]:
+        native["birakildi"] = refused["neden"]
+    return "birakildi" in native
 
 
 def drop(root, repo, state, key, confirm_idle, store):
@@ -232,21 +287,21 @@ def live(root, repo, state, rows, key, question, harness, paths, deadline, confi
             files, skipped = ignored_files(repo)
             native.update(onceki=existing_files(repo), yoksayilan=files, bakilmayan=skipped)
         goal.store(root, repo, native)
-        native = goal.run(root, repo, native, started=started)
+        native = goal.run(root, repo, native, started=started, stop=partial(beyond_help, repo))
         report_open_servers(root, repo, own, opened)
         if out_of_limit(root, repo, state, native, started, store):
             continue
         job.update(status=native["status"], reason=native.get("reason", ""))
         store(root, repo, state)
-        if native["status"] == "stalled":
+        if native["status"] == "stalled" or native["status"] == "paused" and "birakildi" in native:
             drop(root, repo, state, key, confirm_idle, store)
-            return to_the_user("; ".join((native["history"] or [{}])[-1].get("failures", [])) or native.get("reason", ""))
+            return to_the_user(native.get("birakildi") or "; ".join((native["history"] or [{}])[-1].get("failures", [])) or native.get("reason", ""))
         if native["status"] != "completed":
             return deadline, (native["status"], job["reason"])
-    told, last = parts(repo, given["kayit"]), native["history"][-1]
+    told, last, skipped = parts(repo, given["kayit"]), native["history"][-1], changes(repo, native)[1]
     friction.from_record(root, repo, own, path_in(repo, given["kayit"]).read_text(encoding="utf-8-sig"))
     state.setdefault("yasanan", {})[key] = {**entry, "kayit": given["kayit"], "goremedikleri": told[UNSEEN],
-                                            **({"bakilmayan": native["bakilmayan"]} if native.get("bakilmayan") else {}),
+                                            **({"bakilmayan": skipped} if skipped else {}),
                                             **({"denetlenmedi": True} if last.get("unreviewed") else {})}
     state["jobs"].pop(own)
     sync_plan(root, repo, state, history=native["history"])
@@ -261,6 +316,6 @@ def told(state, rows):
         if "olmadi" not in entry and entry["is"] in rows and entry["hedef"] == state["done"].get(entry["is"], {}).get("goal_id"):
             lines += [f"- {entry['is']} | kayıt {entry['kayit']}" + (" | bağımsız denetimden geçmedi" if entry.get("denetlenmedi") else ""),
                       "  Göremedikleri:", *("  " + line for line in entry["goremedikleri"].splitlines() if line.strip()),
-                      *(["  Motor çok büyük olduğu için değişip değişmediğine bakamadı: " + ", ".join(entry["bakilmayan"])]
+                      *(["  Motor şunların değişip değişmediğine bakamadı (çok büyük ya da okunamıyor): " + few(entry["bakilmayan"])]
                         if entry.get("bakilmayan") else [])]
     return ["", "Senin yerine motorun yaşadığı günler", *lines] if lines else []
