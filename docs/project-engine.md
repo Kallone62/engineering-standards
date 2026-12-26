@@ -101,12 +101,15 @@ Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listele
 python "$engine/project.py" check
 python "$engine/project.py" run --minutes 180
 python "$engine/project.py" status
+python "$engine/project.py" answer "bakis-01_prototip" "devam"
 python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da göster.'
 ```
 
 `check`, hedefin geçerliliğini, bağlı belgenin veya bölümün varlığını ve boş olmadığını, belirgin şablon işaretlerini, sahipliği, bağımlılıkları, karar kapsamını ve bulgu bağlantılarını doğrular. Çıkış kodları 0 geçerli durum, 1 sözleşme hatası, 2 engelleyici açık soru, 3 değişen karar dosyasıdır. `--lifecycle`, açık soruları bildirmeye devam eder ve sıraya alınmayı bekleyen geçerli bulgu girdilerinin alımına izin verir. Bağımsız işler açık bir soruya rağmen doğrulanarak ilerleyebilir.
 
 `run` bekleyen kurulum ya da ürün işlerini sürdürür. Projenin `.claude/settings.json` dosyasında izin listesi varsa ve klasöre Claude Code'da güven verilmemişse hiçbir oturum açmadan durur ve ne yapacağını söyler; güveni yalnız kullanıcı verir, motor `~/.claude.json` dosyasını yalnız okur. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Kesintiden sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ile devam edebilirsin. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
+
+`answer <kimlik> <yanıt>` kullanıcının açık bir soruya verdiği yanıtı motorun okuduğu yere yazar ve planı yeniler; ayrıca `plan` çalıştırmak gerekmez. Kabul edilmeyen yanıtta dosyalar eski hâlinde kalır. Elle yazılacaksa `yanit: <seçenek>` satırı dosyanın başındaki iki `---` satırının arasına girer ve ardından `plan` çalıştırılır.
 
 Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
 

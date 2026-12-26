@@ -6,8 +6,12 @@ import time
 from unittest.mock import patch
 
 import clean_session
+import plan_files
 import project
+from project_inputs import write_json
+from project_plan import QUEUE, round_summary, sha_file
 from project_runtime import load
+import test_plan_files
 import test_project
 from test_project_roles import only_own_tests
 
@@ -67,6 +71,77 @@ class Frictions(test_project.ProjectRun):
         (self.root / ".claude.json").write_text(json.dumps({"projects": {main.as_posix(): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
         with patch.object(clean_session, "main_checkout", return_value=main):
             clean_session.require_trust(self.repo)
+
+    def plain_round(self, *questions):
+        """A real plan written in files; the prototype is finished and waits for the owner's look."""
+        for module in (clean_session, plan_files):
+            self.enterContext(patch.object(module, "connectors", return_value=test_plan_files.BROWSER))
+        self.write("kararlar/urun.md", test_plan_files.DECISIONS)
+        self.write("kararlar/ornekler/kasa.PNG", "görsel")
+        for name, text in (("PLAN.md", test_plan_files.PLAN), ("isler/01_prototip.md", test_plan_files.FIRST),
+                           ("isler/02_rapor.md", test_plan_files.SECOND), *questions):
+            self.write(f"proje/{name}", text)
+        write_json(self.repo, QUEUE, {"kararlar": [
+            {"path": "kararlar/urun.md", "sha256": sha_file(self.repo / "kararlar/urun.md"), "source": None}]})
+        plan_files.compile_plan(self.repo)
+        with patch.object(self, "make_plan"):
+            state = self.install_plan()
+        self.assertEqual(self.run_queue(state)["status"], "owner_question")
+
+    def test_one_command_writes_the_answer_where_the_engine_reads_it(self):
+        self.plain_round()
+        path = self.repo / "proje/isler/01_prototip.md"
+        shown = round_summary(self.repo, load(self.root, self.repo))
+        self.assertIn('project.py answer "bakis-01_prototip" "<seçenek>"', shown)
+        self.assertRegex(shown, "iki `---` satırının arasına `yanit: <seçenek>`.*project.py plan")
+        before = path.read_bytes()
+        for wrong, said in ((("bakis-01_prototip", "tamam"), "devam, duzelt"), (("yok", "devam"), "bakis-01_prototip")):
+            code, printed = self.command("answer", *wrong)
+            self.assertEqual((code, path.read_bytes()), (1, before))
+            self.assertIn(said, printed)
+        code, printed = self.command("answer", "bakis-01_prototip", "devam")
+        self.assertEqual(code, 0, printed)
+        self.assertIn("project.py run", printed)
+        self.assertEqual(plan_files.split(self.repo, "proje/isler/01_prototip.md")[0]["yanit"], "devam")
+        self.assertEqual(load(self.root, self.repo)["last"]["status"], "pending")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")  # No separate plan command.
+        self.assertEqual(len(self.calls), 3)  # The approved prototype was not built again.
+
+    def test_a_product_question_is_shown_and_answered_the_same_way(self):
+        self.plain_round(("sorular/renk.md", "---\nisler: 02_rapor\n---\nRapor hangi renkte olsun?\n- mavi: Mavi görünür.\n- gri: Gri görünür.\n"))
+        self.assertEqual(self.command("answer", "bakis-01_prototip", "devam")[0], 0)
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "owner_question")
+        shown = round_summary(self.repo, load(self.root, self.repo))
+        for part in ("Rapor hangi renkte olsun?", "- mavi: Mavi görünür.", 'project.py answer "renk" "<seçenek>"'):
+            self.assertIn(part, shown)
+        self.assertEqual(self.command("answer", "renk", "mavi")[0], 0)
+        self.assertEqual(round_summary(self.repo, load(self.root, self.repo)), "")
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+
+    def test_an_answer_the_plan_refuses_leaves_everything_as_it_was(self):
+        self.plain_round()
+        kept = {path: path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
+        with patch.object(plan_files, "check", side_effect=ValueError("kullanıcıdan mesaj gelmedi")):
+            code, printed = self.command("answer", "bakis-01_prototip", "devam")
+        self.assertEqual(code, 1)
+        self.assertIn("mesaj gelmedi", printed)
+        self.assertEqual({path: path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}, kept)
+
+    def test_an_answer_outside_the_header_is_named_instead_of_overlooked(self):
+        self.plain_round()
+        first = test_plan_files.FIRST
+        for text in ("yanit: devam\n" + first, first.replace("---\n# 01", "---\nyanit: devam\n# 01")):
+            self.write("proje/isler/01_prototip.md", text)
+            with self.assertRaisesRegex(ValueError, "01_prototip.md: 'yanit'.*`---` satırının arasına"):
+                plan_files.compile_plan(self.repo)
+
+    def test_records_written_by_hand_are_answered_by_the_same_command(self):
+        state = self.install_plan()
+        self.question()
+        self.assertEqual(self.run_queue(state)["status"], "owner_question")
+        self.assertIn('answer "Özetin yeri"', round_summary(self.repo, load(self.root, self.repo)))
+        self.assertEqual(self.command("answer", "Özetin yeri", "B")[0], 0)
+        self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
 
 
 if __name__ == "__main__":

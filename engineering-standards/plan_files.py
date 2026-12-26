@@ -13,8 +13,8 @@ import sys
 from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
 from project_inputs import ARCHIVE, archive_decisions, renew_decisions, researching, write_json
-from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
-                          read_json, registry, saved_paths, sha_file, source_path)
+from project_plan import (MAP, QUEUE, SOURCES, check, decision_rows, document, markdown_heading, markdown_lines, path_in, questions, queue_rows,
+                          read, read_json, record_paths, registry, saved_paths, sha_file, source_path)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
 FINAL = "son-denetim"
@@ -50,7 +50,10 @@ def split(repo, name):
             raise ValueError(f"{name}: baştaki satır 'alan: değer' olmalı: {line}")
         if value.strip():
             labels[key.strip()] = value.strip()
-    return labels, found[2] if found else text
+    body = found[2] if found else text
+    if re.match(r"\s*yanit *:", body):  # Left there it would be read as nothing, and the question would stay open.
+        raise ValueError(f"{name}: 'yanit' satırı dosyanın başındaki iki `---` satırının arasına yazılır.")
+    return labels, body
 
 
 def sections(text):
@@ -501,6 +504,46 @@ def compile_plan(repo, state=None):
             write_json(repo, record["kayitlar"][name], [])
     write_json(repo, QUEUE, record)
     return [row["id"] for row in record["sira"]]
+
+
+def with_answer(text, said):
+    """The file with this answer among the labels above it, and no other."""
+    end = "\r\n" if "\r\n" in text else "\n"
+    found = re.match(r"---\r?\n(.*?)\r?\n(?=---\r?\n)", text, re.S)
+    if not found:
+        return end.join(["---", f"yanit: {said}", "---", text])
+    kept = [line for line in found[1].splitlines() if line.partition(":")[0].strip() != "yanit"]
+    return end.join(["---", f"yanit: {said}", *kept, text[found.end():]])
+
+
+def answer(repo, key, said, state):
+    """Write the owner's answer where the engine reads it and renew the records. A refused answer leaves every file as it was.
+
+    Returns the questions that still hold up jobs."""
+    record = registry(repo)
+    rows, _ = queue_rows(repo, record)
+    opened = questions(repo, rows)
+    if key not in opened:
+        raise ValueError(f"Cevap bekleyen böyle bir soru yok: {key}. Bekleyenler: {', '.join(opened) or 'yok'}.")
+    if said not in opened[key]["secenekler"]:
+        raise ValueError(f"{key} sorusunun seçenekleri: {', '.join(opened[key]['secenekler'])}.")
+    plain, asked = record.get("plan_ozeti") is not None, record_paths(repo, record)["sorular"]
+    path = path_in(repo, next((row["spec"] for row in rows.values() if row.get("gosterim") == key), f"{QUESTIONS}/{key}.md")
+                   if plain else asked)
+    before = path.read_bytes()
+    try:
+        if plain:
+            path.write_bytes(with_answer(before.decode("utf-8-sig"), said).encode("utf-8"))
+            compile_plan(repo, state)
+        else:
+            write_json(repo, asked, [{**row, "yanit": said} if row["id"] == key else row for row in read_json(repo, asked)])
+        check(repo, state=state)
+    except (OSError, ValueError, TypeError, KeyError):
+        path.write_bytes(before)
+        if plain:
+            compile_plan(repo, state)
+        raise
+    return [name for name, row in questions(repo, rows).items() if row["engelleyici"]]
 
 
 def check_words(repo, row, decisions):

@@ -121,6 +121,9 @@ def parser():
     loop.set_defaults(at=None)
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
+    reply = commands.add_parser("answer", help="Kullanıcının açık bir soruya verdiği yanıtı yerine yaz ve planı yenile")
+    reply.add_argument("question", metavar="kimlik", help="Sorunun kimliği; status çıktısındaki acik_sorular")
+    reply.add_argument("said", metavar="yanıt", help="Kullanıcının seçtiği seçeneğin adı")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
     for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
@@ -177,6 +180,18 @@ def execute(root, repo, args, started):
             print(understanding_gap(root, repo, state), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
+    if args.action == "answer":
+        with engine_lock(root, repo):
+            state = load(root, repo)
+            project_loops.refuse_open(state)
+            restore_publish(root, repo, state)
+            waiting = plan_files.answer(repo, args.question, args.said, state)
+            if not waiting and state["last"] == {"status": "owner_question", "reason": state["paths"].get("sorular")}:
+                state["last"] = {"status": "pending", "reason": "Yanıt alındı; project.py run ile sürdür."}
+                store(root, repo, state)
+        print(f"Yanıt yazıldı: {args.question} = {args.said}. " + (
+            "Hâlâ cevap bekleyen: " + ", ".join(waiting) if waiting else "Şimdi project.py run --minutes <N> ile sürdür."))
+        return 0
     if args.action == "told":
         owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")

@@ -551,17 +551,26 @@ def check(repo, record=None, *, state=None, setup=False):
 
 
 def round_summary(repo, state):
-    """What the owner needs for the look the queue is waiting for; empty when it waits for something else."""
+    """What the owner needs for the look or the answers the queue is waiting for; empty when it waits for something else."""
     rows, _, opened, *_ = check(repo, state=state)
     locations, plain = record_paths(repo), registry(repo).get("plan_ozeti")
-    for name, question in showings(repo, rows, locations).items():
+    shown = showings(repo, rows, locations)
+
+    def reply(question, file):
+        by_hand = (f"{file} başındaki iki `---` satırının arasına `yanit: <seçenek>` yaz ve project.py plan çalıştır" if plain
+                   else f"{locations['sorular']} içinde yanit alanına seçeneği yaz")
+        return f"project.py answer \"{question['id']}\" \"<seçenek>\" çalıştır (elle yazacaksan: {by_hand})"
+    for name, question in shown.items():
         if name in state["done"] and question["id"] in opened:
             choices = "\n".join(f"- {key}: {result}" for key, result in question["secenekler"].items())
-            answer = (f"{rows[name]['spec']} dosyasının başına 'yanit: <seçenek>' yaz, project.py plan çalıştır" if plain
-                      else f"{locations['sorular']} içinde yanit alanına seçeneği yaz")
             unseen = [key for key, proof in state["done"].items() if proof.get("denetim")]
             warning = f"Bağımsız denetimden geçmedi: {', '.join(unseen)}.\n" if unseen else ""
             return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n{warning}\n"
-                    f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {answer}, sonra project.py run ile sürdür; "
+                    f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {reply(question, rows[name]['spec'])}, sonra project.py run ile sürdür; "
                     "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz.")
-    return ""
+    looks = {question["id"] for question in shown.values()}
+    asked = [f"Cevabını bekleyen soru: {key}\n{question.get('soru', '').strip()}\n"
+             + "\n".join(f"- {choice}: {result}" for choice, result in question["secenekler"].items())
+             + f"\n{reply(question, f'proje/sorular/{key}.md')}."
+             for key, question in opened.items() if question["engelleyici"] and key not in looks]
+    return "\n\n".join([*asked, "Yanıttan sonra project.py run ile sürdür."]) if asked else ""
