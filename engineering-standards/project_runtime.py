@@ -5,9 +5,11 @@ from pathlib import Path
 import secrets
 import time
 
+import friction
 import goal
 import lifecycle as life
 import owner_words
+import session_watch
 from clean_session import require_trust, with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
@@ -360,6 +362,15 @@ def waiting_for_repairs(state, key, rows, blocked):
         for item in state["findings"])
 
 
+def report_open_servers(root, repo, key, since):
+    """Name what may still listen after a job's sessions. Nothing is closed: it could be the user's own."""
+    left = [row for row in session_watch.leftovers(since) or [] if row["ports"]]
+    if left:
+        print(f"{key}: bu iş sürerken başlamış ve hâlâ dinleyen süreç var: {session_watch.named(left)}. İşin açık bıraktığı sunucu "
+              "olabilir; motor kapatmaz.", flush=True)
+        friction.note(root, repo, key, "acik-sunucu", session_watch.named(left))
+
+
 def approved_product_checks(root, repo):
     approved = goal.approval(root, repo)
     checks = configured_checks(repo, approved)
@@ -491,7 +502,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 witness(repo, state, UNKNOWN if state["setup"].get("oturum") else OUTSIDE)
                 state["setup"]["oturum"] = True
                 store(root, repo, state)
+            opened = time.time()
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
+            report_open_servers(root, repo, key, opened)
             if key == SETUP:
                 witness(repo, state, IN_SESSION if native["status"] in ("completed", "stalled", "paused") else UNKNOWN)
                 state["setup"]["oturum"] = native["status"] == "interrupted"  # Its processes may still be writing.

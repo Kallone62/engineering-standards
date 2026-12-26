@@ -28,8 +28,11 @@ LARGE_CODE = 50
 USES = {
     GRAPH: "codebase-memory-mcp (kodda ilgili yeri ve değişikliğin etkisini bulur)",
     DOCS: "context7 (kullandığın kütüphanenin veya API'nin güncel belgesi)",
-    BROWSER: "playwright (ürünü gerçek tarayıcıda aç, kullan ve görüntüsüne bak; kendi tarayıcı betiğini yazma; "
-             "arkada başlattığın sunucuyu işin bitince kapat, Claude'da TaskStop ile)"}
+    BROWSER: "playwright (ürünü gerçek tarayıcıda aç, kullan ve görüntüsüne bak; kendi tarayıcı betiğini yazma)"}
+SERVERS = (
+    "Ürünü denemek için sunucu açarsan: yalnız sözleşmende veya kullanıcının kararlarında bu projeye ayrılan portları kullan; öteki "
+    "portlardaki programlar başka işlere aittir, onlara dokunma. Başlattığın her sunucuyu işini bitirmeden kendin kapat (arkada "
+    "çalışanı Claude'da TaskStop ile) ve portun boşaldığını gör; açık kalan sunucu sonraki işlerin portunu tutar.")
 CODE = (".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".cs", ".java", ".kt", ".php", ".rb", ".swift", ".c", ".cpp")
 
 
@@ -148,6 +151,7 @@ def with_choices(repo, spec, row, rows):
              "Kullanıcının kararlarıyla çelişirse kararlar geçerlidir." for name, path in chosen(row)[0].items()]
     if tools:
         lines.append("Bu iş için açılan araçlar: " + "; ".join(USES.get(name, name) for name in tools) + ".")
+    lines.append(SERVERS)
     return {**spec, "constraints": [*spec["constraints"], *lines]}
 
 

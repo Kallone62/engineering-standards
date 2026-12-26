@@ -10,12 +10,13 @@ import unittest
 from unittest.mock import patch
 
 import clean_session
+import friction
 import goal
 import plan_files
 import project
 from project_inputs import write_json
 from project_plan import QUEUE, read_json, round_summary, sha_file
-from project_runtime import load
+from project_runtime import drive, load
 import session_watch
 import test_plan_files
 import test_project
@@ -196,6 +197,27 @@ class Frictions(test_project.ProjectRun):
         result = self.left_running(self.install_plan(), None)
         self.assertEqual((result["status"], self.calls), ("blocked", []))
         self.assertIn("--confirm-idle", result["reason"])
+
+    def test_every_job_hears_how_to_run_the_product_without_leaving_a_server(self):
+        told = {}
+
+        def attempt(root, repo, native, deadline):
+            told[native["spec"]["objective"]] = " ".join(native["spec"]["constraints"])
+            return self.attempt(root, repo, native, deadline)
+        self.assertEqual(self.run_queue(self.install_plan(), attempt)["status"], "ready")
+        for name in (PRODUCT, MIDDLE, FINAL):
+            self.assertEqual(told[name].count(clean_session.SERVERS), 1, name)
+
+    def test_a_server_a_job_left_open_is_reported_and_not_closed(self):
+        left = [{"pid": 4242, "name": "node.exe", "ports": [4411]}, {"pid": 4243, "name": "conhost.exe", "ports": []}]
+        state = self.install_plan()
+        output = StringIO()
+        with patch.object(session_watch, "leftovers", return_value=left), patch.object(goal, "run_attempt", side_effect=self.attempt), \
+                patch.object(session_watch.subprocess, "run", side_effect=AssertionError("closed a process")), redirect_stdout(output):
+            drive(self.root, self.repo, state, "codex", time.monotonic() + 120)
+        self.assertRegex(output.getvalue(), f"{PRODUCT}.*node.exe \\(süreç 4242, port 4411\\)")
+        self.assertNotIn("conhost", output.getvalue())
+        self.assertIn(("acik-sunucu", PRODUCT), {(row["tur"], row["is"]) for row in friction.read(self.root)})
 
 
 def table(*rows):
