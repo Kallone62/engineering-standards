@@ -33,7 +33,7 @@ REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kus
 FEEDBACK_CRITERION, FEEDBACK_FOLDER, ARCHIVE = "geri_bildirim", "alinan-geri-bildirim", "proje/karar-arsivi"
 FEEDBACK = f"""
 
-**Kullanıcının tepkisi.** $feedback ve bu tur sürerken gelen öteki geri bildirimler onun ham sözüdür; hiçbirini değiştirme, motor kabul etmez. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
+**Kullanıcının tepkisi.** $feedback ve bu tur sürerken gelen öteki geri bildirimler onun ham sözüdür; hiçbirini değiştirme, motor kabul etmez. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Söz ürünün bütününü değiştiriyorsa Şekil bölümünü de yenile: her iş ürünün ne olduğunu oradan öğrenir. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
 RESEARCH_CRITERION = "arastirma"
 RESEARCH = f"""## Araştırma
 

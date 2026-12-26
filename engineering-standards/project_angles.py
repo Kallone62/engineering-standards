@@ -40,13 +40,13 @@ FORMAT = (f"Her açı '## {TITLE}' bölümünde bir satırdır: '- açı: projen
           "uzunsa alt satırda girintiyle sürer.")
 
 
-def items(text):
+def items(text, title=TITLE):
     """The list items of every section with this title. Only indented lines continue an item; code blocks hold none."""
     found, open_item = [], False
     for line, outside in markdown_lines(re.sub(r"<!--.*?-->", "", text, flags=re.S)):
         heading = markdown_heading(line) if outside else None
         if heading and heading[0] <= 2:
-            if inside := heading[1] == TITLE:
+            if inside := heading[1] == title:
                 found.append([])
         elif not found or not inside:
             continue
@@ -79,6 +79,21 @@ def stands_in(quote, text):
     return re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", text)
 
 
+def written(words):
+    """Everything the owner wrote in these files, as it is compared."""
+    return [said(text) for file in words for _, text in owner_words.messages(file)]
+
+
+def unsaid(quote, texts):
+    """What is wrong with a quote; empty when the owner wrote it."""
+    if not re.search(r"\w", quote):  # An empty quote would be found in every message.
+        return "tanımın dayandığı kullanıcı sözünü yaz."
+    if not any(stands_in(quote, text) for text in texts):
+        return ("bu söz kullanıcının mesajlarında yok. Birebir sözünü yaz; başka bir klasörde açılmış oturumda söylediyse "
+                "adımı `--conversation <o klasör>` ile başlat, hiç söylemediyse ona sor.")
+    return ""
+
+
 def fault(repo, name, value, texts):
     """What is wrong with one line; empty when it stands on what it claims."""
     absent = skipped(value)
@@ -105,12 +120,7 @@ def fault(repo, name, value, texts):
     description, quote = map(bare, found.groups())
     if not re.search(r"\w", description):
         return f"{name}: projeyi bu açıdan tanımlayan kendi cümleni yaz."
-    if not re.search(r"\w", quote):  # An empty quote would be found in every message.
-        return f"{name}: tanımın dayandığı kullanıcı sözünü yaz."
-    if not any(stands_in(quote, text) for text in texts):
-        return (f"{name}: bu söz kullanıcının mesajlarında yok. Birebir sözünü yaz; başka bir klasörde açılmış oturumda söylediyse "
-                "adımı `--conversation <o klasör>` ile başlat, hiç söylemediyse ona sor.")
-    return ""
+    return f"{name}: {wrong}" if (wrong := unsaid(quote, texts)) else ""
 
 
 def described(repo, decisions, words):
@@ -119,7 +129,7 @@ def described(repo, decisions, words):
     if len(found) != 1:
         raise ValueError(f"'## {TITLE}' bölümü karar belgelerinin " + ("yalnız birinde ve bir kez olmalı. " if found else "hiçbirinde yok. ")
                          + "Açılar: " + ", ".join(ANGLES) + ". " + FORMAT)
-    texts = [said(text) for file in words for _, text in owner_words.messages(file)]
+    texts = written(words)
     names = {owner_words.plain(name): name for name in ANGLES}
     rows, faults = {}, []
     for item in found[0]:

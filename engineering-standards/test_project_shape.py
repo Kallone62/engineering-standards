@@ -1,0 +1,119 @@
+"""The shape of the product and the owner's own words reach the maker and the reviewer of every job, and the final audit."""
+import json
+from pathlib import Path
+import unittest
+
+import goal_roles
+import plan_files
+import project_inputs
+import project_repairs
+import project_workers
+from project_plan import QUEUE, check, queue_rows, registry, sha_file
+import test_plan_files as plain
+from test_project_roles import only_own_tests
+
+SHAPE = "Akşam açılır, gün tek ekranda görünür.\n\n- defter gibi sade. Sözü: \"defter gibi olsun\""
+POINTS = plain.SECOND.replace("## Yazar", "## Kullanıcının sözleri\n- `kararlar/urun.md`: Kapsam\n## Yazar")
+
+
+@only_own_tests
+class ShapeInJobs(plain.PlainPlan):
+    def decide(self, text):
+        self.write("kararlar/urun.md", text)
+        record = registry(self.repo)
+        record["kararlar"][0]["sha256"] = sha_file(self.repo / "kararlar/urun.md")
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+
+    def compiled(self):
+        plan_files.compile_plan(self.repo)
+        check(self.repo, setup=True)
+        return queue_rows(self.repo)[0], registry(self.repo)["kayitlar"]
+
+    def sides(self, row, locations):
+        """What the agent of this row and its reviewer are given."""
+        spec = project_repairs.definition(self.repo, row, locations)
+        state = {"spec": spec, "role": goal_roles.JOB if row.get("tur", "urun") in project_repairs.JOB_KINDS else None, "desk": {},
+                 "history": [], "prompt_format": 4, "attempt": "a"}
+        return "\n".join(goal_roles.constraints_for(state, reviewer=False)), "\n".join(goal_roles.constraints_for(state, reviewer=True)), spec
+
+    def test_every_job_its_repair_and_the_final_audit_see_the_whole_shape(self):
+        self.decide(plain.DECISIONS + f"## Şekil\n<!-- not -->{SHAPE}\n")
+        rows, locations = self.compiled()
+        repair = project_repairs.repair_row({"id": "x", "spec": "02_rapor"}, locations, rows["02_rapor"])
+        project_repairs.repair_files(self.repo, repair, {"id": "x", "kusur": "k", "kanit": "k"}, rows["02_rapor"], locations)
+        for row in (rows["01_prototip"], rows["02_rapor"], repair, rows["son-denetim"]):
+            maker, reviewer, _ = self.sides(row, locations)
+            with self.subTest(row["id"]):
+                for text in (maker, reviewer):
+                    self.assertEqual(text.count(SHAPE), 1)
+                    self.assertNotIn("Hesap açılmaz.", text)  # The other decisions are still not read out.
+                fair = "başka işlere düşen kısmının bu işte bulunmaması kusur değildir"
+                self.assertEqual((fair in reviewer, fair in maker), (row["id"] != "son-denetim", False))
+        self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
+        self.assertEqual(project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md").count(SHAPE), 1)
+
+    def test_a_project_without_the_section_is_told_nothing_about_it(self):
+        rows, locations = self.compiled()
+        for row in rows.values():
+            for text in self.sides(row, locations)[:2]:
+                self.assertNotIn("Ürünün bütünü", text)
+                self.assertNotIn("zihnindeki şekl", text)
+        self.assertNotIn("Ürünün bütünü", project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md"))
+
+    def test_a_shape_grown_too_long_is_given_back_in_the_turn_that_may_write_it(self):
+        self.decide(plain.DECISIONS + "## Şekil\n" + "x" * 3001 + "\n")
+        self.compiled()  # Any other turn may not touch the decisions, so it is not stopped by them.
+        state = {"setup": {"kararlar": project_inputs.remember(self.repo, {}, registry(self.repo)["kararlar"])}}
+        with self.assertRaisesRegex(ValueError, "3001 harf; en çok 3000 harfle yeniden yaz"):
+            plan_files.compile_plan(self.repo, state)
+
+    def test_a_job_without_a_screen_gets_the_words_it_points_at_and_no_screen_rules(self):
+        self.write("proje/isler/02_rapor.md", POINTS)
+        rows, locations = self.compiled()
+        self.assertEqual(rows["02_rapor"]["sozler"], [["kararlar/urun.md", "Kapsam"]])
+        self.assertNotIn("playwright", rows["02_rapor"].get("araclar", []))
+        maker, reviewer, spec = self.sides(rows["02_rapor"], locations)
+        for text in (maker, reviewer, project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")):
+            self.assertIn("[kararlar/urun.md — Kapsam]\nTek dükkân.", text)
+            self.assertNotIn("Hesap açılmaz.", text)
+            self.assertNotIn("playwright", text)
+        self.assertNotIn("ekran_goruldu", spec["acceptance_criteria"])
+        self.assertIn("kullanıcının bu işe verilen sözleriyle", spec["acceptance_criteria"]["project_lifecycle"])
+        self.assertNotIn("ekran", project_repairs.job_desk(self.repo, {"paths": locations}, "02_rapor", rows))
+        repair = project_repairs.repair_row({"id": "x", "spec": "02_rapor"}, locations, rows["02_rapor"])
+        self.assertEqual(repair["sozler"], rows["02_rapor"]["sozler"])
+
+    def test_a_wrong_place_is_named_and_the_registry_cannot_point_elsewhere(self):
+        for text, said in ((POINTS.replace(": Kapsam", ": Yok"), "bölümü bulunamadı"), (POINTS.replace("kararlar/urun.md", "notlar.md"), "kayıtlı karar dosyasını"),
+                           (POINTS.replace("- `kararlar/urun.md`: Kapsam", "Sade olsun."), "'## Kullanıcının sözleri' bölümüne")):
+            self.write("proje/isler/02_rapor.md", text)
+            with self.subTest(said), self.assertRaisesRegex(ValueError, "02_rapor.md: .*" + said if "bulunamadı" not in said else said):
+                plan_files.compile_plan(self.repo)
+        self.write("proje/isler/02_rapor.md", POINTS)
+        self.compiled()
+        record = registry(self.repo)
+        next(row for row in record["sira"] if row["id"] == "02_rapor")["sozler"] = [["kararlar/urun.md", "Sınırlar"]]
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "02_rapor.md dosyasındaki etiketlerden farklı"):
+            check(self.repo, setup=True)
+
+    def test_a_job_accepted_when_the_section_meant_nothing_keeps_its_contract(self):
+        self.compiled()
+        record = registry(self.repo)
+        self.write("proje/isler/02_rapor.md", POINTS)
+        for status, setup, points in (("bekliyor", None, False), ("tamamlandi", {"action": "revise"}, False), ("bekliyor", {"action": "revise"}, True)):
+            next(row for row in record["sira"] if row["id"] == "02_rapor")["durum"] = status
+            (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+            plan_files.compile_plan(self.repo, {"setup": setup})
+            with self.subTest(status=status, setup=setup):
+                self.assertEqual("sozler" in queue_rows(self.repo)[0]["02_rapor"], points)
+                check(self.repo, setup=True)
+
+    def test_the_planner_is_told_why_to_point_at_the_words(self):
+        guide = Path(plan_files.__file__).with_name("project-bootstrap.md").read_text(encoding="utf-8")
+        self.assertIn("tercih edilen yoldur", guide)
+        self.assertNotIn("Bu bölüm yalnız ekran işinde bulunur", guide)
+
+
+if __name__ == "__main__":
+    unittest.main()

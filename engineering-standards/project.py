@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review", "project_versions", "project_day",
+               "project_angles", "project_shape", "project_angle_review", "project_words_review", "project_versions", "project_day",
                "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
@@ -139,6 +139,9 @@ def parser():
     hand_over.add_argument("--stop", action="store_true", help="Devri geri al; motor yine kullanıcıya sorar")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
+    told.add_argument("--label", nargs=3, action="append", default=[], metavar=("ETİKET", "EKRAN", "SÖZ"),
+                      help="Bir ekran ya da ana akış için onun verdiği etiket (" + ", ".join(owner_words.FIT)
+                           + ") ve bunu söylediği sözü, aynen. Her ekran için bir kez; istemezse hiç yazılmaz")
     for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
                           ("rollback", "Kullanıcı eskiye dönmeyi istedi: bitmiş ya da yarım güncellemenin tamamını geri al")):
         decision = commands.add_parser(name, help=meaning)
@@ -219,7 +222,16 @@ def execute(root, repo, args, started):
             "Hâlâ cevap bekleyen: " + ", ".join(waiting) if waiting else "Şimdi project.py run --minutes <N> ile sürdür."))
         return 0
     if args.action == "told":
-        owner_words.close_round(root, repo, args.answer)
+        if args.label:
+            with engine_lock(root, repo):
+                state = load(root, repo)
+                fit = owner_words.close_round(root, repo, args.answer, args.label)
+                # Labels given again for the same product replace the earlier ones.
+                state["uyum"] = [*(row for row in state.get("uyum", []) if row["surum"] != fit["surum"]), fit]
+                store(root, repo, state)
+            print("Uyum: " + ", ".join(f"{label} {count}" for label, count in fit["sayilar"].items()))
+        else:
+            owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
         return 0
     if args.action in ("accept", "rollback"):
@@ -237,6 +249,8 @@ def execute(root, repo, args, started):
         if args.move == "begin":
             absent = begin_understanding(root, repo, args.step, args.decisions, args.conversation)
             print(f"{args.step} adımı başladı. Şimdi kullanıcıya anlat veya sor.")
+            if args.step == "anlatim":
+                print("Karar belgesindeki Şekil bölümünü anlat; onayı bölümün şu anki hâli için geçerli olur.")
             if absent:
                 print("Bu işte yok denen açılar: " + ", ".join(absent) + ". Geri anlatımda bunları nedenleriyle kullanıcıya söyle; "
                       "fark etmeden bir açı atlanmış olmasın.")

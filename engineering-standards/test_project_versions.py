@@ -623,6 +623,13 @@ class Update(policy.ProjectApprovals):
         self.run_command("accept", "--answer", "tamam")
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["cevap"], "tamam")
 
+    def test_the_labels_of_an_update_outlive_its_way_back(self):
+        self.updated()
+        self.says("rapor benim değil")
+        self.run_command("told", "--answer", "rapor benim değil", "--label", "bu benim değil", "Rapor", "rapor benim değil")
+        self.back()
+        self.assertEqual([row["sayilar"]["bu benim değil"] for row in self.state()["uyum"]], [1])
+
     def test_an_empty_folder_in_the_place_of_a_file_makes_room(self):
         self.write("b", "eski\n")
         self.updated(lambda: ((self.repo / "b").rename(self.root / "b"), (self.repo / "b").mkdir()))

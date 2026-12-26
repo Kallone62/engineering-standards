@@ -13,6 +13,7 @@ from goal_roles import ANGLE_REVIEWER, heard
 import lifecycle as life
 import owner_words
 import project_angles
+import project_shape
 import usage_limits
 from project_inputs import understanding
 from review_session import READER_ORDER, TimedOut
@@ -175,9 +176,12 @@ def gap(root, repo, record, paths=None):
     The verdict is the one the telling began with: what the owner wrote since then answers the telling."""
     telling, verdicts, rows = record["anlatim"], record.get(VERDICTS, {}), {}
     if paths is not None:
-        rows = described(root, repo, record, paths)[0]
+        rows, words = described(root, repo, record, paths)
         if goal.json_hash(rows) != telling.get("acilar"):
             return CHANGED
+        # A telling approved before this section existed stays as it was approved.
+        if "sekil" in telling and not project_shape.same(telling["sekil"], project_shape.described(paths, words)):
+            return project_shape.CHANGED
     # The telling may be older than a refusal of one of its rows, which a later message of the owner brought about.
     refused = any(line_key(line) in verdicts.get("ret", {}) for line in judged(rows))
     return "" if telling.get("denetim") in verdicts.get("uygun", []) and not refused else UNREAD
@@ -198,6 +202,7 @@ def require(root, repo, record, paths):
     The same request is read once, and a refused row stays refused until it says something else. The review mode is
     about jobs and does not reach here: the agent that wrote the angles could choose it."""
     rows, words = described(root, repo, record, paths)
+    shape = project_shape.described(paths, words)
     sent, verdicts = request(rows, words), record.get(VERDICTS, {})
     lines = {line["aci"]: line_key(line) for line in sent["satirlar"]}
     found = {name: verdicts["ret"][key] for name, key in lines.items() if key in verdicts.get("ret", {})}
@@ -215,4 +220,4 @@ def require(root, repo, record, paths):
                          + " ".join(f"{name}: {text}." for name, text in found.items())
                          + " Bu açılarda kullanıcının daha ilgili birebir sözünü bul ve tanımı o sözün söylediğiyle sınırla; "
                            "böyle bir sözü yoksa ona sor. Reddedilen satırın tanımı ve sözü aynı kaldıkça hüküm değişmez.")
-    return project_angles.absent(rows), {"acilar": goal.json_hash(rows), "denetim": key}, understanding(root, repo)[1]
+    return project_angles.absent(rows), {"acilar": goal.json_hash(rows), "denetim": key, "sekil": shape}, understanding(root, repo)[1]
