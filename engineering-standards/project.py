@@ -9,6 +9,7 @@ import secrets
 import sys
 import time
 
+import clean_session
 import goal
 import lifecycle as life
 import owner_words
@@ -212,6 +213,9 @@ def execute(root, repo, args, started):
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
         waiting = load(root, repo)
+        single = args.harness or (None if args.orchestrator or waiting.get("orchestrator") else waiting["harness"])
+        if single in (None, "claude"):  # An orchestrator always works with Claude too.
+            clean_session.require_trust(repo)
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             if args.research is not None:
                 with engine_lock(root, repo):
@@ -339,6 +343,8 @@ def execute(root, repo, args, started):
             result = drive(root, repo, state, harness, deadline, confirm_idle=args.confirm_idle,
                            owner_action=args.action)
         print(json.dumps(result, ensure_ascii=True))
+        if result["status"] == "blocked":
+            print(result["reason"])  # The record above escapes every Turkish letter.
         if result["status"] == "ready":
             print(ready_summary(repo, load(root, repo)))
             owner_words.owe_round(root, repo, load(root, repo)["release_version"])

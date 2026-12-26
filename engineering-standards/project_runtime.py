@@ -8,7 +8,7 @@ import time
 import goal
 import lifecycle as life
 import owner_words
-from clean_session import with_choices
+from clean_session import require_trust, with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
 from project_inputs import (GIVEN, IN_SESSION, OUTSIDE, UNKNOWN, archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
@@ -407,6 +407,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
             raise ValueError(f"{exc} Bağımsız inceleyici için native Codex de gerekli. {REVIEWER_HINT}") from exc
         raise
+    if "claude" in paths:
+        require_trust(repo)
     failed = []  # Tools that brought no research in this run.
     while True:
         restore_publish(root, repo, state)

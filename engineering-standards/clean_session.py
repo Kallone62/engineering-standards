@@ -6,7 +6,9 @@ contradict the role. The orchestrator names the skill or tool a job needs and th
 engine puts only that in front of the agent.
 """
 import json
+import os
 from pathlib import Path
+import subprocess
 
 import hook_config
 
@@ -45,6 +47,36 @@ def claude_home():
 def connectors():
     """MCP servers the user has connected to Claude at user level, by name."""
     return read_object(claude_home().with_name(".claude.json")).get("mcpServers", {})
+
+
+def main_checkout(repo):
+    """Claude Code trusts a worktree through its main checkout."""
+    from lifecycle.storage import git
+    try:
+        common = Path(os.fsdecode(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip(b"\r\n")))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return repo
+    return common.parent if common.name == ".git" else repo
+
+
+def require_trust(repo):
+    """Until its owner trusts a folder, Claude Code ignores the folder's own allow list, and nobody can approve anything in our sessions.
+
+    Only reads the user's record (code.claude.com/docs/en/permissions, "Workspace trust"); trusting is the owner's step."""
+    def place(path):
+        return os.path.normcase(os.path.normpath(path))
+    given = read_object(repo / ".claude" / "settings.json").get("permissions", {})
+    home, main = claude_home(), main_checkout(repo)
+    records = [read_object(path) for path in (home / ".claude.json", home.with_name(".claude.json")) if path.is_file()]
+    if not records or not (given.get("allow") or given.get("additionalDirectories")):
+        return
+    trusted = {place(name) for record in records for name, row in record.get("projects", {}).items()
+               if row.get("hasTrustDialogAccepted")}
+    if not trusted & {place(repo), place(main)}:
+        raise ValueError(f"Claude Code'da {main.as_posix()} klasörüne henüz güven verilmemiş. Bu yüzden projenin izin listesi "
+                         "(.claude/settings.json) yok sayılır ve oturumlar kimsenin veremeyeceği onayı bekler. Güveni yalnız sen "
+                         "verebilirsin: bu klasörde bir kez `claude` yazıp aç, güven sorusunu kabul et ve çık; sonra aynı komutu "
+                         "yeniden çalıştır.")
 
 
 def skills():
