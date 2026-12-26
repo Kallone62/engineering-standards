@@ -630,6 +630,22 @@ class Update(policy.ProjectApprovals):
         self.back()
         self.assertEqual([row["sayilar"]["bu benim değil"] for row in self.state()["uyum"]], [1])
 
+    def test_the_planner_of_an_update_cannot_quote_what_the_owner_never_said(self):
+        self.finished()
+        with patch.object(project, "drive", return_value={"status": "paused"}):
+            self.revise("Daha kısa olsun.")
+        text = self.decision.read_text(encoding="utf-8")
+        self.says("yazılar büyüsün")
+        for quote, refused in (("lüks dursun", True), ("daha kısa olsun", False), ("yazılar büyüsün", False)):
+            self.decision.write_text(text.replace("## Açılar", f"- yeni. Sözü: \"{quote}\"\n\n## Açılar"), encoding="utf-8")
+            with self.subTest(quote):
+                try:
+                    self.run_command("plan")
+                    said = ""
+                except ValueError as exc:
+                    said = str(exc)
+                self.assertEqual("bu söz kullanıcının mesajlarında yok" in said, refused, said)
+
     def test_an_empty_folder_in_the_place_of_a_file_makes_room(self):
         self.write("b", "eski\n")
         self.updated(lambda: ((self.repo / "b").rename(self.root / "b"), (self.repo / "b").mkdir()))

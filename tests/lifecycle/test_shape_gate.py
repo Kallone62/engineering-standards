@@ -44,22 +44,38 @@ class ShapeGate(test_understanding_gate.UnderstandingGate):
 
     def test_it_holds_the_whole_and_the_owners_own_words(self):
         self.refused("baştan sona anlatan paragraf eksik", '- kısa. Sözü: "özet gösteren"')
+        self.refused("baştan sona anlatan paragraf eksik", 'Özet.\n- kısa. Sözü: "özet gösteren"')
         self.refused("anlatan sözleri eksik", "Bir bakışta özet.")
-        self.refused("kısa ve sade: satırın biçimi tanınmadı", "Özet.\n- kısa ve sade")
-        self.refused("tanımın dayandığı kullanıcı sözünü yaz", 'Özet.\n- kısa. Sözü: ""')
+        self.refused("kısa ve sade: satırın biçimi tanınmadı", "Bir bakışta özet.\n- kısa ve sade")
+        self.refused("tanımın dayandığı kullanıcı sözünü yaz", 'Bir bakışta özet.\n- kısa. Sözü: ""')
 
     def test_an_invented_word_is_refused(self):
         self.refused("bu söz kullanıcının mesajlarında yok.*ona sor", 'Özet.\n- lüks. Sözü: "lüks dursun"')
         self.say("> ajan: lüks dursun\nbakalım")
         self.refused("bu söz kullanıcının mesajlarında yok", 'Özet.\n- lüks. Sözü: "lüks dursun"')
         self.say("lüks dursun")
-        self.shape('Özet.\n- lüks. Sözü: "Lüks dursun"')
+        self.shape('Bir bakışta özet.\n- lüks. Sözü: "Lüks dursun"')
         self.assertIn("Şekil bölümünü anlat", self.begin("anlatim"))
+
+    def test_nothing_in_the_section_escapes_the_check(self):
+        whole, good, bad = "Bir bakışta özet.\n\n", '- kısa. Sözü: "özet gösteren"', 'lüks. Sözü: "lüks dursun"'
+        for name, body in {"number": f"{whole}{good}\n1. {bad}", "plus": f"{whole}{good}\n+ {bad}", "flat": f"{whole}{good}\n{bad}",
+                           "flat after a gap": f"{whole}{good}\n\n{bad}", "indented after a gap": f"{whole}{good}\n\n  - {bad}",
+                           "indented": f"{whole}{good}\n  - {bad}", "code": f"{whole}{good}\n```\n- {bad}\n```",
+                           "code in the whole": f"{whole}```\n- {bad}\n```\n{good}", "in the whole": f"{whole}{bad}\n\n{good}",
+                           "in the whole, wrapped": f"{whole}lüks. **Sözü**\n: \"lüks dursun\"\n\n{good}",
+                           "other letters": f"{whole}{bad.replace('Sözü', 'SÖZÜ')}\n\n{good}", "heading after": f"{whole}{good}\n\n### Lüks dursun",
+                           "a second word": f"{whole}- lüks, sözü: \"lüks dursun\". Sözü: \"özet gösteren\"",
+                           "only a heading": f"### Bir bakışta özet\n\n{good}", "no words of its own": f"### Bir bakışta özet\n> alıntı metin\n{good}"}.items():
+            with self.subTest(name):
+                self.refused("'## Şekil' bölümü tamam değil", body)
+        self.shape(f"{whole}İkinci paragraf da olur.\n\n{good}\n\n* sade ve\n  sakin. Sözü:\n  \"özet gösteren\"")
+        self.begin("anlatim")
 
     def test_a_long_section_is_given_back_and_never_cut(self):
         words = '\n- kısa. Sözü: "özet gösteren"'
-        self.refused(f"en çok {LIMIT} harfle yeniden yaz", "x" * LIMIT + words)
-        self.shape("x" * (LIMIT - len(words)) + words)
+        self.refused(f"en çok {LIMIT} harfle yeniden yaz", "x " * LIMIT + words)
+        self.shape("x " + "x" * (LIMIT - len(words) - 2) + words)
         self.begin("anlatim")
 
     def test_the_approved_text_is_kept_and_a_changed_one_is_told_again(self):
@@ -94,6 +110,14 @@ class ShapeGate(test_understanding_gate.UnderstandingGate):
             record[step]["ozet"] = decisions_digest([self.decision])
         self.record_path().write_text(json.dumps(record), encoding="utf-8")
         self.assertTrue(self.init())
+
+    def test_a_section_added_to_an_older_telling_is_told_before_it_is_used(self):
+        self.understood()
+        record = self.record()
+        del record["anlatim"]["sekil"]
+        self.record_path().write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Şekil bölümü.*Eksik: anlatim"):
+            self.init()
 
     def test_the_guide_shows_the_form_the_engine_reads(self):
         guide = Path(project.__file__).with_name("project-understanding.md").read_text(encoding="utf-8")

@@ -144,6 +144,11 @@ def own_words(repo, name, parts, decisions):
     return {"sozler": words, "ornekler": pictures}
 
 
+def may_point(kept, state):
+    """Before jobs without a screen could point at the words, their section said nothing; such a job stays as it was accepted."""
+    return not kept or "sozler" in kept or bool((state or {}).get("setup")) and kept.get("durum") != "tamamlandi"
+
+
 def labelled(repo, name, labels, parts, decisions, required=False):
     """What the job file says about the screen and the review; the registry may say nothing else."""
     row = {}
@@ -418,8 +423,9 @@ def build(repo, state):
     record, plan = registry(repo), sections(read(repo, PLAN))
     renew_decisions(repo, record, state)
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
-    if deciding(state):  # Only such a turn may write the decisions, so only it can say the shape shorter.
+    if begun := deciding(state):  # Only such a turn may write the decisions, so only it can put the shape right.
         project_shape.refuse_long(project_shape.shown(repo))
+        project_shape.recheck(repo, begun, state["setup"].get("soz_dosyalari"))
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
     studied = studied_sources(plan, state)
@@ -444,9 +450,7 @@ def build(repo, state):
                      or state.get("setup") and before_now.get("durum") != "tamamlandi"):
             row["kaynak"] = text
         parts = sections(read(repo, row["spec"]))
-        # Before other jobs could point at the words, this section said nothing there; such a job stays as it was accepted.
-        if not row.get("ekran") and parts.get(WORDS) and (not before_now or "sozler" in before_now
-                                                         or state.get("setup") and before_now.get("durum") != "tamamlandi"):
+        if not row.get("ekran") and parts.get(WORDS) and may_point(before_now, state):
             row.update(own_words(repo, row["spec"], parts, decisions))
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
@@ -571,8 +575,10 @@ def check_words(repo, row, decisions):
     words = row.get("sozler")
     if row.get("ekran") and row["ekran"] is not True or not isinstance(words, list) or not words or any(
             not isinstance(item, list) or len(item) != 2 or item[0] not in decisions for item in words):
-        raise ValueError(f"{row['id']}: ekran işinde (ekran: true) sozler alanına kullanıcının sözlerinin yerini "
-                         '[["karar yolu", "Bölüm başlığı"]] biçiminde yaz; ekran işi değilse ekran: false yaz.')
+        form = '[["karar yolu", "Bölüm başlığı"]] biçiminde'
+        raise ValueError(f"{row['id']}: " + (
+            f"ekran işinde (ekran: true) sozler alanına kullanıcının sözlerinin yerini {form} yaz; ekran işi değilse ekran: false yaz."
+            if row.get("ekran") else f"sozler alanı kullanıcının sözlerinin yerini {form} gösterir; gösterilecek söz yoksa alanı sil."))
     for path, section in words:
         document(repo, path, section)
 
@@ -601,7 +607,7 @@ def verify(repo, record, state=None):
     for name in files(repo, JOBS):
         labels, text = split(repo, name)
         said, kept = labelled(repo, name, labels, sections(text), decisions), rows.get(name, {})
-        if not said.get("ekran") and "sozler" in kept:
+        if not said.get("ekran") and sections(text).get(WORDS) and may_point(kept, state):
             said.update(own_words(repo, name, sections(text), decisions))
         if any(said.get(key) != kept.get(key) for key in ("ekran", "hassas", "sozler", "ornekler")):
             raise ValueError(f"{QUEUE} içindeki kayıt {name} dosyasındaki etiketlerden farklı. Kaydı elle değiştirme; "

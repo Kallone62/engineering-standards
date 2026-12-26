@@ -4,8 +4,11 @@ from pathlib import Path
 import unittest
 
 import goal_roles
+import owner_words
 import plan_files
+import project_day
 import project_inputs
+import project_loop_work
 import project_repairs
 import project_workers
 from project_plan import QUEUE, check, queue_rows, registry, sha_file
@@ -67,6 +70,38 @@ class ShapeInJobs(plain.PlainPlan):
         with self.assertRaisesRegex(ValueError, "3001 harf; en çok 3000 harfle yeniden yaz"):
             plan_files.compile_plan(self.repo, state)
 
+    def test_a_shape_rewritten_in_a_feedback_turn_quotes_only_the_owner(self):
+        start = "## Şekil\nBir bakışta günün özeti.\n\n- sade. Sözü: \"eski klasördeki söz\"\n"
+        feedback, words = "alinan-geri-bildirim/a.md", self.repo.parent / (self.repo.name + "-sozler.md")
+        self.addCleanup(words.unlink)
+        words.write_text(owner_words.HEADER + "\n## 2026-01-01 10:00 · claude · abcdef12\n\ndefter gibi olsun\n", encoding="utf-8")
+        self.decide(plain.DECISIONS + start)
+        self.write(feedback, "> ajan: lüks dursun\nyazılar büyüsün\n")
+        record = registry(self.repo)
+        record["kararlar"].append({"path": feedback, "sha256": sha_file(self.repo / feedback), "source": None})
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        self.write("proje/PLAN.md", plain.PLAN + f"## Kapsam dışı\n- `{feedback}`: karara işlendi\n")
+        state = {"setup": {"kararlar": project_inputs.remember(self.repo, {}, record["kararlar"]), "soz_dosyalari": [str(words)]}}
+        plan_files.compile_plan(self.repo, state)  # What the turn began with was accepted before it.
+        for quote, fault in (("lüks dursun", "bu söz kullanıcının mesajlarında yok"), ("defter gibi olsun", ""), ("yazılar büyüsün", "")):
+            self.write("kararlar/urun.md", plain.DECISIONS + start.replace("eski klasördeki söz", quote))
+            with self.subTest(quote):
+                if fault:
+                    with self.assertRaisesRegex(ValueError, fault):
+                        plan_files.compile_plan(self.repo, state)
+                else:
+                    plan_files.compile_plan(self.repo, state)
+
+    def test_a_finishing_loop_and_a_lived_day_see_the_shape_too(self):
+        self.decide(plain.DECISIONS + f"## Şekil\n{SHAPE}\n")
+        rows, locations = self.compiled()
+        found = {"id": "guvenlik-1-1", "kusur": "Kötü", "yer": "kasa.js:1", "kanit": "x", "neden": "", "degisen": ""}
+        day = project_day.definition(self.repo, {"paths": locations, "done": {}}, rows, "02_rapor", {"soru": "Yaşa."}, {"kayit": "gun.md"})
+        for spec in (project_loop_work.definition(self.repo, "dongu.md", [found], None), day):
+            for reviewer in (False, True):
+                told = goal_roles.constraints_for({"spec": spec, "role": goal_roles.JOB}, reviewer=reviewer)
+                self.assertEqual("\n".join(told).count(SHAPE), 1)
+
     def test_a_job_without_a_screen_gets_the_words_it_points_at_and_no_screen_rules(self):
         self.write("proje/isler/02_rapor.md", POINTS)
         rows, locations = self.compiled()
@@ -96,6 +131,15 @@ class ShapeInJobs(plain.PlainPlan):
         (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "02_rapor.md dosyasındaki etiketlerden farklı"):
             check(self.repo, setup=True)
+        row = next(row for row in record["sira"] if row["id"] == "02_rapor")
+        row["sozler"] = [["yok.md", None]]
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "02_rapor: sozler alanı(?!.*ekran)"):
+            check(self.repo, setup=True)
+        del row["sozler"]
+        (self.repo / QUEUE).write_text(json.dumps(record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "02_rapor.md dosyasındaki etiketlerden farklı"):
+            check(self.repo, state={"setup": {"action": "init"}, "done": {}}, setup=True)
 
     def test_a_job_accepted_when_the_section_meant_nothing_keeps_its_contract(self):
         self.compiled()

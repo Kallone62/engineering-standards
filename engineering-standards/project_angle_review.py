@@ -179,8 +179,9 @@ def gap(root, repo, record, paths=None):
         rows, words = described(root, repo, record, paths)
         if goal.json_hash(rows) != telling.get("acilar"):
             return CHANGED
-        # A telling approved before this section existed stays as it was approved.
-        if "sekil" in telling and not project_shape.same(telling["sekil"], project_shape.described(paths, words)):
+        # A telling approved before this section existed holds as long as there is none.
+        if "sekil" not in telling and project_shape.sections(paths) or "sekil" in telling and not project_shape.same(
+                telling["sekil"], project_shape.described(paths, words)):
             return project_shape.CHANGED
     # The telling may be older than a refusal of one of its rows, which a later message of the owner brought about.
     refused = any(line_key(line) in verdicts.get("ret", {}) for line in judged(rows))

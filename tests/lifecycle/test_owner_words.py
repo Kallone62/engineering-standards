@@ -284,12 +284,19 @@ class OwnerWords(unittest.TestCase):
         self.say("> ajan: rapor kafandaki gibi\ngüzel")
         good = ("kafamdaki bu", "Rapor", "güzel")
         for labels, said in (([("kafamdaki bu", "Rapor", "rapor kafandaki gibi")], "Rapor: bu söz.*ona sor"), ([("kafamdaki bu", "Rapor", "eski söz")], "Rapor: bu söz"),
-                             ([("kafamdaki bu", "Rapor", " ")], "Rapor: bu söz"), ([("harika", "Rapor", "güzel")], "Etiket şunlardan biri"),
+                             ([("kafamdaki bu", "Rapor", " ")], "Rapor: bu söz"), ([("kafamdaki bu", "Rapor", "e")], "Rapor: bu söz"),
+                             ([("kafamdaki bu", "Rapor", "üz")], "Rapor: bu söz"), ([("kafamdaki bu", "Rapor", "...")], "Rapor: bu söz"), ([("harika", "Rapor", "güzel")], "Etiket şunlardan biri"),
                              ([("kafamdaki bu", " ", "güzel")], "her ekran adıyla"), ([good, ("yeni fikir", "rapor", "güzel")], "bir kez yazılır")):
             with self.subTest(labels), self.assertRaisesRegex(ValueError, said):
                 self.told("--answer", "güzel", *(part for label in labels for part in ("--label", *label)))
         self.assertIn("henüz anlatılmadı", owner_words.round_note(self.root, self.repo))
         self.assertEqual(self.fit(), [])
+
+    def test_one_sentence_may_label_several_screens(self):
+        owner_words.owe_round(self.root, self.repo, "v1")
+        self.say("Rapor ve giriş, ikisi de kafamdaki gibi!")
+        self.told("--answer", "ikisi de", *(part for screen in ("Rapor", "Giriş") for part in ("--label", "kafamdaki bu", screen, "ikisi de kafamdaki gibi.")))
+        self.assertEqual(self.fit()[0]["sayilar"]["kafamdaki bu"], 2)
 
     def test_the_round_closes_without_labels(self):
         owner_words.owe_round(self.root, self.repo, "v1")

@@ -333,6 +333,12 @@ def understanding(root, repo):
     return path, json.loads(read_text(path)) if path.is_file() else {}
 
 
+def spoken(root, repo):
+    """Every file with the owner's words about this project; none in a folder where they are not kept."""
+    own = owner_words.words_path(root, "claude", {"cwd": str(repo)})
+    return [*dict.fromkeys([str(own), *understanding(root, repo)[1].get("konusmalar", [])])] if own else []
+
+
 def begin_understanding(root, repo, step, paths, conversation=None):
     """Returns the angles that do not apply, for the telling to say aloud."""
     path, record = understanding(root, repo)

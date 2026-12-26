@@ -23,7 +23,7 @@ for module in ("project", "project_plan", "project_inputs", "project_runtime", "
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
 from project_inputs import (FEEDBACK_CRITERION, RESEARCH_CRITERION, accepted_understanding, begin_understanding, changed_outside, check_feedback, close_understanding,
-                            deciding, existing_files, feedback_name, note_feedback, prepare_inputs, refuse_missing, remember, require_understanding, same_decisions, save_feedback_text, understanding_gap, use_understanding, verify_existing)
+                            deciding, existing_files, feedback_name, note_feedback, prepare_inputs, refuse_missing, remember, require_understanding, same_decisions, save_feedback_text, spoken, understanding_gap, use_understanding, verify_existing)
 from project_policy import proposals
 from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIONS, StaleDecisions,
                           check, decision_rows, record_paths, registry, round_summary)
@@ -382,6 +382,7 @@ def execute(root, repo, args, started):
             setup = pending or {"action": args.action, "definition": definition}
             if not pending and FEEDBACK_CRITERION in definition["acceptance_criteria"]:
                 setup["kararlar"] = remember(repo, state, decision_rows(repo))
+                setup["soz_dosyalari"] = spoken(root, repo)
                 setup["tepkiler"] = [row["path"] for row in setup["kararlar"] if row["ham"] and row["path"] in names]
             if "owner_call" not in setup or (reviewer is not None and reviewer != setup.get("reviewer")):
                 setup["owner_call"] = {"id": secrets.token_hex(16), "action": args.action,

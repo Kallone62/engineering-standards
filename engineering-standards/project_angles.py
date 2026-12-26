@@ -6,6 +6,7 @@ owner's own words; an angle that does not apply says why, and the current state 
 import re
 
 import owner_words
+from owner_words import bare, stands_in
 from project_inputs import project_file, sources
 from project_plan import markdown_heading, markdown_lines
 
@@ -66,17 +67,8 @@ def skipped(value):
     return ABSENT_LINE.fullmatch(owner_words.plain(value))
 
 
-def bare(text):
-    """A description or a quote as it is compared."""
-    return owner_words.plain(owner_words.without_secrets(text)).strip(" .…!?,;\"'“”")
-
-
 def said(message):
     return owner_words.plain(owner_words.typed(message))
-
-
-def stands_in(quote, text):
-    return re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", text)
 
 
 def written(words):

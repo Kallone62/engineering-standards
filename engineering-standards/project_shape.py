@@ -3,12 +3,13 @@
 One section of the decision documents holds it. The partner tells it to the owner, the approval of the telling holds for this
 text, and every product job, its reviewer and the final audit see it word for word next to their own part.
 """
+from pathlib import Path
 import re
 
 import owner_words
-from project_angles import QUOTED, bare, items, unsaid, written
+from project_angles import QUOTED, bare, items, said, unsaid, written
 from project_inputs import sources
-from project_plan import decision_rows, markdown_heading, markdown_lines, read
+from project_plan import decision_rows, markdown_heading, markdown_lines, path_in, read
 
 TITLE = "Şekil"
 # One recorded decision may have 1500 letters (decisions.LONGEST). The shape is two such texts, the whole and the owner's words;
@@ -16,6 +17,8 @@ TITLE = "Şekil"
 LIMIT = 3000
 FORMAT = (f"'## {TITLE}' bölümü önce ürünü baştan sona anlatan bir iki paragraftır; altında kullanıcının ürünü anlatan her sözü bir "
           "satırdır: '- sıfat: nasıl görünür, hangi amaçla, hangi özellikte. Sözü: \"kullanıcının birebir sözü\"'.")
+ITEM, MARKED = re.compile(r"[-*] +"), re.compile(r"\s*(?:#{1,6}|[-+*>])\s")
+QUOTES = re.compile(r"(?<![^\W_])sözü[\W_]*:")  # In a line made plain: how it is written makes no quote that nobody checks.
 CHANGED = f"{TITLE} bölümü geri anlatım onayından sonra değişti; geri anlatım yeniden yapılır. "
 
 
@@ -39,20 +42,44 @@ def refuse_long(body):
                          "olduğunu söylesin, ayrıntı kendi kararında kalsın.")
 
 
-def described(decisions, words):
-    """The section as the owner will be told it, or a refusal that names everything still to be done."""
-    found = [body for item in sources(decisions) for body in bodies(item.read_text(encoding="utf-8-sig"))]
+def sections(decisions):
+    return [body for item in sources(decisions) for body in bodies(item.read_text(encoding="utf-8-sig"))]
+
+
+def strange(body):
+    """The lines that are neither the whole in plain sentences nor one of the owner's words after it; nobody would check them."""
+    found, listed, open_item = [], False, False
+    for line, outside in markdown_lines(body):
+        if outside and ITEM.match(line):
+            listed = open_item = True
+        elif not line.strip():
+            open_item = False
+        elif not outside or (not (open_item and line[:1].isspace()) if listed else MARKED.match(line)):
+            found.append(line.strip())
+    return found
+
+
+def described(decisions, words, raw=()):
+    """The section as the owner will be told it, or a refusal that names everything still to be done.
+
+    Its quotes are looked for in the files of the owner's words, and in the owner's raw feedback when some is given."""
+    found = sections(decisions)
     if len(found) != 1:
         raise ValueError(f"'## {TITLE}' bölümü karar belgelerinin " + ("yalnız birinde ve bir kez olmalı. " if found else "hiçbirinde yok. ")
                          + FORMAT)
     refuse_long(found[0])
-    lines, texts, faults = items(f"## {TITLE}\n{found[0]}", TITLE)[0], written(words), []
-    if not re.search(r"\w", re.split(r"^[-*] ", found[0], maxsplit=1, flags=re.M)[0]):
+    lines, faults = items(f"## {TITLE}\n{found[0]}", TITLE)[0], []
+    texts = [*written(words), *(said(path.read_text(encoding="utf-8-sig")) for path in raw)]
+    whole = re.split(r"^[-*] ", found[0], maxsplit=1, flags=re.M)[0]
+    faults += [f"{line[:60]}: tanınmayan satır; paragraflardan sonra yalnız '- ' ile başlayan maddeler gelir." for line in strange(found[0])]
+    if QUOTES.search(owner_words.plain(whole)):
+        faults.append("Paragrafta 'Sözü:' olmaz; kullanıcının sözünü kendi maddesine yaz.")
+    if len(re.findall(r"\w+", whole)) < 2:  # One word is no sentence.
         faults.append("Ürünü baştan sona anlatan paragraf eksik.")
     if not lines:
         faults.append("Kullanıcının ürünü anlatan sözleri eksik.")
     for line in lines:
-        quoted = QUOTED.fullmatch(line)
+        quoted = len(QUOTES.findall(owner_words.plain(line))) == 1 and QUOTED.fullmatch(line)
         if fault := unsaid(bare(quoted[2]), texts) if quoted else "satırın biçimi tanınmadı.":
             faults.append(f"{line[:60]}: {fault}")
     if faults:
@@ -63,6 +90,16 @@ def described(decisions, words):
 def same(told, now):
     """Line breaks and spacing change nothing that the owner approved."""
     return told.split() == now.split()
+
+
+def recheck(repo, begun, words):
+    """Whoever rewrites the section in a feedback turn quotes the owner too; what the turn began with was accepted before it."""
+    own, raw = ([row for row in begun if bool(row["ham"]) == kind] for kind in (False, True))
+    paths = [path_in(repo, row["path"]) for row in own]
+    before = [body for row in own for body in bodies(row["haller"][0]["metin"].removeprefix("\ufeff"))]
+    now = sections(paths)
+    if words and now and not same(" ".join(before), " ".join(now)):
+        described(paths, map(Path, words), [path_in(repo, row["path"]) for row in raw])
 
 
 def shown(repo):
