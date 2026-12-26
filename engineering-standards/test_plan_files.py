@@ -660,7 +660,7 @@ class PlainRound(test_project.ProjectRun):
         with patch.object(self, "make_plan"):
             self.assertEqual(self.run_queue(self.install_plan())["status"], "owner_question")
         shown = round_summary(self.repo, load(self.root, self.repo))
-        self.assertIn("proje/isler/01_prototip.md dosyasının başına 'yanit: <seçenek>'", shown)
+        self.assertIn("proje/isler/01_prototip.md başındaki iki `---` satırının arasına `yanit: <seçenek>`", shown)
         self.assertEqual(len(self.calls), 1)
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "yanit: devam\nzorluk: zor"))
         plan_files.compile_plan(self.repo)

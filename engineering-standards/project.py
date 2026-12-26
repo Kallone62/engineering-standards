@@ -9,6 +9,7 @@ import secrets
 import sys
 import time
 
+import clean_session
 import goal
 import lifecycle as life
 import owner_words
@@ -17,7 +18,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review", "project_versions",
+               "project_angles", "project_angle_review", "project_words_review", "project_versions", "project_day",
                "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
@@ -28,6 +29,7 @@ from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIO
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 import project_loops
+from project_day import unlived
 from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
@@ -39,7 +41,8 @@ def check_command(repo, lifecycle_check=False, state=None):
     try:
         if state is not None and state["original_files"] is not None:
             verify_existing(repo, state["original_files"])
-        _, _, opened, found, intake, _ = check(repo, state=state)
+        rows, _, opened, found, intake, _ = check(repo, state=state)
+        opened = unlived(rows, opened, state)
         proposals(registry(repo))
         if state is not None and state["inputs"] and not same_decisions(decision_rows(repo), state):
             raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
@@ -72,6 +75,14 @@ def engine_lock(root, repo):
         yield
     finally:
         lock.__exit__(None, None, None)
+
+
+def engine_runs(root, repo):
+    try:
+        with engine_lock(root, repo):
+            return False
+    except OSError:
+        return True
 
 
 def start_time(text):
@@ -120,6 +131,12 @@ def parser():
     loop.set_defaults(at=None)
     commands.add_parser("status")
     commands.add_parser("plan", help="PLAN.md ve iş dosyalarından motorun kayıtlarını üret")
+    reply = commands.add_parser("answer", help="Kullanıcının açık bir soruya verdiği yanıtı yerine yaz ve planı yenile")
+    reply.add_argument("question", metavar="kimlik", help="Sorunun kimliği; status çıktısındaki acik_sorular")
+    reply.add_argument("said", metavar="yanıt", help="Kullanıcının seçtiği seçeneğin adı")
+    hand_over = commands.add_parser("delegate", help="Kullanıcı söyledi: bu projede işleyişi deneyen durakları ('bakis: gun') onun yerine "
+                                                     "motorun görevlisi yaşasın. Yön ve beğeni soruları kullanıcıda kalır")
+    hand_over.add_argument("--stop", action="store_true", help="Devri geri al; motor yine kullanıcıya sorar")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
     for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
@@ -170,12 +187,37 @@ def execute(root, repo, args, started):
         return check_command(repo, True, state)
     if args.action == "status":
         state = load(root, repo)
+        if state["last"]["status"] == "running" and not engine_runs(root, repo):
+            state["last"] = {"status": "interrupted", "reason": "Koşu yarıda kesildi; project.py run ile sürdür."}
         print(json.dumps(snapshot(repo, state), ensure_ascii=True, indent=2))
         print(owner_words.round_note(root, repo), end="", file=sys.stderr)
         if not state["plan"] and not state["setup"]:
             print(understanding_gap(root, repo, state), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
+    if args.action == "delegate":
+        with engine_lock(root, repo):
+            state = load(root, repo)
+            state["gun_devri"] = not args.stop
+            # Said once more, the days that could not be lived are tried again.
+            state["yasanan"] = {key: row for key, row in state.get("yasanan", {}).items() if "olmadi" not in row}
+            store(root, repo, state)
+        print("Devir geri alındı; motor her durakta kullanıcıya sorar." if args.stop else
+              "Bu projede günü motorun görevlisi yaşar ve bulgu yazar. İlk bakış, yön ve beğeni soruları yine kullanıcıya sorulur. "
+              "project.py run --minutes <N> ile sürdür.")
+        return 0
+    if args.action == "answer":
+        with engine_lock(root, repo):
+            state = load(root, repo)
+            project_loops.refuse_open(state)
+            restore_publish(root, repo, state)
+            waiting = plan_files.answer(repo, args.question, args.said, state)
+            if not waiting and state["last"] == {"status": "owner_question", "reason": state["paths"].get("sorular")}:
+                state["last"] = {"status": "pending", "reason": "Yanıt alındı; project.py run ile sürdür."}
+                store(root, repo, state)
+        print(f"Yanıt yazıldı: {args.question} = {args.said}. " + (
+            "Hâlâ cevap bekleyen: " + ", ".join(waiting) if waiting else "Şimdi project.py run --minutes <N> ile sürdür."))
+        return 0
     if args.action == "told":
         owner_words.close_round(root, repo, args.answer)
         print("Ürün anlatıldı ve kullanıcı cevap verdi.")
@@ -212,6 +254,9 @@ def execute(root, repo, args, started):
         raise ValueError("Pozitif süre bütçesi gerekli")
     if args.at:
         waiting = load(root, repo)
+        single = args.harness or (None if args.orchestrator or waiting.get("orchestrator") else waiting["harness"])
+        if single in (None, "claude"):  # An orchestrator always works with Claude too.
+            clean_session.require_trust(repo)
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             if args.research is not None:
                 with engine_lock(root, repo):
@@ -339,6 +384,8 @@ def execute(root, repo, args, started):
             result = drive(root, repo, state, harness, deadline, confirm_idle=args.confirm_idle,
                            owner_action=args.action)
         print(json.dumps(result, ensure_ascii=True))
+        if result["status"] == "blocked":
+            print(result["reason"])  # The record above escapes every Turkish letter.
         if result["status"] == "ready":
             print(ready_summary(repo, load(root, repo)))
             owner_words.owe_round(root, repo, load(root, repo)["release_version"])

@@ -14,6 +14,7 @@ import goal
 import lifecycle as life
 import project
 import project_angle_review
+import project_day
 import project_escalation
 import project_inputs
 from project_plan import QUEUE, digest_as, queue_rows, registry, sha_file
@@ -314,7 +315,14 @@ class PlanningTurn(policy.ProjectApprovals):
         self.assertEqual(self.start("run"), "blocked")  # The answers ran out: only the reading was tried again.
         self.assertEqual(self.turns, ["plan"])
         self.answers(self.words.return_value)
-        self.assertEqual(self.start("revise", "--feedback-text", "Kısa olsun."), "ready")
+        heard, real = [], project_day.looks
+
+        def looks(rows, asked, state):
+            heard.append(state["setup"].get("kullanici_sozu"))
+            return real(rows, asked, state)
+        with patch.object(project_day, "looks", side_effect=looks):
+            self.assertEqual(self.start("revise", "--feedback-text", "Kısa olsun."), "ready")
+        self.assertEqual(heard, [True])  # From now on the turn follows their words.
         self.assertEqual(self.turns, ["plan", "plan", "iş", "iş"])
         feedback = registry(self.repo)["kararlar"][-1]["path"]
         self.assertIn(f"kullanıcı yeni söz ekledi: {feedback} dosyasını oku", self.told)

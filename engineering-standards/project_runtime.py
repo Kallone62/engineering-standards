@@ -5,15 +5,18 @@ from pathlib import Path
 import secrets
 import time
 
+import friction
 import goal
 import lifecycle as life
 import owner_words
-from clean_session import with_choices
+import project_day
+import session_watch
+from clean_session import require_trust, with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
 from project_inputs import (GIVEN, IN_SESSION, OUTSIDE, UNKNOWN, archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
                             write_json)
-from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions,
+from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions, showings,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
 from project_orchestrator import preferred, reviewer_questions, with_notes
@@ -173,6 +176,8 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
             raise ValueError("Ürün kontrol listesi değişti. revise ile yeniden doğrula.")
     locations = record_paths(repo, record)
     rows, final, opened, found, intake, entries = check(repo, record, state=state, setup=setup)
+    if project_day.begun(state):  # A repair would change the product under the day that found the defect.
+        intake = {key: row for key, row in intake.items() if key in found}
     decisions = decision_rows(repo, record=record)
     if not same_decisions(decisions, state):
         raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
@@ -221,6 +226,7 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished:
         state["jobs"].pop(finished)
     if setup:
+        state["bakislar"] = project_day.looks(rows, showings(repo, rows, locations), state)
         state["inputs"] = goal.json_hash(decisions)
         state["setup"] = None
         state.pop("tur_disi", None)
@@ -233,7 +239,8 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished == final and final in state["done"]:
         state.update(release_version=life.fingerprint(repo), teslim_edildi=True)
         store(root, repo, state)
-    return {row["id"]: row for row in queued}, final, opened
+    rows = {row["id"]: row for row in queued}
+    return rows, final, project_day.unlived(rows, opened, state)
 
 
 def snapshot(repo, state):
@@ -243,13 +250,14 @@ def snapshot(repo, state):
         record = registry(repo)
         if record.get("sira"):
             rows, _ = queue_rows(repo, record)
-            opened = questions(repo, rows)
+            opened = project_day.unlived(rows, questions(repo, rows), state)
         if "sistem_kararlari" in record.get("kayitlar", {}) or state.get("sistem_kararlari"):
             system_decisions(repo, record_paths(repo, record), rows,
                              decision_rows(repo, verify=False, record=record), state)
     return {"kurulum": setup, "sira": [{**row, "durum": queue_status(row, state)}
                                       for row in rows.values()],
             "acik_sorular": opened,
+            "gun_devri": bool(state.get("gun_devri")), "yasanan_gunler": state.get("yasanan", {}),
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
             "arastirma": "acik" if state.get("research") else "kapali",
@@ -360,6 +368,15 @@ def waiting_for_repairs(state, key, rows, blocked):
         for item in state["findings"])
 
 
+def report_open_servers(root, repo, key, began):
+    """Name what may still listen after a job's sessions. Nothing is closed: it could be the user's own."""
+    left = [row for row in session_watch.leftovers(began) or [] if row["ports"]]
+    if left:
+        print(f"{key}: bu iş sürerken başlamış ve hâlâ dinleyen süreç var: {session_watch.named(left)}. İşin açık bıraktığı sunucu "
+              "olabilir; motor kapatmaz.", flush=True)
+        friction.note(root, repo, key, "acik-sunucu", session_watch.named(left))
+
+
 def approved_product_checks(root, repo):
     approved = goal.approval(root, repo)
     checks = configured_checks(repo, approved)
@@ -371,6 +388,8 @@ def approved_product_checks(root, repo):
 
 
 def drive(root, repo, state, harness, deadline, *, confirm_idle=False, owner_action=None):
+    state["last"] = {"status": "running", "reason": ""}  # What stopped an earlier run no longer holds.
+    store(root, repo, state)
     try:
         if owner_action in ("run", "init"):
             refresh_reviewer(root, repo, state, {"action": owner_action, "harness": harness,
@@ -407,6 +426,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
             raise ValueError(f"{exc} Bağımsız inceleyici için native Codex de gerekli. {REVIEWER_HINT}") from exc
         raise
+    if "claude" in paths:
+        require_trust(repo)
     failed = []  # Tools that brought no research in this run.
     while True:
         restore_publish(root, repo, state)
@@ -433,6 +454,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             rows, final, opened = sync_plan(root, repo, state)
             if follow_wake(root, repo, state, rows, harness, paths, deadline, store):
                 continue
+            day, open_day = project_day.due(state, rows, opened), project_day.begun(state)
+            if open_day and open_day != day:
+                project_day.drop(root, repo, state, open_day, confirm_idle, store)
+                continue
+            if open_day:  # sync_plan holds back what it has already written until its day is over.
+                deadline, stop = project_day.live(root, repo, state, rows, day, opened[day], harness, paths, deadline, confirm_idle, store)
+                if stop:
+                    return stop_status(root, repo, state, deadline, *stop)
+                continue
             blocked = blocked_targets(rows, opened)
             if final in state["done"] and state["release_version"] != life.fingerprint(repo):
                 state["done"].pop(final)
@@ -450,6 +480,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                         and loaded["status"] != "abandoned"):
                     key = running
             if key is None:
+                if day:
+                    goal.time_left(deadline)
+                    deadline, stop = project_day.live(root, repo, state, rows, day, opened[day], harness, paths, deadline, confirm_idle, store)
+                    if stop:
+                        return stop_status(root, repo, state, deadline, *stop)
+                    continue
                 if blocked:
                     return stop_status(root, repo, state, deadline, "owner_question", state["paths"]["sorular"])
                 if set(rows) != state["done"].keys() or any(
@@ -489,7 +525,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 witness(repo, state, UNKNOWN if state["setup"].get("oturum") else OUTSIDE)
                 state["setup"]["oturum"] = True
                 store(root, repo, state)
+            opened = session_watch.moment()
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
+            report_open_servers(root, repo, key, opened)
             if key == SETUP:
                 witness(repo, state, IN_SESSION if native["status"] in ("completed", "stalled", "paused") else UNKNOWN)
                 state["setup"]["oturum"] = native["status"] == "interrupted"  # Its processes may still be writing.
@@ -502,7 +540,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         store(root, repo, state)
         requested_pause = goal.pause_requested(root, repo, native)
         if verify_completion(native, job):
-            if key != SETUP and key in blocked_targets(rows, questions(repo, rows)):
+            if key != SETUP and key in blocked_targets(rows, project_day.unlived(rows, questions(repo, rows), state)):
                 state["jobs"].pop(key)
                 sync_plan(root, repo, state, history=native["history"])
                 if requested_pause:
@@ -544,6 +582,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
 
 def ready_summary(repo, state):
     rows, _, opened, found, intake, _ = check(repo, state=state)
+    opened = project_day.unlived(rows, opened, state)
     if (state["last"]["status"] != "ready" or set(rows) != state["done"].keys()
             or blocked_targets(rows, opened) or intake.keys() - found.keys()
             or any(item["durum"] == "acik" for item in found.values())):
@@ -554,6 +593,7 @@ def ready_summary(repo, state):
     result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}"
                   + (" | bağımsız denetimden geçmedi" if name in unreviewed else "") for name in state["done"])
     result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
+    result.extend(project_day.told(state, rows))
     if opened:
         result.extend(("", f"Açık ürün soruları {locations['sorular']} dosyasında."))
     result.extend(("", "Kullanıcıya anlatırken project-understanding.md içindeki 'Büyük iş bitince' bölümünü izle."))

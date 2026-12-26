@@ -13,14 +13,14 @@ import sys
 from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
 from project_inputs import ARCHIVE, archive_decisions, renew_decisions, researching, write_json
-from project_plan import (MAP, QUEUE, SOURCES, decision_rows, document, markdown_heading, markdown_lines, path_in, read,
-                          read_json, registry, saved_paths, sha_file, source_path)
+from project_plan import (MAP, QUEUE, SOURCES, check, decision_rows, document, markdown_heading, markdown_lines, path_in, questions, queue_rows,
+                          read, read_json, record_paths, registry, saved_paths, sha_file, source_path)
 
 PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "proje/uretilen"
 FINAL = "son-denetim"
 TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
-FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
+FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller", "bakis"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 RESEARCH, EXCERPT, COMPARISON = "Araştırma", "Kaynak", "Karşılaştırma"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
@@ -50,7 +50,11 @@ def split(repo, name):
             raise ValueError(f"{name}: baştaki satır 'alan: değer' olmalı: {line}")
         if value.strip():
             labels[key.strip()] = value.strip()
-    return labels, found[2] if found else text
+    body = found[2] if found else text
+    # Left there it would be read as nothing or as one more choice, and the question would stay open.
+    if any(outside and re.match(r"\s*(?:[-*+] +)?yanit *:", line) for line, outside in markdown_lines(body)):
+        raise ValueError(f"{name}: 'yanit' satırı dosyanın başındaki iki `---` satırının arasına yazılır.")
+    return labels, body
 
 
 def sections(text):
@@ -182,6 +186,8 @@ def job(repo, name, old, decisions):
     row.update(labelled(repo, name, labels, parts, decisions, required="ekran" in old.get(key, {"ekran": None})))
     if row.get("ekran"):
         row["araclar"] = browser_tools(name, row)
+    if "bakis" in labels and (labels["bakis"] != "gun" or not parts.get("Göster")):
+        raise ValueError(f"{name}: baştaki alanda yalnız 'bakis: gun' yazılabilir ve iş dosyasında Göster bölümü bulunmalı.")
     done = bullets(need(name, parts, "Bitti"))
     target = goal.spec({"objective": purpose, "constraints": [],
                         "acceptance_criteria": {f"bitti_{number}": item for number, item in enumerate(done, 1)}})
@@ -452,7 +458,7 @@ def build(repo, state):
         if text:
             row["gosterim"] = "bakis-" + row["id"]
             later = [key for key in (*repairs, *rows, FINAL) if key not in before({**repairs, **rows}, row["id"])]
-            asked.append(question(row["spec"], row["gosterim"], labels, text, later))
+            asked.append({**question(row["spec"], row["gosterim"], labels, text, later), **({"bakis": labels["bakis"]} if "bakis" in labels else {})})
     loops = {key for loop in (state.get("dongu"), *state.get("donguler", [])) if loop for key in loop["bulgular"]}
     for name in files(repo, QUESTIONS):
         labels, text = split(repo, name)
@@ -501,6 +507,55 @@ def compile_plan(repo, state=None):
             write_json(repo, record["kayitlar"][name], [])
     write_json(repo, QUEUE, record)
     return [row["id"] for row in record["sira"]]
+
+
+def with_answer(text, said):
+    """The file with this answer among the labels above it, and no other."""
+    end = "\r\n" if "\r\n" in text else "\n"
+    found = re.match(r"---\r?\n(.*?)\r?\n(?=---\r?\n)", text, re.S)
+    if not found:
+        return end.join(["---", f"yanit: {said}", "---", text])
+    kept = [line for line in found[1].splitlines() if line.partition(":")[0].strip() != "yanit"]
+    return end.join(["---", f"yanit: {said}", *kept, text[found.end():]])
+
+
+def answer(repo, key, said, state):
+    """Write the owner's answer where the engine reads it and renew the records. A refused answer leaves every file as it was.
+
+    Returns the questions that still hold up jobs."""
+    record = registry(repo)
+    rows, _ = queue_rows(repo, record)
+    opened = questions(repo, rows)
+    if key not in opened:
+        raise ValueError(f"Cevap bekleyen böyle bir soru yok: {key}. Bekleyenler: {', '.join(opened) or 'yok'}.")
+    look = next((row for row in rows.values() if row.get("gosterim") == key), None)
+    if look and said.casefold().replace("ü", "u") == "duzelt":
+        raise ValueError("Düzeltme isteği yanıt olarak yazılmaz; yazılsaydı sonraki işler başlardı. Kullanıcının neyi istediğini onun "
+                         "sözüyle ver: project.py revise --feedback-text \"...\" --minutes <N>")
+    if said not in opened[key]["secenekler"]:
+        raise ValueError(f"{key} sorusunun seçenekleri: {', '.join(opened[key]['secenekler'])}.")
+    plain, asked = record.get("plan_ozeti") is not None, record_paths(repo, record)["sorular"]
+    path = path_in(repo, (look["spec"] if look else f"{QUESTIONS}/{key}.md") if plain else asked)
+    # Everything compile_plan writes, byte for byte: the plan may hold an edit that nobody has compiled yet.
+    folders = [path_in(repo, name) for name in (MADE, ARCHIVE)]
+    written = lambda: {path, path_in(repo, QUEUE), path_in(repo, record_paths(repo, record)["bulgu_girdileri"]),
+                       *(file for folder in folders for file in folder.rglob("*") if file.is_file())}
+    kept = {file: file.read_bytes() for file in written() if file.is_file()}
+    try:
+        if plain:
+            path.write_bytes(with_answer(kept[path].decode("utf-8-sig"), said).encode("utf-8"))
+            compile_plan(repo, state)
+        else:
+            write_json(repo, asked, [{**row, "yanit": said} if row["id"] == key else row for row in read_json(repo, asked)])
+        check(repo, state=state)
+    except BaseException:
+        for file in written() - kept.keys():
+            file.unlink(missing_ok=True)
+        for file, data in kept.items():
+            file.write_bytes(data)
+        raise
+    from project_day import unlived  # It builds on this module.
+    return [name for name, row in unlived(rows, questions(repo, rows), state).items() if row["engelleyici"]]
 
 
 def check_words(repo, row, decisions):

@@ -161,4 +161,4 @@ A small public pilot is not grounds to expand autonomous write scope.
 - `python exams.py run --without-rule` ilgili kuralı çıkarıp sınavın bunu fark edip etmediğini ölçer. Kuralsız da geçilen sınav gerilemeyi yakalar, ama kuralın işe yaradığını kanıtlamaz.
 - Üç deneme küçük bir örnektir; tek cevabın değişmesi gürültü sayılır.
 
-`friction.py` motorun kendi sorunlarını yerel bir dosyada toplar: güçlü modele geçiş, yeniden planlama, çok turda kabul, sessiz oturum ve iş ajanının kaydında `Motor:` ile başlayan satırlar. En az üç kez ve iki ayrı işte görülen sorun oturum başında konuşan ortağa bildirilir. Motor kendini değiştirmez; kararı kullanıcı verir. Karar `friction.py close <kimlik> cozuldu|istemiyor` ile kaydedilir.
+`friction.py` motorun kendi sorunlarını yerel bir dosyada toplar: güçlü modele geçiş, yeniden planlama, çok turda kabul, sessiz oturum, iş bitince açık kalan sunucu ve iş ajanının kaydında `Motor:` ile başlayan satırlar. En az üç kez ve iki ayrı işte görülen sorun oturum başında konuşan ortağa bildirilir. Motor kendini değiştirmez; kararı kullanıcı verir. Karar `friction.py close <kimlik> cozuldu|istemiyor` ile kaydedilir.

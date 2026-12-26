@@ -450,9 +450,13 @@ def finding_rows(repo, rows, locations, *, inbox=False):
         raise ValueError(f"Geçersiz bulgu kayıt listesi: {name}")
     found = {}
     for row in value:
-        if (not isinstance(row, dict) or any(not nonempty(row.get(key))
-                for key in ("id", "spec", "kusur", "kanit")) or row["spec"] not in rows):
+        if not isinstance(row, dict) or any(not nonempty(row.get(key)) for key in ("id", "spec", "kusur", "kanit")):
             raise ValueError(f"Geçersiz bulgu kaydı: {name}")
+        # Nothing is left to repair after the final audit, so a finding on it would never be taken in.
+        if row["spec"] not in rows or inbox and rows[row["spec"]].get("tur") == "son-denetim":
+            raise ValueError(f"Geçersiz bulgu kaydı: {name}: {row['id']} kaydının spec alanı kusurlu işin kimliği olmalı, dosya yolu "
+                             "veya son denetim değil. İşler: " + ", ".join(
+                                 key for key, item in rows.items() if item.get("tur") != "son-denetim"))
         if row["id"] in found:
             raise ValueError(f"Yinelenen bulgu kimliği: {row['id']}")
         if not inbox:
@@ -551,17 +555,33 @@ def check(repo, record=None, *, state=None, setup=False):
 
 
 def round_summary(repo, state):
-    """What the owner needs for the look the queue is waiting for; empty when it waits for something else."""
+    """What the owner needs for the look or the answers the queue is waiting for; empty when it waits for something else."""
+    import project_day  # It builds on this module.
     rows, _, opened, *_ = check(repo, state=state)
+    opened = project_day.unlived(rows, opened, state)
     locations, plain = record_paths(repo), registry(repo).get("plan_ozeti")
-    for name, question in showings(repo, rows, locations).items():
+    shown = showings(repo, rows, locations)
+
+    def reply(question, file):
+        by_hand = (f"{file} başındaki iki `---` satırının arasına `yanit: <seçenek>` yaz ve project.py plan çalıştır" if plain
+                   else f"{locations['sorular']} içinde yanit alanına seçeneği yaz")
+        return f"project.py answer \"{question['id']}\" \"<seçenek>\" çalıştır (elle yazacaksan: {by_hand})"
+    for name, question in shown.items():
         if name in state["done"] and question["id"] in opened:
             choices = "\n".join(f"- {key}: {result}" for key, result in question["secenekler"].items())
-            answer = (f"{rows[name]['spec']} dosyasının başına 'yanit: <seçenek>' yaz, project.py plan çalıştır" if plain
-                      else f"{locations['sorular']} içinde yanit alanına seçeneği yaz")
             unseen = [key for key, proof in state["done"].items() if proof.get("denetim")]
             warning = f"Bağımsız denetimden geçmedi: {', '.join(unseen)}.\n" if unseen else ""
+            tried = project_day.record_of(state, rows, question["id"], question)
+            if tried:
+                warning += f"Görevli bu günü yaşayamadı: {tried['olmadi']}\n"
+            hand_over = ("\nBu tür günleri bu projede senin yerine motor yaşasın istersen: project.py delegate"
+                         if project_day.may_be_lived(state, question["id"], question) and not state.get("gun_devri") else "")
             return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n{warning}\n"
-                    f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {answer}, sonra project.py run ile sürdür; "
-                    "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz.")
-    return ""
+                    f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {reply(question, rows[name]['spec'])}, sonra project.py run ile sürdür; "
+                    "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz." + hand_over)
+    looks = {question["id"] for question in shown.values()}
+    asked = [f"Cevabını bekleyen soru: {key}\n{question.get('soru', '').strip()}\n"
+             + "\n".join(f"- {choice}: {result}" for choice, result in question["secenekler"].items())
+             + f"\n{reply(question, f'proje/sorular/{key}.md')}."
+             for key, question in opened.items() if question["engelleyici"] and key not in looks]
+    return "\n\n".join([*asked, "Yanıttan sonra project.py run ile sürdür."]) if asked else ""

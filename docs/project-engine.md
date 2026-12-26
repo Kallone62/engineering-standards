@@ -93,7 +93,7 @@ Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu
 
 `urun_kontrolleri` listesi mevcut lifecycle biçimini kullanır. Her kontrol `name`, `argv` ve isteğe bağlı `timeout_seconds` taşır. Onay mevcut kontrol ve inceleme kurallarına tabidir. Kayıt, makbuzun Git kapsamına girmeli. Kontroller proje kökünde, mevcut lifecycle çalıştırıcısının izinleriyle çalışır.
 
-Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listeler `[]` olabilir. Bir soru `id`, `hedefler`, `engelleyici`, `secenekler` ve varsa `yanit` ile işlere bağlanır. `secenekler` anahtarları proje tarafından seçilir ve değerleri ürün sonuçlarını anlatır. Bulgu girdisi `id`, `spec` (işin kimliği), `kusur` ve `kanit` taşır. Sicildeki düzeltme bağını ve açık/kapalı durumu Project Engine günceller. Düzeltme dosyalarının dizini verilmezse sistem bunları sicilin yanına ekler.
+Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listeler `[]` olabilir. Bir soru `id`, `hedefler`, `engelleyici`, `secenekler` ve varsa `yanit` ile işlere bağlanır. `secenekler` anahtarları proje tarafından seçilir ve değerleri ürün sonuçlarını anlatır. Bulgu girdisi `id`, `spec` (işin kimliği), `kusur` ve `kanit` taşır. Henüz bitmemiş bir işe yazılan bulgu koşuyu durdurmaz; o iş bitene kadar girdi listesinde bekler, sonra düzeltme işine dönüşür. Sicildeki düzeltme bağını ve açık/kapalı durumu Project Engine günceller. Düzeltme dosyalarının dizini verilmezse sistem bunları sicilin yanına ekler.
 
 ## Çalıştırma ve geri bildirim
 
@@ -101,12 +101,16 @@ Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listele
 python "$engine/project.py" check
 python "$engine/project.py" run --minutes 180
 python "$engine/project.py" status
+python "$engine/project.py" answer "bakis-01_prototip" "devam"
+python "$engine/project.py" delegate
 python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da göster.'
 ```
 
 `check`, hedefin geçerliliğini, bağlı belgenin veya bölümün varlığını ve boş olmadığını, belirgin şablon işaretlerini, sahipliği, bağımlılıkları, karar kapsamını ve bulgu bağlantılarını doğrular. Çıkış kodları 0 geçerli durum, 1 sözleşme hatası, 2 engelleyici açık soru, 3 değişen karar dosyasıdır. `--lifecycle`, açık soruları bildirmeye devam eder ve sıraya alınmayı bekleyen geçerli bulgu girdilerinin alımına izin verir. Bağımsız işler açık bir soruya rağmen doğrulanarak ilerleyebilir.
 
-`run` bekleyen kurulum ya da ürün işlerini sürdürür. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Kesintiden sonra önceki süreçlerin durduğunu doğrulayıp `--confirm-idle` ile devam edebilirsin. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
+`run` bekleyen kurulum ya da ürün işlerini sürdürür. Projenin `.claude/settings.json` dosyasında izin listesi varsa ve klasöre Claude Code'da güven verilmemişse hiçbir oturum açmadan durur ve ne yapacağını söyler; güveni yalnız kullanıcı verir, motor `~/.claude.json` dosyasını yalnız okur. Bağımlılıkları tamamlanmış ilk kaydı mevcut Goal Engine’e verir ve kalan toplam süreyi aktarır. `goal.py pause` etkin turdan sonra duraklatır. Windows'ta her işin ardından, o iş sürerken başlamış ve hâlâ port dinleyen süreçleri adı ve portuyla yazar; hiçbirini kapatmaz. Kesintiden sonra motor önceki oturumdan yaşayan süreç kalıp kalmadığına kendisi bakar: bilgisayarın yeniden başladığı kesinse (saate değil, açılış sayacına ve çalışma süresine bakar) ya da Windows'ta o oturuma bağlanabilecek süreç yoksa kendiliğinden sürdürür; varsa adını, süreç numarasını ve portunu söyleyip durur. Anlayamadığında (Windows dışında yeniden başlatma yoksa, saat arada değiştirildiyse ya da oturum eski sürümle başladıysa) süreçlerin durduğunu doğrulayıp `--confirm-idle` eklemeni ister. `revise` aynı kurulum yolunu kullanır ve süre varsa ürün işlerine geçer. Yeni süre vermediysen son kalan bütçeyi kullanır. Bütçesiz hazırlanan revizyonu `run` başlatır. [Goal Engine kullanımı](goal-engine.md)
+
+`answer <kimlik> <yanıt>` kullanıcının açık bir soruya verdiği yanıtı motorun okuduğu yere yazar ve planı yeniler; ayrıca `plan` çalıştırmak gerekmez. Kabul edilmeyen yanıtta dosyalar eski hâlinde kalır. Bakış sorusunda `duzelt` yanıt olarak alınmaz, çünkü sonraki işleri başlatırdı; komut `revise --feedback-text` yolunu söyler. Elle yazılacaksa `yanit: <seçenek>` satırı dosyanın başındaki iki `---` satırının arasına girer ve ardından `plan` çalıştırılır.
 
 Geri bildirimi sohbette doğrudan verebilirsin. `revise --feedback-text` metni `alinan-geri-bildirim/` altında tarihli bir Markdown kaydına alır ve `revise --feedback <dosya>` ile aynı yoldan işler. Boş metin reddedilir.
 
@@ -244,6 +248,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
 | Sözlerin denetçisi | Yönergesinin sonunda | Ayırt edemediği yerler `run` çıktısında ve `status` içinde `ayirt_edilemeyen_sozler` alanında; planı durdurmaz |
+| Günü kullanıcının yerine yaşayan | Hedefinin sınırları arasında | Hayırsa gün kaydı |
 | Hazırlama döngüsünde ürüne özel soruları çıkaran | Yönergesinin sonunda | Hayır olan soru listeden çıkar |
 | Hazırlama döngüsünün denetçisi | Yönergesinin sonunda | Hayır olan bulgu listeden çıkar |
 | Planı denetleyen | Kurulum hedefinin yalnız denetçiye seslenen sınırında; kaynak sorusu yalnız araştırma açıkken | Ret eşiğini geçen kusur bulgu, gerisi `findings` notu |
@@ -303,6 +308,16 @@ Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tu
 - Birden çok ürün işi olan planda bu alan veya sorunun bağları eksikse kurulum ve revizyon geçmez. Kural gelmeden önce kabul edilmiş planlar çalışmaya devam eder.
 - Prototip kapanınca motor `owner_question` ile durur ve soruyu yazar. Kullanıcı beklediği yönü gördüyse yanıtı soru kaydına yazılır ve `run` sürdürür; görmediyse `revise --feedback-text` kalan turları yeniden planlar. Onaylanmış prototip yeniden yapılmaz.
 - Orkestratör, yönün yeniden değişebileceği sonraki bir turun son işine de `gosterim` verebilir.
+
+#### Günü kullanıcının yerine yaşayan görevli
+
+Varsayılan olarak her durak kullanıcıya sorulur. Kullanıcı işleyişi denemeyi devrederse `project.py delegate` bir kez çalıştırılır; devir proje durumunda kalır, sonraki duraklarda da geçerlidir ve `delegate --stop` ile geri alınır.
+
+- **Hangi durak.** Yalnız iş dosyasının baştaki alanlarında `bakis: gun` yazan ve bir planlama turunun ilk yeni bakışı olmayan durak devredilir. Kurulumda da sonraki her planlama turunda da yeni ya da sorusu değişmiş bakışların ilki yön sorusu sayılır; etiketi ne olursa olsun kullanıcıya sorulur. Kullanıcının geri bildirimiyle açılan turda buna yeniden yapılacak ve henüz yapılmamış bakışlar da girer, soruları aynı kalsa bile: yeni yönü önce o görür. Etiketsiz durak ve motorun hangi turda kabul edildiğini bilmediği durak da ona sorulur. Bu sürümden önce kabul edilmiş planda hiçbir durak devredilmez; ilk planlama turundan sonra yeni bakışlar için geçerli olur.
+- **Görevli.** Yapılacak başka iş kalmayınca ayrı bir oturum ürünü gerçek tarayıcıda açar, kararları okur ve sorudaki günü yaşar. Yalnız `gun-<iş>` kaydına, görüntülerine ve bulgu girdisine yazabilir. Günü ürünün geçici bir veri kopyasıyla yaşar; ürün buna izin vermiyorsa gerçek veriyi değiştirecek adımı atmaz ve göremedikleri arasında söyler. Motor kapanışta ürün dosyalarının, Git'in yok saydıkları dahil, değişmediğine (yok sayılanlarda yalnız başta var olanlar; `node_modules` gibi araç klasörleri ve günlükler dışında; 5000 dosyayı aşan klasör, 20 MB'ı aşan dosya, toplam 500 MB'tan sonrası ve okunamayan dosya değişmiş sayılmaz, özette bakılamadığı söylenir), kaydın `Yaşadıklarım` ve `Göremediklerim` bölümlerine ve iki genişlikte görüntüye kendisi bakar. Bağımsız denetim seçili moda uyar.
+- **Sonra.** Motor kullanıcının adına yanıt yazmaz; durağı yaşanmış sayıp sürer. Bulgular gün bitene kadar bekler, sonra olağan düzeltme yoluna girer; düzeltmeden sonra gün yeniden yaşanmaz; ürüne son denetim bakar. İş baştan yapılırsa ya da soru değişirse gün yeniden yaşanır.
+- **Yaşanamazsa.** Tarayıcı bağlantısı yoksa, görevli takılırsa ya da aynı dosyalar iki oturum üst üste değişmiş bulunursa soru nedeniyle birlikte kullanıcıya döner. Engel giderilince `delegate` yeniden çalıştırılırsa gün yeniden denenir.
+- **Anlatım.** Ürün hazır özetinde yaşanan günler, kayıtlarının yeri ve görevlinin göremedikleri yer alır; `status` içinde `gun_devri` ve `yasanan_gunler` alanlarındadır.
 
 Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
