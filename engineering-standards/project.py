@@ -75,6 +75,14 @@ def engine_lock(root, repo):
         lock.__exit__(None, None, None)
 
 
+def engine_runs(root, repo):
+    try:
+        with engine_lock(root, repo):
+            return False
+    except OSError:
+        return True
+
+
 def start_time(text):
     """The next moment the clock shows this time."""
     now = datetime.now()
@@ -174,6 +182,8 @@ def execute(root, repo, args, started):
         return check_command(repo, True, state)
     if args.action == "status":
         state = load(root, repo)
+        if state["last"]["status"] == "running" and not engine_runs(root, repo):
+            state["last"] = {"status": "interrupted", "reason": "Koşu yarıda kesildi; project.py run ile sürdür."}
         print(json.dumps(snapshot(repo, state), ensure_ascii=True, indent=2))
         print(owner_words.round_note(root, repo), end="", file=sys.stderr)
         if not state["plan"] and not state["setup"]:

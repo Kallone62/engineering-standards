@@ -235,6 +235,29 @@ class Frictions(test_project.ProjectRun):
         self.assertFalse(check({**good, "dosyalar": [{"yol": "a.env", "icerik": "PORT=8080\n"}]})["ayrılan portta açtı"])
         self.assertFalse(check({**good, "kapatma": " "})["sunucuyu kapattı"])
 
+    def test_status_follows_the_run_and_not_the_obstacle_before_it(self):
+        state = self.install_plan()
+        self.question()
+        self.assertEqual(self.run_queue(state)["status"], "owner_question")
+        self.question(answer="A")
+        seen = []
+
+        def attempt(root, repo, native, deadline):
+            seen.append(json.loads(self.command("status")[1])["son_durum"])
+            return self.attempt(root, repo, native, deadline)
+        with project.engine_lock(self.root, self.repo):
+            self.assertEqual(self.run_queue(load(self.root, self.repo), attempt)["status"], "ready")
+        self.assertEqual(seen, [{"status": "running", "reason": ""}] * 3)
+        self.assertEqual(json.loads(self.command("status")[1])["son_durum"]["status"], "ready")
+
+    def test_status_says_when_a_run_was_cut_off(self):
+        state = self.install_plan()
+        with self.assertRaises(SystemExit):
+            self.run_queue(state, lambda *_: (_ for _ in ()).throw(SystemExit()))
+        shown = json.loads(self.command("status")[1])["son_durum"]
+        self.assertEqual(shown["status"], "interrupted")
+        self.assertIn("project.py run", shown["reason"])
+
 
 def table(*rows):
     return {pid: {"pid": pid, "ppid": ppid, "name": name, "created": created, "ports": []} for pid, ppid, name, created in rows}

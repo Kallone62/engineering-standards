@@ -382,6 +382,8 @@ def approved_product_checks(root, repo):
 
 
 def drive(root, repo, state, harness, deadline, *, confirm_idle=False, owner_action=None):
+    state["last"] = {"status": "running", "reason": ""}  # What stopped an earlier run no longer holds.
+    store(root, repo, state)
     try:
         if owner_action in ("run", "init"):
             refresh_reviewer(root, repo, state, {"action": owner_action, "harness": harness,
