@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,6 +102,8 @@ class LastChange(unittest.TestCase):
     def test_a_change_beyond_the_usual_length_of_a_windows_path_is_seen(self):
         deep = self.tree / "a" / ("k" * 120) / ("m" * 120)
         os.makedirs(workers.long_path(deep))
+        # The folder's own cleanup cannot remove a long name where Windows has long paths switched off.
+        self.addCleanup(shutil.rmtree, workers.long_path(deep.parent))
         os.utime(workers.long_path(deep.parent), (self.OLD, self.OLD))
         with open(workers.long_path(deep / "uzun.txt"), "w") as handle:
             handle.write("x")
@@ -190,6 +193,9 @@ class Lanes(unittest.TestCase):
         name = "/".join(("k" * 120, "m" * 120 + ".txt"))
         long = lambda folder: Path(("\\\\?\\" if os.name == "nt" else "") + str(Path(folder) / name))
         long(self.repo).parent.mkdir()
+        # Removed here because the folder's own cleanup cannot; the copies under root stay behind if a check fails.
+        for left in (self.repo / ("k" * 120), self.root):
+            self.addCleanup(shutil.rmtree, workers.long_path(left))
         long(self.repo).write_text("uzun")
         self.git("-c", "core.longpaths=true", "add", ".")
         self.git("commit", "-qm", "uzun")
