@@ -9,6 +9,7 @@ import friction
 import goal
 import lifecycle as life
 import owner_words
+import project_day
 import session_watch
 from clean_session import require_trust, with_choices
 from hook_runtime import configured_checks
@@ -235,7 +236,8 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     if finished == final and final in state["done"]:
         state.update(release_version=life.fingerprint(repo), teslim_edildi=True)
         store(root, repo, state)
-    return {row["id"]: row for row in queued}, final, opened
+    rows = {row["id"]: row for row in queued}
+    return rows, final, project_day.unlived(rows, opened, state)
 
 
 def snapshot(repo, state):
@@ -245,13 +247,14 @@ def snapshot(repo, state):
         record = registry(repo)
         if record.get("sira"):
             rows, _ = queue_rows(repo, record)
-            opened = questions(repo, rows)
+            opened = project_day.unlived(rows, questions(repo, rows), state)
         if "sistem_kararlari" in record.get("kayitlar", {}) or state.get("sistem_kararlari"):
             system_decisions(repo, record_paths(repo, record), rows,
                              decision_rows(repo, verify=False, record=record), state)
     return {"kurulum": setup, "sira": [{**row, "durum": queue_status(row, state)}
                                       for row in rows.values()],
             "acik_sorular": opened,
+            "gun_devri": bool(state.get("gun_devri")), "yasanan_gunler": state.get("yasanan", {}),
             "acik_bulgular": [row for row in state["findings"] if row["durum"] == "acik"],
             "hedef_durumlari": state["jobs"], "son_durum": state["last"],
             "arastirma": "acik" if state.get("research") else "kapali",
@@ -448,6 +451,14 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             rows, final, opened = sync_plan(root, repo, state)
             if follow_wake(root, repo, state, rows, harness, paths, deadline, store):
                 continue
+            day, open_day = project_day.due(state, rows, opened), project_day.begun(state)
+            if open_day and open_day != day:
+                project_day.drop(root, repo, state, open_day, confirm_idle, store)
+            elif open_day:  # What it has already written waits until its day is over.
+                deadline, stop = project_day.live(root, repo, state, rows, day, opened[day], harness, paths, deadline, confirm_idle, store)
+                if stop:
+                    return stop_status(root, repo, state, deadline, *stop)
+                continue
             blocked = blocked_targets(rows, opened)
             if final in state["done"] and state["release_version"] != life.fingerprint(repo):
                 state["done"].pop(final)
@@ -465,6 +476,12 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                         and loaded["status"] != "abandoned"):
                     key = running
             if key is None:
+                if day:
+                    goal.time_left(deadline)
+                    deadline, stop = project_day.live(root, repo, state, rows, day, opened[day], harness, paths, deadline, confirm_idle, store)
+                    if stop:
+                        return stop_status(root, repo, state, deadline, *stop)
+                    continue
                 if blocked:
                     return stop_status(root, repo, state, deadline, "owner_question", state["paths"]["sorular"])
                 if set(rows) != state["done"].keys() or any(
@@ -519,7 +536,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         store(root, repo, state)
         requested_pause = goal.pause_requested(root, repo, native)
         if verify_completion(native, job):
-            if key != SETUP and key in blocked_targets(rows, questions(repo, rows)):
+            if key != SETUP and key in blocked_targets(rows, project_day.unlived(rows, questions(repo, rows), state)):
                 state["jobs"].pop(key)
                 sync_plan(root, repo, state, history=native["history"])
                 if requested_pause:
@@ -561,6 +578,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
 
 def ready_summary(repo, state):
     rows, _, opened, found, intake, _ = check(repo, state=state)
+    opened = project_day.unlived(rows, opened, state)
     if (state["last"]["status"] != "ready" or set(rows) != state["done"].keys()
             or blocked_targets(rows, opened) or intake.keys() - found.keys()
             or any(item["durum"] == "acik" for item in found.values())):
@@ -571,6 +589,7 @@ def ready_summary(repo, state):
     result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}"
                   + (" | bağımsız denetimden geçmedi" if name in unreviewed else "") for name in state["done"])
     result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
+    result.extend(project_day.told(state, rows))
     if opened:
         result.extend(("", f"Açık ürün soruları {locations['sorular']} dosyasında."))
     result.extend(("", "Kullanıcıya anlatırken project-understanding.md içindeki 'Büyük iş bitince' bölümünü izle."))

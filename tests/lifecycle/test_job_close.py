@@ -217,6 +217,23 @@ class JobClose(LifecycleFixture):
                 self.assertEqual(self.event("Stop"), {})
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
 
+    def test_a_lived_day_closes_only_over_an_untouched_product_and_a_whole_record(self):
+        for review in (True, False):
+            with self.subTest(review=review):
+                self.setUp()
+                self.prepare(review=review)
+                self.goal["desk"].update(yazabilir=[RECORD], gun=RECORD)
+                goal.store(self.root, self.repo, self.goal)
+                product = self.file.read_text(encoding="utf-8")
+                whole = "## Yaşadıklarım\nAçtım.\n## Göremediklerim\n- Telefon bildirimi: telefon yok.\n"
+                for text, record, said in (("düzeltildi", whole, "app.txt"), (product, "## Yaşadıklarım\nHepsi tamam.\n", "'## Göremediklerim'")):
+                    self.work(text=text, record=record)
+                    self.assertIn(said, self.event("Stop")["reason"])
+                    self.assertEqual((self.closed()["status"], self.asked.exists()), ("unverified", False))
+                self.work(text=product, record=whole)
+                self.assertEqual(self.event("Stop"), {})
+                self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
+
     def test_a_long_file_closes_in_any_mode(self):
         for review in (True, False):
             with self.subTest(review=review):

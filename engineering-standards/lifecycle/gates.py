@@ -175,10 +175,11 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
         # Said together with the checks: the agent has one correction in this session.
         if value.get("goal_binding") is not None:
             import goal
+            from project_day import missing
             from project_review import missing_looks
             from project_versions import missing_sides
             job = goal.load(root, repo)
-            failures.extend(filter(None, (missing_looks(repo, job), missing_sides(repo, job))))
+            failures.extend(filter(None, (missing_looks(repo, job), missing_sides(repo, job), missing(repo, job))))
         try:
             value["observations"] = observations.summary(root, value)
         except (OSError, ValueError, TypeError, KeyError):

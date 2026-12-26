@@ -20,7 +20,7 @@ PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "
 FINAL = "son-denetim"
 TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
-FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller"}
+FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller", "bakis"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 RESEARCH, EXCERPT, COMPARISON = "Araştırma", "Kaynak", "Karşılaştırma"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
@@ -185,6 +185,8 @@ def job(repo, name, old, decisions):
     row.update(labelled(repo, name, labels, parts, decisions, required="ekran" in old.get(key, {"ekran": None})))
     if row.get("ekran"):
         row["araclar"] = browser_tools(name, row)
+    if "bakis" in labels and (labels["bakis"] != "gun" or not parts.get("Göster")):
+        raise ValueError(f"{name}: baştaki alanda yalnız 'bakis: gun' yazılabilir ve iş dosyasında Göster bölümü bulunmalı.")
     done = bullets(need(name, parts, "Bitti"))
     target = goal.spec({"objective": purpose, "constraints": [],
                         "acceptance_criteria": {f"bitti_{number}": item for number, item in enumerate(done, 1)}})
@@ -455,7 +457,7 @@ def build(repo, state):
         if text:
             row["gosterim"] = "bakis-" + row["id"]
             later = [key for key in (*repairs, *rows, FINAL) if key not in before({**repairs, **rows}, row["id"])]
-            asked.append(question(row["spec"], row["gosterim"], labels, text, later))
+            asked.append({**question(row["spec"], row["gosterim"], labels, text, later), **({"bakis": labels["bakis"]} if "bakis" in labels else {})})
     loops = {key for loop in (state.get("dongu"), *state.get("donguler", [])) if loop for key in loop["bulgular"]}
     for name in files(repo, QUESTIONS):
         labels, text = split(repo, name)
@@ -543,7 +545,8 @@ def answer(repo, key, said, state):
         if plain:
             compile_plan(repo, state)
         raise
-    return [name for name, row in questions(repo, rows).items() if row["engelleyici"]]
+    from project_day import unlived  # It builds on this module.
+    return [name for name, row in unlived(rows, questions(repo, rows), state).items() if row["engelleyici"]]
 
 
 def check_words(repo, row, decisions):

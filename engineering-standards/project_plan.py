@@ -556,7 +556,9 @@ def check(repo, record=None, *, state=None, setup=False):
 
 def round_summary(repo, state):
     """What the owner needs for the look or the answers the queue is waiting for; empty when it waits for something else."""
+    import project_day  # It builds on this module.
     rows, _, opened, *_ = check(repo, state=state)
+    opened = project_day.unlived(rows, opened, state)
     locations, plain = record_paths(repo), registry(repo).get("plan_ozeti")
     shown = showings(repo, rows, locations)
 
@@ -569,9 +571,14 @@ def round_summary(repo, state):
             choices = "\n".join(f"- {key}: {result}" for key, result in question["secenekler"].items())
             unseen = [key for key, proof in state["done"].items() if proof.get("denetim")]
             warning = f"Bağımsız denetimden geçmedi: {', '.join(unseen)}.\n" if unseen else ""
+            tried = project_day.record_of(state, rows, question["id"], question)
+            if tried:
+                warning += f"Görevli bu günü yaşayamadı: {tried['olmadi']}\n"
+            hand_over = ("\nBu tür günleri bu projede senin yerine motor yaşasın istersen: project.py delegate"
+                         if project_day.may_be_lived(rows, question["id"], question) and not state.get("gun_devri") else "")
             return (f"Bakman için hazır: {name}. Yanıtını bekliyor, sonraki işler başlamadı.\n{warning}\n"
                     f"{question['soru'].strip()}\n{choices}\n\nYön doğruysa {reply(question, rows[name]['spec'])}, sonra project.py run ile sürdür; "
-                    "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz.")
+                    "hazır iş yeniden yapılmaz.\nYönü değiştirmek için revise --feedback-text ile yaz." + hand_over)
     looks = {question["id"] for question in shown.values()}
     asked = [f"Cevabını bekleyen soru: {key}\n{question.get('soru', '').strip()}\n"
              + "\n".join(f"- {choice}: {result}" for choice, result in question["secenekler"].items())

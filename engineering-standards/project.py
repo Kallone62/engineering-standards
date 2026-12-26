@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_angle_review", "project_words_review", "project_versions",
+               "project_angles", "project_angle_review", "project_words_review", "project_versions", "project_day",
                "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 
@@ -29,6 +29,7 @@ from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIO
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 import project_loops
+from project_day import unlived
 from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
@@ -40,7 +41,8 @@ def check_command(repo, lifecycle_check=False, state=None):
     try:
         if state is not None and state["original_files"] is not None:
             verify_existing(repo, state["original_files"])
-        _, _, opened, found, intake, _ = check(repo, state=state)
+        rows, _, opened, found, intake, _ = check(repo, state=state)
+        opened = unlived(rows, opened, state)
         proposals(registry(repo))
         if state is not None and state["inputs"] and not same_decisions(decision_rows(repo), state):
             raise ValueError("Kurulumda kaydedilen karar kaydı değiştirildi. revise gerekir.")
@@ -132,6 +134,9 @@ def parser():
     reply = commands.add_parser("answer", help="Kullanıcının açık bir soruya verdiği yanıtı yerine yaz ve planı yenile")
     reply.add_argument("question", metavar="kimlik", help="Sorunun kimliği; status çıktısındaki acik_sorular")
     reply.add_argument("said", metavar="yanıt", help="Kullanıcının seçtiği seçeneğin adı")
+    hand_over = commands.add_parser("delegate", help="Kullanıcı söyledi: bu projede işleyişi deneyen durakları ('bakis: gun') onun yerine "
+                                                     "motorun görevlisi yaşasın. Yön ve beğeni soruları kullanıcıda kalır")
+    hand_over.add_argument("--stop", action="store_true", help="Devri geri al; motor yine kullanıcıya sorar")
     told = commands.add_parser("told", help="Biten ürün kullanıcıya anlatıldı; onun cevabıyla kapat")
     told.add_argument("--answer", required=True, help="Kullanıcının anlatımdan sonra yazdığı söz, aynen")
     for name, meaning in (("accept", "Kullanıcı eski ve yeniyi yan yana gördü ve güncellemenin tamamına tamam dedi"),
@@ -190,6 +195,15 @@ def execute(root, repo, args, started):
             print(understanding_gap(root, repo, state), end="", file=sys.stderr)
         return 0
     goal.check_controller_entry()
+    if args.action == "delegate":
+        with engine_lock(root, repo):
+            state = load(root, repo)
+            state["gun_devri"] = not args.stop
+            store(root, repo, state)
+        print("Devir geri alındı; motor her durakta kullanıcıya sorar." if args.stop else
+              "Bu projede günü motorun görevlisi yaşar ve bulgu yazar. İlk bakış, yön ve beğeni soruları yine kullanıcıya sorulur. "
+              "project.py run --minutes <N> ile sürdür.")
+        return 0
     if args.action == "answer":
         with engine_lock(root, repo):
             state = load(root, repo)

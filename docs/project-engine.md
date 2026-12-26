@@ -102,6 +102,7 @@ python "$engine/project.py" check
 python "$engine/project.py" run --minutes 180
 python "$engine/project.py" status
 python "$engine/project.py" answer "bakis-01_prototip" "devam"
+python "$engine/project.py" delegate
 python "$engine/project.py" revise --feedback-text 'Özet ekranında toplamı da göster.'
 ```
 
@@ -247,6 +248,7 @@ Bir kural soruya çevrilebiliyorsa motor sayı saymaz, ilgili role soruyu sorar.
 | İşi yapan | Yönergesinin sonunda, ücretsiz modelde görev metninin sonunda | Hayırsa iş kaydı |
 | Açıların denetçisi | Yönergesinin sonunda | Hayır olan satır `dayanaksiz` hükmü ve gerekçesiyle geri döner |
 | Sözlerin denetçisi | Yönergesinin sonunda | Ayırt edemediği yerler `run` çıktısında ve `status` içinde `ayirt_edilemeyen_sozler` alanında; planı durdurmaz |
+| Günü kullanıcının yerine yaşayan | Hedefinin sınırları arasında | Hayırsa gün kaydı |
 | Hazırlama döngüsünde ürüne özel soruları çıkaran | Yönergesinin sonunda | Hayır olan soru listeden çıkar |
 | Hazırlama döngüsünün denetçisi | Yönergesinin sonunda | Hayır olan bulgu listeden çıkar |
 | Planı denetleyen | Kurulum hedefinin yalnız denetçiye seslenen sınırında; kaynak sorusu yalnız araştırma açıkken | Ret eşiğini geçen kusur bulgu, gerisi `findings` notu |
@@ -306,6 +308,16 @@ Plan ürünün parçalarına değil, hâllerine göre turlara ayrılır. İlk tu
 - Birden çok ürün işi olan planda bu alan veya sorunun bağları eksikse kurulum ve revizyon geçmez. Kural gelmeden önce kabul edilmiş planlar çalışmaya devam eder.
 - Prototip kapanınca motor `owner_question` ile durur ve soruyu yazar. Kullanıcı beklediği yönü gördüyse yanıtı soru kaydına yazılır ve `run` sürdürür; görmediyse `revise --feedback-text` kalan turları yeniden planlar. Onaylanmış prototip yeniden yapılmaz.
 - Orkestratör, yönün yeniden değişebileceği sonraki bir turun son işine de `gosterim` verebilir.
+
+#### Günü kullanıcının yerine yaşayan görevli
+
+Varsayılan olarak her durak kullanıcıya sorulur. Kullanıcı işleyişi denemeyi devrederse `project.py delegate` bir kez çalıştırılır; devir proje durumunda kalır, sonraki duraklarda da geçerlidir ve `delegate --stop` ile geri alınır.
+
+- **Hangi durak.** Yalnız iş dosyasının baştaki alanlarında `bakis: gun` yazan ve plandaki ilk bakış olmayan durak devredilir. İlk bakış (prototip) yön sorusudur; etiketsiz durak yön ya da beğeni soruyor olabilir. İkisi de kullanıcıya sorulur. Etiketten önce yapılmış planda alan elle eklenip `project.py plan` çalıştırılabilir; biten iş yeniden yapılmaz.
+- **Görevli.** Yapılacak başka iş kalmayınca ayrı bir oturum ürünü gerçek tarayıcıda açar, kararları okur ve sorudaki günü yaşar. Yalnız `gun-<iş>` kaydına, görüntülerine ve bulgu girdisine yazabilir. Motor kapanışta ürün dosyalarının değişmediğine, kaydın `Yaşadıklarım` ve `Göremediklerim` bölümlerine ve iki genişlikte görüntüye kendisi bakar. Bağımsız denetim seçili moda uyar.
+- **Sonra.** Motor kullanıcının adına yanıt yazmaz; durağı yaşanmış sayıp sürer. Bulgular olağan düzeltme yoluna girer, düzeltmeden sonra gün yeniden yaşanmaz; ürüne son denetim bakar. İş baştan yapılırsa ya da soru değişirse gün yeniden yaşanır.
+- **Yaşanamazsa.** Tarayıcı bağlantısı yoksa ya da görevli takılırsa soru nedeniyle birlikte kullanıcıya döner.
+- **Anlatım.** Ürün hazır özetinde yaşanan günler, kayıtlarının yeri ve görevlinin göremedikleri yer alır; `status` içinde `gun_devri` ve `yasanan_gunler` alanlarındadır.
 
 Kurulumda plan ve kayıtlar denetlenir. Kontrol komutları için güvenli çalışmaları ve doğru davranışı hedeflemeleri aranır; ürün yokken kontrolün kaçırabileceği durumlar kurulumu reddettirmez. Kararlara uygunluk işlerin kapanışında ve son denetimde ürünün kendisinde aranır.
 
