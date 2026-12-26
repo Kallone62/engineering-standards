@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -106,7 +107,10 @@ class Research(Desk):
             path = Path("\\\\?\\" + path if os.name == "nt" else path)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("x", encoding="utf-8")
-        names = lambda *wanted: self.git("ls-tree", "-r", "--name-only", "-z", capture_tree(self.repo, wanted)).split("\0")
+        # The folder's own cleanup cannot remove a long name where Windows has long paths switched off.
+        deep = str(self.repo / SOURCES / "depo" / ("k" * 120))
+        self.addCleanup(shutil.rmtree, "\\\\?\\" + deep if os.name == "nt" else deep)
+        names = lambda*wanted: self.git("ls-tree", "-r", "--name-only", "-z", capture_tree(self.repo, wanted)).split("\0")
         for wanted in ([], [CODE], *([name] for name in given)):
             with self.subTest(wanted):
                 self.assertEqual([name for name in names(*wanted) if name.startswith(SOURCES)], wanted)

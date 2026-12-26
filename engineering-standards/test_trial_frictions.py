@@ -323,6 +323,18 @@ def table(*rows):
     return {pid: {"pid": pid, "ppid": ppid, "name": name, "created": created, "ports": []} for pid, ppid, name, created in rows}
 
 
+def system_process_opens():
+    """Whether this account may ask about the System process, number 4, asked of Windows apart from the engine."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = wintypes.HANDLE(kernel.OpenProcess(0x1000, False, 4))  # Limited query.
+    if handle:
+        kernel.CloseHandle(handle)
+    return bool(handle)
+
+
 class Leftovers(unittest.TestCase):
     """The engine (50) began the session at 1000 and is gone; a new one (90) asks. The computer started at 500."""
     DESK = ((4, 0, "System", 500), (10, 7, "explorer.exe", 505), (30, 6, "old.exe", 900), (80, 10, "cmd.exe", 5000), (90, 80, "python.exe", 5001))
@@ -364,7 +376,9 @@ class Leftovers(unittest.TestCase):
         now = session_watch.moment()
         self.assertTrue(now["acilis"] is None or len(now["acilis"]) == 2)
         if os.name == "nt":
-            self.assertTrue(all(now["acilis"]) and 0 < now["calisma"] < now["an"])
+            # Windows keeps the System process closed to some accounts; then there is no mark of this start at all.
+            self.assertEqual(now["acilis"] is not None, system_process_opens())
+            self.assertTrue(all(now["acilis"] or []) and 0 < now["calisma"] < now["an"])
             self.assertIn(os.getpid(), now["surecler"])
         self.assertEqual(json.loads(json.dumps(now)), now)
 
