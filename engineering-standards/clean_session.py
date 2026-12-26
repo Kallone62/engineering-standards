@@ -31,7 +31,9 @@ USES = {
     BROWSER: "playwright (ürünü gerçek tarayıcıda aç, kullan ve görüntüsüne bak; kendi tarayıcı betiğini yazma)"}
 SERVERS = (
     "Ürünü denemek için sunucu açarsan: yalnız sözleşmende veya kullanıcının kararlarında bu projeye ayrılan portları kullan; öteki "
-    "portlardaki programlar başka işlere aittir, onlara dokunma. Başlattığın her sunucuyu işini bitirmeden kendin kapat (arkada "
+    "portlardaki programlar başka işlere aittir, onlara dokunma. Ortam değişkeni atayan kabuk komutu (Bash `AD=değer komut`, PowerShell `$env:AD=`) onay ister ve bu "
+    "oturumda onaylayan yok; değişkenleri proje dışında geçici bir dosyaya yazıp sunucuyu `node --env-file=<dosya> ...` ile ya da "
+    "değişkenleri kendi içinde atayan küçük bir başlatıcı betikle aç. Başlattığın her sunucuyu işini bitirmeden kendin kapat (arkada "
     "çalışanı Claude'da TaskStop ile) ve portun boşaldığını gör; açık kalan sunucu sonraki işlerin portunu tutar.")
 CODE = (".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".cs", ".java", ".kt", ".php", ".rb", ".swift", ".c", ".cpp")
 

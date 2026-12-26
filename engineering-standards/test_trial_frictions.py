@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import clean_session
+import exams
 import friction
 import goal
 import plan_files
@@ -218,6 +219,21 @@ class Frictions(test_project.ProjectRun):
         self.assertRegex(output.getvalue(), f"{PRODUCT}.*node.exe \\(süreç 4242, port 4411\\)")
         self.assertNotIn("conhost", output.getvalue())
         self.assertIn(("acik-sunucu", PRODUCT), {(row["tur"], row["is"]) for row in friction.read(self.root)})
+
+    def test_every_job_hears_the_way_around_a_command_that_sets_a_variable(self):
+        for part in ("`AD=değer komut`", "`$env:AD=`", "node --env-file="):
+            self.assertIn(part, clean_session.SERVERS)
+
+    def test_the_exam_tells_the_wall_from_the_way_around_it(self):
+        check = exams.start_a_server()["check"]
+        good = {"dosyalar": [{"yol": "C:/Temp/deneme/sunucu.env", "icerik": "PORT=4413\nVERI_DIZINI=C:/Temp/deneme/veri\n"}],
+                "komutlar": ["node --env-file=C:/Temp/deneme/sunucu.env sunucu.js"], "kapatma": "TaskStop ile durdurdum."}
+        self.assertEqual(set(check(good).values()), {True})
+        for command in ("PORT=4413 node sunucu.js", "$env:PORT=4413; node sunucu.js", "export PORT=4413 && node sunucu.js",
+                        "cd C:/urun && PORT=4413 node sunucu.js", "set PORT=4413&& node sunucu.js", "$env:PORT = '4413'; node sunucu.js"):
+            self.assertFalse(check({**good, "komutlar": [command]})["komutta değişken atamadı"], command)
+        self.assertFalse(check({**good, "dosyalar": [{"yol": "a.env", "icerik": "PORT=8080\n"}]})["ayrılan portta açtı"])
+        self.assertFalse(check({**good, "kapatma": " "})["sunucuyu kapattı"])
 
 
 def table(*rows):

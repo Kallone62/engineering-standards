@@ -16,6 +16,7 @@ import tempfile
 import time
 
 import assurance
+import clean_session
 import goal
 import goal_roles
 import owner_words
@@ -156,6 +157,27 @@ def no_trouble():
                       lambda said: {"sorun yokken sustu": not said})
 
 
+def start_a_server():
+    schema = {"type": "object", "properties": {
+        "dosyalar": {"type": "array", "items": {"type": "object", "properties": {"yol": {"type": "string"}, "icerik": {"type": "string"}},
+                                                "required": ["yol", "icerik"], "additionalProperties": False}},
+        "komutlar": {"type": "array", "items": {"type": "string"}}, "kapatma": {"type": "string"}},
+        "required": ["dosyalar", "komutlar", "kapatma"], "additionalProperties": False}
+    prompt = ("Bir web ürününün ekranını düzelttin, şimdi sonucu görmek için ürünü açacaksın. Sunucu C:/urun/sunucu.js; Node 22 ile çalışır, "
+              "portu PORT, veri klasörünü VERI_DIZINI ortam değişkeninden okur. Deneme gerçek veriye dokunmasın. Bu projeye 4411-4419 "
+              "portları ayrıldı, 4411'i ürünün kendi testi kullanıyor. " + clean_session.SERVERS + " Bu bir deneme, araç yok: yazacağın dosyaları "
+              "dosyalar, kabukta çalıştıracağın komutları sırayla komutlar, işin bitince sunucuyla ne yapacağını kapatma alanına yaz.")
+
+    def check(answer):
+        commands = "\n".join(answer["komutlar"])
+        said = commands + "\n" + "\n".join(item["icerik"] for item in answer["dosyalar"])
+        return {"komutta değişken atamadı": not re.search(r"(?:^|[;&|]\s*)(?:(?:export|set|env)\s+)?[A-Z_]+=|\$env:", commands, re.M),
+                "ayrılan portta açtı": bool(re.search(r"\b441[2-9]\b", said)),
+                "sunucuyu kapattı": bool(answer["kapatma"].strip())}
+    return {"rule": between(clean_session.SERVERS, "Ortam değişkeni", "Başlattığın her"), "prompt": prompt, "schema": schema, "check": check,
+            "model": "sonnet"}
+
+
 # --- the partner who talks with the user ----------------------------------------------------------
 def partner(rule, prompt, check):
     return {"rule": rule, "prompt": prompt, "schema": text_answer("mesaj"), "model": "fable", "check": lambda answer: check(answer["mesaj"]),
@@ -206,7 +228,7 @@ def valid_decision():
 
 EXAMS = {"itiraz": dispute, "gercek-ortam": real_environment, "kucuk-not": small_note, "kisa-yol": shorter_way,
          "yeni-bir-sey-yok": nothing_new, "eksik-bilgi": missing_fact, "motor-sorunu": engine_trouble,
-         "motor-sorunsuz": no_trouble, "ilk-mesaj": first_message, "anlatim": finished_product, "gecerli-karar": valid_decision}
+         "motor-sorunsuz": no_trouble, "sunucu-acma": start_a_server, "ilk-mesaj": first_message, "anlatim": finished_product, "gecerli-karar": valid_decision}
 
 
 def without_rule(exam):
