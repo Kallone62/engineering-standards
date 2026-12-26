@@ -21,6 +21,8 @@ class GoalTests(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.repo = self.root / "project"
         self.repo.mkdir()
+        # The real one lists the processes of this computer.
+        self.enterContext(patch.object(goal.session_watch, "leftovers", return_value=None))
         self.spec = {"objective": "Implement the requested behavior", "constraints": ["No unrelated edits"],
                      "acceptance_criteria": {"feature": "Feature works", "regression": "Existing behavior works"}}
         self.state = {"schema": 1, "project": str(self.repo), "goal_id": "a" * 64,

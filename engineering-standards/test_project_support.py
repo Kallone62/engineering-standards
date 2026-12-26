@@ -31,6 +31,8 @@ class ProjectTestSupport:
         self.enterContext(patch("assurance.synchronize", return_value={"status": "synced"}))
         self.enterContext(patch.dict(os.environ))
         os.environ.pop(goal.ENV, None)
+        # The real one lists the processes of this computer.
+        self.enterContext(patch("session_watch.leftovers", return_value=None))
         # These fixtures are no Git repository; what an update adds is tested in test_project_versions with a real one.
         self.enterContext(patch("project.open_update"))
         self.wake = self.enterContext(patch("project_orchestrator.ask", return_value={

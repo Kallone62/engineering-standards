@@ -52,6 +52,67 @@ def last_step(cwd, started):
     return max((path.stat().st_mtime for path in files), default=None)
 
 
+def booted_at():
+    """When this computer started, or None where that cannot be told. After a fast start Windows still gives the older moment."""
+    if os.name == "nt":
+        import ctypes
+        ticks = ctypes.windll.kernel32.GetTickCount64
+        ticks.restype = ctypes.c_ulonglong
+        return time.time() - ticks() / 1000
+    return time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else None
+
+
+def processes():
+    """Every process by its number, with who started it, when, and the ports it listens on; None when they cannot be listed."""
+    if os.name != "nt":
+        return None  # Elsewhere a process whose starter ended is handed to another one, so its origin is lost.
+    script = ("$ports = @{}; Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | "
+              "ForEach-Object { $ports[[int]$_.OwningProcess] += @([int]$_.LocalPort) }; "
+              "ConvertTo-Json -Compress -Depth 3 @(Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { @{ "
+              "pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = $_.Name; ports = @($ports[[int]$_.ProcessId] | "
+              "Where-Object { $_ } | Sort-Object -Unique); "
+              "created = $(if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() / 1000 }) } })")
+    try:
+        answer = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        # The system's own two have no starter; any other without a time counts as new.
+        return {row["pid"]: {**row, "created": row["created"] or (0 if row["pid"] in (0, 4) else time.time())}
+                for row in json.loads(answer.stdout.decode("utf-8", "replace"))}
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return None
+
+
+def leftovers(since):
+    """What a session that began then may have left alive now that it has ended; None when that cannot be told.
+
+    A restart of the computer ends everything. Otherwise Windows remembers the number of the process that started another:
+    whatever leads back to a program older than the session, or to this run, is not the session's. What remains leads to a
+    starter that is gone, as everything of a session whose engine or CLI ended does."""
+    boot = booted_at()
+    if boot is not None and boot > since:
+        return []
+    rows = processes()
+    if not rows or os.getpid() not in rows:
+        return None
+
+    def first(row):
+        while True:
+            starter = rows.get(row["ppid"])
+            # A number is used again: a starter younger than what it started is another program.
+            if starter is None or starter is row or starter["created"] > row["created"]:
+                return row
+            row = starter
+    me, since = rows[os.getpid()], since - 60  # The clock may have been set back a little meanwhile.
+    # Git Bash cuts the line between a shell and what it starts, so the rest of the command line that began this run looks alone.
+    return [row for row in rows.values() if (start := first(row))["created"] >= since and start is not first(me)
+            and abs(row["created"] - me["created"]) > 2]
+
+
+def named(rows):
+    return ", ".join(f"{row['name']} (süreç {row['pid']}" + (f", port {', '.join(map(str, row['ports']))}" if row["ports"] else "") + ")"
+                     for row in rows)
+
+
 def feed(stream, data):
     try:
         with stream:

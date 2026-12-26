@@ -2,15 +2,21 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import os
+import subprocess
+import sys
 import time
+import unittest
 from unittest.mock import patch
 
 import clean_session
+import goal
 import plan_files
 import project
 from project_inputs import write_json
 from project_plan import QUEUE, read_json, round_summary, sha_file
 from project_runtime import load
+import session_watch
 import test_plan_files
 import test_project
 from test_project import FINAL, FINDINGS, INTAKE, MIDDLE, PRODUCT, SECOND, SPEC
@@ -166,7 +172,76 @@ class Frictions(test_project.ProjectRun):
             self.assertEqual(code, 1)
             self.assertRegex(printed, f"{INTAKE}: bulgu-1.*işin kimliği.*{PRODUCT}")
 
+    def left_running(self, state, left):
+        """The computer or the terminal closed while a session was open."""
+        def cut(root, repo, native, deadline):
+            native.update(status="running", started_at=time.time(), attempt="c" * 64)
+            goal.store(root, repo, native)
+            raise SystemExit
+        with self.assertRaises(SystemExit):
+            self.run_queue(state, cut)
+        self.enterContext(patch.object(session_watch, "leftovers", return_value=left))
+        return self.run_queue(load(self.root, self.repo))
+
+    def test_a_run_goes_on_by_itself_when_nothing_of_the_last_one_is_alive(self):
+        self.assertEqual(self.left_running(self.install_plan(), [])["status"], "ready")
+
+    def test_a_living_process_of_the_last_run_stops_the_next_one_by_name(self):
+        result = self.left_running(self.install_plan(), [{"pid": 4242, "name": "node.exe", "ports": [4411]}])
+        self.assertEqual((result["status"], self.calls), ("blocked", []))
+        for part in ("node.exe", "4242", "4411", "--confirm-idle"):
+            self.assertIn(part, result["reason"])
+
+    def test_an_unknown_state_still_asks(self):
+        result = self.left_running(self.install_plan(), None)
+        self.assertEqual((result["status"], self.calls), ("blocked", []))
+        self.assertIn("--confirm-idle", result["reason"])
+
+
+def table(*rows):
+    return {pid: {"pid": pid, "ppid": ppid, "name": name, "created": created, "ports": []} for pid, ppid, name, created in rows}
+
+
+class Leftovers(unittest.TestCase):
+    """The engine (50) began the session at 1000 and is gone; a new one (90) asks."""
+    DESK = ((4, 0, "System", 1), (10, 7, "explorer.exe", 5), (80, 10, "cmd.exe", 5000), (90, 80, "python.exe", 5001))
+
+    def left(self, *rows, boot=0):
+        with patch.object(session_watch, "booted_at", return_value=boot), patch.object(session_watch.os, "getpid", return_value=90), \
+                patch.object(session_watch, "processes", return_value=table(*self.DESK, *rows)):
+            return [row["pid"] for row in session_watch.leftovers(1000)]
+
+    def test_what_a_dead_session_left_is_found_and_the_users_own_programs_are_not(self):
+        self.assertEqual(self.left((20, 10, "chrome.exe", 3000), (21, 20, "chrome.exe", 3001), (30, 6, "old.exe", 900), (31, 30, "x.exe", 3000)), [])
+        self.assertEqual(self.left((91, 7, "tee.exe", 5001.5), (92, 7, "node.exe", 4990)), [92])  # Only the first began with this run.
+        self.assertEqual(self.left((60, 50, "claude.exe", 1001), (61, 60, "node.exe", 1002)), [60, 61])
+        self.assertEqual(self.left((62, 61, "node.exe", 1002)), [62])  # Every process between has ended.
+        self.assertEqual(self.left((50, 10, "notepad.exe", 4000), (60, 50, "claude.exe", 1001)), [60])  # The number was used again.
+
+    def test_a_restart_ends_everything_and_an_unread_list_answers_nothing(self):
+        self.assertEqual(self.left((60, 50, "claude.exe", 1001), boot=2000), [])
+        with patch.object(session_watch, "booted_at", return_value=0), patch.object(session_watch, "processes", return_value=None):
+            self.assertIsNone(session_watch.leftovers(1000))
+
+    def test_the_start_of_this_computer_is_in_the_past(self):
+        boot = session_watch.booted_at()
+        self.assertTrue(boot is None or 0 < boot < time.time())
+
+    @unittest.skipUnless(os.name == "nt", "Only Windows remembers who started an orphan")
+    def test_a_real_orphan_that_listens_is_found_until_it_ends(self):
+        time.sleep(2.5)  # What began together with this process counts as its own command line.
+        started = time.time()
+        server = "import socket,time;s=socket.create_server(('127.0.0.1',0));print(s.getsockname()[1],flush=True);time.sleep(120)"
+        starter = ("import subprocess,sys;p=subprocess.Popen([sys.executable,'-c',sys.argv[1]],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True);"
+                   "print(p.pid,p.stdout.readline().strip())")
+        pid, port = map(int, subprocess.run([sys.executable, "-c", starter, server], capture_output=True, text=True, check=True).stdout.split())
+        try:
+            found = {row["pid"]: row["ports"] for row in session_watch.leftovers(started)}
+            self.assertEqual(found.get(pid), [port])
+            self.assertNotIn(os.getpid(), found)
+        finally:
+            os.kill(pid, 9)
+
 
 if __name__ == "__main__":
-    import unittest
     unittest.main()

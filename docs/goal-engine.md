@@ -52,7 +52,7 @@ python "$engine/goal.py" resume
 python "$engine/goal.py" resume --harness claude
 ~~~
 
-İlk komut mevcut bütçeyle sürdürür. İkincisi sonraki oturumu Claude Code ile açar. `resume --minutes` ile ek süre verilebilir. CLI iptali (çıkış kodu 130 dahil), kesinti veya kapanış kaydının eksik ya da belirsiz olması durumunda önce önceki CLI ve hook süreçlerinin durduğunu kontrol et. Ardından `resume --confirm-idle` ile yeni bir tur başlat veya `abandon --confirm-idle` ile hedefi kapat. Her iki işlem de çalışma dosyalarını korur.
+İlk komut mevcut bütçeyle sürdürür. İkincisi sonraki oturumu Claude Code ile açar. `resume --minutes` ile ek süre verilebilir. CLI iptali (çıkış kodu 130 dahil), kesinti veya kapanış kaydının eksik ya da belirsiz olması durumunda `resume` ve `abandon` önceki CLI ve hook süreçlerinin durup durmadığına kendisi bakar. Yaşayan süreç bulursa ya da anlayamazsa durur; o zaman süreçlerin durduğunu kontrol edip komuta `--confirm-idle` ekle. Her iki işlem de çalışma dosyalarını korur.
 
 Güncelleme öncesinde kapanış kaydı belirsiz kalmış bir hedefi sürdürürken aynı süreç kontrolü gerekir. Yeni tur, mevcut dosya içerikleri ve Git'in izlediği çalıştırma izinleri için güncel doğrulama üretir. Süre bütçesi başlangıç kontrollerini ve son doğrulamayı kapsar. Doğrulama süre içinde bitmediyse hedef açık kalır.
 
