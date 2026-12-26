@@ -62,12 +62,19 @@ def unlived(rows, opened, state):
 
 
 def looks(rows, asked, state):
-    """The stops of an accepted plan. Of those that are new or ask something else than before this planning turn, the first
-    shows the user what the turn is after: its direction is theirs, whatever the plan calls it."""
-    known = state.get("bakislar", {})
-    new = {name for name, question in asked.items() if known.get(question["id"], {}).get("soru") != question_hash(question)}
-    return {question["id"]: {"soru": question_hash(question), "yon": not (before(rows, name) - {name}) & new} if name in new
-            else known[question["id"]] for name, question in asked.items()}
+    """The stops of an accepted plan, each with whether its direction is the user's, whatever the plan calls it.
+
+    The first stop shows the user what a planning turn is after. In a turn of the engine's own only stops that are new or ask
+    something else count; after the user's own words every stop still to come does, though it asks the same as before."""
+    known, setup = state.get("bakislar", {}), state.get("setup") or {}
+    fresh = {name for name, question in asked.items() if known.get(question["id"], {}).get("soru") != question_hash(question)}
+    own = setup.get("owner_call", {}).get("action") in ("stuck_job", "orchestrator") and not setup.get("kullanici_sozu")
+    ahead = fresh if own else fresh | {name for name in asked if name not in state["done"]}
+    result = {}
+    for name, question in asked.items():
+        first = name in ahead and not (before(rows, name) - {name}) & ahead
+        result[question["id"]] = {"soru": question_hash(question), "yon": first or name not in fresh and known[question["id"]]["yon"]}
+    return result
 
 
 def may_be_lived(state, key, question):

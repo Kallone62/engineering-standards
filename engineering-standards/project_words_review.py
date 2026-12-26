@@ -206,6 +206,7 @@ def replan_unread(root, repo, state, native, names, store):
         turn.pop("kayip_soz", None)  # The owner's new words earn the planner its full number of turns.
     decisions = decision_rows(repo)
     state["inputs"] = goal.json_hash(decisions)
+    state["setup"]["kullanici_sozu"] = True
     task = ""
     if deciding(state):
         setup = state["setup"]

@@ -299,6 +299,35 @@ class IgnoredFiles(unittest.TestCase):
         for name in ("node_modules/p/i.js", "sunucu.log", "yeni.txt"):  # Running a product writes such files.
             (self.repo / name).write_text("2", encoding="utf-8")
         self.assertEqual(project_day.missing(self.repo, self.native), "")
+    def test_the_owners_feedback_brings_the_first_look_after_it_back_to_them(self):
+        """Even when the plan adds no look and asks the old one in the same words."""
+        look = lambda text: {"id": text, "soru": text, "secenekler": {"a": "b", "c": "d"}, "bakis": "gun"}
+        rows = {"01": {"gosterim": "A"}, "02": {"gosterim": "B", "depends_on": ["01"]}, "03": {"gosterim": "C", "depends_on": ["02"]}}
+        asked = {"01": look("A"), "02": look("B"), "03": look("C")}
+        known = project_day.looks(rows, asked, {"done": {}})
+        whose = lambda done, call, **more: [key for key, entry in project_day.looks(rows, asked, {
+            "bakislar": known, "done": dict.fromkeys(done, {}), "setup": {"action": "revise", **call, **more}}).items() if entry["yon"]]
+        owner, engine = {"owner_call": {"action": "revise"}}, {"owner_call": {"action": "stuck_job"}}
+        self.assertEqual(whose(["01", "03"], owner), ["A", "B"])  # The second job is done again.
+        self.assertEqual(whose(["01"], owner), ["A", "B"])  # The third comes after a look of theirs.
+        self.assertEqual(whose(["01", "02", "03"], owner), ["A"])  # Nothing is done again.
+        self.assertEqual(whose(["01", "03"], {}), ["A", "B"])  # Whose turn it is cannot be told.
+        for action in ("stuck_job", "orchestrator"):
+            self.assertEqual(whose(["01", "03"], {"owner_call": {"action": action}}), ["A"])
+        self.assertEqual(whose(["01", "03"], engine, kullanici_sozu=True), ["A", "B"])  # They spoke while it was being planned.
+
+    def test_feedback_that_has_a_lived_job_done_again_asks_the_owner(self):
+        self.handed_over()
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
+        path = self.repo / "proje/isler/02_rapor.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("Günün toplamı", "Haftanın toplamı"), encoding="utf-8")
+        plan_files.compile_plan(self.repo)
+        state = self.state()
+        state["setup"], state["jobs"][SETUP] = {"action": "revise", "owner_call": {"action": "revise"}}, {"goal_id": "c" * 64}
+        project_runtime.sync_plan(self.root, self.repo, state, finished=SETUP, setup=True)
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")
+        self.assertEqual((self.stop()[0], self.days), (DAY, []))
+
         for name in ("veri/k.json", "dist/app.js", ".env"):
             path = self.repo / name
             before = path.read_bytes()
