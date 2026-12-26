@@ -3,8 +3,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -82,7 +84,12 @@ class Frictions(test_project.ProjectRun):
         with self.assertRaisesRegex(ValueError, self.repo.as_posix()):
             clean_session.require_trust(self.repo)
 
-    def test_a_worktree_is_trusted_through_its_main_checkout(self):
+    def test_a_record_that_cannot_be_read_stops_nothing(self):
+        config = self.trust(False)
+        for text in ('{"projects": null}', '{"projects": {"%s": null}}' % self.repo.as_posix(), '{"projects": {"x', "[]"):
+            with self.subTest(text):
+                config.write_text(text, encoding="utf-8")
+                clean_session.require_trust(self.repo)
         self.trust(False)
         main = self.root / "asıl"
         (self.root / ".claude.json").write_text(json.dumps({"projects": {main.as_posix(): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
@@ -294,6 +301,24 @@ class Leftovers(unittest.TestCase):
 
     def test_the_start_of_this_computer_is_in_the_past(self):
         boot = session_watch.booted_at()
+class Worktree(unittest.TestCase):
+    def test_a_real_worktree_is_trusted_through_its_main_checkout(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        main, tree, config = root / "asıl", root / "ağaç", root / ".claude.json"
+        config.write_text("{}", encoding="utf-8")
+        self.enterContext(patch.object(clean_session, "claude_home", return_value=root / ".claude"))
+        for args in (("init", "-q", str(main)),
+                     ("-C", str(main), "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"),
+                     ("-C", str(main), "worktree", "add", "-q", str(tree))):
+            subprocess.run(["git", *args], check=True, capture_output=True)
+        (tree / ".claude").mkdir()
+        (tree / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"allow": ["Bash(python *)"]}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, main.as_posix()):
+            clean_session.require_trust(tree)
+        config.write_text(json.dumps({"projects": {main.as_posix(): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
+        clean_session.require_trust(tree)
+
+
         self.assertTrue(boot is None or 0 < boot < time.time())
 
     @unittest.skipUnless(os.name == "nt", "Only Windows remembers who started an orphan")

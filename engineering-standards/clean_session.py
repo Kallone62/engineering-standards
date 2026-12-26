@@ -71,13 +71,16 @@ def require_trust(repo):
     "Trusting a parent folder doesn't count for allow rules": the dialog appears again in the project, so its own record will come."""
     def place(path):
         return os.path.normcase(os.path.normpath(path))
-    given = read_object(repo / ".claude" / "settings.json").get("permissions", {})
     home, main = claude_home(), main_checkout(repo)
-    records = [read_object(path) for path in (home / ".claude.json", home.with_name(".claude.json")) if path.is_file()]
-    if not records or not (given.get("allow") or given.get("additionalDirectories")):
-        return
-    trusted = {place(name) for record in records for name, row in record.get("projects", {}).items()
-               if row.get("hasTrustDialogAccepted")}
+    try:
+        given = read_object(repo / ".claude" / "settings.json").get("permissions", {})
+        records = [read_object(path) for path in (home / ".claude.json", home.with_name(".claude.json")) if path.is_file()]
+        if not records or not (given.get("allow") or given.get("additionalDirectories")):
+            return
+        trusted = {place(name) for record in records for name, row in record.get("projects", {}).items()
+                   if row.get("hasTrustDialogAccepted")}
+    except (OSError, ValueError, AttributeError):
+        return  # A record nobody can read says nothing about trust.
     if not trusted & {place(repo), place(main)}:
         raise ValueError(f"Claude Code'da {main.as_posix()} klasörüne henüz güven verilmemiş. Bu yüzden projenin izin listesi "
                          "(.claude/settings.json) yok sayılır ve oturumlar kimsenin veremeyeceği onayı bekler. Güveni yalnız sen "
