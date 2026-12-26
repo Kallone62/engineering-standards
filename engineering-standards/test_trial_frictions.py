@@ -154,10 +154,37 @@ class Frictions(test_project.ProjectRun):
     def test_an_answer_outside_the_header_is_named_instead_of_overlooked(self):
         self.plain_round()
         first = test_plan_files.FIRST
-        for text in ("yanit: devam\n" + first, first.replace("---\n# 01", "---\nyanit: devam\n# 01")):
+        for text in ("yanit: devam\n" + first, first.replace("---\n# 01", "---\nyanit: devam\n# 01"), first + "yanit: devam\n",
+                     first.replace("## Göster\n", "## Göster\nyanit: devam\n"), first + "- yanit: devam\n", first + "\n  * yanit : devam\n"):
             self.write("proje/isler/01_prototip.md", text)
             with self.assertRaisesRegex(ValueError, "01_prototip.md: 'yanit'.*`---` satırının arasına"):
                 plan_files.compile_plan(self.repo)
+        for text in (first.replace("Yön doğru mu?", "Sunucu yanit: alanını doldurur, yanit gelir. Yön doğru mu?"),
+                     first.replace("## Bitti", "```\nyanit: 200\n```\n## Bitti")):
+            self.write("proje/isler/01_prototip.md", text)
+            plan_files.compile_plan(self.repo)
+
+    def files(self):
+        return {path: path.read_bytes() for path in self.repo.rglob("*") if path.is_file()}
+
+    def test_asking_for_a_correction_never_opens_the_next_jobs(self):
+        self.plain_round()
+        kept = self.files()
+        for said in ("duzelt", "düzelt", "Düzelt"):
+            code, printed = self.command("answer", "bakis-01_prototip", said)
+            self.assertEqual(code, 1)
+            self.assertIn("revise --feedback-text", printed)
+        self.assertEqual(self.files(), kept)
+        self.assertEqual((self.run_queue(load(self.root, self.repo))["status"], len(self.calls)), ("owner_question", 1))
+
+    def test_a_refused_answer_leaves_an_edit_that_was_not_compiled_as_it_was(self):
+        self.plain_round()
+        path = self.repo / "proje/isler/02_rapor.md"
+        path.write_text(path.read_text(encoding="utf-8").replace("Günün toplamı", "Haftanın toplamı"), encoding="utf-8")
+        kept = self.files()
+        with patch.object(plan_files, "check", side_effect=ValueError("kullanıcıdan mesaj gelmedi")):
+            self.assertEqual(self.command("answer", "bakis-01_prototip", "devam")[0], 1)
+        self.assertEqual(self.files(), kept)
 
     def test_records_written_by_hand_are_answered_by_the_same_command(self):
         state = self.install_plan()

@@ -51,7 +51,8 @@ def split(repo, name):
         if value.strip():
             labels[key.strip()] = value.strip()
     body = found[2] if found else text
-    if re.match(r"\s*yanit *:", body):  # Left there it would be read as nothing, and the question would stay open.
+    # Left there it would be read as nothing or as one more choice, and the question would stay open.
+    if any(outside and re.match(r"\s*(?:[-*+] +)?yanit *:", line) for line, outside in markdown_lines(body)):
         raise ValueError(f"{name}: 'yanit' satırı dosyanın başındaki iki `---` satırının arasına yazılır.")
     return labels, body
 
@@ -527,23 +528,31 @@ def answer(repo, key, said, state):
     opened = questions(repo, rows)
     if key not in opened:
         raise ValueError(f"Cevap bekleyen böyle bir soru yok: {key}. Bekleyenler: {', '.join(opened) or 'yok'}.")
+    look = next((row for row in rows.values() if row.get("gosterim") == key), None)
+    if look and said.casefold().replace("ü", "u") == "duzelt":
+        raise ValueError("Düzeltme isteği yanıt olarak yazılmaz; yazılsaydı sonraki işler başlardı. Kullanıcının neyi istediğini onun "
+                         "sözüyle ver: project.py revise --feedback-text \"...\" --minutes <N>")
     if said not in opened[key]["secenekler"]:
         raise ValueError(f"{key} sorusunun seçenekleri: {', '.join(opened[key]['secenekler'])}.")
     plain, asked = record.get("plan_ozeti") is not None, record_paths(repo, record)["sorular"]
-    path = path_in(repo, next((row["spec"] for row in rows.values() if row.get("gosterim") == key), f"{QUESTIONS}/{key}.md")
-                   if plain else asked)
-    before = path.read_bytes()
+    path = path_in(repo, (look["spec"] if look else f"{QUESTIONS}/{key}.md") if plain else asked)
+    # Everything compile_plan writes, byte for byte: the plan may hold an edit that nobody has compiled yet.
+    folders = [path_in(repo, name) for name in (MADE, ARCHIVE)]
+    written = lambda: {path, path_in(repo, QUEUE), path_in(repo, record_paths(repo, record)["bulgu_girdileri"]),
+                       *(file for folder in folders for file in folder.rglob("*") if file.is_file())}
+    kept = {file: file.read_bytes() for file in written() if file.is_file()}
     try:
         if plain:
-            path.write_bytes(with_answer(before.decode("utf-8-sig"), said).encode("utf-8"))
+            path.write_bytes(with_answer(kept[path].decode("utf-8-sig"), said).encode("utf-8"))
             compile_plan(repo, state)
         else:
             write_json(repo, asked, [{**row, "yanit": said} if row["id"] == key else row for row in read_json(repo, asked)])
         check(repo, state=state)
-    except (OSError, ValueError, TypeError, KeyError):
-        path.write_bytes(before)
-        if plain:
-            compile_plan(repo, state)
+    except BaseException:
+        for file in written() - kept.keys():
+            file.unlink(missing_ok=True)
+        for file, data in kept.items():
+            file.write_bytes(data)
         raise
     from project_day import unlived  # It builds on this module.
     return [name for name, row in unlived(rows, questions(repo, rows), state).items() if row["engelleyici"]]
