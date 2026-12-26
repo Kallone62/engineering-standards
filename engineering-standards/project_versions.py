@@ -30,7 +30,7 @@ from project_workers import IDENTITY
 PAGE = f"{MADE}/karsilastirma.html"
 KEEP = "refs/project-engine/"
 # What the owner chose, or what was used up, during the update does not go back with it.
-KEPT = ("gun_devri", "harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds")
+KEPT = ("gun_devri", "harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds", "uyum")
 TEXT_LIMIT = 200_000
 FEW = 5  # So many changed files of one folder are named one by one; more are told as the folder and their number.
 PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "*credentials*.json",

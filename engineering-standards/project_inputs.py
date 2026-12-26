@@ -33,7 +33,7 @@ REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kus
 FEEDBACK_CRITERION, FEEDBACK_FOLDER, ARCHIVE = "geri_bildirim", "alinan-geri-bildirim", "proje/karar-arsivi"
 FEEDBACK = f"""
 
-**Kullanıcının tepkisi.** $feedback ve bu tur sürerken gelen öteki geri bildirimler onun ham sözüdür; hiçbirini değiştirme, motor kabul etmez. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
+**Kullanıcının tepkisi.** $feedback ve bu tur sürerken gelen öteki geri bildirimler onun ham sözüdür; hiçbirini değiştirme, motor kabul etmez. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Söz ürünün bütününü değiştiriyorsa Şekil bölümünü de yenile: her iş ürünün ne olduğunu oradan öğrenir. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
 RESEARCH_CRITERION = "arastirma"
 RESEARCH = f"""## Araştırma
 
@@ -331,6 +331,12 @@ def understanding(root, repo):
         raise ValueError(NO_WORDS)
     path = words.with_suffix(".anlama.json")
     return path, json.loads(read_text(path)) if path.is_file() else {}
+
+
+def spoken(root, repo):
+    """Every file with the owner's words about this project; none in a folder where they are not kept."""
+    own = owner_words.words_path(root, "claude", {"cwd": str(repo)})
+    return [*dict.fromkeys([str(own), *understanding(root, repo)[1].get("konusmalar", [])])] if own else []
 
 
 def begin_understanding(root, repo, step, paths, conversation=None):

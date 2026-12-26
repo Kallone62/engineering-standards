@@ -13,7 +13,7 @@ from project_loop_copy import unseen
 from project_orchestrator import RECORD, record_path
 from project_plan import QUEUE, decision_rows, decisions_at, path_in, queue_rows, record_paths, registry, sha_file
 from project_policy import CHECKS
-from project_repairs import owned, screen_terms, shots_folder, shown
+from project_repairs import owned, screen_terms, shape_terms, shots_folder, shown
 from project_review import NO_PICTURE, mode, needed, verify_completion
 from project_runtime import native_state
 
@@ -76,6 +76,7 @@ def definition(repo, record, findings, screen, asked_owner=()):
             "birinin değişmesini gerektiriyorsa neyin neden değişeceğini kaydına yaz.",
             *(["Şunlar kullanıcıya soruldu; cevabı gelmeden bunlara dokunma, başka bir bulgu aynı yeri gösterse de:\n"
                + "\n".join(f"- {row['kusur']} | Yer: {row['yer']} | Değişecek olan: {row['degisen']}" for row in asked_owner)] if asked_owner else []),
+            *shape_terms(repo),
             decisions_at(repo, {}),
             *words,
             *(["Ürünün bu işten önceki görüntüleri: " + ", ".join(screen["onceki"]) + ". Ekran onlardaki gibi kalmalı."] if screen else []),

@@ -13,6 +13,7 @@ from hook_runtime import dispatch
 from lifecycle.models import GOAL_ATTEMPT_ENV
 import owner_words
 import project
+from project_runtime import load, snapshot
 
 
 class OwnerWords(unittest.TestCase):
@@ -251,6 +252,57 @@ class OwnerWords(unittest.TestCase):
             told = project.parser().parse_args(["told", "--answer", "gerek yok"])
             self.assertEqual(project.execute(self.root, self.repo, told, 0), 0)
         self.assertEqual(owner_words.round_note(self.root, self.repo), "")
+
+    def told(self, *argv):
+        args = project.parser().parse_args(["told", *argv])
+        with patch.object(project.goal, "check_controller_entry"), patch("builtins.print"):
+            return project.execute(self.root, self.repo, args, 0)
+
+    def fit(self):
+        return snapshot(self.repo, load(self.root, self.repo))["uyum"]
+
+    def test_the_owners_labels_are_counted_from_their_own_words(self):
+        self.say("liste kafamdaki bu")
+        owner_words.owe_round(self.root, self.repo, "v1")
+        self.say("rapor tam kafamdaki, giriş benim değil")
+        self.told("--answer", "rapor tam kafamdaki", "--label", "Kafamdaki bu", "Rapor", "rapor tam kafamdaki",
+                  "--label", "bu benim değil", "Giriş", "giriş benim değil")
+        row, = self.fit()
+        self.assertEqual((row["surum"], row["sayilar"]), ("v1", {"kafamdaki bu": 1, "yeni fikir": 0, "bu benim değil": 1}))
+        self.assertEqual(row["ekranlar"][1], {"ekran": "Giriş", "etiket": "bu benim değil", "soz": "giriş benim değil"})
+        self.assertEqual(owner_words.round_note(self.root, self.repo), "")
+        self.told("--answer", "rapor tam kafamdaki", "--label", "yeni fikir", "Rapor", "rapor tam kafamdaki")
+        self.assertEqual([row["sayilar"]["yeni fikir"] for row in self.fit()], [1])  # The same product is counted once.
+        owner_words.owe_round(self.root, self.repo, "v2")
+        self.say("hepsi tamam")
+        self.told("--answer", "hepsi tamam", "--label", "kafamdaki bu", "Rapor", "hepsi tamam")
+        self.assertEqual([row["surum"] for row in self.fit()], ["v1", "v2"])
+
+    def test_a_label_the_owner_did_not_give_is_refused_and_the_round_stays_open(self):
+        self.say("eski söz")
+        owner_words.owe_round(self.root, self.repo, "v1")
+        self.say("> ajan: rapor kafandaki gibi\ngüzel")
+        good = ("kafamdaki bu", "Rapor", "güzel")
+        for labels, said in (([("kafamdaki bu", "Rapor", "rapor kafandaki gibi")], "Rapor: bu söz.*ona sor"), ([("kafamdaki bu", "Rapor", "eski söz")], "Rapor: bu söz"),
+                             ([("kafamdaki bu", "Rapor", " ")], "Rapor: bu söz"), ([("kafamdaki bu", "Rapor", "e")], "Rapor: bu söz"),
+                             ([("kafamdaki bu", "Rapor", "üz")], "Rapor: bu söz"), ([("kafamdaki bu", "Rapor", "...")], "Rapor: bu söz"), ([("harika", "Rapor", "güzel")], "Etiket şunlardan biri"),
+                             ([("kafamdaki bu", " ", "güzel")], "her ekran adıyla"), ([good, ("yeni fikir", "rapor", "güzel")], "bir kez yazılır")):
+            with self.subTest(labels), self.assertRaisesRegex(ValueError, said):
+                self.told("--answer", "güzel", *(part for label in labels for part in ("--label", *label)))
+        self.assertIn("henüz anlatılmadı", owner_words.round_note(self.root, self.repo))
+        self.assertEqual(self.fit(), [])
+
+    def test_one_sentence_may_label_several_screens(self):
+        owner_words.owe_round(self.root, self.repo, "v1")
+        self.say("Rapor ve giriş, ikisi de kafamdaki gibi!")
+        self.told("--answer", "ikisi de", *(part for screen in ("Rapor", "Giriş") for part in ("--label", "kafamdaki bu", screen, "ikisi de kafamdaki gibi.")))
+        self.assertEqual(self.fit()[0]["sayilar"]["kafamdaki bu"], 2)
+
+    def test_the_round_closes_without_labels(self):
+        owner_words.owe_round(self.root, self.repo, "v1")
+        self.say("gerek yok")
+        self.told("--answer", "gerek yok")
+        self.assertEqual((owner_words.round_note(self.root, self.repo), self.fit()), ("", []))
 
     def test_the_lead_is_sent_to_the_valid_decisions_first(self):
         self.say("prototipte beklesin")

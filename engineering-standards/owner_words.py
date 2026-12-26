@@ -30,6 +30,8 @@ KEEP_DECISIONS = ("Kullanıcı bir karar verince veya değiştirince o an şu ko
                   "söylediğini yap. Kendi çıkarımını karar diye yazma.")
 # Only a whole message that says exactly this is a full approval; the agent never judges what other words mean.
 FULL_APPROVAL = ("tam olarak bu", "onaylıyorum")
+# What the owner says about each screen or main flow of a finished product.
+FIT = ("kafamdaki bu", "yeni fikir", "bu benim değil")
 # Text a host or plugin delivers as if the owner had typed it.
 AUTOMATED = ("<task-notification>", "[SYSTEM NOTIFICATION", "<side-sessions-event>", "<ci-monitor-event>",
              "<agent-message", "<cross-session-message", "[Subagent hand-back]", "Below is a conversation log from a Claude Code",
@@ -180,6 +182,15 @@ def plain(text):
     return " ".join(re.sub("[İIı]", "i", unicodedata.normalize("NFC", text)).lower().split())
 
 
+def bare(text):
+    """A description or a quote as it is compared."""
+    return plain(without_secrets(text)).strip(" .…!?,;\"'“”")
+
+
+def stands_in(quote, text):
+    return re.search(rf"(?<!\w){re.escape(quote)}(?!\w)", text)
+
+
 def fully_approved(message):
     """The raw message is a fixed approval and nothing else but full stops, exclamation marks, commas or quotation marks."""
     return plain(message).strip(" .…!,\"'“”„‘’«»") in map(plain, FULL_APPROVAL)
@@ -220,8 +231,22 @@ def close(root, repo, said):
     _storage.save(path, {**json.loads(path.read_text(encoding="utf-8")), "cevap": said})
 
 
-def close_round(root, repo, answer):
-    """Only the owner's own words, written after the product was finished, close the round."""
+def fitting(labels, texts):
+    """The owner's label of each screen; every one stands on their own words, so nobody else can count for them."""
+    names, rows = {plain(name): name for name in FIT}, {}
+    for given, screen, quote in labels:
+        label, screen, quote = names.get(plain(given)), *(" ".join(without_secrets(text).split()) for text in (screen, quote))
+        if not label or not screen or plain(screen) in rows:
+            raise ValueError(f"Etiket şunlardan biri olmalı: {', '.join(FIT)}; her ekran adıyla ve bir kez yazılır: {given} | {screen}")
+        if not re.search(r"\w", bare(quote)) or not any(stands_in(bare(quote), text) for text in texts):
+            raise ValueError(f"{screen}: bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Etiketi o verir; ona sor, "
+                             "vermediyse yazma.")
+        rows[plain(screen)] = {"ekran": screen, "etiket": label, "soz": quote}
+    return [*rows.values()]
+
+
+def close_round(root, repo, answer, labels=()):
+    """Only the owner's own words, written after the product was finished, close the round. Returns how it fits their mind."""
     path = round_path(root, repo)
     if path is None or not path.is_file():
         raise ValueError("Anlatılmayı bekleyen biten ürün yok")
@@ -232,7 +257,9 @@ def close_round(root, repo, answer):
     if not answer or answer not in said:
         raise ValueError("Bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Önce ürünü ona anlat, "
                          "sonra cevabını aynen yaz.")
+    screens = fitting(labels, [plain(typed(text)) for _, text in messages(words, row["basla"])])
     _storage.save(path, {**row, "cevap": answer})
+    return {"surum": row["surum"], "sayilar": {name: sum(item["etiket"] == name for item in screens) for name in FIT}, "ekranlar": screens}
 
 
 def round_note(root, repo):

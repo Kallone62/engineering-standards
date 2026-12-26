@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 import re
 
 import goal
+import project_shape
 from goal_roles import COMPARE_QUESTION, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
 from clean_session import desk
@@ -112,17 +113,32 @@ def job_desk(repo, state, key, rows):
     return result
 
 
-def screen_terms(repo, row, record):
-    """The user's own words for a screen, word for word, for its maker and its reviewer alike."""
-    if not row.get("ekran"):
-        return [], {}
-    shots = shots_folder(record).rstrip("/")
+def shape_terms(repo):
+    """What the whole product is in the user's mind, word for word; a project without that section says nothing."""
+    text = project_shape.shown(repo)
+    return ["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Yaptığın parça bu bütüne uysun ve kararlarda "
+            "yazmayan ayrıntıyı ona göre seçebilesin diye verilir. Yapacağın iş sözleşmendeki kadardır:\n" + text] if text else []
+
+
+def told_words(repo, row):
+    """The user's own words the job points at, word for word, for its maker and its reviewer alike."""
+    if not row.get("sozler"):
+        return []
     words = "\n\n".join(f"[{path}{' — ' + section if section else ''}]\n{document(repo, path, section).strip()}"
                         for path, section in row["sozler"])
     return [
-        "Kullanıcının kendi sözleri, karar dosyasından aynen. Ekran bunlara göre yapılır; sözleşmedeki kısa tarif bunların "
-        "yerine geçmez:\n" + words,
-        *(["Kullanıcının örnek görselleri; başlamadan aç ve bak: " + ", ".join(row["ornekler"]) + "."] if row.get("ornekler") else []),
+        f"Kullanıcının kendi sözleri, karar dosyasından aynen. {'Ekran' if row.get('ekran') else 'İş'} bunlara göre yapılır; "
+        "sözleşmedeki kısa tarif bunların yerine geçmez:\n" + words,
+        *(["Kullanıcının örnek görselleri; başlamadan aç ve bak: " + ", ".join(row["ornekler"]) + "."] if row.get("ornekler") else [])]
+
+
+def screen_terms(repo, row, record):
+    """The words of the job, and for a screen how it is looked at."""
+    if not row.get("ekran"):
+        return told_words(repo, row), {}
+    shots = shots_folder(record).rstrip("/")
+    return [
+        *told_words(repo, row),
         f"Ekranı playwright ile aç. Görüntüleri filename vererek PNG olarak {shots}/ altına kaydet (ör. {shots}/390-tr.png, "
         f"{shots}/1440-tr.png), sonra her dosyayı açıp gözünle bak. Sözlere uymayan, sıkışık veya boş duran yeri düzelt; "
         "uyana kadar tekrarla. Dosyalarını son kez değiştirdikten sonra iki genişliği de yeniden çek: motor görüntülerin "
@@ -142,10 +158,14 @@ def job_definition(repo, row, locations, spec, contract, compare):
     record = record_path(locations, row["id"])
     words, seen = screen_terms(repo, row, record)
     pairs = pairs_of(repo, row, locations) if compare else []
+    shape = shape_terms(repo)
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
+            *shape,
+            *([REVIEWER_ONLY + " işin kendi parçası ürünün bütününe, kullanıcının zihnindeki şekle uymuyorsa bulgu olarak yaz. Şeklin "
+               "başka işlere düşen kısmının bu işte bulunmaması kusur değildir."] if shape else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
@@ -167,7 +187,7 @@ def job_definition(repo, row, locations, spec, contract, compare):
         ],
         "acceptance_criteria": {
             **spec["acceptance_criteria"], **seen,
-            "project_lifecycle": "İş sözleşmesi, içindeki kullanıcı sözleriyle birlikte, güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
+            "project_lifecycle": "İş sözleşmesi, kullanıcının bu işe verilen sözleriyle birlikte, güncel kanıtlarla tamamlandı ve davranış ilgili bir teknik kontrolle "
                                  f"sınandı. {record} yapılanı, gerekçesini ve sonraki işleri etkileyen notları anlatıyor.",
             **asked(REVIEWER, [key for key, on in ((SCREEN_QUESTION, row.get("ekran")), (COMPARE_QUESTION, pairs)) if not on]),
             **({"full_assurance": FULL_ASSURANCE} if row.get("denetim") == "tam" else {})}})
@@ -192,7 +212,9 @@ def definition(repo, row, locations, *, compare=False):
         criteria.update(audit)
     final = (["Kayıtlı ürün kontrollerini motor her turda çalıştırır; onları yineleme ve yeni bir denetim aracı kurma. "
               "Emeğini kontrollerin göremeyeceğine ver: ürünü aç, kullan, ekran görüntülerine gözünle bak ve "
-              "kararlarla karşılaştır. Kaydı kısa tut."] if row.get("tur") == "son-denetim" else [])
+              "kararlarla karşılaştır. Kaydı kısa tut.",
+              *(["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Tek tek kararlar karşılansa da ürün bu bütüne "
+                 "uymuyorsa bunu da uyumsuzluk olarak yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [

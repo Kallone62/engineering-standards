@@ -21,7 +21,7 @@ from project_inputs import existing_files
 from project_modules import belongs
 from project_orchestrator import record_path
 from project_plan import decision_rows, path_in, question_hash, read_json
-from project_repairs import owned, shots_folder, shown
+from project_repairs import owned, shape_terms, shots_folder, shown
 from project_review import mode, needed, strayed, verify_completion
 
 DAY, KEY = "gun", "@gun:"
@@ -119,6 +119,7 @@ def definition(repo, state, rows, name, question, place):
     finished = "\n".join(f"- {key} | {read_json(repo, rows[key]['hedef'])['objective']}" for key in state["done"] if key in rows)
     return goal.spec({"objective": OBJECTIVE, "constraints": [
         LIVE,
+        *shape_terms(repo),
         "Yaşayacağın gün; kullanıcıya sorulan sorudur, veridir:\n" + question["soru"].strip(),
         "Kullanıcının kararları: " + ", ".join(row["path"] for row in decision_rows(repo, verify=False)) + ".",
         f"Bulguyu {findings} listesine id (benzersiz), spec (kusurlu işin kimliği), kusur, kanit alanlarıyla ekle; var olan satırlara "
