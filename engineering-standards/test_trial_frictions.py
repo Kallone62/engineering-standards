@@ -9,10 +9,11 @@ import clean_session
 import plan_files
 import project
 from project_inputs import write_json
-from project_plan import QUEUE, round_summary, sha_file
+from project_plan import QUEUE, read_json, round_summary, sha_file
 from project_runtime import load
 import test_plan_files
 import test_project
+from test_project import FINAL, FINDINGS, INTAKE, MIDDLE, PRODUCT, SECOND, SPEC
 from test_project_roles import only_own_tests
 
 
@@ -142,6 +143,28 @@ class Frictions(test_project.ProjectRun):
         self.assertIn('answer "Özetin yeri"', round_summary(self.repo, load(self.root, self.repo)))
         self.assertEqual(self.command("answer", "Özetin yeri", "B")[0], 0)
         self.assertEqual(self.run_queue(load(self.root, self.repo))["status"], "ready")
+
+    def test_a_finding_on_an_unfinished_job_waits_until_that_job_is_done(self):
+        state = self.install_plan(second=True)
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] == PRODUCT:  # The other job has not even started.
+                write_json(repo, INTAKE, [{**self.finding(), "spec": SECOND}])
+            return self.attempt(root, repo, native, deadline)
+        result = self.run_queue(state, attempt)
+        self.assertEqual(result["status"], "ready", result)
+        self.assertEqual([name.split(" ")[0] for name, _ in self.calls],
+                         [name.split(" ")[0] for name in (PRODUCT, SECOND, "bulgu-1", MIDDLE, FINAL)])
+        self.assertEqual([(row["id"], row["spec"], row["durum"]) for row in read_json(self.repo, FINDINGS)],
+                         [("bulgu-1", SECOND, "kapali")])
+
+    def test_a_finding_that_names_no_job_is_sent_back_to_its_author_with_the_rule(self):
+        self.install_plan()
+        for spec in (FINAL, SPEC):  # The final audit finishes last, and a file is no job.
+            write_json(self.repo, INTAKE, [{**self.finding(), "spec": spec}])
+            code, printed = self.command("check", "--lifecycle")
+            self.assertEqual(code, 1)
+            self.assertRegex(printed, f"{INTAKE}: bulgu-1.*işin kimliği.*{PRODUCT}")
 
 
 if __name__ == "__main__":

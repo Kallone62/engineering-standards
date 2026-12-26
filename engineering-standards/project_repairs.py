@@ -158,7 +158,7 @@ def job_definition(repo, row, locations, spec, contract, compare):
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
             REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.",
-            f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
+            f"Dayandığın önceki işte kusur görürsen {locations['bulgu_girdileri']} listesine id, spec (işin kimliği), kusur, kanit "
             "alanlarıyla ve benzersiz kimlikle ekle. İşinin geçmesi başka bir işin dosyasını gerektiriyorsa da böyle "
             "bildir; sözleşmen yazacağın dosyaları sınırlasa bile bu kayda ekleyebilirsin. Motor önce o düzeltmeyi "
             "yaptırır, sonra senin işini sürdürür. Sırayı ve bulgu sicilini değiştirme.",
@@ -204,7 +204,7 @@ def definition(repo, row, locations, *, compare=False):
              f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."
              if "sistem_kararlari" in locations else
              "Ürün sonucunu değiştiren soru dışında teknik kararları kendin ver ve devir kaydına yaz."),
-            f"Önceki bir spec'te kusur görürsen {locations['bulgu_girdileri']} listesine id, spec, kusur, kanit "
+            f"Önceki bir spec'te kusur görürsen {locations['bulgu_girdileri']} listesine id, spec (işin kimliği), kusur, kanit "
             "alanlarıyla ekle. Yeni veya tekrar eden bir kusur için benzersiz kimlik kullan. "
             "Sırayı ve bulgu sicilini değiştirme.",
         ],
@@ -296,7 +296,7 @@ def reconcile(repo, rows, final, found, intake, reviewed, completed, locations):
                 raise ValueError(f"Mevcut bulgu kimliğinin içeriği değiştirildi: {key}")
             continue
         if finding["spec"] not in completed:
-            raise ValueError(f"Bulgu daha önce doğrulanmış bir spec'e bağlı olmalı: {key}")
+            continue  # A repair builds on a finished job; until then the finding waits in the list its author wrote it to.
         row = repair_row(finding, locations, rows[finding["spec"]])
         if row["id"] in entries:
             raise ValueError(f"Düzeltme hedefi kimliği çakışıyor: {row['id']}")

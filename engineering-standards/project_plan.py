@@ -450,9 +450,13 @@ def finding_rows(repo, rows, locations, *, inbox=False):
         raise ValueError(f"Geçersiz bulgu kayıt listesi: {name}")
     found = {}
     for row in value:
-        if (not isinstance(row, dict) or any(not nonempty(row.get(key))
-                for key in ("id", "spec", "kusur", "kanit")) or row["spec"] not in rows):
+        if not isinstance(row, dict) or any(not nonempty(row.get(key)) for key in ("id", "spec", "kusur", "kanit")):
             raise ValueError(f"Geçersiz bulgu kaydı: {name}")
+        # Nothing is left to repair after the final audit, so a finding on it would never be taken in.
+        if row["spec"] not in rows or inbox and rows[row["spec"]].get("tur") == "son-denetim":
+            raise ValueError(f"Geçersiz bulgu kaydı: {name}: {row['id']} kaydının spec alanı kusurlu işin kimliği olmalı, dosya yolu "
+                             "veya son denetim değil. İşler: " + ", ".join(
+                                 key for key, item in rows.items() if item.get("tur") != "son-denetim"))
         if row["id"] in found:
             raise ValueError(f"Yinelenen bulgu kimliği: {row['id']}")
         if not inbox:

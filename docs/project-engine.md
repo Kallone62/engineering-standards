@@ -93,7 +93,7 @@ Kurulum ajanı `kayitlar.sistem_kararlari` yolunu seçer ve devir belgesinden bu
 
 `urun_kontrolleri` listesi mevcut lifecycle biçimini kullanır. Her kontrol `name`, `argv` ve isteğe bağlı `timeout_seconds` taşır. Onay mevcut kontrol ve inceleme kurallarına tabidir. Kayıt, makbuzun Git kapsamına girmeli. Kontroller proje kökünde, mevcut lifecycle çalıştırıcısının izinleriyle çalışır.
 
-Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listeler `[]` olabilir. Bir soru `id`, `hedefler`, `engelleyici`, `secenekler` ve varsa `yanit` ile işlere bağlanır. `secenekler` anahtarları proje tarafından seçilir ve değerleri ürün sonuçlarını anlatır. Bulgu girdisi `id`, `spec` (işin kimliği), `kusur` ve `kanit` taşır. Sicildeki düzeltme bağını ve açık/kapalı durumu Project Engine günceller. Düzeltme dosyalarının dizini verilmezse sistem bunları sicilin yanına ekler.
+Soru, bulgu girdisi ve bulgu sicili ayrı JSON kayıt listeleridir. Boş listeler `[]` olabilir. Bir soru `id`, `hedefler`, `engelleyici`, `secenekler` ve varsa `yanit` ile işlere bağlanır. `secenekler` anahtarları proje tarafından seçilir ve değerleri ürün sonuçlarını anlatır. Bulgu girdisi `id`, `spec` (işin kimliği), `kusur` ve `kanit` taşır. Henüz bitmemiş bir işe yazılan bulgu koşuyu durdurmaz; o iş bitene kadar girdi listesinde bekler, sonra düzeltme işine dönüşür. Sicildeki düzeltme bağını ve açık/kapalı durumu Project Engine günceller. Düzeltme dosyalarının dizini verilmezse sistem bunları sicilin yanına ekler.
 
 ## Çalıştırma ve geri bildirim
 
