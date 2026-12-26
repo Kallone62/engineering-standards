@@ -67,7 +67,8 @@ def main_checkout(repo):
 def require_trust(repo):
     """Until its owner trusts a folder, Claude Code ignores the folder's own allow list, and nobody can approve anything in our sessions.
 
-    Only reads the user's record (code.claude.com/docs/en/permissions, "Workspace trust"); trusting is the owner's step."""
+    Only reads the user's record (code.claude.com/docs/en/permissions, "Workspace trust"); trusting is the owner's step.
+    "Trusting a parent folder doesn't count for allow rules": the dialog appears again in the project, so its own record will come."""
     def place(path):
         return os.path.normcase(os.path.normpath(path))
     given = read_object(repo / ".claude" / "settings.json").get("permissions", {})

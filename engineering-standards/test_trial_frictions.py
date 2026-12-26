@@ -74,6 +74,14 @@ class Frictions(test_project.ProjectRun):
         with patch.object(project.goal, "run_attempt", side_effect=self.attempt):  # Codex does not read this list.
             self.assertEqual(self.command("run", "--harness", "codex", "--minutes", "5")[0], 0)
 
+    def test_trust_in_a_folder_above_does_not_open_the_projects_own_list(self):
+        """Claude Code asks again there and keeps the answer for the folder itself, so the owner is never sent round in circles."""
+        self.trust(False)
+        above = {self.repo.parent.as_posix(): {"hasTrustDialogAccepted": True}}
+        (self.root / ".claude.json").write_text(json.dumps({"projects": above}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, self.repo.as_posix()):
+            clean_session.require_trust(self.repo)
+
     def test_a_worktree_is_trusted_through_its_main_checkout(self):
         self.trust(False)
         main = self.root / "asıl"
