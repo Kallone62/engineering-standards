@@ -27,6 +27,7 @@ import plan_files
 from project_escalation import AGENTS, EQUALS, note_limit
 from project_inputs import existing_files, researching, template
 from project_plan import MAP, SOURCES, StaleDecisions, decision_rows, path_in, sha_file
+from project_workers import kept_private
 from review_session import AGY_RESEARCH_MODEL, RESEARCH_ORDER
 
 # Claude and Antigravity are held to the engine's commands. Codex cannot be: its shell has an open network and reads this
@@ -201,16 +202,16 @@ def due(repo, state):
     return False
 
 
-def installed(state, paths):
-    """The project's own tools and every other one on this computer: also where one tool does all the jobs, any may do the research."""
-    found = dict(paths)
-    for name in RESEARCH_ORDER:
-        if name not in found:
-            try:
-                found[name] = goal.native_path(name, state.get("executables", {}).get(name))
-            except (OSError, ValueError):
-                pass  # The research goes on without it.
-    return found
+def with_antigravity(root, repo, state, paths):
+    """The project's own tools, and Antigravity for its research where the user let the decisions out to a free lane.
+
+    A project the user keeps on one tool is researched by that tool alone."""
+    if not state.get("orchestrator") or kept_private(root, repo, state):
+        return paths
+    try:
+        return {**paths, "antigravity": goal.native_path("antigravity")}
+    except (OSError, ValueError):
+        return paths  # The research goes on without it.
 
 
 class NoResult(ValueError):

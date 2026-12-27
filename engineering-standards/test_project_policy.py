@@ -219,8 +219,7 @@ class ProjectApprovals(fixtures.ProjectFixture):
         real = project_runtime.gather
         with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
                 patch.object(project_runtime, "wait_for_limit", side_effect=wait), \
-                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[4]), real(*args))), \
-                self.installed("claude"):
+                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[4]), real(*args))):
             self.assertEqual(self.init_command()[0], "ready")
         self.assertEqual(waits[:2], [("claude", False), ("claude", True)])
         self.assertEqual((answers, len(self.researches), round(left[1] - left[0])), ([], 1, 1000))  # The wait is not the user's budget.
@@ -232,9 +231,28 @@ class ProjectApprovals(fixtures.ProjectFixture):
             return self.native_executable
         return patch.object(goal, "native_path", side_effect=path)
 
-    def test_a_project_of_one_tool_is_researched_by_whichever_tool_there_is(self):
-        for harness, others, asked in (("codex", ("antigravity", "claude"), "antigravity"), ("codex", ("claude",), "claude"), ("codex", (), "codex"),
-                                       ("claude", ("codex",), "claude"), ("claude", ("antigravity",), "antigravity")):
+    def test_the_decisions_of_a_private_project_never_reach_antigravity(self):
+        for customers, options, asked in (("başka firma", (), "antigravity"), ("başka firma\nözet göstersin", (), "claude"), (None, (), "claude"),
+                                          ("başka firma", ("--no-workers",), "claude"), ("özet göstersin", ("--workers",), "antigravity")):
+            with self.subTest(customers=customers, options=options):
+                patch.stopall()
+                self.setUp()
+                if customers:
+                    (self.root / "customer-projects.txt").write_text(customers, encoding="utf-8")
+                used = []
+
+                def session(agent, *rest):
+                    used.append(agent[0])
+                    if agent[0] == "claude" and not customers:
+                        raise ValueError("oturum kapandı")  # Nor does it when another tool fails.
+                    return self.researched(agent, *rest)
+                with patch.object(project_research, "session", side_effect=session), patch.object(project_runtime, "draft"):
+                    self.command("init", "--decisions", self.decision, "--reviewer", self.reviewer, "--orchestrator", "opus", *options, harness=None)
+                self.assertEqual(used, [asked] if customers else ["claude", "codex"])
+
+    def test_a_project_of_one_tool_is_researched_by_that_tool_alone(self):
+        for harness, others in (("codex", ("antigravity", "claude")), ("codex", ()), ("claude", ("codex", "antigravity"))):
+            asked = harness
             with self.subTest(harness=harness, others=others):
                 patch.stopall()
                 self.setUp()

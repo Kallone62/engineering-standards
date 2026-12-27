@@ -23,7 +23,7 @@ from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, pr
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
-from project_research import NO_RESEARCH, due, gather, installed, researcher
+from project_research import NO_RESEARCH, due, gather, researcher, with_antigravity
 from project_workers import draft
 from project_versions import PAGE, present, waiting
 from project_words_review import words_reached
@@ -465,7 +465,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if setup["action"] == "init":
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
-                tools = installed(state, paths)
+                tools = with_antigravity(root, repo, state, paths)
                 tool = researcher(repo, state, tools, failed)[0]
                 if state.get("limitler", {}).get(tool, 0) > time.time():
                     print(f"Araştırma {tool.capitalize()} limitini bekliyor.", NO_RESEARCH, flush=True)

@@ -139,8 +139,6 @@ class Limits(Desk):
             with self.subTest(hours):
                 self.full(**hours)
                 self.assertEqual(research.researcher(self.repo, self.state, PATHS)[0], chosen)
-                self.state.pop("orchestrator")  # A project the user keeps on one tool is researched by the same order.
-                self.assertEqual(research.researcher(self.repo, self.state, PATHS)[0], chosen)
 
         def note(state, harness, repo, since):
             state["limitler"][harness] = time.time() + 7200
