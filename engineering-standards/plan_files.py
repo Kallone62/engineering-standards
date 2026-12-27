@@ -40,15 +40,20 @@ Sonucu, açık sınırları ve ürünü açma yolunu proje/PLAN.md dosyasındaki
 """
 
 
+def bare(text):
+    """A word without its emphasis and letter case; Turkish has two letters i, and folding İ leaves its dot behind."""
+    return text.strip(" .`*_\"'").casefold().replace("ı", "i").replace("\u0307", "")
+
+
 def is_answer(key):
-    return key.strip().casefold().replace("ı", "i") == "yanit"
+    return bare(key) == "yanit"
 
 
 def misplaced_answer(lines):
     """Whether the body holds an answer. Spelled otherwise the line may be prose about the product, unless it names a choice."""
     pairs = [found.groups() for line in lines if (found := re.match(r"\s*([-*+] +)?([^:]*):(.*)", line))]
-    choices = {key.strip().casefold() for bullet, key, _ in pairs if bullet}
-    return any(is_answer(key) and (key.strip() == "yanit" or value.strip(" .`*\"'").casefold() in choices) for _, key, value in pairs)
+    choices = {bare(key) for bullet, key, _ in pairs if bullet}
+    return any(is_answer(key) and (key.strip() == "yanit" or bare(value) in choices) for _, key, value in pairs)
 
 
 def split(repo, name):

@@ -206,7 +206,7 @@ class Frictions(test_project.ProjectRun):
         first = test_plan_files.FIRST
         for text in ("yanit: devam\n" + first, first.replace("---\n# 01", "---\nyanit: devam\n# 01"), first + "yanit: devam\n",
                      first.replace("## Göster\n", "## Göster\nyanit: devam\n"), first + "- yanit: devam\n", first + "\n  * yanit : devam\n",
-                     first + "yanıt: devam\n", first + "- Yanıt : Devam.\n", first.replace("## Göster\n", "## Göster\nYANIT: `duzelt`\n")):
+                     first + "yanıt: devam\n", first + "- Yanıt : Devam.\n", first + "YANİT: DEVAM\n", first + "**Yanıt:** devam\n", first.replace("## Göster\n", "## Göster\nYANIT: `duzelt`\n")):
             self.write("proje/isler/01_prototip.md", text)
             with self.assertRaisesRegex(ValueError, "01_prototip.md: 'yanit'.*`---` satırının arasına"):
                 plan_files.compile_plan(self.repo)
