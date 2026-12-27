@@ -144,7 +144,7 @@ Takılan (`stalled`) iş şu sırayla yükselir:
 2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
 3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni kullanıcıya bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
 
-Takılan iş bir düzeltmeyse ve başka bir işin henüz başlamamış düzeltmesi açıksa, 2. adımdan önce o yapılır, sonra takılan düzeltme sürer. Takılan düzeltme o kusuru kendisi bildirdiyse 1. adım da atlanır. Beklenen düzeltme kullanıcının yanıtına takılıysa ve bu arada başka bir iş bitmediyse takılan düzeltme yeniden denenmeden bekler. Kontrol kırmızı kaldıkça hiçbir düzeltme kapanmaz.
+Takılan iş bir düzeltmeyse ve başka bir işin kendisi bekletilmeyen ve buna bağlı olmayan düzeltmesi açıksa, 2. adımdan önce o yapılır, sonra takılan düzeltme sürer. Takılan düzeltme o kusuru kendisi bildirdiyse 1. adım da atlanır. Beklenen düzeltme, başlamış olsun olmasın, kullanıcının yanıtını bekliyorsa ve bu arada başka bir iş bitmediyse takılan düzeltme yeniden denenmeden bekler. Kontrol kırmızı kaldıkça hiçbir düzeltme kapanmaz.
 
 ### Herkes yalnız kendi işine gerekeni bilir
 

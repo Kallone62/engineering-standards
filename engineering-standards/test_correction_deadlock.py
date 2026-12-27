@@ -10,7 +10,7 @@ import observations
 import project_escalation
 import project_runtime
 from project_inputs import write_json
-from project_plan import read_json
+from project_plan import read_json, registry
 from project_runtime import load
 from test_project import FINAL, FINDINGS, INTAKE, MIDDLE, PRODUCT, QUESTIONS, SECOND, ProjectRun as Base
 
@@ -162,6 +162,54 @@ class CorrectionDeadlock(Base):
         with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
             self.assertEqual(self.go_on(load(self.root, self.repo))["status"], "ready", self.turns)
         self.assertEqual([name for name, _ in self.turns[3:]], ["two", "one"])
+
+    def test_a_postponed_repair_rests_although_the_other_one_asked_the_owner_in_its_own_turn(self):
+        waiting = lambda name, model, passed: "two" not in passed and (name == "one" or len(self.turns) == 4)
+        result = self.drive([self.defect("one", PRODUCT)], waiting, {"one": [self.defect("two", SECOND)]},
+                            lambda: len(self.turns) == 4 and self.ask_owner())
+        self.assertEqual(result["status"], "owner_question", (result, self.turns))
+        self.assertEqual(self.turns, [("one", LIGHT)] * 3 + [("two", LIGHT)])
+        self.ask_owner("A")
+        with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
+            self.assertEqual(self.go_on(load(self.root, self.repo))["status"], "ready", self.turns)
+        self.assertEqual(self.turns[4:], [("two", LIGHT), ("one", LIGHT)])
+
+    def test_a_repair_never_waits_for_one_that_the_plan_binds_to_it(self):
+        for through in (False, True):
+            with self.subTest(through_another_repair=through):
+                self.setUp()
+                self.bound(through)
+
+    def test_two_postponed_repairs_never_wait_for_each_other(self):
+        rows = {name: {"tur": "duzeltme", "depends_on": [spec]} for name, spec in (("a", "x"), ("b", "y"))}
+        state = {"done": {"x": 1, "y": 1}, "bekletilen": {"ga": 2, "gb": 2},
+                 "jobs": {name: {"goal_id": "g" + name, "status": "paused"} for name in rows},
+                 "findings": [{"durum": "acik", "spec": row["depends_on"][0], "duzeltme": name} for name, row in rows.items()]}
+        self.assertFalse([name for name in rows if project_runtime.waiting_for_repairs(state, name, rows, set())])
+
+    def bound(self, through):
+        def stop():
+            if len(self.turns) == 2:
+                raise goal.TurnInterrupted("Bilgisayar kapandı")
+        reported = [self.defect("two", SECOND), *([self.defect("three", PRODUCT)] if through else [])]
+        self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name == "one" and model == LIGHT,
+                   {"one": reported}, stop)
+        state, native = load(self.root, self.repo), goal.load(self.root, self.repo)
+        names = {row["id"]: row["duzeltme"] for row in read_json(self.repo, FINDINGS)}
+        needs = {names["two"]: names["three"], names["three"]: names["one"]} if through else {names["two"]: names["one"]}
+        rows = registry(self.repo)["sira"]
+        for row in rows:
+            if row["id"] in needs:
+                row["depends_on"].append(needs[row["id"]])
+        self.set_rows(rows)
+        state["plan"] = project_runtime.contracts(self.repo, {row["id"]: row for row in rows})
+        native.update(status="paused", started_at=None)
+        goal.store(self.root, self.repo, native)
+        with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
+            result = self.go_on(state)
+        self.assertEqual(result["status"], "ready", (result, self.turns))
+        self.assertEqual([name for name, model in self.turns if model == STRONG], ["one"])
+        self.assertEqual([name for name, _ in self.turns if name != "one"], ["three", "two"] if through else ["two"])
 
     def test_a_postponed_repair_tries_again_after_any_other_repair_although_one_waits_for_the_owner(self):
         result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name == "one" and "three" not in passed,

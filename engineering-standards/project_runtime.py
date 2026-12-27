@@ -364,12 +364,14 @@ def park_goal(root, repo, job, native=None, *, confirm_idle=False):
 
 
 def other_repairs(state, key, rows):
-    """Open repairs of other jobs that have not started yet, so two stuck repairs never wait for each other."""
+    """Open repairs of other jobs that are neither postponed themselves nor bound to this one, so no two wait for each other."""
     if key not in rows or rows[key].get("tur") != "duzeltme":
         return []
+    waits = blocked_targets(rows, {key: {"engelleyici": True, "hedefler": [key]}})
     return [item for item in state["findings"]
             if item["durum"] == "acik" and item["spec"] in state["done"] and item["spec"] not in rows[key]["depends_on"]
-            and item["duzeltme"] not in state["jobs"]]
+            and item["duzeltme"] not in waits
+            and state["jobs"].get(item["duzeltme"], {}).get("goal_id") not in state.get("bekletilen", {})]
 
 
 def repairs_first(state, rows):
