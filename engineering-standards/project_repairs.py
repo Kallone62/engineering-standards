@@ -116,9 +116,11 @@ def job_desk(repo, state, key, rows):
 PART = ("Yaptığın parça bu bütüne uysun ve kararlarda yazmayan ayrıntıyı ona göre seçebilesin diye verilir. Yapacağın iş "
         "sözleşmendeki kadardır")
 # A user can say what the product must have, but seldom what would delight them; whoever makes it may think of that.
-TOUCH = (PART + ". Onun yaptırdığı şeyin içinde, kendi dosyalarında, kararların sustuğu bir ayrıntıya (nasıl göründüğü, nasıl "
-         "davrandığı) şekle uyan ve kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin. Dokunuş yeni bir özellik ya da kullanıcının "
-         "kararını değiştiren bir tercih değildir, olgu uydurmaz. Kaydına kendi katkın olarak yaz ki kullanıcı görünce geri isteyebilsin")
+TOUCH = ("Yaptığın parça bu bütüne uysun ve kararlarda yazmayan yeri ona göre seçebilesin diye verilir. Sözleşmen yapılması şart olanı "
+         "söyler; fazlasında serbestsin. Şekle uyan, kullanıcının istemeyi akıl etmediği bir şey görüyorsan kat, küçük bir özellik de "
+         "olabilir: insanı en çok sevindiren, çoğu kez istemeyi düşünmediği şeydir. Kullanıcının verdiği bir kararı değiştirmek ürün "
+         "kararı uydurmaktır; kararların sustuğu yerde katkı yapmak değildir. Kendi dosyalarında yap ve kaydına kendi katkın olarak yaz ki "
+         "kullanıcı görsün, isterse geri istesin")
 
 
 def shape_terms(repo, why=PART):
@@ -174,8 +176,9 @@ def job_definition(repo, row, locations, spec, contract, compare):
             *shape,
             *([REVIEWER_ONLY + " işin kendi parçası ürünün bütününe, kullanıcının zihnindeki şekle uymuyorsa bulgu olarak yaz. Şeklin "
                "başka işlere düşen kısmının bu işte bulunmaması kusur değildir."
-               + (" İstenmediği hâlde eklenen, şekle uyan ve kayıtta işin kendi katkısı olarak yazılan dokunuş kusur değildir; şekle "
-                  "uymayan ya da sözleşmeyi çiğneyen katkı bulgudur." if makes else "")] if shape else []),
+               + (" İşi yapan, istenmemiş bir şey katmakta serbesttir: şekle uyan ve kayıtta işin kendi katkısı olarak yazılan şey, küçük "
+                  "bir özellik olsa da kusur değildir. Şekle uymayan, kullanıcının bir kararını çiğneyen ya da başka işin dosyasına giren "
+                  "katkı bulgudur." if makes else "")] if shape else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),

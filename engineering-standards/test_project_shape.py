@@ -53,13 +53,14 @@ class ShapeInJobs(plain.PlainPlan):
                 fair = "başka işlere düşen kısmının bu işte bulunmaması kusur değildir"
                 self.assertEqual((fair in reviewer, fair in maker), (row["id"] != "son-denetim", False))
                 # What the user did not think of is left to the maker, and its reviewer knows that.
-                touch, allowed = "kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin", "kendi katkısı olarak yazılan dokunuş kusur değildir"
+                touch, allowed = "fazlasında serbestsin", "kendi katkısı olarak yazılan şey, küçük bir özellik olsa da kusur değildir"
                 makes = row.get("tur", "urun") == "urun"  # A repair is told to choose nothing new.
                 self.assertEqual((touch in maker, allowed in reviewer, allowed in maker), (makes, makes, False))
+                self.assertEqual("sözleşmendeki kadardır" in maker, row["id"].startswith("duzeltme-"))  # It would take the freedom back.
                 self.assertEqual("şekle uyan dokunuş uyumsuzluk değildir" in maker, row["id"] == "son-denetim")
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
         free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
-        self.assertEqual((free.count(SHAPE), free.count("dokunuş katabilirsin")), (1, 1))
+        self.assertEqual((free.count(SHAPE), free.count("fazlasında serbestsin")), (1, 1))
 
     def test_a_project_without_the_section_is_told_nothing_about_it(self):
         rows, locations = self.compiled()
@@ -67,6 +68,7 @@ class ShapeInJobs(plain.PlainPlan):
             for text in self.sides(row, locations)[:2]:
                 self.assertNotIn("Ürünün bütünü", text)
                 self.assertNotIn("dokunuş", text)
+                self.assertNotIn("serbestsin", text)
                 self.assertNotIn("zihnindeki şekl", text)
         self.assertNotIn("Ürünün bütünü", project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md"))
 
@@ -118,7 +120,7 @@ class ShapeInJobs(plain.PlainPlan):
             for reviewer in (False, True):
                 told = goal_roles.constraints_for({"spec": spec, "role": goal_roles.JOB}, reviewer=reviewer)
                 self.assertEqual("\n".join(told).count(SHAPE), 1)
-                self.assertNotIn("dokunuş", "\n".join(told))  # A loop keeps the product as it is; whoever lives a day makes nothing.
+                self.assertNotIn("serbestsin", "\n".join(told))  # A loop keeps the product as it is; whoever lives a day makes nothing.
                 self.assertEqual("Yaptığın parça" in "\n".join(told), spec is not day)
 
     def test_a_job_without_a_screen_gets_the_words_it_points_at_and_no_screen_rules(self):
