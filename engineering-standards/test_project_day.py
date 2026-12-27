@@ -267,6 +267,37 @@ class LivedDay(test_project.ProjectRun):
             {"check_id": "c" * 64, "output_sha256": f"{turn:064d}", "message": "ürün testi: exit 1"}]})
         self.assertIn("ürün testi: exit 1", shown)
 
+    def old_plan(self, *turns):
+        """Accepted by an engine that did not write down which looks a planning turn brought."""
+        state = self.started()
+        del state["bakislar"]
+        state["approvals"] = [{"kind": "product", "owner_call": {"action": turn}} for turn in turns]
+        project_runtime.store(self.root, self.repo, state)
+        return self.command("delegate")
+
+    def test_the_days_of_an_older_plan_can_be_handed_over_when_it_had_one_planning_turn(self):
+        code, said = self.old_plan("init")
+        self.assertEqual((code, "devredilebilecek durak yok" in said), (0, False), said)
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")
+        self.assertEqual((self.stop()[0], self.days), (LOOK, []))  # The direction stays theirs.
+        self.command("answer", LOOK, "devam")
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
+        self.assertEqual(len(self.days), 1)
+
+    def test_an_older_plan_whose_direction_looks_are_unknown_says_so(self):
+        for turns in (("init", "orchestrator"), ("init", "revise"), ()):
+            with self.subTest(turns):
+                self.setUp()
+                code, said = self.old_plan(*turns)
+                self.assertEqual(code, 0)
+                self.assertRegex(said, "devredilebilecek durak yok.*sonraki planlama turu")
+                self.assertNotIn("bakislar", self.state())
+
+    def test_a_plan_without_a_labelled_look_says_what_is_missing(self):
+        self.started(second="")
+        self.assertRegex(self.command("delegate")[1], "devredilebilecek durak yok.*bakis: gun")
+        self.assertNotIn("durak yok", self.command("delegate", "--stop")[1])
+
     def test_the_summary_names_what_could_not_be_compared(self):
         self.handed_over()
         with patch.object(project_day, "ignored_files", return_value=({}, ["veri/buyuk.db"])):

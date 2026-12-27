@@ -30,7 +30,7 @@ from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIO
 from project_escalation import AGENTS, ORCHESTRATORS
 import project_loops
 import project_shape
-from project_day import unlived
+from project_day import hand_over, unlived
 from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
 from project_review import MODES
@@ -205,10 +205,11 @@ def execute(root, repo, args, started):
             state["gun_devri"] = not args.stop
             # Said once more, the days that could not be lived are tried again.
             state["yasanan"] = {key: row for key, row in state.get("yasanan", {}).items() if "olmadi" not in row}
+            missing = "" if args.stop else hand_over(repo, state)
             store(root, repo, state)
         print("Devir geri alındı; motor her durakta kullanıcıya sorar." if args.stop else
               "Bu projede günü motorun görevlisi yaşar ve bulgu yazar. İlk bakış, yön ve beğeni soruları yine kullanıcıya sorulur. "
-              "project.py run --minutes <N> ile sürdür.")
+              "project.py run --minutes <N> ile sürdür." + (f"\n{missing}" if missing else ""))
         return 0
     if args.action == "answer":
         with engine_lock(root, repo):

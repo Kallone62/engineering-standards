@@ -20,7 +20,7 @@ from project_escalation import out_of_limit, pick_agent, red_checks, wait_for_li
 from project_inputs import existing_files
 from project_modules import belongs
 from project_orchestrator import record_path
-from project_plan import decision_rows, path_in, question_hash, read_json
+from project_plan import decision_rows, path_in, question_hash, questions, queue_rows, read_json, record_paths, showings
 from project_repairs import owned, shape_terms, shots_folder, shown
 from project_review import mode, needed, strayed, verify_completion
 
@@ -83,6 +83,24 @@ def may_be_lived(state, key, question):
     """Only a marked stop that a planning turn accepted and that is not its first; whatever is unsure is asked of the user."""
     look = state.get("bakislar", {}).get(key)
     return bool(look) and question.get("bakis") == DAY and look["soru"] == question_hash(question) and not look["yon"]
+
+
+def hand_over(repo, state):
+    """Give an older plan the record of its looks, where it is certain, and say why no stop can be lived when none can.
+
+    An engine before that record wrote down each planning turn; when there was one, every look came with it."""
+    if not state["plan"]:
+        return ""
+    rows, _ = queue_rows(repo)
+    turns = {event["owner_call"]["action"] for event in state["approvals"] if event["kind"] == "product"}
+    if "bakislar" not in state and not state["setup"] and turns == {"init"}:
+        state["bakislar"] = looks(rows, showings(repo, rows, record_paths(repo)), {"done": {}})
+    if any(may_be_lived(state, key, question) for key, question in questions(repo, rows).items()):
+        return ""
+    return "Şu an devredilebilecek durak yok: " + (
+        "bu plan eski sürümde kabul edilmiş ve hangi bakışının yön sorusu olduğu bilinmiyor; devir sonraki planlama turundan sonra işler."
+        if "bakislar" not in state else
+        "yalnız iş dosyasının başında `bakis: gun` yazan ve bir planlama turunun ilk yeni bakışı olmayan durak devredilir.")
 
 
 def due(state, rows, opened):
