@@ -189,6 +189,10 @@ class ShapeInJobs(plain.PlainPlan):
             self.assertIn("istemeyi akıl etmediği bir özelliği plana katabilirsin", told)
             self.assertIn("senin katkın olduğunu söyle", told)
             self.assertIn("Revizyonda ve düzeltmede katma", told)
+            self.assertIn(f"`## {plan_files.OWN}`", told)
+            criteria = project_inputs.setup_definition(action, "geri.md")["acceptance_criteria"]
+            for name in ("product_checks", "traceability"):  # Its reviewer reads the same permission.
+                self.assertIn("planı yazanın kendi katkısı olarak yazılmış", criteria[name])
 
 
 if __name__ == "__main__":

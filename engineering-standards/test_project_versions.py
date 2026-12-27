@@ -4,6 +4,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -102,9 +103,10 @@ class Update(policy.ProjectApprovals):
         return output.getvalue()
 
     def finished(self):
-        self.run_command("init", "--harness", "claude", "--minutes", "5", "--no-research", "--decisions", self.decision,
-                         "--reviewer", self.reviewer)
+        printed = self.run_command("init", "--harness", "claude", "--minutes", "5", "--no-research", "--decisions", self.decision,
+                                   "--reviewer", self.reviewer)
         self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+        return printed
 
     def state(self):
         return load(self.root, self.repo)
@@ -703,6 +705,29 @@ class Update(policy.ProjectApprovals):
         self.run_command("accept", "--answer", "tamam")
         with self.assertRaisesRegex(ValueError, "Geri alınacak bir güncelleme yok"):
             self.back()
+
+    def test_what_the_planner_added_itself_is_shown_once_when_the_jobs_begin(self):
+        own, told = "- Akşam kapanınca küçük bir teşekkür (01_is)", "Planı yazanın kendi katkıları"
+        with patch.object(plain, "PLAN", plain.PLAN.replace("## Kontroller", f"## Katkılar\n{own}\n## Kontroller")):
+            begun = []
+            attempt = self.attempt
+
+            def watched(root, repo, native, deadline):
+                if not self.is_setup_attempt(native):
+                    begun.append(sys.stdout.getvalue())
+                return attempt(root, repo, native, deadline)
+            with patch.object(self, "attempt", watched):
+                printed = self.finished()
+            self.assertIn(f"{told}; istemediğini söyle:\n{own}\n", begun[0])  # Before the first job, and nothing waits for it.
+            self.assertEqual(printed.count(told), 1)
+            self.assertEqual(json.loads(self.run_command("status").split("\n}")[0] + "\n}")["planin_katkilari"], own)
+            self.assertNotIn(told, self.revise())
+
+    def test_a_plan_without_such_a_section_shows_nothing(self):
+        self.assertNotIn("Planı yazanın", self.finished())
+        self.assertEqual(project_runtime.snapshot(self.repo, self.state())["planin_katkilari"], "")
+        (self.repo / "proje/PLAN.md").unlink()  # An older project keeps its records in another form.
+        self.assertEqual(plan_files.contributions(self.repo), "")
 
     def test_an_update_that_leaves_the_shape_alone_reads_and_tells_nothing_about_it(self):
         self.finished()

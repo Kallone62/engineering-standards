@@ -16,6 +16,7 @@ from hook_runtime import configured_checks
 from goal_roles import JOB
 from project_inputs import (GIVEN, IN_SESSION, OUTSIDE, UNKNOWN, archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
                             write_json)
+from plan_files import contributions
 from project_plan import (QUEUE, check, decision_rows, document, path_in, question_hash, questions, showings,
                           queue_rows, read_json, record_paths, registry, sha_file, system_decisions)
 from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, proposals, refresh_reviewer
@@ -266,7 +267,7 @@ def snapshot(repo, state):
             "surum_karsilastirmasi": PAGE if waiting(state) else None,
             "onaylar": state["approvals"], "isci_taslaklari": state.get("worker_drafts", {}),
             "orkestrator_kararlari": state.get("orkestrator_kararlari", []),
-            "uyum": state.get("uyum", []),
+            "uyum": state.get("uyum", []), "planin_katkilari": contributions(repo),
             "hazirlama_dongusu": state.get("dongu"),
             "biten_donguler": state.get("donguler", []),
             "kalan_saniye": state["remaining_seconds"]}
@@ -562,7 +563,10 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             # Stored together with the finished job, so a crash cannot lose the wake-up.
             state["uyanis"] = (None if key == SETUP or key == final else
                                {"is": key, "sorular": reviewer_questions(native["history"]), "deneme": len(native["history"])})
+            first = key == SETUP and state["setup"]["action"] == "init"
             sync_plan(root, repo, state, finished=key, history=native["history"], setup=key == SETUP)
+            if first and (own := contributions(repo)):  # The owner sees them before the jobs; nothing waits for an answer.
+                print(f"Planı yazanın kendi katkıları; istemediğini söyle:\n{own}", flush=True)
             if requested_pause:
                 return stop_status(root, repo, state, deadline, "paused")
             continue

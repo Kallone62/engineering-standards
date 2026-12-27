@@ -23,7 +23,7 @@ TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
 FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller", "bakis"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
-RESEARCH, EXCERPT, COMPARISON = "Araştırma", "Kaynak", "Karşılaştırma"
+RESEARCH, EXCERPT, COMPARISON, OWN = "Araştırma", "Kaynak", "Karşılaştırma", "Katkılar"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
 ADDRESS = re.compile(r"https?://(?:www\.)?((?:[\w-]+\.)+[^\W\d][\w-]*)(?::\d+)?((?:/[^\s?#<>]*)?)(?:[?#]\S*)?", re.I)
 RAW_FILES = "raw.githubusercontent.com"
@@ -396,6 +396,11 @@ def comparison(repo):
                                "aynı girdi' satırları ya da tek '- yok: neden' satırı olmalı."
                                + (f" Okunamayan: {'; '.join(wrong)}" if wrong else ""))
     return pairs, reason, ""
+
+
+def contributions(repo):
+    """What the planner added without being asked, as it tells the owner; empty when it added nothing or says nothing."""
+    return sections(read(repo, PLAN)).get(OWN, "") if path_in(repo, PLAN).is_file() else ""
 
 
 def digest(repo):
