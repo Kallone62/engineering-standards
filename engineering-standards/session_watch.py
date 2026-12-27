@@ -43,6 +43,14 @@ def stop_tree(process):
     process.wait(timeout=30)
 
 
+def began_since(path, started):
+    """Whether a Codex transcript may be newer than this moment; its file keeps the time the session began."""
+    try:
+        return path.stat().st_mtime >= started - 5
+    except OSError:
+        return True
+
+
 # Codex opens every line with its moment; inside a line's own texts the quotation marks are escaped, so nothing else looks like it.
 MOMENT, BLOCK = re.compile(rb'(?:^|\n)\{"timestamp":"([^"]{20,40})"'), 1 << 20
 
@@ -61,24 +69,29 @@ def last_moment(path):
     raise ValueError("No moment in the transcript")
 
 
-def last_step(cwd, started):
-    """When any session in this project last wrote to its transcript; None when there is none, or one that cannot be read."""
-    try:
-        return newest_step(cwd, started)
-    except (OSError, ValueError):
-        return None
+def last_step(cwd, started, harness=""):
+    """When any session in this project last wrote to its transcript; None when there is none to read.
 
-
-def newest_step(cwd, started):
+    A Codex transcript that cannot be read is passed over, unless it may belong to the session that runs: begun since then, and
+    not under Claude. Then nothing is judged."""
     homes = hook_config.global_dirs(Path.home().resolve())
-    steps = [path.stat().st_mtime for path in (homes["claude"] / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))).rglob("*.jsonl")]
+    steps = []
+    for path in (homes["claude"] / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))).rglob("*.jsonl"):
+        try:
+            steps.append(path.stat().st_mtime)
+        except OSError:
+            pass  # It has gone since it was listed.
     place = json.dumps(str(cwd), ensure_ascii=False)
     for moment in {datetime.fromtimestamp(started).date(), datetime.now().date()}:
         for path in (homes["codex"] / "sessions" / moment.strftime("%Y/%m/%d")).glob("*.jsonl"):
-            with path.open(encoding="utf-8", errors="replace") as handle:
-                own = place in handle.readline()
-            if own:
-                steps.append(last_moment(path))
+            try:
+                with path.open(encoding="utf-8", errors="replace") as handle:
+                    own = place in handle.readline()
+                if own:
+                    steps.append(last_moment(path))
+            except (OSError, ValueError):
+                if harness != "claude" and began_since(path, started):
+                    return None
     return max(steps, default=None)
 
 
@@ -212,7 +225,7 @@ def run(argv, *, cwd, input, env, timeout, harness="", watch=True, finished=lamb
             except subprocess.TimeoutExpired:
                 if left <= LOOK_SECONDS:
                     raise
-            step = last_step(cwd, started) if watch else None
+            step = last_step(cwd, started, harness) if watch else None
             silence = 0 if step is None else time.time() - max(step, started)
             # Only a session seen writing can be called silent this early; Antigravity keeps no transcript here.
             if silence >= FINISHED_SECONDS and step > started and (passed := finished()) and time.time() - passed >= FINISHED_SECONDS:

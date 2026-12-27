@@ -1,3 +1,4 @@
+import contextlib
 from datetime import datetime, timezone
 import json
 import os
@@ -111,6 +112,40 @@ class SilentSessions(unittest.TestCase):
         self.assertIsNone(session_watch.last_step(self.repo, now))  # Without a moment nothing is judged.
         with patch.object(Path, "open", side_effect=PermissionError("kilitli")):
             self.assertIsNone(session_watch.last_step(self.repo, now))
+
+    def test_one_unreadable_codex_file_hides_no_other_session(self):
+        now = time.time()
+        day = self.base / "codex/sessions" / time.strftime("%Y/%m/%d", time.localtime(now))
+        self.talks.mkdir(parents=True)
+        (self.talks / "a.jsonl").write_text("x", encoding="utf-8")
+        os.utime(self.talks / "a.jsonl", (now - 3000, now - 3000))
+        bad, real = day / "bad.jsonl", Path.open
+
+        def locked(path, *args, **options):
+            if path == bad:
+                raise PermissionError("kilitli")
+            return real(path, *args, **options)
+        for name, wrong in (("no moment", None), ("locked", patch.object(Path, "open", locked))):
+            with self.subTest(name), wrong or contextlib.nullcontext():
+                day.mkdir(parents=True, exist_ok=True)
+                with real(bad, "w", encoding="utf-8") as handle:
+                    handle.write(json.dumps({"payload": {"cwd": str(self.repo)}}, ensure_ascii=False) + "\n")
+                step = lambda started, harness: session_watch.last_step(self.repo, started, harness)
+                self.assertAlmostEqual(step(now - 3600, "claude"), now - 3000, delta=1)
+                self.assertIsNone(step(now - 3600, "codex"))  # It may be the very session that runs, so nothing is closed.
+                os.utime(bad, (now - 7200, now - 7200))  # Begun before this session, it is another one.
+                self.assertAlmostEqual(step(now - 3600, "codex"), now - 3000, delta=1)
+                self.codex(day / "own.jsonl", now - 3500, now - 40)
+                self.assertAlmostEqual(step(now - 3600, "codex"), now - 40, delta=1)
+                (day / "own.jsonl").unlink()
+
+    def test_a_silent_claude_session_is_closed_beside_an_unreadable_codex_file(self):
+        self.talks.mkdir(parents=True)
+        bad = self.base / "codex/sessions" / time.strftime("%Y/%m/%d") / "bad.jsonl"
+        bad.parent.mkdir(parents=True)
+        bad.write_text(json.dumps({"payload": {"cwd": str(self.repo)}}, ensure_ascii=False) + "\n", encoding="utf-8")
+        with self.assertRaises(session_watch.SessionSilent):
+            self.session(2, 60, timeout=8, harness="claude")
 
     def test_a_working_codex_session_is_left_alone_and_a_silent_one_is_closed(self):
         path = self.base / "codex/sessions" / time.strftime("%Y/%m/%d") / "own.jsonl"
