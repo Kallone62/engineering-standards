@@ -464,9 +464,17 @@ class IgnoredFiles(unittest.TestCase):
         self.assertEqual((sorted(files), skipped), ([".env", "dist/app.js", "veri/k.json"], ["veri/buyuk.db"]))
 
     def test_the_total_stops_the_reading_and_not_the_day(self):
-        with patch.object(project_day, "TOTAL", 3):  # Enough for the first of them only.
+        with patch.object(project_day, "TOTAL", 3):  # Enough for the two smallest only.
             files, skipped = project_day.ignored_files(self.repo)
-        self.assertEqual((len(files), len(skipped)), (1, 2))
+        self.assertEqual((len(files), len(skipped)), (2, 1))
+
+    def test_a_large_file_in_an_earlier_folder_does_not_use_up_what_the_small_ones_need(self):
+        (self.repo / ".gitignore").open("a", encoding="utf-8").write("arsiv/\n")
+        (self.repo / "arsiv").mkdir()
+        (self.repo / "arsiv/yedek.db").write_bytes(b"x" * 46)
+        with patch.object(project_day, "TOTAL", 50):
+            files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((sorted(files), skipped), ([".env", "dist/app.js", "veri/k.json"], ["arsiv/yedek.db"]))
 
     def test_a_file_nobody_can_read_is_named_and_stops_nothing(self):
         real = open

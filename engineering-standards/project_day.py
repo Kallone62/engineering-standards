@@ -169,7 +169,7 @@ def ignored_files(repo):
     if not (repo / ".git").exists():
         return {}, []
     from project_versions import listed  # It builds on this module.
-    files, skipped, left = {}, [], TOTAL
+    files, sizes, skipped, left = {}, {}, [], TOTAL
 
     def named(path):
         return os.path.relpath(path, repo).replace(os.sep, "/")
@@ -189,7 +189,6 @@ def ignored_files(repo):
         if entry.endswith("/") and len(found) > MANY:
             skipped.append(entry)
             continue
-        sizes = {}
         for path in found:
             try:
                 about = os.lstat(path)
@@ -199,17 +198,17 @@ def ignored_files(repo):
             except OSError:
                 pass  # It has gone since it was listed.
             unread.append(named(path))
-        for path, size in sorted(sizes.items(), key=lambda item: item[1]):  # What is too much is the largest, not all of them.
-            if size > left:
-                unread.append(named(path))
-                continue
-            left -= size
-            try:
-                with open(path, "rb") as handle:
-                    files[named(path)] = [size, hashlib.file_digest(handle, "sha256").hexdigest()]
-            except OSError:  # Another program holds it.
-                unread.append(named(path))
         skipped += unread
+    for path, size in sorted(sizes.items(), key=lambda item: item[1]):  # What is too much is the largest of all folders.
+        if size > left:
+            skipped.append(named(path))
+            continue
+        left -= size
+        try:
+            with open(path, "rb") as handle:
+                files[named(path)] = [size, hashlib.file_digest(handle, "sha256").hexdigest()]
+        except OSError:  # Another program holds it.
+            skipped.append(named(path))
     return files, skipped
 
 
