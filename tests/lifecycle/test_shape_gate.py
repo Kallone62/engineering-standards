@@ -81,7 +81,7 @@ class ShapeGate(test_understanding_gate.UnderstandingGate):
 
     def test_the_reader_of_the_angles_reads_the_shape_in_the_same_call(self):
         self.say("akşam bi bakışta görücem")
-        self.shape('Akşam açılır, özet durur.\n\n- kısa. Sözü: "özet gösteren"\n- tek bakışta. Sözü: "bi bakışta görücem"\n- Sözü: "akşam"')
+        self.shape('Akşam açılır, özet durur.\n\n- kısa. Sözü: "özet gösteren"\n- tek bakışta. Sözü: "bi bakışta görücem"\n- Sözü: "akşam"\n- 💎✨. Sözü: "özet"')
         self.begin("anlatim")
         self.reader.assert_called_once()
         sent = json.loads(self.reader.call_args.args[1])
@@ -89,7 +89,8 @@ class ShapeGate(test_understanding_gate.UnderstandingGate):
         self.assertEqual(rows["Şekil, paragraf"]["paragraf"], "Akşam açılır, özet durur.")
         self.assertEqual([rows["Şekil, madde 2"][part] for part in ("tanim", "soz")], ["tek bakışta.", "bi bakışta görücem"])
         self.assertIn("akşam bi bakışta görücem", {row["no"]: row["metin"] for row in sent["mesajlar"]}[rows["Şekil, madde 2"]["mesaj"]])
-        self.assertEqual(len(rows), 3)  # A quote without a description claims nothing.
+        self.assertEqual(rows["Şekil, madde 4"]["tanim"], "💎✨.")  # Signs claim something too.
+        self.assertEqual(len(rows), 4)  # A quote without a description claims nothing.
         self.begin("anlatim")
         self.reader.assert_called_once()  # The same request is read once.
         self.shape('Akşam açılır, özet hemen durur.\n\n- kısa. Sözü: "özet gösteren"')

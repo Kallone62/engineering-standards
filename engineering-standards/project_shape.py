@@ -102,7 +102,7 @@ def judged(body):
     yield {"aci": f"{TITLE}, paragraf", "acinin_anlami": "ajanın ürünü kendi cümleleriyle anlatması", "paragraf": whole_of(body)}
     for number, line in enumerate(items(f"## {TITLE}\n{body}", TITLE)[0], 1):
         description, quote = QUOTED.fullmatch(line).groups()
-        if re.search(r"\w", description):
+        if description.strip():
             yield {"aci": f"{TITLE}, madde {number}", "acinin_anlami": "kullanıcının ürünü anlatan bir sıfatı", "tanim": description, "soz": quote}
 
 

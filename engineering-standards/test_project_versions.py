@@ -677,6 +677,33 @@ class Update(policy.ProjectApprovals):
         self.assertNotIn("lüks", kept["metin"])
         self.assertEqual(kept["cevap"], "tamam")
 
+    def test_a_shape_told_in_an_update_that_was_taken_back_was_not_accepted(self):
+        self.finished()
+        path, note = project.owner_words.round_path(self.root, self.repo), "Şekil değişti"
+        heard = lambda: json.loads(path.read_text(encoding="utf-8")).get("anlatilan")
+        change = lambda shape: shape.replace("Bir bakışta özet.", "Bir bakışta uzun özet.")
+        for before in (None, {"metin": "Daha eski özet.", "cevap": "iyi", "surum": "x"}):
+            if before:
+                path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "anlatilan": before}), encoding="utf-8")
+            self.reshape = change
+            self.assertIn(note, self.revise())
+            self.says("güzel duruyor")
+            self.run_command("told", "--answer", "güzel duruyor")  # The answer to the telling is no answer to the update.
+            self.assertIn("uzun", heard()["metin"])
+            self.back()
+            self.assertEqual((self.code, heard()), (0, before))
+            if not before:
+                self.reshape = lambda shape: shape
+                self.assertNotIn(note, self.revise())  # The shape they went back to is the one they know.
+                self.back()
+
+    def test_an_accepted_update_cannot_be_taken_back(self):
+        self.updated()
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        with self.assertRaisesRegex(ValueError, "Geri alınacak bir güncelleme yok"):
+            self.back()
+
     def test_an_update_that_leaves_the_shape_alone_reads_and_tells_nothing_about_it(self):
         self.finished()
         with angle_reader() as reader:

@@ -213,12 +213,19 @@ def written(root, repo):
     return size(words) if words else 0
 
 
-def answered(root, repo, version, answer):
-    """The owner went back to this version. Its own telling stays as it was; that of the version they left is over."""
+def heard(root, repo):
+    """The shape that the owner answered last in a round, with that answer; None when no round told one."""
+    path = round_path(root, repo)
+    return json.loads(path.read_text(encoding="utf-8")).get("anlatilan") if path is not None and path.is_file() else None
+
+
+def answered(root, repo, version, answer, known):
+    """The owner went back to this version and to the shape they knew with it. Its own telling stays as it was; that of the
+    version they left is over."""
     path = round_path(root, repo)
     if path is not None and path.is_file() and (row := json.loads(path.read_text(encoding="utf-8")))["surum"] != version:
-        row.pop("sekil", None)  # The shape of the version they left was not accepted.
-        _storage.save(path, {**row, "surum": version, "cevap": answer})
+        row = {key: value for key, value in row.items() if key not in ("sekil", "anlatilan")}
+        _storage.save(path, {**row, "surum": version, "cevap": answer, **({"anlatilan": known} if known else {})})
 
 
 def decided(root, repo, answer, since, shown):
