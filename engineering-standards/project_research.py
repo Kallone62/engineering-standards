@@ -201,10 +201,16 @@ def due(repo, state):
     return False
 
 
-def check_tool(state, harness):
-    if not state.get("orchestrator") and harness != HARNESS:
-        raise ValueError(f"Tek araçla yürüyen projede araştırma yalnız Claude ile yapılır; bu proje yalnız {harness} ile "
-                         "yürüyor. " + NO_RESEARCH)
+def installed(state, paths):
+    """The project's own tools and every other one on this computer: also where one tool does all the jobs, any may do the research."""
+    found = dict(paths)
+    for name in RESEARCH_ORDER:
+        if name not in found:
+            try:
+                found[name] = goal.native_path(name, state.get("executables", {}).get(name))
+            except (OSError, ValueError):
+                pass  # The research goes on without it.
+    return found
 
 
 class NoResult(ValueError):
@@ -213,8 +219,6 @@ class NoResult(ValueError):
 
 def researcher(repo, state, paths, failed=()):
     """The first installed tool that is open and has not failed. When all are full, the one that opens first."""
-    if not state.get("orchestrator"):  # The user's own choice of a single tool is kept.
-        return None if failed else LANES[HARNESS]
     full = state.setdefault("limitler", {})
     lanes = [name for name in RESEARCH_ORDER if name in paths and name not in failed]
     for name in lanes:

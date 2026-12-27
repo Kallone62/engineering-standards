@@ -139,13 +139,8 @@ class Limits(Desk):
             with self.subTest(hours):
                 self.full(**hours)
                 self.assertEqual(research.researcher(self.repo, self.state, PATHS)[0], chosen)
-        for hours in ({"claude": 1}, {"claude": 2, "codex": 1}):
-            self.full(**hours)
-            del self.state["orchestrator"]  # The user kept the project on Claude alone.
-            with patch.object(research, "note_limit") as noted:
-                self.assertEqual(research.researcher(self.repo, self.state, {**PATHS, "antigravity": "agy.exe"})[0], "claude")
-                self.assertIsNone(research.researcher(self.repo, self.state, PATHS, ["claude"]))
-            noted.assert_not_called()
+                self.state.pop("orchestrator")  # A project the user keeps on one tool is researched by the same order.
+                self.assertEqual(research.researcher(self.repo, self.state, PATHS)[0], chosen)
 
         def note(state, harness, repo, since):
             state["limitler"][harness] = time.time() + 7200

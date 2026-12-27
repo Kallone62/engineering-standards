@@ -68,8 +68,9 @@ class Desk(unittest.TestCase):
             self.limits.append(timeout)
             steps.pop(0)(folder)
             return {"not": "kısa not"}
+        paths = paths or {name: name + ".exe" for name in (("claude", "codex") if self.state.get("orchestrator") else ("claude",))}
         with patch.object(research, "session", side_effect=session):
-            research.gather(self.repo, self.repo, self.state, paths or {"claude": "claude.exe", "codex": "codex.exe"}, time.monotonic() + 60,
+            research.gather(self.repo, self.repo, self.state, paths, time.monotonic() + 60,
                             lambda *args: self.stored.append(dict(args[2])), self.failed)
         self.assertLess(max(self.limits), 30.001)  # Half of the minute; the plan needs the rest. A clock that stood still rounds a hair above.
         self.assertEqual(steps, [])

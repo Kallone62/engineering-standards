@@ -94,13 +94,7 @@ def out_of_limit(root, repo, state, native, started, store):
 def native_paths(state, harness):
     """Find every tool before the first turn, not in the middle of the project."""
     names = ("claude", "codex") if state.get("orchestrator") else (harness,)
-    paths = {name: goal.native_path(name, state.get("executables", {}).get(name)) for name in names}
-    if state.get("orchestrator"):
-        try:
-            paths["antigravity"] = goal.native_path("antigravity")
-        except (OSError, ValueError):
-            pass  # Only research uses it, and it goes on without it.
-    return paths
+    return {name: goal.native_path(name, state.get("executables", {}).get(name)) for name in names}
 
 
 def parked_path(root, repo, identity):

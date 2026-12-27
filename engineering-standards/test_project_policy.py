@@ -219,20 +219,47 @@ class ProjectApprovals(fixtures.ProjectFixture):
         real = project_runtime.gather
         with patch.object(project_research, "session", side_effect=session), patch.object(project_research, "note_limit", side_effect=note), \
                 patch.object(project_runtime, "wait_for_limit", side_effect=wait), \
-                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[4]), real(*args))):
+                patch.object(project_runtime, "gather", side_effect=lambda *args: (left.append(args[4]), real(*args))), \
+                self.installed("claude"):
             self.assertEqual(self.init_command()[0], "ready")
         self.assertEqual(waits[:2], [("claude", False), ("claude", True)])
         self.assertEqual((answers, len(self.researches), round(left[1] - left[0])), ([], 1, 1000))  # The wait is not the user's budget.
 
-    def test_research_waits_only_when_both_are_full_and_codex_alone_is_told_the_way_out(self):
+    def installed(self, *names):
+        def path(name, executable=None):
+            if name not in names:
+                raise ValueError("Native CLI not found: " + name)
+            return self.native_executable
+        return patch.object(goal, "native_path", side_effect=path)
+
+    def test_a_project_of_one_tool_is_researched_by_whichever_tool_there_is(self):
+        for harness, others, asked in (("codex", ("antigravity", "claude"), "antigravity"), ("codex", ("claude",), "claude"), ("codex", (), "codex"),
+                                       ("claude", ("codex",), "claude"), ("claude", ("antigravity",), "antigravity")):
+            with self.subTest(harness=harness, others=others):
+                patch.stopall()
+                self.setUp()
+                used, models = [], []
+
+                def session(agent, *rest):
+                    used.append(agent[0])
+                    return self.researched(agent, *rest)
+
+                def attempt(root, repo, native, deadline):
+                    models.append(native["harness"])
+                    return self.planned(root, repo, native, deadline)
+                with self.installed(harness, *others), patch.object(project_research, "session", side_effect=session):
+                    self.assertEqual(self.init_command(harness=harness, attempt=attempt)[0], "ready")
+                self.assertEqual((used, {*models}), ([asked], {harness}))  # Everything else stays with the user's one tool.
+
+    def test_research_waits_only_when_both_are_full(self):
         waits = []
 
         def wait(root, repo, state, tool, store):
             waits.append(tool)
             return 0, "bekliyor"
         with patch.object(project_runtime, "wait_for_limit", side_effect=wait):
-            self.assertEqual(self.init_command(harness="codex"), ("blocked", []))
-            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "araştırma yalnız Claude ile.*yalnız codex.*--no-research")
+            self.assertEqual(self.init_command(harness="codex"), ("paused", []))
+            waits.clear()
             state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600, "codex": time.time() + 7200, "antigravity": time.time() + 9000}}
             for first in ("claude", "codex"):  # The one that opens first.
                 state["limitler"][first] = time.time() + 1800

@@ -23,7 +23,7 @@ from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, pr
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
-from project_research import NO_RESEARCH, check_tool, due, gather, researcher
+from project_research import NO_RESEARCH, due, gather, installed, researcher
 from project_workers import draft
 from project_versions import PAGE, present, waiting
 from project_words_review import words_reached
@@ -465,15 +465,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if setup["action"] == "init":
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
-                check_tool(state, harness)
-                tool = researcher(repo, state, paths, failed)[0]
+                tools = installed(state, paths)
+                tool = researcher(repo, state, tools, failed)[0]
                 if state.get("limitler", {}).get(tool, 0) > time.time():
                     print(f"Araştırma {tool.capitalize()} limitini bekliyor.", NO_RESEARCH, flush=True)
                 waited, reason = wait_for_limit(root, repo, state, tool, store)
                 deadline += waited
                 if reason:
                     return stop_status(root, repo, state, deadline, "paused", f"{reason} {NO_RESEARCH}")
-                gather(root, repo, state, paths, deadline, store, failed)
+                gather(root, repo, state, tools, deadline, store, failed)
                 continue  # Without a map the subscription was full: its equal goes on, or wait again.
         else:
             rows, final, opened = sync_plan(root, repo, state)
