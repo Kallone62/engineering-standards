@@ -116,8 +116,9 @@ def job_desk(repo, state, key, rows):
 PART = ("Yaptığın parça bu bütüne uysun ve kararlarda yazmayan ayrıntıyı ona göre seçebilesin diye verilir. Yapacağın iş "
         "sözleşmendeki kadardır")
 # A user can say what the product must have, but seldom what would delight them; whoever makes it may think of that.
-TOUCH = (PART + ". Kararların sustuğu yerde bu şekle uyan, kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin: insanlar "
-         "kendilerini neyin sevindireceğini çoğu kez önceden söyleyemez. Sözleşmenin dışına çıkma ve bunu kaydına kendi katkın olarak yaz")
+TOUCH = (PART + ". Onun yaptırdığı şeyin içinde, kendi dosyalarında, kararların sustuğu bir ayrıntıya (nasıl göründüğü, nasıl "
+         "davrandığı) şekle uyan ve kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin. Dokunuş yeni bir özellik ya da kullanıcının "
+         "kararını değiştiren bir tercih değildir, olgu uydurmaz. Kaydına kendi katkın olarak yaz ki kullanıcı görünce geri isteyebilsin")
 
 
 def shape_terms(repo, why=PART):
@@ -164,15 +165,17 @@ def job_definition(repo, row, locations, spec, contract, compare):
     record = record_path(locations, row["id"])
     words, seen = screen_terms(repo, row, record)
     pairs = pairs_of(repo, row, locations) if compare else []
-    shape = shape_terms(repo, TOUCH)
+    makes = row.get("tur", "urun") == "urun"  # A repair mends what was found and chooses nothing new.
+    shape = shape_terms(repo, TOUCH if makes else PART)
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *shape,
             *([REVIEWER_ONLY + " işin kendi parçası ürünün bütününe, kullanıcının zihnindeki şekle uymuyorsa bulgu olarak yaz. Şeklin "
-               "başka işlere düşen kısmının bu işte bulunmaması kusur değildir. İstenmediği hâlde eklenen, şekle uyan ve kayıtta işin "
-               "kendi katkısı olarak yazılan dokunuş kusur değildir; şekle uymayan ya da sözleşmeyi çiğneyen katkı bulgudur."] if shape else []),
+               "başka işlere düşen kısmının bu işte bulunmaması kusur değildir."
+               + (" İstenmediği hâlde eklenen, şekle uyan ve kayıtta işin kendi katkısı olarak yazılan dokunuş kusur değildir; şekle "
+                  "uymayan ya da sözleşmeyi çiğneyen katkı bulgudur." if makes else "")] if shape else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
@@ -221,7 +224,8 @@ def definition(repo, row, locations, *, compare=False):
               "Emeğini kontrollerin göremeyeceğine ver: ürünü aç, kullan, ekran görüntülerine gözünle bak ve "
               "kararlarla karşılaştır. Kaydı kısa tut.",
               *(["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Tek tek kararlar karşılansa da ürün bu bütüne "
-                 "uymuyorsa bunu da uyumsuzluk olarak yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
+                 "uymuyorsa bunu da uyumsuzluk olarak yaz. İş kayıtlarında işin kendi katkısı olarak yazılmış, şekle uyan dokunuş uyumsuzluk "
+                 "değildir; şekle uymayanı ya da bir kararı çiğneyeni yine yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [

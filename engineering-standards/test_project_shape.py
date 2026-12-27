@@ -54,7 +54,9 @@ class ShapeInJobs(plain.PlainPlan):
                 self.assertEqual((fair in reviewer, fair in maker), (row["id"] != "son-denetim", False))
                 # What the user did not think of is left to the maker, and its reviewer knows that.
                 touch, allowed = "kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin", "kendi katkısı olarak yazılan dokunuş kusur değildir"
-                self.assertEqual((touch in maker, allowed in reviewer, allowed in maker), (row["id"] != "son-denetim",) * 2 + (False,))
+                makes = row.get("tur", "urun") == "urun"  # A repair is told to choose nothing new.
+                self.assertEqual((touch in maker, allowed in reviewer, allowed in maker), (makes, makes, False))
+                self.assertEqual("şekle uyan dokunuş uyumsuzluk değildir" in maker, row["id"] == "son-denetim")
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
         free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
         self.assertEqual((free.count(SHAPE), free.count("dokunuş katabilirsin")), (1, 1))
