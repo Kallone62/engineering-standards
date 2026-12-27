@@ -30,7 +30,7 @@ RUNTIME=("install.py","hook_runtime.py","hook_config.py","lifecycle.py","assuran
 DOCUMENTS=("ai-muhendislik-ilkeleri.md","kod-muhendisligi-ilkeleri.md","gorev-ajani-ilkeleri.md")
 PROJECT_RUNTIME = ("project.py", "project_plan.py", "project_inputs.py", "project_runtime.py",
                    "project_repairs.py", "project_policy.py", "project_workers.py", "project_escalation.py",
-                   "project_orchestrator.py", "project_research.py", "project_review.py", "project_modules.py", "project_angles.py",
+                   "project_orchestrator.py", "project_research.py", "project_review.py", "project_modules.py", "project_angles.py", "project_shape.py",
                    "project_angle_review.py", "project_words_review.py", "project_versions.py", "project_day.py", "project_loop_git.py", "project_loop_copy.py", "project_loop_audit.py",
                    "project_loop_work.py", "project_loops.py", "loop-profiles.json", "plan_files.py",
                    "project-bootstrap.md", "project-context.md",
@@ -73,6 +73,7 @@ def export_runtime(repo,revision,folder,deadline=None):
                                         "engineering-standards/project_research.py",
                                         "engineering-standards/project_review.py",
                                         "engineering-standards/project_angles.py",
+                                        "engineering-standards/project_shape.py",
                                         "engineering-standards/project_angle_review.py",
                                         "engineering-standards/project_words_review.py",
                                         "engineering-standards/project_versions.py",

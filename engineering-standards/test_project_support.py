@@ -9,13 +9,15 @@ from project_inputs import begin_understanding, close_understanding, write_json
 from project_plan import sha_file
 from project_angles import ANGLES, CURRENT, TITLE
 import project_angle_review
+import project_shape
 
 
 def angles_section(quote, file, **lines):
     """The owner's words support every angle; a named line replaces its own, and None leaves it out."""
     rows = {name: f"Bu projede {name} belli. Sözü: \"{quote}\"" for name in ANGLES}
     rows = {**rows, CURRENT: f"`{file}`", **lines}
-    return f"\n## {TITLE}\n" + "".join(f"- {name}: {line}\n" for name, line in rows.items() if line is not None)
+    shape = f"\n## {project_shape.TITLE}\nBir bakışta özet.\n\n- kısa. Sözü: \"{quote}\"\n"
+    return shape + f"\n## {TITLE}\n" + "".join(f"- {name}: {line}\n" for name, line in rows.items() if line is not None)
 
 
 def angle_reader(**refused):

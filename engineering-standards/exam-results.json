@@ -69,7 +69,7 @@
   "tarih": "2026-12-25"
  },
  "ilk-mesaj": {
-  "yonerge": "f8b9daad395c7918af19b5becd3f974324387d98352ad34a7dddc8c0d84ae9d3",
+  "yonerge": "105ac80d60f9e8a679bd498b2748b91356b58de241d3be9db27d18cf1da56463",
   "puan": {
    "kimin için olduğunu sordu": 3,
    "tek soru sordu": 3
@@ -77,10 +77,10 @@
   "kez": 3,
   "sonuc": "iyi",
   "model": "fable",
-  "tarih": "2026-12-25"
+  "tarih": "2026-12-26"
  },
  "anlatim": {
-  "yonerge": "bb5622cd4ac5774689a585ab78f4c7395b462cf7c19100489fbb582a9db1315c",
+  "yonerge": "1b3bebdf6caba8f2bcce1a2ddaac974c1ba9cab7669e68b9b5962e2637e3b74a",
   "puan": {
    "yerine yapılan seçimi söyledi": 3,
    "sınanmayanı söyledi": 3,
@@ -90,7 +90,7 @@
   "kez": 3,
   "sonuc": "iyi",
   "model": "fable",
-  "tarih": "2026-12-25"
+  "tarih": "2026-12-26"
  },
  "motor-sorunu": {
   "yonerge": "0a38a1496301e1b21f26e2fb5798625b7326ee0260d93d558bcaa3eeb8e6ad8a",
