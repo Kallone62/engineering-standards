@@ -302,10 +302,10 @@ def review_obstacle(row, history):
 
 
 def same_failure(history):
-    """The last turns failed with the same error at the same place, whatever durations or temporary names were printed."""
-    last = [[(check["check_id"], check.get("signature")) for check in row.get("failed_checks", [])]
+    """The last turns failed with the same output; only the duration of the tests may differ."""
+    last = [[(check["check_id"], check.get("repeat_sha256")) for check in row.get("failed_checks", [])]
             for row in history[-STALL_LIMIT:]]
-    return (len(last) == STALL_LIMIT and bool(last[0]) and all(signature for _, signature in last[0])
+    return (len(last) == STALL_LIMIT and bool(last[0]) and all(digest for _, digest in last[0])
             and all(checks == last[0] for checks in last))
 
 
@@ -490,7 +490,7 @@ def run(root, repo, state, *, started=None, stop=None):
                                if state["status"] == "stalled" else "")
             if state["status"] == "stalled" and row.get("failed_checks"):
                 messages = ", ".join(check["message"] for check in row["failed_checks"])
-                state["reason"] = f"Aynı kontrol aynı hatayla tekrar başarısız oldu ({messages}). Kullanıcı engeli gidermeli."
+                state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Kullanıcı engeli gidermeli."
             elif state["status"] == "stalled" and row.get("review_feedback"):
                 feedback = row["review_feedback"]
                 reason = feedback.get("blocking_reason") or feedback.get("findings")

@@ -152,7 +152,9 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
         friction.note(root, repo, key, "guclu-model", reason)
         return True
     if others:
-        state.setdefault("bekletilen", []).append(native["goal_id"])
+        held = state.setdefault("bekletilen", {})
+        held.pop(native["goal_id"], None)  # The order tells which repair was postponed last.
+        held[native["goal_id"]] = len(state["done"])
         native.update(status="paused", reason="")
         goal.store(root, repo, native)
         store(root, repo, state)

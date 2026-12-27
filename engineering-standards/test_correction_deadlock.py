@@ -1,54 +1,95 @@
 """Trial of 26 December 2026: a repair took 31 turns on a red test that only another job's repair could mend."""
+from pathlib import Path
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 import goal
+import observations
 import project_escalation
 import project_runtime
 from project_inputs import write_json
 from project_plan import read_json
 from project_runtime import load
-from test_project import FINAL, FINDINGS, INTAKE, PRODUCT, SECOND, ProjectRun as Base
+from test_project import FINAL, FINDINGS, INTAKE, MIDDLE, PRODUCT, QUESTIONS, SECOND, ProjectRun as Base
 
 LIGHT, STRONG = "gpt-6.2-sol", "gpt-6.3-astra"
 
 
-def red(turn, signature="s" * 64):
-    """The same error at the same line; only the printed duration makes the raw output differ."""
-    return [{"check_id": "c" * 64, "output_sha256": f"{turn:064d}", "signature": signature,
+def red(turn):
+    """The same failure again; only the printed duration makes the raw output differ."""
+    return [{"check_id": "c" * 64, "output_sha256": f"{turn:064d}", "repeat_sha256": "s" * 64,
              "message": "ürün testi: exit 1 (AssertionError, test_clock)"}]
 
 
+def unittest_says(names, seconds, said="True is not false"):
+    return "".join(f"FAIL: {name} (test_clock.Clock.{name})\nTraceback (most recent call last):\n"
+                   f'  File "test_clock.py", line 1, in {name}\nAssertionError: {said}\n\n' for name in names) + (
+        f"Ran 50 tests in {seconds}s\n\nFAILED (failures={len(names)})\n")
+
+
 class SameFailure(unittest.TestCase):
-    def outcomes(self, signatures):
-        state = {"history": []}
-        return [goal.record(state, {"status": "unverified", "version": str(turn), "failures": ["ürün testi: exit 1"],
-                                    "failed_checks": red(turn, signature)}) for turn, signature in enumerate(signatures)]
+    """From what a check really prints to the engine's judgement."""
 
-    def test_the_same_error_stalls_although_the_output_differs(self):
-        self.assertEqual(self.outcomes(["a", "a", "a"]), ["running", "running", "stalled"])
+    def outcomes(self, outputs):
+        repo = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (repo / "test_clock.py").write_text("pass\n", encoding="utf-8")
+        check = {"name": "test", "argv": [sys.executable, "-c", "import sys; print(open('said.txt').read()); sys.exit(1)"]}
+        state, found = {"history": []}, []
+        for turn, said in enumerate(outputs):
+            (repo / "said.txt").write_text(said, encoding="utf-8")
+            result, evidence = observations.run_check(check, repo, "a" * 64)
+            failed = {key: evidence.get(key) for key in ("check_id", "output_sha256", "repeat_sha256")}
+            found.append(goal.record(state, {"status": "unverified", "version": str(turn), "failures": ["test: exit 1"],
+                                             "failed_checks": [{**failed, "message": "test: exit 1"}]}))
+        return found
 
-    def test_a_moving_or_unreadable_error_is_still_progress(self):
-        self.assertEqual(set(self.outcomes(["a", "a", "b", "a", "a"])), {"running"})
-        self.assertEqual(set(self.outcomes([None] * 5)), {"running"})
+    def test_the_same_failure_stalls_although_its_duration_differs(self):
+        for outputs in ([unittest_says(["test_a"], seconds) for seconds in ("8.446", "10.24", "9.981")],
+                        [f"E   AssertionError\nFAILED test_clock.py::test_a - assert 3 == 5\n==== 1 failed, 2 passed in {seconds} ====\n"
+                         for seconds in ("0.12s", "0.31s", "62.10s (0:01:02)")]):
+            with self.subTest(outputs[0]):
+                self.assertEqual(self.outcomes(outputs), ["running", "running", "stalled"])
+
+    def test_a_failure_that_shrinks_or_moves_is_progress(self):
+        many = [f"test_{number:02d}" for number in range(40)]
+        cases = {
+            "fewer tests than the diagnostic keeps": [unittest_says(many[:count], "1.0") for count in (40, 25, 13)],
+            "fewer subtests of one test": [unittest_says(["test_a"] * count, "1.0") for count in (3, 2, 1)],
+            "another value": [unittest_says(["test_a"], "1.0", f"{value} != 5") for value in (2, 3, 4)],
+            "another line": [unittest_says(["test_a"], "1.0") + f"step {step}\n" for step in (1, 2, 3)],
+            "vitest": ["".join(f" FAIL  src/a.test.ts > case {case}\nAssertionError: expected 1 to be 2\n" for case in range(count))
+                       + f" Tests  {count} failed\n" for count in (3, 2, 1)]}
+        for name, outputs in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.outcomes(outputs), ["running"] * 3)
+
+    def test_an_output_that_names_no_place_or_was_cut_proves_no_repetition(self):
+        summary = "Ran 50 tests in {}s\n"
+        for said in ("AssertionError: x\n", unittest_says(["test_a"], "1.0") + "x" * observations.DIAGNOSTIC_BYTES):
+            with self.subTest(said[:20]):
+                self.assertEqual(self.outcomes([said + summary.format(turn + 0.5) for turn in range(5)]), ["running"] * 5)
 
 
 class CorrectionDeadlock(Base):
-    def drive(self, found, is_red, reported=()):
-        """Both jobs are done and `found` is open. The repair 'one' reports more defects during its first turn."""
+    def drive(self, found, is_red, reported=(), during=lambda: None):
+        """The jobs before the final audit are done and `found` is open. A repair reports more defects during its first turn."""
         state = self.install_plan(second=True)
         self.turns, passed = [], []
+        reported = dict(reported)
 
         def attempt(root, repo, native, deadline):
             name = native["spec"]["objective"].split(" ")[0]
             if name not in ("one", "two", "three"):
-                if native["spec"]["objective"] == SECOND:
+                if native["spec"]["objective"] == MIDDLE:
                     write_json(repo, INTAKE, found)
                 return self.receipt(native)
             self.turns.append((name, native["model"]))
             self.assertLess(len(self.turns), 25, "The repairs lock each other")
-            if name == "one" and reported:
-                write_json(repo, INTAKE, [*found, *reported])
+            if name in reported:
+                write_json(repo, INTAKE, [*read_json(repo, INTAKE), *reported.pop(name)])
+            during()
             if is_red(name, native["model"], passed):
                 row = self.receipt(native, completed=False)
                 return {**row, "status": "unverified", "results": {}, "failures": ["ürün testi: exit 1"],
@@ -56,9 +97,9 @@ class CorrectionDeadlock(Base):
             passed.append(name)
             return self.receipt(native)
 
+        self.go_on = lambda state: self.run_queue(state, attempt)
         with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
-            result = self.run_queue(state, attempt)
-        return result
+            return self.go_on(state)
 
     def defect(self, key, spec):
         return {**self.finding(key), "spec": spec}
@@ -66,7 +107,7 @@ class CorrectionDeadlock(Base):
     def test_a_repair_yields_to_the_defect_it_reported_in_another_job(self):
         result = self.drive([self.defect("one", PRODUCT), self.defect("three", PRODUCT)],
                             lambda name, model, passed: name != "two" and "two" not in passed,
-                            reported=[self.defect("two", SECOND)])
+                            reported={"one": [self.defect("two", SECOND)]})
         self.assertEqual(result["status"], "ready", (result, self.turns))
         self.assertEqual(self.turns, [("one", LIGHT)] * 3 + [("two", LIGHT), ("one", LIGHT), ("three", LIGHT)])
         self.assertEqual({row["durum"] for row in read_json(self.repo, FINDINGS)}, {"kapali"})
@@ -95,8 +136,59 @@ class CorrectionDeadlock(Base):
         self.assertEqual(self.turns, [("one", LIGHT)] * 3 + [("one", STRONG)])
 
     def test_two_repairs_that_stay_red_do_not_wait_for_each_other(self):
-        self.blocked([self.defect("two", SECOND)])
+        self.blocked({"one": [self.defect("two", SECOND)]})
         self.assertEqual(self.turns, [("one", LIGHT)] * 3 + [("two", LIGHT)] * 3 + [("two", STRONG)])
+
+    def test_in_a_chain_the_repair_postponed_last_goes_on_first(self):
+        waits = {"one": "two", "two": "three"}
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name in waits and waits[name] not in passed,
+                            {"one": [self.defect("two", SECOND)], "two": [self.defect("three", MIDDLE)]})
+        self.assertEqual(result["status"], "ready", (result, self.turns))
+        self.assertEqual([name for name, _ in self.turns], ["one"] * 3 + ["two"] * 3 + ["three", "two", "one"])
+
+    def ask_owner(self, answer=None):
+        """The repair of 'two' needs the owner's choice."""
+        rows = [row for row in read_json(self.repo, QUESTIONS) if row["id"] != "Saat"]
+        repair, = [row["duzeltme"] for row in read_json(self.repo, FINDINGS) if row["id"] == "two"]
+        write_json(self.repo, QUESTIONS, [*rows, {"id": "Saat", "engelleyici": True, "hedefler": [repair], "yanit": answer,
+                                                 "secenekler": {"A": "İlk saat.", "B": "İkinci saat."}}])
+
+    def test_a_postponed_repair_rests_while_the_other_one_waits_for_the_owner(self):
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name == "one" and "two" not in passed,
+                            {"one": [self.defect("two", SECOND)]}, lambda: len(self.turns) == 2 and self.ask_owner())
+        self.assertEqual(result["status"], "owner_question", (result, self.turns))
+        self.assertEqual(self.turns, [("one", LIGHT)] * 3)
+        self.ask_owner("A")
+        with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
+            self.assertEqual(self.go_on(load(self.root, self.repo))["status"], "ready", self.turns)
+        self.assertEqual([name for name, _ in self.turns[3:]], ["two", "one"])
+
+    def test_a_postponed_repair_tries_again_after_any_other_repair_although_one_waits_for_the_owner(self):
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name == "one" and "three" not in passed,
+                            {"one": [self.defect("two", SECOND), self.defect("three", MIDDLE)]},
+                            lambda: len(self.turns) == 2 and self.ask_owner())
+        self.assertEqual(result["status"], "owner_question", (result, self.turns))
+        self.assertEqual([name for name, _ in self.turns], ["one"] * 3 + ["three", "one"])
+
+    def test_a_repair_started_by_the_former_engine_goes_on(self):
+        def stop():
+            if len(self.turns) == 2:
+                raise goal.TurnInterrupted("Bilgisayar kapandı")
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name == "one" and "two" not in passed,
+                            {"one": [self.defect("two", SECOND)]}, stop)
+        self.assertEqual(result["status"], "interrupted", result)
+        state, native = load(self.root, self.repo), goal.load(self.root, self.repo)
+        self.assertNotIn("bekletilen", state)
+        for job in state["jobs"].values():
+            job.pop("bulgu_sayisi", None)
+        for check in native["history"][0]["failed_checks"]:
+            check.pop("repeat_sha256")
+        native.update(status="paused", started_at=None)
+        goal.store(self.root, self.repo, native)
+        with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
+            self.assertEqual(self.go_on(state)["status"], "ready", self.turns)
+        # Who reported the defect was not recorded then, so the stronger model has its try first.
+        self.assertEqual(self.turns[2:], [("one", LIGHT)] * 3 + [("one", STRONG), ("two", LIGHT), ("one", STRONG)])
 
 
 # The fixture's own tests run in test_project.
