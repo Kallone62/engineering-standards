@@ -41,8 +41,10 @@ IDENTITY = {"GIT_AUTHOR_NAME": "Project Engine", "GIT_AUTHOR_EMAIL": "project-en
             "GIT_COMMITTER_NAME": "Project Engine", "GIT_COMMITTER_EMAIL": "project-engine@localhost"}
 
 
-def kept_private(root, repo, state):
-    """Say why this project stays off the free lanes; empty means they may draft."""
+def kept_private(root, repo, state, *, files=None, sent=""):
+    """Say why this project stays off the free lanes; empty means they may draft.
+
+    files: the decisions where the project has no record of them yet. sent: more of what would go out."""
     if state.get("workers") is not None:
         return "" if state["workers"] else "--no-workers seçili"
     path = root / CUSTOMERS
@@ -51,8 +53,10 @@ def kept_private(root, repo, state):
     names = [line.strip().casefold() for line in path.read_text(encoding="utf-8-sig").splitlines()
              if line.strip() and not line.lstrip().startswith("#")]
     remotes = subprocess.run(["git", "-C", str(repo), "remote", "-v"], capture_output=True, check=False).stdout
-    text = [str(repo).encode(), remotes]
-    for row in decision_rows(repo, verify=False):
+    text = [str(repo).encode(), remotes, sent.encode("utf-8", "replace")]
+    for path in files or ():
+        text += [str(path).encode("utf-8", "replace"), Path(path).read_bytes()]
+    for row in decision_rows(repo, verify=False) if files is None else ():
         text += [row["path"].encode(), (row.get("source") or "").encode(), path_in(repo, row["path"]).read_bytes()]
     text = b"\n".join(text).decode("utf-8", "replace").casefold()
     return "müşteri projesi" if any(name in text for name in names) else ""

@@ -23,7 +23,7 @@ def angles_section(quote, file, **lines):
 
 def angle_reader(**refused):
     """The independent reader without a model: accepts every angle but the named ones, given as verdict and reason."""
-    def answer(repo, prompt, schema):
+    def answer(repo, prompt, schema, **options):
         names = schema["properties"]["hukumler"]["items"]["properties"]["aci"]["enum"]
         return {"hukumler": [dict(zip(("aci", "hukum", "gerekce"), (name, *refused.get(name, ("uygun", ""))))) for name in names]}
     return patch.object(project_angle_review, "ask", side_effect=answer)
