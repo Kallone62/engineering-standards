@@ -17,6 +17,9 @@ AGENTS = {"fable": ("claude", "fable"), "opus": ("claude", "opus"), "astra": ("c
           "sol": ("codex", "gpt-6.2-sol"), "sonnet": ("claude", "sonnet")}
 # When one subscription is full, the job goes to its equal in the other tool.
 EQUALS = {"opus": "astra", "fable": "astra", "astra": "opus", "sol": "sonnet", "sonnet": "sol"}
+# A check this long red says nothing for certain, so it only brings another mind to the job and never stops it. In the 75 goals on
+# record on 2026-12-27 a check stayed red for more than one turn only in the two jobs that were really stuck.
+RED_TURNS = 2 * goal.STALL_LIMIT
 LONGEST_WAIT = 12 * 3600  # Longer than a night: a weekly window is the user's to plan around.
 # With --harness the whole project stays on one tool: its strong and its light model.
 SINGLE = {"codex": ("astra", "sol"), "claude": ("opus", "sonnet")}
@@ -124,13 +127,37 @@ def own_record(repo, state, key):
     return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
 
 
+def red_checks(history, turns=RED_TURNS):
+    """What the checks said last that failed in every one of the last turns, whatever else they printed."""
+    failed = [{check["check_id"]: check["message"] for check in row.get("failed_checks", [])} for row in history[-turns:]]
+    return [said for name, said in failed[-1].items() if all(name in row for row in failed)] if len(failed) == turns else []
+
+
+def is_light(native):
+    return (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
+
+
+def can_rise(state, native, others):
+    return (bool(others) or is_light(native) and native["goal_id"] not in state.get("raised", [])
+            or state.get("replanned_at", -1) < len(state["done"]))
+
+
+def long_red(state, native, others=()):
+    """Why a job that is not known to be stuck goes up all the same; empty while it gets on or nobody is left to ask."""
+    said = red_checks(native["history"][native.get("yukseltildi", 0):])
+    if not said or not can_rise(state, native, others):
+        return ""
+    return f"Aynı kontrol {RED_TURNS} turdur kırmızı, çıktısı her turda değişse de: {', '.join(said)}."
+
+
 def escalate(root, repo, state, key, native, harness, store, others=()):
     """Stronger model first, then one new plan. Return False when only the owner is left.
 
     others: open repairs of other jobs that a stuck repair may be waiting for."""
-    if native["status"] != "stalled" or key == SETUP:
+    reason = native.get("reason", "") if native["status"] == "stalled" else long_red(state, native, others) if native["status"] == "paused" else ""
+    if key == SETUP or native["status"] != "stalled" and not reason:
         return False
-    light = (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
+    light = is_light(native)
     replannable = state.get("replanned_at", -1) < len(state["done"])
     # A stronger model cannot settle whether the job itself was described wrongly.
     disputed = replannable and "İtiraz:" in own_record(repo, state, key)
@@ -138,8 +165,7 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
     reported = others and any(item in others for item in state["findings"][state["jobs"][key].get("bulgu_sayisi", len(state["findings"])):])
     if light and not disputed and not reported and native["goal_id"] not in state.get("raised", []):
         state.setdefault("raised", []).append(native["goal_id"])
-        reason = native.get("reason", "")
-        native.update(status="paused", reason="")
+        native.update(status="paused", reason="", yukseltildi=len(native["history"]))
         goal.store(root, repo, native)
         store(root, repo, state)
         print("Güçlü modele geçiliyor:", key, flush=True)
@@ -149,7 +175,7 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
         held = state.setdefault("bekletilen", {})
         held.pop(native["goal_id"], None)  # The order tells which repair was postponed last.
         held[native["goal_id"]] = len(state["done"])
-        native.update(status="paused", reason="")
+        native.update(status="paused", reason="", yukseltildi=len(native["history"]))
         goal.store(root, repo, native)
         store(root, repo, state)
         print("Önce başka işin düzeltmesi yapılıyor:", ", ".join(item["id"] for item in others), flush=True)
@@ -157,7 +183,6 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
     # Another plan is worth its cost only if some job was finished since the last one.
     if not replannable:
         return False
-    reason = native.get("reason", "")
     native["status"] = "abandoned"
     goal.store(root, repo, native)
     state["replanned_at"] = len(state["done"])

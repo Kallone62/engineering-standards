@@ -23,6 +23,11 @@ def red(turn):
              "message": "ürün testi: exit 1 (AssertionError, test_clock)"}]
 
 
+def noisy(turn, name="c"):
+    """A check that prints something else each time, such as a clock or a temporary name."""
+    return [{"check_id": name * 64, "output_sha256": f"{turn:064d}", "repeat_sha256": None, "message": f"ürün testi {name}: exit 1"}]
+
+
 def unittest_says(names, seconds, said="True is not false"):
     return "".join(f"FAIL: {name} (test_clock.Clock.{name})\nTraceback (most recent call last):\n"
                    f'  File "test_clock.py", line 1, in {name}\nAssertionError: {said}\n\n' for name in names) + (
@@ -73,7 +78,7 @@ class SameFailure(unittest.TestCase):
 
 
 class CorrectionDeadlock(Base):
-    def drive(self, found, is_red, reported=(), during=lambda: None):
+    def drive(self, found, is_red, reported=(), during=lambda: None, failing=red):
         """The jobs before the final audit are done and `found` is open. A repair reports more defects during its first turn."""
         state = self.install_plan(second=True)
         self.turns, passed = [], []
@@ -93,7 +98,7 @@ class CorrectionDeadlock(Base):
             if is_red(name, native["model"], passed):
                 row = self.receipt(native, completed=False)
                 return {**row, "status": "unverified", "results": {}, "failures": ["ürün testi: exit 1"],
-                        "failed_checks": red(len(self.turns))}
+                        "failed_checks": failing(len(self.turns))}
             passed.append(name)
             return self.receipt(native)
 
@@ -123,6 +128,49 @@ class CorrectionDeadlock(Base):
                             lambda name, model, passed: name == "one" and "two" not in passed)
         self.assertEqual(result["status"], "ready", (result, self.turns))
         self.assertEqual([name for name, _ in self.turns], ["one"] * 4 + ["two", "one"])
+
+    def test_a_check_red_for_long_goes_to_the_stronger_model_although_it_says_something_else_each_time(self):
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: model == LIGHT, failing=noisy)
+        self.assertEqual(result["status"], "ready", (result, self.turns))
+        self.assertEqual(self.turns, [("one", LIGHT)] * project_escalation.RED_TURNS + [("one", STRONG)])
+
+    def test_then_the_orchestrator_decides_with_the_obstacle_before_it(self):
+        with patch.object(project_escalation, "replan", side_effect=ValueError("yeniden plan")) as plan:
+            result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: True, failing=noisy)
+        self.assertEqual((result["status"], result["reason"]), ("blocked", "yeniden plan"), self.turns)
+        self.assertEqual(self.turns, [("one", LIGHT)] * project_escalation.RED_TURNS + [("one", STRONG)] * project_escalation.RED_TURNS)
+        self.assertRegex(plan.call_args.args[5], "Engel: .*ürün testi c: exit 1")
+        self.assertNotIn(FINAL, load(self.root, self.repo)["done"])
+
+    def test_a_job_that_gets_on_is_left_alone_and_a_long_one_is_never_stopped(self):
+        few = project_escalation.RED_TURNS - 1
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: len(self.turns) <= few, failing=noisy)
+        self.assertEqual((result["status"], self.turns), ("ready", [("one", LIGHT)] * (few + 1)))
+        self.setUp()  # Each turn mends one check and finds the next.
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: len(self.turns) <= 15,
+                            failing=lambda turn: noisy(turn, "abcdef"[turn // 3]))
+        self.assertEqual((result["status"], self.turns), ("ready", [("one", LIGHT)] * 16))
+        self.setUp()  # Nobody is left to ask: it goes on, and the owner is not told to stop.
+        with patch.object(project_escalation, "can_rise", side_effect=lambda state, native, others: native["goal_id"] not in state.get("raised", [])):
+            result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: len(self.turns) <= 20, failing=noisy)
+        self.assertEqual((result["status"], len(self.turns)), ("ready", 21))
+
+    def test_the_pause_the_user_asked_for_comes_before_the_stronger_model(self):
+        def pause():
+            if len(self.turns) == project_escalation.RED_TURNS:
+                native = goal.load(self.root, self.repo)
+                project_runtime.life.save(goal.pause_path(self.root, self.repo), {"goal_id": native["goal_id"]})
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: model == LIGHT, during=pause, failing=noisy)
+        self.assertEqual((result["status"], self.turns), ("paused", [("one", LIGHT)] * project_escalation.RED_TURNS))
+        with patch.object(project_runtime, "approve_product"), patch.object(goal.time, "sleep"):
+            self.assertEqual(self.go_on(load(self.root, self.repo))["status"], "ready")
+        self.assertEqual(self.turns[project_escalation.RED_TURNS:], [("one", STRONG)])
+
+    def test_a_long_red_repair_lets_the_repair_it_waits_for_go_first(self):
+        result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: name == "one" and "two" not in passed,
+                            {"one": [self.defect("two", SECOND)]}, failing=noisy)
+        self.assertEqual(result["status"], "ready", (result, self.turns))
+        self.assertEqual([name for name, _ in self.turns], ["one"] * project_escalation.RED_TURNS + ["two", "one"])
 
     def blocked(self, reported):
         with patch.object(project_escalation, "replan", side_effect=ValueError("yeniden plan")):

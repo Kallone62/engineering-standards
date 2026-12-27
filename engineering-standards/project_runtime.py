@@ -27,7 +27,7 @@ from project_research import NO_RESEARCH, due, gather, installed, researcher
 from project_workers import draft
 from project_versions import PAGE, present, waiting
 from project_words_review import words_reached
-from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
+from project_escalation import (SETUP, escalate, follow_wake, long_red, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
 
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
@@ -437,7 +437,7 @@ def stop_for_project_wait(root, repo, state, key, current):
         return False
     rows, _, opened = sync_plan(root, repo, state, history=current["history"])
     blocked = blocked_targets(rows, opened)
-    return key in blocked or waiting_for_repairs(state, key, rows, blocked)
+    return key in blocked or waiting_for_repairs(state, key, rows, blocked) or bool(long_red(state, current, other_repairs(state, key, rows)))
 
 
 def drive_queue(root, repo, state, harness, deadline, confirm_idle):
@@ -605,7 +605,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                     park_goal(root, repo, job, native)
                     continue
         others = other_repairs(state, key, rows) if key != SETUP else ()
-        if escalate(root, repo, state, key, native, harness, store, others):
+        paused = requested_pause and native["status"] == "paused"
+        if not paused and escalate(root, repo, state, key, native, harness, store, others):
             continue
         return stop_status(root, repo, state, deadline, native["status"], job["reason"])
 

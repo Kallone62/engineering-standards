@@ -113,7 +113,7 @@ class Disputes(unittest.TestCase):
 
     def test_a_disputed_job_goes_to_the_orchestrator_before_a_stronger_model(self):
         for record, expected in (("İtiraz: ölçüt kararla çelişiyor.", "abandoned"), ("Yaptım.", "paused")):
-            native = {"status": "stalled", "harness": "claude", "model": "sonnet", "goal_id": "g", "reason": "engel"}
+            native = {"status": "stalled", "harness": "claude", "model": "sonnet", "goal_id": "g", "reason": "engel", "history": []}
             state = {"done": {"x": 1}, "paths": {}}
             with patch.object(project_escalation, "own_record", return_value=record), \
                     patch.object(project_escalation, "record_path", return_value="kayit.md"), \
