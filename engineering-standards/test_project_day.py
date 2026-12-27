@@ -293,6 +293,17 @@ class LivedDay(test_project.ProjectRun):
                 self.assertRegex(said, "devredilebilecek durak yok.*sonraki planlama turu")
                 self.assertNotIn("bakislar", self.state())
 
+    def test_a_plan_that_cannot_be_read_now_does_not_lose_the_owners_word(self):
+        self.started()
+        record = read_json(self.repo, QUEUE)
+        for broken in ({**record, "sira": []}, {**record, "sira": [{"id": 1}]}, {**record, "sira": 3}, []):
+            with self.subTest(broken=str(broken)[-30:]):
+                write_json(self.repo, QUEUE, broken)
+                project_runtime.store(self.root, self.repo, {**self.state(), "gun_devri": False})
+                code, said = self.command("delegate")
+                self.assertEqual((code, self.state()["gun_devri"]), (0, True), said)
+                self.assertIn("okunamadı", said)
+
     def test_a_plan_without_a_labelled_look_says_what_is_missing(self):
         self.started(second="")
         self.assertRegex(self.command("delegate")[1], "devredilebilecek durak yok.*bakis: gun")

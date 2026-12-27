@@ -205,8 +205,12 @@ def execute(root, repo, args, started):
             state["gun_devri"] = not args.stop
             # Said once more, the days that could not be lived are tried again.
             state["yasanan"] = {key: row for key, row in state.get("yasanan", {}).items() if "olmadi" not in row}
-            missing = "" if args.stop else hand_over(repo, state)
             store(root, repo, state)
+            try:  # What the plan can say now is only told; the owner's word stands without it.
+                missing = "" if args.stop else hand_over(repo, state)
+                store(root, repo, state)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                missing = f"Devir kaydedildi, ama plan şu an okunamadı; hangi durağın devredilebileceği söylenemiyor: {exc}"
         print("Devir geri alındı; motor her durakta kullanıcıya sorar." if args.stop else
               "Bu projede günü motorun görevlisi yaşar ve bulgu yazar. İlk bakış, yön ve beğeni soruları yine kullanıcıya sorulur. "
               "project.py run --minutes <N> ile sürdür." + (f"\n{missing}" if missing else ""))
