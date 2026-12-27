@@ -52,6 +52,7 @@ def main(engine):
                 print("Goal abandoned without reverting project files")
                 return
             if args.action == "start":
+                engine.require_trusts(repo, [args.harness])  # Before anything is stored, so the same command starts it later.
                 definition = engine.read_definition(args.goal_file, repo)
                 state = engine.create(root, repo, definition, args.minutes, args.harness,
                                       engine.native_path(args.harness, args.executable))

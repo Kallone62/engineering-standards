@@ -410,6 +410,7 @@ python "$engine/project.py" loop --close
 - Üründe koşan kontrolün düzeltme dışındaki dosyalara yazdıkları (veritabanı, çıktı dosyası) motorun işi değildir; izlenmez ve geri alınmaz.
 - Kopya, motorun durum klasörünün altındadır; o klasördeki kayıtlar ürünün yolunu içerir. İşçi kendi klasörünün üstüne çıkıp onları okursa yolu öğrenir.
 - Git'e girmeyen `.claude/settings.local.json` kopyada yoktur. İşçinin yazma ve komut izinleri kullanıcı düzeyinde ya da git'teki `.claude/settings.json` içinde olmalıdır.
+- Claude Code ve Codex güveni klasöre bağlar; ürüne verilen güven kopyada geçmez. Kopyaya güven gerekiyorsa (`run` ile aynı koşullar) döngü hiçbir oturum açmadan durur ve kopyanın yolunu söyler. Kullanıcı güveni orada bir kez verir; sonraki kopyalar aynı yere kurulur.
 - Harf büyüklüğüne bakmayan dosya sisteminde (Windows) yalnız adının harfi değişen dosyanın yeni adı aktarılmaz; içerik değişikliği aktarılır.
 - `goal.py pause` ürün klasöründen verilince kopyada çalışan işçiyi duraklatmaz; döngü süresi bitince ya da komut kesilince durur.
 - Paketleri kurulu olmayan kopyada ürünü açamayan işçi, ekran işi olan üründe görüntü alamaz ve düzeltmesi kabul edilmez.

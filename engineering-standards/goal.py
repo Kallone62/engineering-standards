@@ -24,7 +24,7 @@ from hook_runtime import render_context, verify_runtime_module
 for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard", "friction"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 import friction, goal_roles, goal_worker, session_watch
-from clean_session import session_options
+from clean_session import require_trusts, session_options
 from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
 from review_findings import evaluate_receipt, obstacle_key, open_findings, persistent, turn_history
 
@@ -522,6 +522,7 @@ def resume_goal(root, repo, args):
     state = load(root, repo)
     if state["status"] in TERMINAL:
         raise ValueError("Goal already closed")
+    require_trusts(repo, [args.harness or state["harness"]])
     recover(state, args.confirm_idle)
     if args.minutes < 0:
         raise ValueError("Additional budget cannot be negative")
