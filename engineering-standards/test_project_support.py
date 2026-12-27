@@ -3,6 +3,7 @@ import json
 import os
 from unittest.mock import patch
 
+import clean_session
 import goal
 import owner_words
 from project_inputs import begin_understanding, close_understanding, write_json
@@ -28,6 +29,13 @@ def angle_reader(**refused):
     return patch.object(project_angle_review, "ask", side_effect=answer)
 
 
+def own_codex(folder):
+    """The user's own Codex says nothing about the tests; here it may write wherever it works."""
+    folder.mkdir(exist_ok=True)
+    (folder / "config.toml").write_text('sandbox_mode = "workspace-write"\n', encoding="utf-8")
+    return patch.object(clean_session, "codex_home", return_value=folder)
+
+
 class ProjectTestSupport:
     def isolate_harness_fixture(self):
         self.enterContext(patch("assurance.synchronize", return_value={"status": "synced"}))
@@ -42,6 +50,7 @@ class ProjectTestSupport:
         # The reader of a finished plan, without a model: every word reached a job.
         self.words = self.enterContext(patch("project_words_review.ask", return_value={"sozler": [
             {"soz": "Özet göstersin.", "belge": "x.md", "dayanak": "Özet.", "tasiyan": "proje/PLAN.md"}]}))
+        self.codex_config = self.enterContext(own_codex(self.root / ".codex"))() / "config.toml"
         self.reviewer = self.root / "reviewer.py"
         self.reviewer.write_text("# Independent reviewer fixture, not executed.\n", encoding="utf-8")
         self.native_executable = self.root / ("codex.exe" if os.name == "nt" else "codex")

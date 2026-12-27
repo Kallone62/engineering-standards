@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tomllib
 
 import hook_config
 
@@ -52,6 +53,10 @@ def claude_home():
     return hook_config.global_dirs(Path.home().resolve())["claude"]
 
 
+def codex_home():
+    return hook_config.global_dirs(Path.home().resolve())["codex"]
+
+
 def connectors():
     """MCP servers the user has connected to Claude at user level, by name."""
     return read_object(claude_home().with_name(".claude.json")).get("mcpServers", {})
@@ -89,6 +94,36 @@ def require_trust(repo):
                          "(.claude/settings.json) yok sayılır ve oturumlar kimsenin veremeyeceği onayı bekler. Güveni yalnız sen "
                          "verebilirsin: bu klasörde bir kez `claude` yazıp aç, güven sorusunu kabul et ve çık; sonra aynı komutu "
                          "yeniden çalıştır.")
+
+
+def require_codex_trust(repo):
+    """In a folder without its owner's trust Codex opens read-only, and nobody can approve a single write in our sessions.
+
+    Only reads the user's record, by the names Codex itself looks up: the folder, then its main checkout; a folder above
+    counts for nothing. Whoever set the sandbox for every folder needs no trust, unless they refused this one."""
+    def place(path):  # Codex folds the case on Windows and nothing else.
+        return str(path).lower() if os.name == "nt" else str(path)
+    config, main = codex_home() / "config.toml", main_checkout(repo)
+    try:
+        record = tomllib.loads(config.read_text(encoding="utf-8-sig")) if config.is_file() else {}
+        known = {place(name): row["trust_level"] for name, row in record.get("projects", {}).items() if "trust_level" in row}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return  # A record nobody can read says nothing about trust.
+    level = next((known[name] for name in map(place, (repo, main)) if name in known), None)
+    if level == "trusted" or level is None and (record.get("sandbox_mode") or record.get("default_permissions")):
+        return
+    name = json.dumps(str(main), ensure_ascii=False)
+    how = (f"{config} dosyasında bu klasör için yazan trust_level değerini \"trusted\" yap" if level else
+           "bu klasörde bir kez `codex` yazıp aç, güven sorusunu kabul et ve çık (`codex` komutu yoksa "
+           f"{config} dosyasının sonuna şu iki satırı ekle: [projects.{name}] ve altına trust_level = \"trusted\")")
+    raise ValueError(f"Codex'te {main.as_posix()} klasörüne güven verilmemiş. Bu yüzden Codex oturumu orada hiçbir dosyaya yazamaz ve "
+                     f"kimsenin veremeyeceği onayı bekler. Güveni yalnız sen verebilirsin: {how}; sonra aynı komutu yeniden çalıştır.")
+
+
+def require_trusts(repo, harnesses):
+    for harness, check in (("claude", require_trust), ("codex", require_codex_trust)):
+        if harness in harnesses:
+            check(repo)
 
 
 def skills():

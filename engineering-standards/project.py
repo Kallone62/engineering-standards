@@ -270,8 +270,7 @@ def execute(root, repo, args, started):
     if args.at:
         waiting = load(root, repo)
         single = args.harness or (None if args.orchestrator or waiting.get("orchestrator") else waiting["harness"])
-        if single in (None, "claude"):  # An orchestrator always works with Claude too.
-            clean_session.require_trust(repo)
+        clean_session.require_trusts(repo, [single] if single else ["claude", "codex"])  # An orchestrator works with both.
         if args.action == "init" and not waiting["plan"] and not waiting["setup"]:  # Nobody can answer at the start time.
             if args.research is not None:
                 with engine_lock(root, repo):
