@@ -38,6 +38,7 @@ class EvaluationTests(fixture.LifecycleFixture):
             blocker, = state["failed_checks"]
             self.assertEqual(blocker["check_id"], state["check_diagnostics"][-1]["check_id"])
             self.assertRegex(blocker["output_sha256"], r"^[0-9a-f]{64}$")
+            self.assertIn("repeat_sha256", blocker)
             self.assertIn("fixture: exit 1", blocker["message"])
             self.assertIn("AssertionError", blocker["message"])
             self.assertNotIn("PRIVATE_SENTINEL", blocker["message"])

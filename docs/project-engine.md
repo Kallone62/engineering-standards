@@ -25,7 +25,7 @@ python "$engine/project.py" init --decisions ./kararlar --minutes 120
 
 Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz açılmamışsa motor ikinci turu başlatmadan durur. Codex’te `/hooks` ile güncel tanımları inceleyip güveni yenile. `install.py update` hook tanımını değiştirdiğinde ilgili harness’ı bildirir. [Codex hook güveni](https://learn.chatgpt.com/docs/hooks)
 
-Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için kullanıcının müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür. Ürün işi kullanıcısına gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
+Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için kullanıcının müdahalesi gerektiğini gösterir. unittest veya pytest çıktısında yalnız özet satırındaki test süresi değişiyorsa motor art arda üçüncü turda durur. Çıktının başka bir yeri değişirse motor çalışmayı sürdürür. Bilinen sınır: çıktısı her turda başka bir nedenle değişen (geçici ad, saat, başka araçların süreleri), hatanın yerini test adı ya da proje dosyası satırıyla göstermeyen veya 64 KB'ı aşan kontrollerde bu tür takılma görülmez. Ürün işi kullanıcısına gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
 
 Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi aynı yükseltme sırasına girer. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
 
@@ -143,6 +143,8 @@ Takılan (`stalled`) iş şu sırayla yükselir:
 1. Kolay veya orta işi güçlü model sürdürür.
 2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
 3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni kullanıcıya bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
+
+Takılan iş bir düzeltmeyse ve başka bir işin kendisi bekletilmeyen ve buna bağlı olmayan düzeltmesi açıksa, 2. adımdan önce o yapılır, sonra takılan düzeltme sürer. Takılan düzeltme o kusuru kendisi bildirdiyse 1. adım da atlanır. Beklenen düzeltme, başlamış olsun olmasın, kullanıcının yanıtını bekliyorsa ve bu arada başka bir iş bitmediyse takılan düzeltme yeniden denenmeden bekler. Kontrol kırmızı kaldıkça hiçbir düzeltme kapanmaz.
 
 ### Herkes yalnız kendi işine gerekeni bilir
 

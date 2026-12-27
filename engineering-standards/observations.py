@@ -133,6 +133,17 @@ def failure_signature(identity, diagnostic):
     return digest(canonical([identity, fields]))
 
 
+# The closing lines of unittest and pytest; nothing else in an output may differ between two equal failures.
+TEST_DURATION = re.compile(rb"^(Ran \d+ tests? in |[= ]*\d+ (?:failed|error)[^\r\n]* in )\d+\.\d+s(?: \([\d:]+\))?", re.M)
+
+
+def repeat_digest(diagnostic, raw, truncated):
+    """Equal for two failures that differ only in how long the tests took; None when the output cannot prove that."""
+    if truncated or not (diagnostic["tests"] or diagnostic["frames"]):
+        return None
+    return hashlib.sha256(TEST_DURATION.sub(rb"\1", raw)).hexdigest()
+
+
 def tool_failure_projection(response, payload, repo=None):
     parts = []
     for value in (response, payload.get("error")):
@@ -183,6 +194,7 @@ def run_check(check, repo, approved, timeout=None):
                 "diagnostic": diagnostic}
     if status != "passed":
         evidence["output_sha256"] = checksum.hexdigest()
+        evidence["repeat_sha256"] = repeat_digest(diagnostic, raw, evidence["output_truncated"])
         evidence["signature"] = (failure_signature(identity, diagnostic) or
                                  (digest(canonical([identity, status])) if status in ("timeout", "launch_error") else None))
     return result, evidence

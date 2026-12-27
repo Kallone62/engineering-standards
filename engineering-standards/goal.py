@@ -301,6 +301,14 @@ def review_obstacle(row, history):
     return [("scope", "spec", description)] if description else None
 
 
+def same_failure(history):
+    """The last turns failed with the same output; only the duration of the tests may differ."""
+    last = [[(check["check_id"], check.get("repeat_sha256")) for check in row.get("failed_checks", [])]
+            for row in history[-STALL_LIMIT:]]
+    return (len(last) == STALL_LIMIT and bool(last[0]) and all(digest for _, digest in last[0])
+            and all(checks == last[0] for checks in last))
+
+
 def record(state, row):
     row["signature"] = signature(row)
     history = state["history"]
@@ -311,6 +319,8 @@ def record(state, row):
         previous = history[-2] if len(history) > 1 else {}
         if (previous.get("status") == "unverified"
                 and previous.get("failed_checks") == row["failed_checks"]):
+            return "stalled"
+        if same_failure(history):
             return "stalled"
     if row["status"] == "unverified" and row.get("review_feedback"):
         previous = history[-2] if len(history) > 1 else {}

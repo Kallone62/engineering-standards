@@ -130,15 +130,19 @@ def own_record(repo, state, key):
     return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
 
 
-def escalate(root, repo, state, key, native, harness, store):
-    """Stronger model first, then one new plan. Return False when only the owner is left."""
+def escalate(root, repo, state, key, native, harness, store, others=()):
+    """Stronger model first, then one new plan. Return False when only the owner is left.
+
+    others: open repairs of other jobs that a stuck repair may be waiting for."""
     if native["status"] != "stalled" or key == SETUP:
         return False
     light = (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
     replannable = state.get("replanned_at", -1) < len(state["done"])
     # A stronger model cannot settle whether the job itself was described wrongly.
     disputed = replannable and "İtiraz:" in own_record(repo, state, key)
-    if light and not disputed and native["goal_id"] not in state.get("raised", []):
+    # A stronger model meets the same wall when this repair itself reported the defect in another job's files.
+    reported = others and any(item in others for item in state["findings"][state["jobs"][key].get("bulgu_sayisi", len(state["findings"])):])
+    if light and not disputed and not reported and native["goal_id"] not in state.get("raised", []):
         state.setdefault("raised", []).append(native["goal_id"])
         reason = native.get("reason", "")
         native.update(status="paused", reason="")
@@ -146,6 +150,15 @@ def escalate(root, repo, state, key, native, harness, store):
         store(root, repo, state)
         print("Güçlü modele geçiliyor:", key, flush=True)
         friction.note(root, repo, key, "guclu-model", reason)
+        return True
+    if others:
+        held = state.setdefault("bekletilen", {})
+        held.pop(native["goal_id"], None)  # The order tells which repair was postponed last.
+        held[native["goal_id"]] = len(state["done"])
+        native.update(status="paused", reason="")
+        goal.store(root, repo, native)
+        store(root, repo, state)
+        print("Önce başka işin düzeltmesi yapılıyor:", ", ".join(item["id"] for item in others), flush=True)
         return True
     # Another plan is worth its cost only if some job was finished since the last one.
     if not replannable:
