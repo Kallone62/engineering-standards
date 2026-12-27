@@ -17,7 +17,8 @@ AGENTS = {"fable": ("claude", "fable"), "opus": ("claude", "opus"), "astra": ("c
           "sol": ("codex", "gpt-6.2-sol"), "sonnet": ("claude", "sonnet")}
 # When one subscription is full, the job goes to its equal in the other tool.
 EQUALS = {"opus": "astra", "fable": "astra", "astra": "opus", "sol": "sonnet", "sonnet": "sol"}
-# A check this long red says nothing for certain, so it only brings another mind to the job and never stops it. In the 75 goals on
+# A check this long red says nothing for certain, so it only brings a stronger model to the job, or lets the
+# repair of another job go first, and never stops it. In the 75 goals on
 # record on 2026-12-27 a check stayed red for more than one turn only in the two jobs that were really stuck.
 RED_TURNS = 2 * goal.STALL_LIMIT
 LONGEST_WAIT = 12 * 3600  # Longer than a night: a weekly window is the user's to plan around.
@@ -138,8 +139,7 @@ def is_light(native):
 
 
 def can_rise(state, native, others):
-    return (bool(others) or is_light(native) and native["goal_id"] not in state.get("raised", [])
-            or state.get("replanned_at", -1) < len(state["done"]))
+    return bool(others) or is_light(native) and native["goal_id"] not in state.get("raised", [])
 
 
 def long_red(state, native, others=()):
@@ -153,12 +153,15 @@ def long_red(state, native, others=()):
 def escalate(root, repo, state, key, native, harness, store, others=()):
     """Stronger model first, then one new plan. Return False when only the owner is left.
 
-    others: open repairs of other jobs that a stuck repair may be waiting for."""
+    others: open repairs of other jobs that a stuck repair may be waiting for; for one that is only long red, none that waits
+    for the owner."""
     reason = native.get("reason", "") if native["status"] == "stalled" else long_red(state, native, others) if native["status"] == "paused" else ""
-    if key == SETUP or native["status"] != "stalled" and not reason:
+    stuck = native["status"] == "stalled"
+    if key == SETUP or not stuck and not reason:
         return False
     light = is_light(native)
-    replannable = state.get("replanned_at", -1) < len(state["done"])
+    # A long red check alone never takes a job away: fewer failures each turn can look just like the same ones.
+    replannable = stuck and state.get("replanned_at", -1) < len(state["done"])
     # A stronger model cannot settle whether the job itself was described wrongly.
     disputed = replannable and "İtiraz:" in own_record(repo, state, key)
     # A stronger model meets the same wall when this repair itself reported the defect in another job's files.
@@ -174,7 +177,7 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
     if others:
         held = state.setdefault("bekletilen", {})
         held.pop(native["goal_id"], None)  # The order tells which repair was postponed last.
-        held[native["goal_id"]] = len(state["done"])
+        held[native["goal_id"]] = len(state["done"]) if stuck else -1  # One that may be getting on never rests until the owner answers.
         native.update(status="paused", reason="", yukseltildi=len(native["history"]))
         goal.store(root, repo, native)
         store(root, repo, state)

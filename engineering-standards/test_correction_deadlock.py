@@ -134,13 +134,17 @@ class CorrectionDeadlock(Base):
         self.assertEqual(result["status"], "ready", (result, self.turns))
         self.assertEqual(self.turns, [("one", LIGHT)] * project_escalation.RED_TURNS + [("one", STRONG)])
 
-    def test_then_the_orchestrator_decides_with_the_obstacle_before_it(self):
-        with patch.object(project_escalation, "replan", side_effect=ValueError("yeniden plan")) as plan:
-            result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: True, failing=noisy)
-        self.assertEqual((result["status"], result["reason"]), ("blocked", "yeniden plan"), self.turns)
-        self.assertEqual(self.turns, [("one", LIGHT)] * project_escalation.RED_TURNS + [("one", STRONG)] * project_escalation.RED_TURNS)
-        self.assertRegex(plan.call_args.args[5], "Engel: .*ürün testi c: exit 1")
-        self.assertNotIn(FINAL, load(self.root, self.repo)["done"])
+    def test_a_long_red_job_is_never_taken_from_the_stronger_model_for_a_new_plan(self):
+        """40, 25 and 13 failed tests give the same message: it names twelve of them. So a message that stays the same is no proof."""
+        says = [observations.diagnostic_projection(unittest_says([f"test_{number:02d}" for number in range(count)], "1.0")) for count in (40, 25, 13)]
+        self.assertEqual([said["tests"] for said in says], [says[0]["tests"]] * 3)
+        with patch.object(project_escalation, "replan", side_effect=AssertionError("abandoned")):
+            for disputed in ("", "İtiraz: ölçüt yanlış."):
+                self.setUp()
+                with patch.object(project_escalation, "own_record", return_value=disputed):
+                    result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: len(self.turns) <= 20, failing=noisy)
+                self.assertEqual(result["status"], "ready", (result, self.turns))
+                self.assertEqual(self.turns, [("one", LIGHT)] * project_escalation.RED_TURNS + [("one", STRONG)] * (21 - project_escalation.RED_TURNS))
 
     def test_a_job_that_gets_on_is_left_alone_and_a_long_one_is_never_stopped(self):
         few = project_escalation.RED_TURNS - 1
@@ -150,10 +154,6 @@ class CorrectionDeadlock(Base):
         result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: len(self.turns) <= 15,
                             failing=lambda turn: noisy(turn, "abcdef"[turn // 3]))
         self.assertEqual((result["status"], self.turns), ("ready", [("one", LIGHT)] * 16))
-        self.setUp()  # Nobody is left to ask: it goes on, and the owner is not told to stop.
-        with patch.object(project_escalation, "can_rise", side_effect=lambda state, native, others: native["goal_id"] not in state.get("raised", [])):
-            result = self.drive([self.defect("one", PRODUCT)], lambda name, model, passed: len(self.turns) <= 20, failing=noisy)
-        self.assertEqual((result["status"], len(self.turns)), ("ready", 21))
 
     def test_the_pause_the_user_asked_for_comes_before_the_stronger_model(self):
         def pause():
@@ -171,6 +171,19 @@ class CorrectionDeadlock(Base):
                             {"one": [self.defect("two", SECOND)]}, failing=noisy)
         self.assertEqual(result["status"], "ready", (result, self.turns))
         self.assertEqual([name for name, _ in self.turns], ["one"] * project_escalation.RED_TURNS + ["two", "one"])
+
+    def test_a_long_red_repair_does_not_wait_for_one_that_waits_for_the_owner(self):
+        for asked_at in (2, project_escalation.RED_TURNS + 1):  # Before it is postponed, and in the other one's own turn.
+            with self.subTest(asked_at=asked_at):
+                self.setUp()
+                red_for = lambda name, model, passed: name == "one" and self.names().count("one") <= 14 or name == "two" and len(self.turns) == asked_at
+                result = self.drive([self.defect("one", PRODUCT)], red_for, {"one": [self.defect("two", SECOND)]},
+                                    lambda: len(self.turns) == asked_at and self.ask_owner(), failing=noisy)
+                self.assertEqual(result["status"], "owner_question", (result, self.turns))
+                self.assertEqual(self.names().count("one"), 15)  # It was finished; only then is the owner waited for.
+
+    def names(self):
+        return [name for name, _ in self.turns]
 
     def blocked(self, reported):
         with patch.object(project_escalation, "replan", side_effect=ValueError("yeniden plan")):

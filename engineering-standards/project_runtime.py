@@ -364,14 +364,16 @@ def park_goal(root, repo, job, native=None, *, confirm_idle=False):
         os.replace(active, parked)
 
 
-def other_repairs(state, key, rows):
-    """Open repairs of other jobs that are neither postponed themselves nor bound to this one, so no two wait for each other."""
+def other_repairs(state, key, rows, blocked=()):
+    """Open repairs of other jobs that are neither postponed themselves nor bound to this one, so no two wait for each other.
+
+    blocked: jobs that wait for the owner and are left out."""
     if key not in rows or rows[key].get("tur") != "duzeltme":
         return []
     waits = blocked_targets(rows, {key: {"engelleyici": True, "hedefler": [key]}})
     return [item for item in state["findings"]
             if item["durum"] == "acik" and item["spec"] in state["done"] and item["spec"] not in rows[key]["depends_on"]
-            and item["duzeltme"] not in waits
+            and item["duzeltme"] not in waits and item["duzeltme"] not in blocked
             and state["jobs"].get(item["duzeltme"], {}).get("goal_id") not in state.get("bekletilen", {})]
 
 
@@ -437,7 +439,8 @@ def stop_for_project_wait(root, repo, state, key, current):
         return False
     rows, _, opened = sync_plan(root, repo, state, history=current["history"])
     blocked = blocked_targets(rows, opened)
-    return key in blocked or waiting_for_repairs(state, key, rows, blocked) or bool(long_red(state, current, other_repairs(state, key, rows)))
+    return (key in blocked or waiting_for_repairs(state, key, rows, blocked)
+            or bool(long_red(state, current, other_repairs(state, key, rows, blocked))))
 
 
 def drive_queue(root, repo, state, harness, deadline, confirm_idle):
@@ -604,7 +607,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 if not requested_pause:
                     park_goal(root, repo, job, native)
                     continue
-        others = other_repairs(state, key, rows) if key != SETUP else ()
+        others = other_repairs(state, key, rows, () if native["status"] == "stalled" else blocked) if key != SETUP else ()
         paused = requested_pause and native["status"] == "paused"
         if not paused and escalate(root, repo, state, key, native, harness, store, others):
             continue
