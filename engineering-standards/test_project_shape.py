@@ -53,14 +53,18 @@ class ShapeInJobs(plain.PlainPlan):
                 fair = "başka işlere düşen kısmının bu işte bulunmaması kusur değildir"
                 self.assertEqual((fair in reviewer, fair in maker), (row["id"] != "son-denetim", False))
                 # What the user did not think of is left to the maker, and its reviewer knows that.
-                touch, allowed = "fazlasında serbestsin", "kendi katkısı olarak yazılan şey, küçük bir özellik olsa da kusur değildir"
+                touch, allowed = "şekle uyanı seçmekte serbestsin", "kendi katkısı olarak yazılan ayrıntı kusur değildir"
                 makes = row.get("tur", "urun") == "urun"  # A repair is told to choose nothing new.
                 self.assertEqual((touch in maker, allowed in reviewer, allowed in maker), (makes, makes, False))
                 self.assertEqual("sözleşmendeki kadardır" in maker, row["id"].startswith("duzeltme-"))  # It would take the freedom back.
-                self.assertEqual("şekle uyan dokunuş uyumsuzluk değildir" in maker, row["id"] == "son-denetim")
+                # A new feature is the planner's to add: it sees all jobs. A job only suggests one.
+                self.assertEqual(("aklına geleni kaydına öneri olarak yaz" in maker, "sözleşmede olmayan yeni özellik" in reviewer), (makes, makes))
+                self.assertNotIn("özellik de olabilir", maker + reviewer)
+                for told in ("şekle uyan ayrıntı uyumsuzluk değildir", "planı yazanın kendi katkısı", "hiçbir sözleşmede olmayan yeni özelliği"):
+                    self.assertEqual(told in maker, row["id"] == "son-denetim")
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
         free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
-        self.assertEqual((free.count(SHAPE), free.count("fazlasında serbestsin")), (1, 1))
+        self.assertEqual((free.count(SHAPE), free.count("seçmekte serbestsin")), (1, 1))
 
     def test_a_project_without_the_section_is_told_nothing_about_it(self):
         rows, locations = self.compiled()
@@ -178,6 +182,13 @@ class ShapeInJobs(plain.PlainPlan):
         guide = Path(plan_files.__file__).with_name("project-bootstrap.md").read_text(encoding="utf-8")
         self.assertIn("tercih edilen yoldur", guide)
         self.assertNotIn("Bu bölüm yalnız ekran işinde bulunur", guide)
+
+    def test_the_planner_may_add_a_feature_and_says_that_it_is_its_own(self):
+        for action in ("init", "revise"):
+            told = project_inputs.setup_definition(action, "geri.md")["constraints"][0]
+            self.assertIn("istemeyi akıl etmediği bir özelliği plana katabilirsin", told)
+            self.assertIn("senin katkın olduğunu söyle", told)
+            self.assertIn("Revizyonda ve düzeltmede katma", told)
 
 
 if __name__ == "__main__":

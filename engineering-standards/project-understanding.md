@@ -55,7 +55,7 @@ Bu ürünün tek baş oyuncusu günün toplamıdır. Dükkâncı akşam kasayı 
 - **Bugün bunun yerine ne kullanıyor ya da ne yapıyor:** ürünün özgünlüğü ancak ona göre anlaşılır; onda olmayıp bizde olan, ürünün var olma nedenidir.
 - **Ne eksik olursa kullanmaz:** gerisi ne kadar iyi olursa olsun, bu yoksa ürün işine yaramaz.
 
-Söylediyse Şekil'de birebir sözüyle madde olur. Söylemediyse ve bu iş için önemliyse sor; her işte sormak gerekmez, motor da bunları aramaz. Onu neyin sevindireceğini sorma: insan bunu çoğu kez görmeden söyleyemez. Onu işi yapan, şekle bakarak kendisi düşünür.
+Söylediyse Şekil'de birebir sözüyle madde olur. Söylemediyse ve bu iş için önemliyse sor; her işte sormak gerekmez, motor da bunları aramaz. Onu neyin sevindireceğini sorma: insan bunu çoğu kez görmeden söyleyemez. Onu önce planı yazan, şekle bakarak kendisi düşünür; ayrıntıda işi yapan.
 
 Motor bu bölümü her işe, işin denetçisine ve son denetime aynen verir. İşi yapan yalnız kendi parçasını bilir; ürünün ne olduğunu buradan öğrenir ve kararlarda yazmayan ayrıntıyı ona göre seçer. Bu yüzden başka bir ürüne de uyan genel cümle işine yaramaz. Kısa tut, ayrıntı kendi kararında kalsın: 3000 harfi aşan bölümü motor kesmez, yeniden yazman için geri verir. Sözleri açılardaki gibi arar; bulamadığını kabul etmez. Açıları okuyan denetçi bu bölümü de aynı okumada görür: sıfatın tanımı gösterdiğin sözden çıkıyor mu, paragraf kullanıcıya söylemediği bir şeyi "dedi" diye yüklüyor mu? Paragraftaki üslubuna ve yorumuna karışmaz. Reddettiği maddede tanımı sözün söylediğiyle sınırla, paragrafta ona yüklediğin şeyi birebir sözüyle maddeye yaz ya da çıkar; böyle bir sözü yoksa ona sor.
 

@@ -115,12 +115,12 @@ def job_desk(repo, state, key, rows):
 
 PART = ("Yaptığın parça bu bütüne uysun ve kararlarda yazmayan ayrıntıyı ona göre seçebilesin diye verilir. Yapacağın iş "
         "sözleşmendeki kadardır")
-# A user can say what the product must have, but seldom what would delight them; whoever makes it may think of that.
-TOUCH = ("Yaptığın parça bu bütüne uysun ve kararlarda yazmayan yeri ona göre seçebilesin diye verilir. Sözleşmen yapılması şart olanı "
-         "söyler; fazlasında serbestsin. Şekle uyan, kullanıcının istemeyi akıl etmediği bir şey görüyorsan kat, küçük bir özellik de "
-         "olabilir: insanı en çok sevindiren, çoğu kez istemeyi düşünmediği şeydir. Kullanıcının verdiği bir kararı değiştirmek ürün "
-         "kararı uydurmaktır; kararların sustuğu yerde katkı yapmak değildir. Kendi dosyalarında yap ve kaydına kendi katkın olarak yaz ki "
-         "kullanıcı görsün, isterse geri istesin")
+# A user can say what the product must have, but seldom what would delight them. A feature of that kind is the planner's to add,
+# who sees every job and decision; how the part looks and behaves is known best by whoever makes it.
+TOUCH = ("Yaptığın parça bu bütüne uysun diye verilir. Ayrıntıyı en iyi onu yapan bilir: sözleşmenin yaptırdığı şeyin nasıl göründüğünde ve "
+         "davrandığında, kararların sustuğu yerde şekle uyanı seçmekte serbestsin. İyi bir dokunuş kat ve kaydına kendi katkın olarak yaz ki "
+         "kullanıcı görsün. Yeni özelliği planı yazan katar, çünkü bütün işleri ve kararları o görür; aklına geleni kaydına öneri olarak yaz, "
+         "yapma. Kullanıcının verdiği karar olduğu gibi kalır")
 
 
 def shape_terms(repo, why=PART):
@@ -176,9 +176,9 @@ def job_definition(repo, row, locations, spec, contract, compare):
             *shape,
             *([REVIEWER_ONLY + " işin kendi parçası ürünün bütününe, kullanıcının zihnindeki şekle uymuyorsa bulgu olarak yaz. Şeklin "
                "başka işlere düşen kısmının bu işte bulunmaması kusur değildir."
-               + (" İşi yapan, istenmemiş bir şey katmakta serbesttir: şekle uyan ve kayıtta işin kendi katkısı olarak yazılan şey, küçük "
-                  "bir özellik olsa da kusur değildir. Şekle uymayan, kullanıcının bir kararını çiğneyen ya da başka işin dosyasına giren "
-                  "katkı bulgudur." if makes else "")] if shape else []),
+               + (" İşi yapan, görünüş ve davranış ayrıntısını seçmekte serbesttir: şekle uyan ve kayıtta işin kendi katkısı olarak "
+                  "yazılan ayrıntı kusur değildir. Şekle uymayan ya da kullanıcının bir kararını çiğneyen katkı ile sözleşmede olmayan yeni özellik "
+                  "bulgudur." if makes else "")] if shape else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
@@ -227,8 +227,9 @@ def definition(repo, row, locations, *, compare=False):
               "Emeğini kontrollerin göremeyeceğine ver: ürünü aç, kullan, ekran görüntülerine gözünle bak ve "
               "kararlarla karşılaştır. Kaydı kısa tut.",
               *(["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Tek tek kararlar karşılansa da ürün bu bütüne "
-                 "uymuyorsa bunu da uyumsuzluk olarak yaz. İş kayıtlarında işin kendi katkısı olarak yazılmış, şekle uyan dokunuş uyumsuzluk "
-                 "değildir; şekle uymayanı ya da bir kararı çiğneyeni yine yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
+                 "uymuyorsa bunu da uyumsuzluk olarak yaz. İş kayıtlarında işin kendi katkısı olarak yazılmış, şekle uyan ayrıntı uyumsuzluk değildir; "
+                 "iş dosyasında planı yazanın kendi katkısı olarak yazılmış özellik de değildir. Şekle uymayanı, bir kararı çiğneyeni ve hiçbir "
+                 "sözleşmede olmayan yeni özelliği yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
