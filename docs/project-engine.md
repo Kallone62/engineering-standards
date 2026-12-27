@@ -25,7 +25,7 @@ python "$engine/project.py" init --decisions ./kararlar --minutes 120
 
 Hook’ların çalıştığının kanıtı ilk gerçek turun makbuzudur. Makbuz açılmamışsa motor ikinci turu başlatmadan durur. Codex’te `/hooks` ile güncel tanımları inceleyip güveni yenile. `install.py update` hook tanımını değiştirdiğinde ilgili harness’ı bildirir. [Codex hook güveni](https://learn.chatgpt.com/docs/hooks)
 
-Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için kullanıcının müdahalesi gerektiğini gösterir. Kontrol veya çıktısı değişirse motor çalışmayı sürdürür. Ürün işi kullanıcısına gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
+Aynı hedefin art arda iki doğrulanmamış turunda aynı kontroller aynı ileti ve aynı çıktıyla düşerse motor `stalled` durumunda durur. Projedeki başka dosyaların değişmesi bu koşulu sıfırlamaz. `project.py status` çıktısındaki `son_durum.reason` hangi kontrol için kullanıcının müdahalesi gerektiğini gösterir. Çıktıda yalnız süre veya geçici ad gibi ayrıntılar değişiyor, hata aynı yerde aynı kalıyorsa motor üçüncü turda durur. Kontrol veya hata değişirse motor çalışmayı sürdürür. Ürün işi kullanıcısına gelmeden önce [yükseltme sırasından](#her-işin-modeli-ve-takılan-iş) geçer.
 
 Bağımsız inceleme aynı açık bulguyu veya aynı engel gerekçesini art arda bildirirse motor ilgili mekanik kanıtı karşılaştırır. Engel ve kanıt aynı kaldığında `stalled` gerekçesi aynı yükseltme sırasına girer. Giderilmiş bir bulgu, değişen mekanik kanıt veya önceki engelin yerini alan farklı bir bulgu yeni değerlendirmeye izin verir.
 
@@ -137,6 +137,8 @@ Motor araçların izinlerini değiştirmez. Claude başsız çalışırken izin 
 ```json
 {"permissions": {"defaultMode": "acceptEdits", "allow": ["Bash(python *)", "PowerShell(python *)"]}}
 ```
+
+Takılan bir düzeltme, başka bir işin henüz başlamamış düzeltmesini bekliyor olabilir. O kusuru takılan düzeltme kendisi bildirdiyse motor önce onu yaptırır, sonra takılanı sürdürür. Kusur önceden kayıtlıysa önce güçlü model dener, o da takılırsa sıra değişir. Kontrol kırmızı kaldıkça hiçbir düzeltme kapanmaz.
 
 Takılan (`stalled`) iş şu sırayla yükselir:
 

@@ -168,6 +168,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                     details = ", ".join(diagnostic["error_types"] + diagnostic["tests"] + diagnostic["patterns"])
                     value.setdefault("failed_checks", []).append({
                         "check_id": evidence["check_id"], "output_sha256": evidence["output_sha256"],
+                        "signature": evidence["signature"],
                         "message": f"{failure} ({details})" if details else failure})
             if _storage.fingerprint(repo) != current:
                 failures.append("Project changed during checks; evidence is stale")

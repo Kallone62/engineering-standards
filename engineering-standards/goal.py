@@ -301,6 +301,14 @@ def review_obstacle(row, history):
     return [("scope", "spec", description)] if description else None
 
 
+def same_failure(history):
+    """The last turns failed with the same error at the same place, whatever durations or temporary names were printed."""
+    last = [[(check["check_id"], check.get("signature")) for check in row.get("failed_checks", [])]
+            for row in history[-STALL_LIMIT:]]
+    return (len(last) == STALL_LIMIT and bool(last[0]) and all(signature for _, signature in last[0])
+            and all(checks == last[0] for checks in last))
+
+
 def record(state, row):
     row["signature"] = signature(row)
     history = state["history"]
@@ -311,6 +319,8 @@ def record(state, row):
         previous = history[-2] if len(history) > 1 else {}
         if (previous.get("status") == "unverified"
                 and previous.get("failed_checks") == row["failed_checks"]):
+            return "stalled"
+        if same_failure(history):
             return "stalled"
     if row["status"] == "unverified" and row.get("review_feedback"):
         previous = history[-2] if len(history) > 1 else {}
@@ -480,7 +490,7 @@ def run(root, repo, state, *, started=None, stop=None):
                                if state["status"] == "stalled" else "")
             if state["status"] == "stalled" and row.get("failed_checks"):
                 messages = ", ".join(check["message"] for check in row["failed_checks"])
-                state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Kullanıcı engeli gidermeli."
+                state["reason"] = f"Aynı kontrol aynı hatayla tekrar başarısız oldu ({messages}). Kullanıcı engeli gidermeli."
             elif state["status"] == "stalled" and row.get("review_feedback"):
                 feedback = row["review_feedback"]
                 reason = feedback.get("blocking_reason") or feedback.get("findings")

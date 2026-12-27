@@ -290,7 +290,7 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
         raise ValueError("Başka bir Goal Engine hedefi çalışıyor. Önce onu güvenli biçimde kapat.")
     if job is None:
         job = {"goal_id": secrets.token_hex(32), "spec_sha256": expected,
-               "status": "pending", "reason": ""}
+               "status": "pending", "reason": "", "bulgu_sayisi": len(state["findings"])}
         state["jobs"][key] = job
         store(root, repo, state)
     if current is None or current["goal_id"] != job["goal_id"]:
@@ -362,8 +362,25 @@ def park_goal(root, repo, job, native=None, *, confirm_idle=False):
         os.replace(active, parked)
 
 
+def other_repairs(state, key, rows, blocked):
+    """Open repairs of other jobs that have not started yet, so two stuck repairs never wait for each other."""
+    if key not in rows or rows[key].get("tur") != "duzeltme":
+        return []
+    return [item for item in state["findings"]
+            if item["durum"] == "acik" and item["spec"] in state["done"] and item["spec"] not in rows[key]["depends_on"]
+            and item["duzeltme"] not in blocked and item["duzeltme"] not in state["jobs"]]
+
+
+def awaited(state, rows, blocked):
+    """What the postponed repairs wait for comes before every other job."""
+    return {item["duzeltme"]: rows[item["duzeltme"]] for key, job in state["jobs"].items()
+            if job["goal_id"] in state.get("bekletilen", []) for item in other_repairs(state, key, rows, blocked)}
+
+
 def waiting_for_repairs(state, key, rows, blocked):
-    return rows[key].get("tur") != "duzeltme" and any(
+    if rows[key].get("tur") == "duzeltme":
+        return state["jobs"][key]["goal_id"] in state.get("bekletilen", []) and bool(other_repairs(state, key, rows, blocked))
+    return any(
         item["durum"] == "acik" and item["spec"] in state["done"] and item["duzeltme"] not in blocked
         for item in state["findings"])
 
@@ -467,7 +484,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if final in state["done"] and state["release_version"] != life.fingerprint(repo):
                 state["done"].pop(final)
                 rows, final, opened = sync_plan(root, repo, state)
-            key = eligible(preferred(rows, state), final, blocked, state["done"])
+            key = eligible({**awaited(state, rows, blocked), **preferred(rows, state)}, final, blocked, state["done"])
             for job_key in state["jobs"].keys() & rows.keys():
                 if job_key in blocked or waiting_for_repairs(state, job_key, rows, blocked):
                     park_goal(root, repo, state["jobs"][job_key], confirm_idle=confirm_idle)
@@ -575,7 +592,8 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 if not requested_pause:
                     park_goal(root, repo, job, native)
                     continue
-        if escalate(root, repo, state, key, native, harness, store):
+        others = other_repairs(state, key, rows, blocked) if key != SETUP else ()
+        if escalate(root, repo, state, key, native, harness, store, others):
             continue
         return stop_status(root, repo, state, deadline, native["status"], job["reason"])
 
