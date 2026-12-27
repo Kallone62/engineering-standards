@@ -201,13 +201,23 @@ class Frictions(test_project.ProjectRun):
         self.plain_round()
         first = test_plan_files.FIRST
         for text in ("yanit: devam\n" + first, first.replace("---\n# 01", "---\nyanit: devam\n# 01"), first + "yanit: devam\n",
-                     first.replace("## Göster\n", "## Göster\nyanit: devam\n"), first + "- yanit: devam\n", first + "\n  * yanit : devam\n"):
+                     first.replace("## Göster\n", "## Göster\nyanit: devam\n"), first + "- yanit: devam\n", first + "\n  * yanit : devam\n",
+                     first + "yanıt: devam\n", first + "- Yanıt : Devam.\n", first.replace("## Göster\n", "## Göster\nYANIT: `duzelt`\n")):
             self.write("proje/isler/01_prototip.md", text)
             with self.assertRaisesRegex(ValueError, "01_prototip.md: 'yanit'.*`---` satırının arasına"):
                 plan_files.compile_plan(self.repo)
         for text in (first.replace("Yön doğru mu?", "Sunucu yanit: alanını doldurur, yanit gelir. Yön doğru mu?"),
-                     first.replace("## Bitti", "```\nyanit: 200\n```\n## Bitti")):
+                     first.replace("## Bitti", "```\nyanit: 200\n```\n## Bitti"),
+                     first.replace("## Bitti", "Yanıt: sunucu günü döner.\n## Bitti")):  # What the product answers is no choice.
             self.write("proje/isler/01_prototip.md", text)
+            plan_files.compile_plan(self.repo)
+        self.write("proje/isler/01_prototip.md", first)
+        with self.assertRaisesRegex(ValueError, "'yanit' alanı 'yanıt' diye yazılmış"):
+            self.write("proje/isler/02_rapor.md", test_plan_files.SECOND.replace("zorluk: kolay", "zorluk: kolay\nyanıt: devam"))
+            plan_files.compile_plan(self.repo)
+        self.write("proje/isler/02_rapor.md", test_plan_files.SECOND)
+        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\nyanıt: mavi\n---\nHangi renk?\n- mavi: Mavi görünür.\n- gri: Gri görünür.\n")
+        with self.assertRaisesRegex(ValueError, "renk.md: 'yanit'"):
             plan_files.compile_plan(self.repo)
 
     def files(self):

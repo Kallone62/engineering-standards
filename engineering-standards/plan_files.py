@@ -40,6 +40,17 @@ Sonucu, açık sınırları ve ürünü açma yolunu proje/PLAN.md dosyasındaki
 """
 
 
+def is_answer(key):
+    return key.strip().casefold().replace("ı", "i") == "yanit"
+
+
+def misplaced_answer(lines):
+    """Whether the body holds an answer. Spelled otherwise the line may be prose about the product, unless it names a choice."""
+    pairs = [found.groups() for line in lines if (found := re.match(r"\s*([-*+] +)?([^:]*):(.*)", line))]
+    choices = {key.strip().casefold() for bullet, key, _ in pairs if bullet}
+    return any(is_answer(key) and (key.strip() == "yanit" or value.strip(" .`*\"'").casefold() in choices) for _, key, value in pairs)
+
+
 def split(repo, name):
     """The labels above a file and the file itself."""
     text = read(repo, name)
@@ -50,10 +61,12 @@ def split(repo, name):
         if line.strip() and not colon:
             raise ValueError(f"{name}: baştaki satır 'alan: değer' olmalı: {line}")
         if value.strip():
+            if is_answer(key) and key.strip() != "yanit":
+                raise ValueError(f"{name}: 'yanit' alanı '{key.strip()}' diye yazılmış; motor yalnız 'yanit' yazımını okur.")
             labels[key.strip()] = value.strip()
     body = found[2] if found else text
     # Left there it would be read as nothing or as one more choice, and the question would stay open.
-    if any(outside and re.match(r"\s*(?:[-*+] +)?yanit *:", line) for line, outside in markdown_lines(body)):
+    if misplaced_answer([line for line, outside in markdown_lines(body) if outside]):
         raise ValueError(f"{name}: 'yanit' satırı dosyanın başındaki iki `---` satırının arasına yazılır.")
     return labels, body
 
