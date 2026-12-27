@@ -135,9 +135,13 @@ class Frictions(test_project.ProjectRun):
         above = json.dumps(str(self.repo.parent), ensure_ascii=False)
         refused = f'[projects.{key}]\ntrust_level = "untrusted"\n'
         for text in (trusted(above), refused, 'sandbox_mode = "workspace-write"\n' + refused, f"[projects.{key}]\n"):
-            with self.subTest(text), self.assertRaisesRegex(ValueError, "güven"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "Güveni yalnız sen"):
                 self.codex_trust(text)
                 clean_session.require_codex_trust(self.repo)
+        self.codex_trust('sandbox_mode = "workspace-write"\n' + refused)
+        with self.assertRaisesRegex(ValueError, "untrusted") as said:
+            clean_session.require_codex_trust(self.repo)
+        self.assertNotIn("hiçbir dosyaya yazamaz", str(said.exception))  # There the sandbox itself is open.
         self.codex_config.unlink()
         with self.assertRaisesRegex(ValueError, "güven"):
             clean_session.require_codex_trust(self.repo)

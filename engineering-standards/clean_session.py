@@ -113,11 +113,14 @@ def require_codex_trust(repo):
     if level == "trusted" or level is None and (record.get("sandbox_mode") or record.get("default_permissions")):
         return
     name = json.dumps(str(main), ensure_ascii=False)
+    if level:
+        said = "klasörü için `untrusted` yazılı. Bu yüzden Codex oradaki komut ve yazmalar için kimsenin veremeyeceği onayı bekler."
+    else:
+        said = "klasörüne güven verilmemiş. Bu yüzden Codex oturumu orada hiçbir dosyaya yazamaz ve kimsenin veremeyeceği onayı bekler."
     how = (f"{config} dosyasında bu klasör için yazan trust_level değerini \"trusted\" yap" if level else
            "bu klasörde bir kez `codex` yazıp aç, güven sorusunu kabul et ve çık (`codex` komutu yoksa "
            f"{config} dosyasının sonuna şu iki satırı ekle: [projects.{name}] ve altına trust_level = \"trusted\")")
-    raise ValueError(f"Codex'te {main.as_posix()} klasörüne güven verilmemiş. Bu yüzden Codex oturumu orada hiçbir dosyaya yazamaz ve "
-                     f"kimsenin veremeyeceği onayı bekler. Güveni yalnız sen verebilirsin: {how}; sonra aynı komutu yeniden çalıştır.")
+    raise ValueError(f"Codex'te {main.as_posix()} {said} Güveni yalnız sen verebilirsin: {how}; sonra aynı komutu yeniden çalıştır.")
 
 
 def require_trusts(repo, harnesses):
