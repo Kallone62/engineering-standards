@@ -83,6 +83,10 @@ def _checked_command(argv, cwd):
                 ("context", "--list", "--limit", "5", "--compact-json", "--")):
             return [sys.executable, str(engine), "context", "--list", "--limit", "5",
                     "--compact-json", "--", operation[6]]
+        if (len(operation) == 8 and operation[:7] ==
+                ("context", "--list", "--limit", "5", "--compact-json", "--no-sync", "--")):
+            return [sys.executable, str(engine), "context", "--list", "--limit", "5",
+                    "--compact-json", "--no-sync", "--", operation[7]]
         if len(operation) == 3 and operation[0] == "note-read" and operation[2] == "--must-exist":
             note_path(Path(cwd), operation[1])
             return [sys.executable, str(engine), "note-read", operation[1], "--must-exist"]
@@ -92,6 +96,13 @@ def _checked_command(argv, cwd):
                 raise ValueError("Missing or linked memory request")
             return [sys.executable, str(engine), operation[0], "--file", str(request.resolve(strict=True))]
     raise ValueError("Unsupported lifecycle command")
+
+
+def _said(stderr):
+    """The end of what the memory engine said when it failed, with secrets hidden like in the owner's words."""
+    from owner_words import without_secrets  # It builds on this module.
+    text = " ".join(without_secrets((stderr or b"").decode("utf-8", "replace")).split())
+    return ": " + text[-500:] if text else ""
 
 
 def command(argv, cwd, timeout=None):
@@ -115,7 +126,8 @@ def command(argv, cwd, timeout=None):
             and result.returncode == 1 and not result.stderr):
         return b""
     if result.returncode:
-        raise ValueError("Command failed (exit %s): %s" % (result.returncode, Path(approved[0]).name))
+        raise ValueError("Command failed (exit %s): %s" % (result.returncode, Path(approved[0]).name)
+                         + ("" if approved[0] == "git" else _said(result.stderr)))
     return result.stdout
 
 
@@ -339,8 +351,9 @@ def excerpt_span(text, indexed=""):
     return [start, min(300, len(text) - start)]
 
 
-def recall(vault, prompt, root=None):
-    data = memory(vault, "context", "--list", "--limit", "5", "--compact-json", "--", prompt[:_models.RECALL_CHARS])
+def recall(vault, prompt, root=None, *, read_only=False):
+    """read_only: search the index as it is; the engine then writes nothing, neither in the vault nor in its own folder."""
+    data = memory(vault, "context", "--list", "--limit", "5", "--compact-json", *(["--no-sync"] if read_only else []), "--", prompt[:_models.RECALL_CHARS])
     records = data.get("records")
     if not isinstance(records, list) or data.get("partial"):
         raise ValueError("Memory retrieval incomplete")
