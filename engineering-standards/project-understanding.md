@@ -38,6 +38,20 @@ Karar belgelerinden yalnız birinde `## Açılar` bölümü olur; her açı orad
 
 Tanım senin cümlendir. Söz birebirdir; motor onu bu projede ve `--conversation` ile verdiğin konuşmalarda, tarihine bakmadan arar. Yapıştırdığı metin onun sözü değildir. Sözün o açıyla ilgisine, tanımın o sözden çıkıp çıkmadığına ve bu ürüne ait olup olmadığına motorun açtığı ayrı bir denetçi bakar. Kabul etmediği açıda daha ilgili birebir sözünü yaz ve tanımı onunla sınırla, böyle bir söz yoksa ona sor; reddedilen satırı başka kelimelerle yeniden deneme. İşle ilgisi olmayan açıyı "bu işte yok" diye nedeniyle yaz. Atlanamayan açılar: sebep, olmayacak, bitti ölçüsü, kullanan, teslim, güncel durum.
 
+## Şekil
+
+Kullanıcı ürünü çoğu kez sıfatlarla anlatır: şöyle görünen, şu amaçla, şu özellikte. Sıfatlar farklı farklıdır ama aynı ürünü anlatır; hepsi birden onun zihnindeki görüntüdür. Sohbette duydukça karar belgelerinden yalnız birindeki `## Şekil` bölümünde topla. Önce ürünü baştan sona anlatan bir iki paragraf gelir, cümleler senindir. Altında onun sıfatları durur, her biri birebir sözüyle:
+
+```
+## Şekil
+Dükkâncı akşam kasayı kapatırken açar, günün toplamını tek ekranda görür ve kapatır. Defterin yerini tutar, muhasebe programına benzemez.
+
+- defter gibi sade. Sözü: "defter gibi olsun, açayım yazayım"
+- günü tek bakışta gösterir. Sözü: "akşam bi bakışta görücem"
+```
+
+Motor bu bölümü her işe, işin denetçisine ve son denetime aynen verir. İşi yapan yalnız kendi parçasını bilir; ürünün ne olduğunu buradan öğrenir ve kararlarda yazmayan ayrıntıyı ona göre seçer. Bu yüzden başka bir ürüne de uyan genel cümle işine yaramaz. Kısa tut, ayrıntı kendi kararında kalsın: 3000 harfi aşan bölümü motor kesmez, yeniden yazman için geri verir. Sözleri açılardaki gibi arar; bulamadığını kabul etmez.
+
 ## Sohbet
 
 Karşılıklı bir sohbettir, anket değil. Merak ettiğini sor, kendi görüşünü söyle, gerekçen varsa karşı çık. Uzunluğuna kullanıcı karar verir. Cevapların kısa ve onun dilinde olsun.
@@ -61,7 +75,7 @@ Cevabı amaçtan veya kararlarından çıkanı sorma; sonucunu yazıp topluca on
 Kararı konuşurken projenin karar belgelerine yaz, sona bırakma. Fikri değişince eskisini kaldır; belgede çelişki kalmasın. Bu sohbeti görmemiş biri bu kayıttan onun neyi neden istediğini yanlış anlamadan bulabilir mi? Cevap hayırsa orkestratör okumadan eksiği belgede tamamla. Belgede şunlar bulunsun:
 
 - Değişmesi en olası ürün kararları, en üstte.
-- Açılar bölümü.
+- Açılar ve Şekil bölümleri.
 - Beğendiği örnekler ve neresini beğendiği. Bağlantıyı tek başına bırakma, işi yapan onu açamayabilir: ekran görüntüsünü, erişilebiliyorsa ilgili kaynak kodunu proje içine koy.
 - **Kullanıcı böyle seçer:** bu üründe küçük bir ayrıntıda kalan ajanın onun yerine seçebilmesi için birkaç satır. Yalnız ürünle ilgili tercihleri yaz, kişisel bilgi yazma.
 - Açık kalan sorular.
@@ -74,11 +88,11 @@ Onun sözü ile senin tamamladığın ayrı dursun: söylediğini tırnak içind
 
 Anladığına sen değil, kullanıcının sözü karar verir. Şu üç adım kapanmadan motor yeni projeyi kurmaz. Tahmin sınavı geri anlatım kapanınca başlar; örnek dosyası, geri anlatım başladıktan sonra herhangi bir anda verilebilir. Komutları proje klasöründe çalıştır; klasör yeniyse önce `git init` gerekir. `begin` her zaman ona yazmadan önce gelir: motor, adımın başladığı oturumda ondan sonra yazdığı son mesaja bakar, başka oturumlara bakmaz. `--answer` o mesajın tamamıdır, parçası değil; araya başka mesaj girdiyse yeniden sor. Konuşma başka bir klasörde açılmış oturumdaysa her `begin` komutuna `--conversation <o klasör>` ekle.
 
-1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Açılar bölümü burada denetlenir, geçmezse adım başlamaz; birkaç dakika sürebilir, komutu en az 10 dakikalık zaman aşımıyla çalıştır. Ürünü açıların tanımlarından kurarak baştan sona ona kendi cümlelerinle anlat, "bu işte yok" dediğin açıları nedeniyle söyle ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<son mesajı, aynen>"`.
+1. **Geri anlatım:** `project.py understand begin --step anlatim --decisions <karar belgeleri>`. Açılar ve Şekil bölümleri burada denetlenir, geçmezse adım başlamaz; birkaç dakika sürebilir, komutu en az 10 dakikalık zaman aşımıyla çalıştır. Ona Şekil bölümünü anlat: ürünün bütününü ve sıfatlarını, gereken yerde açıların tanımlarıyla açarak. Onayı bölümün o andaki hâline bağlanır, çünkü her iş ürünü oradan tanıyacak; anlatırken değişen yeri önce bölümde düzelt, adımı yeniden başlat. "Bu işte yok" dediğin açıları nedeniyle söyle ve onayını al. Sessiz geçtiği bir çıkarım onay değildir. Onaylayınca `project.py understand close --step anlatim --answer "<son mesajı, aynen>"`.
 2. **Tahmin sınavı:** `project.py understand begin --step tahmin --decisions <karar belgeleri>`. Kararlarda yazmayan birkaç durumda onun ne seçeceğini tahmin edip sor. Tutmayan tahmin, eksik kalan yeri gösterir: kararları düzelt ve sınavı yeniden başlat. Hepsi tutunca `project.py understand close --step tahmin --answer "<son mesajı, aynen>"`.
 3. **Örnek:** beğendiği örneği proje içine koy ve `project.py understand close --step ornek --files <örnek dosyaları>` ile kaydet. Motor yalnız dosyanın projede dolu olarak durduğuna ve karar belgesi olmadığına bakar. Örnek gerekmeyebilirse `project.py understand begin --step ornek` çalıştır, ona sor; gerekmediğini söylerse `project.py understand close --step ornek --answer "<son mesajı, aynen>"`.
 
-Kararlar adım açıkken veya sınavdan sonra değişirse ilgili adım yeniden yapılır; açılar bölümü değişirse geri anlatım. İlk iki adımda onayın düzeyini motor belirler:
+Kararlar adım açıkken veya sınavdan sonra değişirse ilgili adım yeniden yapılır; açılar veya şekil bölümü değişirse geri anlatım. İlk iki adımda onayın düzeyini motor belirler:
 
 - **Kesin onay:** son mesajının tamamı yalnız "tam olarak bu" veya "onaylıyorum". Yanında nokta, ünlem, virgül ve tırnak dışında bir şey (alıntı, yapıştırma, soru işareti, emoji, başka söz) varsa kesin değildir. Sorarken bunu ona söyle: kesin onaylıyorsa alıntı yapmadan yalnız bunlardan birini yazsın.
 - **Yarım onay:** "bakalım", "olabilir", "bi yap" gibi başka her söz. Proje kurulur ama ilk ürün işi prototip olur; sorusu cevaplanana kadar sonraki işler başlamaz. Motor cevabı ancak prototip bittikten sonra kullanıcıdan bir mesaj geldiyse kabul eder. Mesajı proje klasöründe ve geri anlatım ile tahmin adımlarının başladığı konuşmaların klasörlerinde arar, içeriğine bakmaz; prototipi göstermek ve cevabını doğru yazmak senin işin. Yarım onayı karar sayma, konuyu prototipte yeniden göster.
@@ -95,5 +109,6 @@ Bir ürün veya büyük bir revizyon bitince iki üç dakikalık bir anlama turu
 
 - Devir belgesini ve iş kayıtlarını okuyup sade dille anlat: ne değişti, onun için ne demek, onun yerine ne seçildi, neyin sınanmadığı. Kod ve terim konuşma.
 - Ardından gerçek kullanımdan bir iki durum sor: "Şu olursa ürün ne yapar sence?" Tek tek sor. Beklentisi üründen farklıysa bu yanlış cevap değildir: ya eksik anlattın ya da ürün onun istediği gibi olmamış. Hangisi olduğunu konuş, ürün yanlışsa geri bildirim olarak ilet.
+- Ürünün kafasındaki şekle uyup uymadığını da öğren: her ekran ya da ana akış için "kafamdaki bu", "yeni fikir" (görünce aklına gelen, önceden söylemediği düşüncesi) veya "bu benim değil" demesini iste. Etiketi o verir, sen tahmin etme: sayı, onu ne kadar doğru anladığımızı gösterir ve ancak onun sözüyse bir şey söyler. "Yeni fikir" ile "bu benim değil" dediklerini geri bildirim olarak ilet.
 - Tur hiçbir işi bekletmez. İstemezse ısrar etme.
-- Cevap verince proje klasöründe `project.py told --answer "<onun sözü, aynen>"` ile kapat. "Gerek yok" da cevaptır. Motor bu sözü ürün bittikten sonra yazdıkları arasında arar; bulamazsa tur açık kalır ve her oturumda hatırlatılır.
+- Cevap verince proje klasöründe `project.py told --answer "<onun sözü, aynen>"` ile kapat. Etiket verdiyse aynı komuta her ekran için `--label "<etiket>" "<ekran ya da akış>" "<bunu söylediği söz, aynen>"` ekle; güncellemeyi `accept` ile onayladıysa etiketleri yine bu komutla kaydet. Sayıları motor çıkarır, `status` gösterir. Etiket vermek istemezse eklemeden kapat. "Gerek yok" da cevaptır. Motor bu sözü ürün bittikten sonra yazdıkları arasında arar; bulamazsa tur açık kalır ve her oturumda hatırlatılır.

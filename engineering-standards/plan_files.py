@@ -12,7 +12,8 @@ import sys
 
 from clean_session import BROWSER, DOCS, WEB, connectors
 import goal
-from project_inputs import ARCHIVE, archive_decisions, renew_decisions, researching, write_json
+import project_shape
+from project_inputs import ARCHIVE, archive_decisions, deciding, renew_decisions, researching, write_json
 from project_plan import (MAP, QUEUE, SOURCES, check, decision_rows, document, markdown_heading, markdown_lines, path_in, questions, queue_rows,
                           read, read_json, record_paths, registry, saved_paths, sha_file, source_path)
 
@@ -121,7 +122,7 @@ def yes_or_no(name, labels, key, meaning):
 
 
 def own_words(repo, name, parts, decisions):
-    """A screen is made from the user's own words, so the job points at them instead of retelling them."""
+    """The job points at the user's own words instead of retelling them; a screen always does."""
     words, pictures = [], []
     for item in bullets(parts.get(WORDS, "")):
         found = re.match(r"`([^`]+)`\s*(?::\s*(.+))?$", item)
@@ -138,9 +139,14 @@ def own_words(repo, name, parts, decisions):
             document(repo, path, section)
             words.append([path, section])
     if not words:
-        raise ValueError(f"{name}: ekran işinde '## {WORDS}' bölümüne görünüş ve kullanım sözlerinin yerini "
+        raise ValueError(f"{name}: '## {WORDS}' bölümüne bu işe düşen sözlerin yerini "
                          "'- `karar yolu`: Bölüm başlığı' biçiminde yaz.")
     return {"sozler": words, "ornekler": pictures}
+
+
+def may_point(kept, state):
+    """Before jobs without a screen could point at the words, their section said nothing; such a job stays as it was accepted."""
+    return not kept or "sozler" in kept or bool((state or {}).get("setup")) and kept.get("durum") != "tamamlandi"
 
 
 def labelled(repo, name, labels, parts, decisions, required=False):
@@ -417,6 +423,9 @@ def build(repo, state):
     record, plan = registry(repo), sections(read(repo, PLAN))
     renew_decisions(repo, record, state)
     decisions = [row["path"] for row in decision_rows(repo, record=record)]
+    if begun := deciding(state):  # Only such a turn may write the decisions, so only it can put the shape right.
+        project_shape.refuse_long(project_shape.shown(repo))
+        project_shape.recheck(repo, begun, state["setup"].get("soz_dosyalari"))
     for title in ("Aç", "Düzen", "Bölme"):
         need(PLAN, plan, title)
     studied = studied_sources(plan, state)
@@ -440,6 +449,9 @@ def build(repo, state):
         if text and (not before_now or before_now.get("kaynak")
                      or state.get("setup") and before_now.get("durum") != "tamamlandi"):
             row["kaynak"] = text
+        parts = sections(read(repo, row["spec"]))
+        if not row.get("ekran") and parts.get(WORDS) and may_point(before_now, state):
+            row.update(own_words(repo, row["spec"], parts, decisions))
     repairs = {key: row for key, row in old.items() if row.get("tur") == "duzeltme"}
     for key, row in rows.items():  # The engine puts a repair before the jobs it holds up.
         added = [name for name in old.get(key, {}).get("depends_on", []) if name in repairs]
@@ -559,12 +571,14 @@ def answer(repo, key, said, state):
 
 
 def check_words(repo, row, decisions):
-    """A registry written by hand can call a job a screen without saying whose words it follows."""
+    """A registry written by hand can call a job a screen without saying whose words it follows, or point nowhere."""
     words = row.get("sozler")
-    if row["ekran"] is not True or not isinstance(words, list) or not words or any(
+    if row.get("ekran") and row["ekran"] is not True or not isinstance(words, list) or not words or any(
             not isinstance(item, list) or len(item) != 2 or item[0] not in decisions for item in words):
-        raise ValueError(f"{row['id']}: ekran işinde (ekran: true) sozler alanına kullanıcının sözlerinin yerini "
-                         '[["karar yolu", "Bölüm başlığı"]] biçiminde yaz; ekran işi değilse ekran: false yaz.')
+        form = '[["karar yolu", "Bölüm başlığı"]] biçiminde'
+        raise ValueError(f"{row['id']}: " + (
+            f"ekran işinde (ekran: true) sozler alanına kullanıcının sözlerinin yerini {form} yaz; ekran işi değilse ekran: false yaz."
+            if row.get("ekran") else f"sozler alanı kullanıcının sözlerinin yerini {form} gösterir; gösterilecek söz yoksa alanı sil."))
     for path, section in words:
         document(repo, path, section)
 
@@ -572,7 +586,7 @@ def check_words(repo, row, decisions):
 def verify(repo, record, state=None):
     decisions = [row["path"] for row in record["kararlar"]]
     for row in record["sira"]:
-        if row.get("ekran"):
+        if row.get("ekran") or row.get("sozler"):
             check_words(repo, row, decisions)
     researched = researching(state or {})
     if record.get("plan_ozeti") is None:
@@ -593,6 +607,8 @@ def verify(repo, record, state=None):
     for name in files(repo, JOBS):
         labels, text = split(repo, name)
         said, kept = labelled(repo, name, labels, sections(text), decisions), rows.get(name, {})
+        if not said.get("ekran") and sections(text).get(WORDS) and may_point(kept, state):
+            said.update(own_words(repo, name, sections(text), decisions))
         if any(said.get(key) != kept.get(key) for key in ("ekran", "hassas", "sozler", "ornekler")):
             raise ValueError(f"{QUEUE} içindeki kayıt {name} dosyasındaki etiketlerden farklı. Kaydı elle değiştirme; "
                              "project.py plan çalıştır.")
