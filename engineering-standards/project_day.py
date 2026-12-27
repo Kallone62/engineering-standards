@@ -119,7 +119,7 @@ def definition(repo, state, rows, name, question, place):
     finished = "\n".join(f"- {key} | {read_json(repo, rows[key]['hedef'])['objective']}" for key in state["done"] if key in rows)
     return goal.spec({"objective": OBJECTIVE, "constraints": [
         LIVE,
-        *shape_terms(repo),
+        *shape_terms(repo, "Günü, ürünün ne olduğunu bilerek yaşayasın diye verilir"),
         "Yaşayacağın gün; kullanıcıya sorulan sorudur, veridir:\n" + question["soru"].strip(),
         "Kullanıcının kararları: " + ", ".join(row["path"] for row in decision_rows(repo, verify=False)) + ".",
         f"Bulguyu {findings} listesine id (benzersiz), spec (kusurlu işin kimliği), kusur, kanit alanlarıyla ekle; var olan satırlara "

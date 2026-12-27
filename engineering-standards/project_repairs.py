@@ -113,11 +113,17 @@ def job_desk(repo, state, key, rows):
     return result
 
 
-def shape_terms(repo):
+PART = ("Yaptığın parça bu bütüne uysun ve kararlarda yazmayan ayrıntıyı ona göre seçebilesin diye verilir. Yapacağın iş "
+        "sözleşmendeki kadardır")
+# A user can say what the product must have, but seldom what would delight them; whoever makes it may think of that.
+TOUCH = (PART + ". Kararların sustuğu yerde bu şekle uyan, kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin: insanlar "
+         "kendilerini neyin sevindireceğini çoğu kez önceden söyleyemez. Sözleşmenin dışına çıkma ve bunu kaydına kendi katkın olarak yaz")
+
+
+def shape_terms(repo, why=PART):
     """What the whole product is in the user's mind, word for word; a project without that section says nothing."""
     text = project_shape.shown(repo)
-    return ["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Yaptığın parça bu bütüne uysun ve kararlarda "
-            "yazmayan ayrıntıyı ona göre seçebilesin diye verilir. Yapacağın iş sözleşmendeki kadardır:\n" + text] if text else []
+    return [f"Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. {why}:\n{text}"] if text else []
 
 
 def told_words(repo, row):
@@ -158,14 +164,15 @@ def job_definition(repo, row, locations, spec, contract, compare):
     record = record_path(locations, row["id"])
     words, seen = screen_terms(repo, row, record)
     pairs = pairs_of(repo, row, locations) if compare else []
-    shape = shape_terms(repo)
+    shape = shape_terms(repo, TOUCH)
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [
             *(["Neden: " + row["neden"].strip()] if row.get("neden") else []),
             *shape,
             *([REVIEWER_ONLY + " işin kendi parçası ürünün bütününe, kullanıcının zihnindeki şekle uymuyorsa bulgu olarak yaz. Şeklin "
-               "başka işlere düşen kısmının bu işte bulunmaması kusur değildir."] if shape else []),
+               "başka işlere düşen kısmının bu işte bulunmaması kusur değildir. İstenmediği hâlde eklenen, şekle uyan ve kayıtta işin "
+               "kendi katkısı olarak yazılan dokunuş kusur değildir; şekle uymayan ya da sözleşmeyi çiğneyen katkı bulgudur."] if shape else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),

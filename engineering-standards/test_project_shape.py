@@ -52,14 +52,19 @@ class ShapeInJobs(plain.PlainPlan):
                     self.assertNotIn("Hesap açılmaz.", text)  # The other decisions are still not read out.
                 fair = "başka işlere düşen kısmının bu işte bulunmaması kusur değildir"
                 self.assertEqual((fair in reviewer, fair in maker), (row["id"] != "son-denetim", False))
+                # What the user did not think of is left to the maker, and its reviewer knows that.
+                touch, allowed = "kullanıcının istemeyi akıl etmediği bir dokunuş katabilirsin", "kendi katkısı olarak yazılan dokunuş kusur değildir"
+                self.assertEqual((touch in maker, allowed in reviewer, allowed in maker), (row["id"] != "son-denetim",) * 2 + (False,))
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
-        self.assertEqual(project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md").count(SHAPE), 1)
+        free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
+        self.assertEqual((free.count(SHAPE), free.count("dokunuş katabilirsin")), (1, 1))
 
     def test_a_project_without_the_section_is_told_nothing_about_it(self):
         rows, locations = self.compiled()
         for row in rows.values():
             for text in self.sides(row, locations)[:2]:
                 self.assertNotIn("Ürünün bütünü", text)
+                self.assertNotIn("dokunuş", text)
                 self.assertNotIn("zihnindeki şekl", text)
         self.assertNotIn("Ürünün bütünü", project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md"))
 
@@ -111,6 +116,8 @@ class ShapeInJobs(plain.PlainPlan):
             for reviewer in (False, True):
                 told = goal_roles.constraints_for({"spec": spec, "role": goal_roles.JOB}, reviewer=reviewer)
                 self.assertEqual("\n".join(told).count(SHAPE), 1)
+                self.assertNotIn("dokunuş", "\n".join(told))  # A loop keeps the product as it is; whoever lives a day makes nothing.
+                self.assertEqual("Yaptığın parça" in "\n".join(told), spec is not day)
 
     def test_a_job_without_a_screen_gets_the_words_it_points_at_and_no_screen_rules(self):
         self.write("proje/isler/02_rapor.md", POINTS)

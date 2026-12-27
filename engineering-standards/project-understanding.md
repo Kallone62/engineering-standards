@@ -40,15 +40,22 @@ Tanım senin cümlendir. Söz birebirdir; motor onu bu projede ve `--conversatio
 
 ## Şekil
 
-Kullanıcı ürünü çoğu kez sıfatlarla anlatır: şöyle görünen, şu amaçla, şu özellikte. Sıfatlar farklı farklıdır ama aynı ürünü anlatır; hepsi birden onun zihnindeki görüntüdür. Sohbette duydukça karar belgelerinden yalnız birindeki `## Şekil` bölümünde topla. Önce ürünü baştan sona anlatan bir iki paragraf gelir, cümleler senindir. Altında onun sıfatları durur, her biri birebir sözüyle:
+Kullanıcı ürünü çoğu kez sıfatlarla anlatır: şöyle görünen, şu amaçla, şu özellikte. Sıfatlar farklı farklıdır ama aynı ürünü anlatır; hepsi birden onun zihnindeki görüntüdür. Sohbette duydukça karar belgelerinden yalnız birindeki `## Şekil` bölümünde topla. Önce ürünü baştan sona anlatan bir iki paragraf gelir, cümleler senindir. İlk cümle ürünün tek ana fikrini söyler: bu ürünün baş oyuncusu ne? Kalan cümleler onu açar. İyi ürünler tek bir basit fikrin çevresinde kurulur; işi yapan da neyi öne, neyi geri koyacağını bu cümleden anlar. Kullanıcı onu geri anlatımda onaylar. Altında onun sıfatları durur, her biri birebir sözüyle:
 
 ```
 ## Şekil
-Dükkâncı akşam kasayı kapatırken açar, günün toplamını tek ekranda görür ve kapatır. Defterin yerini tutar, muhasebe programına benzemez.
+Bu ürünün tek baş oyuncusu günün toplamıdır. Dükkâncı akşam kasayı kapatırken açar, toplamı tek ekranda görür ve kapatır. Defterin yerini tutar, muhasebe programına benzemez.
 
 - defter gibi sade. Sözü: "defter gibi olsun, açayım yazayım"
 - günü tek bakışta gösterir. Sözü: "akşam bi bakışta görücem"
 ```
+
+Şekli yazarken iki şeyi de öğrenmeye bak:
+
+- **Bugün bunun yerine ne kullanıyor ya da ne yapıyor:** ürünün özgünlüğü ancak ona göre anlaşılır; onda olmayıp bizde olan, ürünün var olma nedenidir.
+- **Ne eksik olursa kullanmaz:** gerisi ne kadar iyi olursa olsun, bu yoksa ürün işine yaramaz.
+
+Söylediyse Şekil'de birebir sözüyle madde olur. Söylemediyse ve bu iş için önemliyse sor; her işte sormak gerekmez, motor da bunları aramaz. Onu neyin sevindireceğini sorma: insan bunu çoğu kez görmeden söyleyemez. Onu işi yapan, şekle bakarak kendisi düşünür.
 
 Motor bu bölümü her işe, işin denetçisine ve son denetime aynen verir. İşi yapan yalnız kendi parçasını bilir; ürünün ne olduğunu buradan öğrenir ve kararlarda yazmayan ayrıntıyı ona göre seçer. Bu yüzden başka bir ürüne de uyan genel cümle işine yaramaz. Kısa tut, ayrıntı kendi kararında kalsın: 3000 harfi aşan bölümü motor kesmez, yeniden yazman için geri verir. Sözleri açılardaki gibi arar; bulamadığını kabul etmez. Açıları okuyan denetçi bu bölümü de aynı okumada görür: sıfatın tanımı gösterdiğin sözden çıkıyor mu, paragraf kullanıcıya söylemediği bir şeyi "dedi" diye yüklüyor mu? Paragraftaki üslubuna ve yorumuna karışmaz. Reddettiği maddede tanımı sözün söylediğiyle sınırla, paragrafta ona yüklediğin şeyi birebir sözüyle maddeye yaz ya da çıkar; böyle bir sözü yoksa ona sor.
 
