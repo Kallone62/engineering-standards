@@ -78,12 +78,12 @@ def definition(repo, record, findings, screen, asked_owner=()):
                + "\n".join(f"- {row['kusur']} | Yer: {row['yer']} | Değişecek olan: {row['degisen']}" for row in asked_owner)] if asked_owner else []),
             *shape_terms(repo),
             decisions_at(repo, {}),
-            *words,
             *(["Ürünün bu işten önceki görüntüleri: " + ", ".join(screen["onceki"]) + ". Ekran onlardaki gibi kalmalı."] if screen else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Her bulgu için ne yaptığını ayrı söyle.",
             REVIEWER_ONLY + " ürün bu işten önce bitmiş ve beğenilmişti. Bulgunun giderildiğine ve ürünün aynı kaldığına bak; bulgular "
             "dışındaki eski bir kusur ret nedeni değildir. İş kaydının uzunluğu da ret nedeni değildir.",
-            heard(REVIEWER_VIEW, (PRODUCT_QUESTION,)).strip()],
+            heard(REVIEWER_VIEW, (PRODUCT_QUESTION,)).strip(),
+            *words],
         "acceptance_criteria": {
             **{row["id"]: f"{row['id']} bulgusu giderildi, ya da gidermek görünüşü, davranışı veya git'in tutmadığı bir dosyayı değiştireceği ya da "
                           "kullanıcıya sorulan bir şeye dokunacağı için dokunulmadı ve kayıtta neyin değişeceği yazıyor." for row in findings},

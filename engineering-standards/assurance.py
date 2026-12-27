@@ -198,10 +198,12 @@ def process_quality(value):
 
 def native_review_data(request):
     """Present the authorized task before its evidence without changing the hash-bound request."""
+    def ordered(value):  # The same task gives the same text, however its criteria were written down.
+        return json.loads(json.dumps(value, sort_keys=True))
     current = {k: v for k, v in request.items() if k != "engineering_standards"}
     scope = {"project": current.pop("project")}
     if "acceptance_criteria" in current:
-        scope["acceptance_criteria"] = current.pop("acceptance_criteria")
+        scope["acceptance_criteria"] = ordered(current.pop("acceptance_criteria"))
     # Source fields come from the validated goal, approved campaign or exact
     # check match. Attempt identifiers, candidate results and new fields stay
     # in the review data. Keep producer claims out of the scope block.
@@ -210,7 +212,7 @@ def native_review_data(request):
                             ("task_scope", ("kind", "approved_config_sha256", "check_id"))):
         group = current.get(section)
         if isinstance(group, dict):
-            fixed = {k: group[k] for k in fields if k in group}
+            fixed = {k: ordered(group[k]) for k in fields if k in group}
             if fixed:
                 scope[section] = fixed
                 remaining = {k: v for k, v in group.items() if k not in fixed}
@@ -218,7 +220,7 @@ def native_review_data(request):
                     current[section] = remaining
                 else:
                     del current[section]
-    return ("Review scope: " + json.dumps(scope, sort_keys=True, ensure_ascii=True) +
+    return ("Review scope: " + json.dumps(scope, ensure_ascii=True) +
             "\nRequest data: " + json.dumps(current, ensure_ascii=True))
 
 

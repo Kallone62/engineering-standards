@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
+import clean_session
 import goal_roles
 import owner_words
 import plan_files
@@ -10,6 +11,7 @@ import project_day
 import project_inputs
 import project_loop_work
 import project_repairs
+from project_orchestrator import with_notes
 import project_workers
 from project_plan import QUEUE, check, queue_rows, registry, sha_file
 import test_plan_files as plain
@@ -142,6 +144,43 @@ class ShapeInJobs(plain.PlainPlan):
         self.assertNotIn("ekran", project_repairs.job_desk(self.repo, {"paths": locations}, "02_rapor", rows))
         repair = project_repairs.repair_row({"id": "x", "spec": "02_rapor"}, locations, rows["02_rapor"])
         self.assertEqual(repair["sozler"], rows["02_rapor"]["sozler"])
+
+    def test_a_job_begins_with_why_and_what_and_ends_with_the_users_words(self):
+        self.decide(plain.DECISIONS + f"## Şekil\n{SHAPE}\n")
+        self.write("proje/isler/02_rapor.md", POINTS)
+        rows, locations = self.compiled()
+        words = "Kullanıcının kendi sözleri, karar dosyasından aynen."
+        office = ("Kullanıcının kararları: ", "Yazacağın dosyalar: ", "Kendi kaydını ", "Dayandığın önceki işte",
+                  "Orkestratörün önceki işlerden notu", clean_session.SERVERS)
+        repair = project_repairs.repair_row({"id": "x", "spec": "02_rapor"}, locations, rows["02_rapor"])
+        project_repairs.repair_files(self.repo, repair, {"id": "x", "kusur": "k", "kanit": "k"}, rows["02_rapor"], locations)
+        for row in (rows["01_prototip"], rows["02_rapor"], repair):
+            note = {"orkestrator_kararlari": [{"notlar": [{"is": row["id"], "not": "Saatler dakika."}]}]}
+            spec = project_repairs.definition(self.repo, row, locations)
+            whole = clean_session.with_choices(self.repo, with_notes(spec, note, row["id"]), row, {**rows, repair["id"]: repair})
+            self.assertLessEqual(set(spec["constraints"]), set(whole["constraints"]))
+            for reviewer in (False, True):
+                lines = goal_roles.constraints_for({"spec": whole, "role": goal_roles.JOB, "desk": {}}, reviewer=reviewer)
+
+                def at(opening):
+                    place, = [number for number, line in enumerate(lines) if line.startswith(opening)]  # There, and only once.
+                    return place
+                with self.subTest(row["id"], reviewer=reviewer):
+                    self.assertLess(at("Ürünün bütünü"), at("İş sözleşmesi ("))
+                    if row is not repair:
+                        self.assertEqual(at("Neden: "), 0)
+                    self.assertLess(max(map(at, (*office, *([project_inputs.REVIEW] if reviewer else [])))), at(words))
+                    self.assertEqual(lines[at(words):] == lines[-1:], not row.get("ekran"))  # A screen is looked at right after them.
+            prompt = goal_roles.prompt_for({"spec": whole, "role": goal_roles.JOB, "history": [], "prompt_format": 4, "attempt": "a"}, "")
+            self.assertLess(prompt.index(words), prompt.index('"acceptance_criteria"'))
+        free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
+        order = [free.index(part) for part in ("Neden: ", "Ürünün bütünü", "Sözleşme:", "Kullanıcının kararları: ", "Yalnız şu dosyaları",
+                                               "Son olarak kayit.md", words, "Kabul ölçütleri:")]
+        self.assertEqual(order, sorted(order))
+        loop = project_loop_work.definition(self.repo, "dongu.md", [{"id": "g-1", "kusur": "Kötü", "yer": "a:1", "kanit": "x", "neden": "",
+                                                                     "degisen": ""}], project_loop_work.screens(self.repo))
+        lines = goal_roles.constraints_for({"spec": loop, "role": goal_roles.JOB}, reviewer=False)
+        self.assertLess([line.startswith("Kendi kaydını ") for line in lines].index(True), [line.startswith(words) for line in lines].index(True))
 
     def test_a_wrong_place_is_named_and_the_registry_cannot_point_elsewhere(self):
         for text, said in ((POINTS.replace(": Kapsam", ": Yok"), "bölümü bulunamadı"), (POINTS.replace("kararlar/urun.md", "notlar.md"), "kayıtlı karar dosyasını"),

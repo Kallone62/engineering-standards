@@ -7,7 +7,7 @@ import goal
 import project_shape
 from goal_roles import COMPARE_QUESTION, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
-from clean_session import desk
+from clean_session import OWN_WORDS, desk
 from plan_files import comparison
 from project_modules import belongs
 from project_orchestrator import RECORD, record_path
@@ -136,7 +136,7 @@ def told_words(repo, row):
     words = "\n\n".join(f"[{path}{' — ' + section if section else ''}]\n{document(repo, path, section).strip()}"
                         for path, section in row["sozler"])
     return [
-        f"Kullanıcının kendi sözleri, karar dosyasından aynen. {'Ekran' if row.get('ekran') else 'İş'} bunlara göre yapılır; "
+        f"{OWN_WORDS} {'Ekran' if row.get('ekran') else 'İş'} bunlara göre yapılır; "
         "sözleşmedeki kısa tarif bunların yerine geçmez:\n" + words,
         *(["Kullanıcının örnek görselleri; başlamadan aç ve bak: " + ", ".join(row["ornekler"]) + "."] if row.get("ornekler") else [])]
 
@@ -163,7 +163,8 @@ def screen_terms(repo, row, record):
 
 
 def job_definition(repo, row, locations, spec, contract, compare):
-    """Everything one job agent needs, once: its contract in full and where its own record goes."""
+    """Everything one job agent needs, once: why and what the product is, then its contract and the rules of the work, and the
+    user's own words last."""
     record = record_path(locations, row["id"])
     words, seen = screen_terms(repo, row, record)
     pairs = pairs_of(repo, row, locations) if compare else []
@@ -182,7 +183,6 @@ def job_definition(repo, row, locations, spec, contract, compare):
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
-            *words,
             *(["Sürüm karşılaştırması: kullanıcı bu güncellemede aynı girdinin eski ve yeni sonucunu yan yana görecek. İkisi de şu "
                "dosyalarda dursun; motor ikisinin varlığını ve yeninin bu turda üretildiğini kapanışta denetler:\n"
                + "\n".join(f"- eski: {old}, yeni: {new}, aynı girdi: {given}" for old, new, given in pairs)] if pairs else []),
@@ -197,6 +197,7 @@ def job_definition(repo, row, locations, spec, contract, compare):
             "yaptırır, sonra senin işini sürdürür. Sırayı ve bulgu sicilini değiştirme.",
             REVIEW,
             *as_constraint(REVIEWER_VIEW, (PRODUCT_QUESTION,)),
+            *words,
         ],
         "acceptance_criteria": {
             **spec["acceptance_criteria"], **seen,
