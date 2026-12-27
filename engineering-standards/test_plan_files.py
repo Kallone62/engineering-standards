@@ -270,12 +270,46 @@ class PlainPlan(unittest.TestCase):
         self.write("proje/isler/02_rapor.md", SECOND.replace("- `rapor.js`", "- `rapor.js`\n- `kararlar/urun.md`"))
         plan_files.compile_plan(self.repo)  # A finished job of an older plan writes nothing any more.
 
+    def own(self, label="katki: evet\n", section="## Katkılar\n- 02_rapor: haftanın en iyi günü\n", state=None):
+        """The second job as the planner's own addition, and what PLAN.md tells the owner about it."""
+        self.write("proje/isler/02_rapor.md", SECOND.replace("zorluk: kolay\n", "zorluk: kolay\n" + label))
+        self.write("proje/PLAN.md", PLAN + section)
+        return plan_files.compile_plan(self.repo, state)
+
+    def test_what_the_planner_adds_itself_is_marked_and_told_or_the_plan_is_refused(self):
+        self.own()
+        check(self.repo, setup=True)
+        rows = queue_rows(self.repo)[0]
+        self.assertEqual((rows["02_rapor"]["katki"], "katki" in rows["01_prototip"]), (True, False))
+        self.assertIn("02_rapor", plan_files.contributions(self.repo))
+        for label, section, said in (("katki: evet\n", "", "'## Katkılar' bölümünde anılmayan katkı: 02_rapor"),
+                                     ("katki: evet\n", "## Katkılar\n- 02_rapor-ek: x\n", "anılmayan katkı: 02_rapor"),
+                                     ("", "## Katkılar\n- 02_rapor: x\n", "işaretlenmemiş iş: 02_rapor"),
+                                     ("katki: evet\n", "## Katkılar\n- 01_prototip ve 02_rapor: x\n", "işaretlenmemiş iş: 01_prototip"),
+                                     ("katki: hayir\n", "## Katkılar\n- küçük bir teşekkür\n", "hiçbir iş `katki: evet` taşımıyor"),
+                                     ("katki: belki\n", "", "'katki: evet' veya 'katki: hayir'")):
+            with self.subTest(said), self.assertRaisesRegex(ValueError, said):
+                self.own(label, section)
+
+    def test_a_plan_without_an_addition_needs_neither_label_nor_section(self):
+        for label in ("", "katki: hayir\n"):
+            self.own(label, "")
+            check(self.repo, setup=True)
+            self.assertNotIn("katki", queue_rows(self.repo)[0]["02_rapor"])
+
+    def test_only_the_first_plan_may_add_something_of_its_own(self):
+        for action in ("revise", "stuck_job"):
+            with self.subTest(action), self.assertRaisesRegex(ValueError, "02_rapor.md: .*yalnız ilk planda"):
+                self.own(state={"setup": {"action": action}})
+        self.own(state={"setup": {"action": "init"}})
+        self.own(state={"setup": {"action": "revise"}})  # What the first plan added stays.
+
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "hassas: evet\nzorluk: zor"))
         plan_files.compile_plan(self.repo)
         check(self.repo, setup=True)
         good = registry(self.repo)
-        for change in ({"hassas": False}, {"ekran": False}, {"sozler": [["kararlar/urun.md", "Sınırlar"]]}, {"ornekler": []}):
+        for change in ({"hassas": False}, {"ekran": False}, {"sozler": [["kararlar/urun.md", "Sınırlar"]]}, {"ornekler": []}, {"katki": True}):
             first, *others = good["sira"]
             (self.repo / QUEUE).write_text(json.dumps({**good, "sira": [{**first, **change}, *others]}), encoding="utf-8")
             with self.subTest(change), self.assertRaisesRegex(ValueError, "01_prototip.md dosyasındaki etiketlerden farklı.*project.py plan"):

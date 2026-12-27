@@ -62,7 +62,7 @@ class ShapeInJobs(plain.PlainPlan):
                 # A new feature is the planner's to add: it sees all jobs. A job only suggests one.
                 self.assertEqual(("aklına geleni kaydına öneri olarak yaz" in maker, "sözleşmede olmayan yeni özellik" in reviewer), (makes, makes))
                 self.assertNotIn("özellik de olabilir", maker + reviewer)
-                for told in ("şekle uyan ayrıntı uyumsuzluk değildir", "planı yazanın kendi katkısı", "hiçbir sözleşmede olmayan yeni özelliği"):
+                for told in ("şekle uyan ayrıntı uyumsuzluk değildir", "planı yazanın kendi katkısı", "`katki: evet`", "işaretli bir katkıda da bulunmayan yeni özelliği"):
                     self.assertEqual(told in maker, row["id"] == "son-denetim")
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
         free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
@@ -222,6 +222,14 @@ class ShapeInJobs(plain.PlainPlan):
         self.assertIn("tercih edilen yoldur", guide)
         self.assertNotIn("Bu bölüm yalnız ekran işinde bulunur", guide)
 
+    def test_the_reviewer_of_a_marked_job_knows_whose_feature_it_is(self):
+        self.write("proje/isler/02_rapor.md", plain.SECOND.replace("zorluk: kolay\n", "zorluk: kolay\nkatki: evet\n"))
+        self.write("proje/PLAN.md", plain.PLAN + "## Katkılar\n- 02_rapor: haftanın en iyi günü\n")
+        rows, locations = self.compiled()
+        for name in ("01_prototip", "02_rapor"):
+            maker, reviewer, _ = self.sides(rows[name], locations)
+            self.assertEqual(("planı yazanın kendi katkısını taşıyor" in reviewer, "planı yazanın" in maker), (name == "02_rapor", False))
+
     def test_the_planner_may_add_a_feature_and_says_that_it_is_its_own(self):
         for action in ("init", "revise"):
             told = project_inputs.setup_definition(action, "geri.md")["constraints"][0]
@@ -229,9 +237,10 @@ class ShapeInJobs(plain.PlainPlan):
             self.assertIn("senin katkın olduğunu söyle", told)
             self.assertIn("Revizyonda ve düzeltmede katma", told)
             self.assertIn(f"`## {plan_files.OWN}`", told)
+            self.assertIn("`katki: evet`", told)
             criteria = project_inputs.setup_definition(action, "geri.md")["acceptance_criteria"]
             for name in ("product_checks", "traceability"):  # Its reviewer reads the same permission.
-                self.assertIn("planı yazanın kendi katkısı olarak yazılmış", criteria[name])
+                self.assertRegex(criteria[name], "`katki: evet`.*planı yazanın kendi katkısı olarak yazılmış")
 
 
 if __name__ == "__main__":

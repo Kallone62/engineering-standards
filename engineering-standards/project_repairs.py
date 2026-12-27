@@ -180,6 +180,8 @@ def job_definition(repo, row, locations, spec, contract, compare):
                + (" İşi yapan, görünüş ve davranış ayrıntısını seçmekte serbesttir: şekle uyan ve kayıtta işin kendi katkısı olarak "
                   "yazılan ayrıntı kusur değildir. Şekle uymayan ya da kullanıcının bir kararını çiğneyen katkı ile sözleşmede olmayan yeni özellik "
                   "bulgudur." if makes else "")] if shape else []),
+            *([REVIEWER_ONLY + " bu iş planı yazanın kendi katkısını taşıyor (`katki: evet`); sözleşmesindeki, kullanıcının istemediği özellik "
+               "bu yüzden kusur değildir."] if row.get("katki") else []),
             *spec["constraints"],
             f"İş sözleşmesi ({contract}):\n{document(repo, row['spec'], row.get('bolum')).strip()}",
             *given_source(row),
@@ -229,8 +231,8 @@ def definition(repo, row, locations, *, compare=False):
               "kararlarla karşılaştır. Kaydı kısa tut.",
               *(["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Tek tek kararlar karşılansa da ürün bu bütüne "
                  "uymuyorsa bunu da uyumsuzluk olarak yaz. İş kayıtlarında işin kendi katkısı olarak yazılmış, şekle uyan ayrıntı uyumsuzluk değildir; "
-                 "iş dosyasında planı yazanın kendi katkısı olarak yazılmış özellik de değildir. Şekle uymayanı, bir kararı çiğneyeni ve hiçbir "
-                 "sözleşmede olmayan yeni özelliği yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
+                 "başında `katki: evet` yazan iş dosyasında planı yazanın kendi katkısı olarak yazılmış özellik de değildir. Şekle uymayanı, bir "
+                 "kararı çiğneyeni ve kararlarda da işaretli bir katkıda da bulunmayan yeni özelliği yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [

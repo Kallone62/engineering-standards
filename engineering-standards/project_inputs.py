@@ -631,11 +631,12 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
     return goal.spec({"objective": mode, "constraints": [constraints, *as_constraint(PLANNER, unasked), *answers, *as_constraint(PLAN_REVIEWER, unasked), *unsure],
                       "acceptance_criteria": {
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
-                          "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu. İş dosyasında planı yazanın kendi "
-                                          "katkısı olarak yazılmış ve bir kararı çiğnemeyen özellik uyumsuzluk değildir.",
+                          "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu. Başında `katki: evet` yazan iş "
+                                          "dosyasında planı yazanın kendi katkısı olarak yazılmış ve bir kararı çiğnemeyen özellik uyumsuzluk "
+                                          "değildir; işaretsiz işte kararlarda olmayan yeni özellik uyumsuzluktur.",
                           "product_checks": "Kayıttaki ürün kontrol komutları ve çağırdıkları kod bağımsız olarak incelendi: "
                                             "mevcut izinler ve yaşam döngüsü sınırları içinde çalışıyor ve sınadıkları "
-                                            "davranış kararlardan ya da iş dosyasında planı yazanın kendi katkısı olarak yazılmış "
+                                            "davranış kararlardan ya da başında `katki: evet` yazan iş dosyasında planı yazanın kendi katkısı olarak yazılmış "
                                             "özellikten geliyor. Ürün henüz yokken kontrolün yakalamadığı "
                                             "durumlar ret nedeni değildir. Kararlara uygunluk, işler ve son denetim "
                                             "kapanırken ürünün kendisinde aranır.",

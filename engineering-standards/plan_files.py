@@ -21,7 +21,7 @@ PLAN, JOBS, QUESTIONS, MADE = "proje/PLAN.md", "proje/isler", "proje/sorular", "
 FINAL = "son-denetim"
 TIME = re.compile(r"\((\d+) sn\)\s*$")
 WORDS, IMAGES = "Kullanıcının sözleri", (".png", ".jpg", ".jpeg", ".webp", ".gif")
-FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller", "bakis"}
+FIELDS = {"ekran", "hassas", "zorluk", "once", "kararlar", "yapan", "dusunme", "denetim", "araclar", "skiller", "bakis", "katki"}
 LISTS = {"once": "depends_on", "kararlar": "karar_atiflari", "araclar": "araclar", "skiller": "skiller"}
 RESEARCH, EXCERPT, COMPARISON, OWN = "Araştırma", "Kaynak", "Karşılaştırma", "Katkılar"
 SOURCE = re.compile(r"`([^`]+)` *\| *`([^`]*[^`\s][^`]*)` *\| *(al[ıi]n(?:d|mad)[ıi]) *: *(.+)", re.I)
@@ -156,6 +156,8 @@ def labelled(repo, name, labels, parts, decisions, required=False):
         row["ekran"] = yes_or_no(name, labels, "ekran", "Kullanıcının göreceği veya dokunacağı bir şey yapan iş ekran işidir.")
     if "hassas" in labels:
         row["hassas"] = yes_or_no(name, labels, "hassas", "Yazılmazsa iş hassas sayılır ve denetlenir.")
+    if "katki" in labels and yes_or_no(name, labels, "katki", "Kullanıcının istemediği, senin kattığın özelliği yapan iş katkıdır."):
+        row["katki"] = True  # Said only when it is so: a plan from before the label keeps its records.
     return {**row, **(own_words(repo, name, parts, decisions) if row.get("ekran") else {})}
 
 
@@ -403,6 +405,27 @@ def contributions(repo):
     return sections(read(repo, PLAN)).get(OWN, "") if path_in(repo, PLAN).is_file() else ""
 
 
+def check_contributions(repo, rows, old, state):
+    """What the planner adds itself is marked in its job and told in the plan: the engine shows the owner that section, and the
+    reviewer takes an unmarked feature for one that no decision asked for."""
+    own = {key for key, row in rows.items() if row.get("katki")}
+    if (state.get("setup") or {}).get("action", "init") != "init":
+        for key in own - {name for name, row in old.items() if row.get("katki")}:
+            raise ValueError(f"{rows[key]['spec']}: `katki: evet` yalnız ilk planda yeni bir işe konur; bu turda kullanıcının tepkisi "
+                             "yapılır. Katkıyı çıkar, istersen önerini PLAN.md'nin Bölme bölümünde söyle.")
+    text = contributions(repo)
+    named = {key for key in rows if re.search(rf"(?<![\w-]){re.escape(key)}(?![\w-])", text)}
+    if missing := own - named:
+        raise ValueError(f"{PLAN}: '## {OWN}' bölümünde anılmayan katkı: {', '.join(sorted(missing))}. Kullanıcı katkını bu bölümden görür; "
+                         "her biri için '- işin kimliği: ne eklediğin' satırı yaz.")
+    if extra := named - own:
+        raise ValueError(f"{PLAN}: '## {OWN}' bölümünde anılan ama işaretlenmemiş iş: {', '.join(sorted(extra))}. Senin katkınsa iş dosyasının "
+                         "başına `katki: evet` yaz, değilse bölümden çıkar.")
+    if text and not own:
+        raise ValueError(f"{PLAN}: '## {OWN}' bölümü var ama hiçbir iş `katki: evet` taşımıyor. Katkıyı yapacak işi işaretleyip bölümde an; "
+                         "katkın yoksa bölümü sil.")
+
+
 def digest(repo):
     """The plan without its status section, which the audit fills in at the end."""
     plan = sections(read(repo, PLAN))
@@ -439,6 +462,7 @@ def build(repo, state):
     if not built:
         raise ValueError(f"{JOBS} altında iş dosyası yok.")
     rows = {row["id"]: row for row, _, _ in built}
+    check_contributions(repo, rows, old, state)
     kept = {name.casefold() for name in decisions}
     for key, row in rows.items():
         taken = [name for name in row["sahiplik"] if name.casefold() in kept or name.casefold().startswith(ARCHIVE + "/")]
@@ -614,6 +638,6 @@ def verify(repo, record, state=None):
         said, kept = labelled(repo, name, labels, sections(text), decisions), rows.get(name, {})
         if not said.get("ekran") and sections(text).get(WORDS) and may_point(kept, state):
             said.update(own_words(repo, name, sections(text), decisions))
-        if any(said.get(key) != kept.get(key) for key in ("ekran", "hassas", "sozler", "ornekler")):
+        if any(said.get(key) != kept.get(key) for key in ("ekran", "hassas", "sozler", "ornekler", "katki")):
             raise ValueError(f"{QUEUE} içindeki kayıt {name} dosyasındaki etiketlerden farklı. Kaydı elle değiştirme; "
                              "project.py plan çalıştır.")

@@ -716,7 +716,7 @@ class Update(policy.ProjectApprovals):
                 if not self.is_setup_attempt(native):
                     begun.append(sys.stdout.getvalue())
                 return attempt(root, repo, native, deadline)
-            with patch.object(self, "attempt", watched):
+            with patch.object(self, "attempt", watched), patch(f"{__name__}.JOB", JOB.replace("zorluk: zor", "zorluk: zor\nkatki: evet")):
                 printed = self.finished()
             self.assertIn(f"{told}; istemediğini söyle:\n{own}\n", begun[0])  # Before the first job, and nothing waits for it.
             self.assertEqual(printed.count(told), 1)
