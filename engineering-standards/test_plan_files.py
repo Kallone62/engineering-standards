@@ -301,8 +301,15 @@ class PlainPlan(unittest.TestCase):
         for action in ("revise", "stuck_job"):
             with self.subTest(action), self.assertRaisesRegex(ValueError, "02_rapor.md: .*yalnız ilk planda"):
                 self.own(state={"setup": {"action": action}})
-        self.own(state={"setup": {"action": "init"}})
-        self.own(state={"setup": {"action": "revise"}})  # What the first plan added stays.
+        self.own("", "")
+        for state in (None, {}, {"setup": None}, {"setup": {"action": "revise"}}):  # Once there is a plan, no open turn is no first one.
+            with self.subTest(state), self.assertRaisesRegex(ValueError, "02_rapor.md: .*yalnız ilk planda"):
+                self.own(state=state)
+            with self.subTest(state), self.assertRaisesRegex(ValueError, "işaretlenmemiş iş: 02_rapor. Bölümden çıkar.$"):
+                self.own("", state=state)  # The only way out, said at once.
+        self.own(state={"setup": {"action": "init"}})  # A first setup that broke off and goes on.
+        for state in (None, {"setup": {"action": "revise"}}):
+            self.own(state=state)  # What the first plan added stays.
 
     def test_a_label_changed_only_in_the_registry_stops_the_project(self):
         self.write("proje/isler/01_prototip.md", FIRST.replace("zorluk: zor", "hassas: evet\nzorluk: zor"))

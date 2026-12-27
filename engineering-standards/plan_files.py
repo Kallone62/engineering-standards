@@ -409,7 +409,8 @@ def check_contributions(repo, rows, old, state):
     """What the planner adds itself is marked in its job and told in the plan: the engine shows the owner that section, and the
     reviewer takes an unmarked feature for one that no decision asked for."""
     own = {key for key, row in rows.items() if row.get("katki")}
-    if (state.get("setup") or {}).get("action", "init") != "init":
+    first = not old or (state.get("setup") or {}).get("action") == "init"  # No open turn is no first plan: nobody would be shown it.
+    if not first:
         for key in own - {name for name, row in old.items() if row.get("katki")}:
             raise ValueError(f"{rows[key]['spec']}: `katki: evet` yalnız ilk planda yeni bir işe konur; bu turda kullanıcının tepkisi "
                              "yapılır. Katkıyı çıkar, istersen önerini PLAN.md'nin Bölme bölümünde söyle.")
@@ -419,8 +420,8 @@ def check_contributions(repo, rows, old, state):
         raise ValueError(f"{PLAN}: '## {OWN}' bölümünde anılmayan katkı: {', '.join(sorted(missing))}. Kullanıcı katkını bu bölümden görür; "
                          "her biri için '- işin kimliği: ne eklediğin' satırı yaz.")
     if extra := named - own:
-        raise ValueError(f"{PLAN}: '## {OWN}' bölümünde anılan ama işaretlenmemiş iş: {', '.join(sorted(extra))}. Senin katkınsa iş dosyasının "
-                         "başına `katki: evet` yaz, değilse bölümden çıkar.")
+        raise ValueError(f"{PLAN}: '## {OWN}' bölümünde anılan ama işaretlenmemiş iş: {', '.join(sorted(extra))}. "
+                         + ("Senin katkınsa iş dosyasının başına `katki: evet` yaz, değilse bölümden çıkar." if first else "Bölümden çıkar."))
     if text and not own:
         raise ValueError(f"{PLAN}: '## {OWN}' bölümü var ama hiçbir iş `katki: evet` taşımıyor. Katkıyı yapacak işi işaretleyip bölümde an; "
                          "katkın yoksa bölümü sil.")

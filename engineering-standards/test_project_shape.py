@@ -62,7 +62,7 @@ class ShapeInJobs(plain.PlainPlan):
                 # A new feature is the planner's to add: it sees all jobs. A job only suggests one.
                 self.assertEqual(("aklına geleni kaydına öneri olarak yaz" in maker, "sözleşmede olmayan yeni özellik" in reviewer), (makes, makes))
                 self.assertNotIn("özellik de olabilir", maker + reviewer)
-                for told in ("şekle uyan ayrıntı uyumsuzluk değildir", "planı yazanın kendi katkısı", "`katki: evet`", "işaretli bir katkıda da bulunmayan yeni özelliği"):
+                for told in ("şekle uyan ayrıntı uyumsuzluk değildir", "planı yazanın kendi katkısı", "`katki: evet`", "hiçbir sözleşmede olmayan yeni özelliği yaz"):
                     self.assertEqual(told in maker, row["id"] == "son-denetim")
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
         free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
@@ -221,6 +221,11 @@ class ShapeInJobs(plain.PlainPlan):
         guide = Path(plan_files.__file__).with_name("project-bootstrap.md").read_text(encoding="utf-8")
         self.assertIn("tercih edilen yoldur", guide)
         self.assertNotIn("Bu bölüm yalnız ekran işinde bulunur", guide)
+
+    def test_only_a_feature_the_user_would_see_needs_a_decision_or_the_mark(self):
+        said = project_inputs.setup_definition("init", None)["acceptance_criteria"]["traceability"]
+        for part in ("kullanıcının göreceği yeni bir özellik", "teknik", "bir soruya verdiği cevap", "bu turdan önce biten iş"):
+            self.assertIn(part, said)
 
     def test_the_reviewer_of_a_marked_job_knows_whose_feature_it_is(self):
         self.write("proje/isler/02_rapor.md", plain.SECOND.replace("zorluk: kolay\n", "zorluk: kolay\nkatki: evet\n"))

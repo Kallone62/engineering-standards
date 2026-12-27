@@ -232,7 +232,7 @@ def definition(repo, row, locations, *, compare=False):
               *(["Ürünün bütünü: kullanıcının zihnindeki şekil, karar dosyasından aynen. Tek tek kararlar karşılansa da ürün bu bütüne "
                  "uymuyorsa bunu da uyumsuzluk olarak yaz. İş kayıtlarında işin kendi katkısı olarak yazılmış, şekle uyan ayrıntı uyumsuzluk değildir; "
                  "başında `katki: evet` yazan iş dosyasında planı yazanın kendi katkısı olarak yazılmış özellik de değildir. Şekle uymayanı, bir "
-                 "kararı çiğneyeni ve kararlarda da işaretli bir katkıda da bulunmayan yeni özelliği yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
+                 "kararı çiğneyeni ve hiçbir sözleşmede olmayan yeni özelliği yaz:\n" + shape] if (shape := project_shape.shown(repo)) else [])] if row.get("tur") == "son-denetim" else [])
     return goal.spec({
         "objective": spec["objective"],
         "constraints": [

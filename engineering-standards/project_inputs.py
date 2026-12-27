@@ -633,7 +633,9 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
                           "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu. Başında `katki: evet` yazan iş "
                                           "dosyasında planı yazanın kendi katkısı olarak yazılmış ve bir kararı çiğnemeyen özellik uyumsuzluk "
-                                          "değildir; işaretsiz işte kararlarda olmayan yeni özellik uyumsuzluktur.",
+                                          "değildir. İşaretsiz işte, kararlarda olmayan ve kullanıcının göreceği yeni bir özellik uyumsuzluktur; işin "
+                                          "gerektirdiği teknik parça ve seçim, kullanıcının bir soruya verdiği cevap ve bu turdan önce biten işte duran "
+                                          "şey bundan sayılmaz.",
                           "product_checks": "Kayıttaki ürün kontrol komutları ve çağırdıkları kod bağımsız olarak incelendi: "
                                             "mevcut izinler ve yaşam döngüsü sınırları içinde çalışıyor ve sınadıkları "
                                             "davranış kararlardan ya da başında `katki: evet` yazan iş dosyasında planı yazanın kendi katkısı olarak yazılmış "
