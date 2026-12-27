@@ -6,12 +6,14 @@ session does not open it: its sandbox may have no network. Code checks only the 
 word really is in the decisions.
 """
 import json
+from pathlib import Path
 import re
 
 import goal
 from goal_roles import WORDS_REVIEWER, heard
 import owner_words
 import project_angle_review
+import project_shape
 from plan_files import JOBS, PLAN, QUESTIONS, files, split
 from project_escalation import SETUP, wait_for_limit
 from project_inputs import deciding, remember
@@ -174,6 +176,18 @@ def lost_words(repo, state):
     return state["soz_denetimi"]["ulasmayan"]
 
 
+def shape_refusals(root, repo, state):
+    """What the reader of the angles does not accept in a shape that this feedback turn rewrote; nothing is read when it did not."""
+    words = state["setup"].get("soz_dosyalari")
+    changed = words and project_shape.rewritten(repo, deciding(state))
+    if not changed:
+        return {}
+    paths, raw = changed
+    raw = [path.read_text(encoding="utf-8-sig") for path in raw]
+    shape = owner_words.without_secrets(project_shape.sections(paths)[0])
+    return project_angle_review.refusals(root, repo, project_angle_review.request({}, map(Path, words), shape, raw))
+
+
 def send_back(root, repo, state, native, said, status, store):
     """The finished turn becomes an unfinished one of the same goal; the planner's next turn reads why."""
     row = native["history"].pop()
@@ -230,6 +244,8 @@ def words_reached(root, repo, state, native, store):
         return True, 0
     try:
         lost = lost_words(repo, state)
+        store(root, repo, state)  # Kept even when the second reading fails.
+        wrong = shape_refusals(root, repo, state)
     except project_angle_review.AllClosed as exc:
         if exc.opens is None:
             raise ValueError(f"Planı okuyacak bağımsız denetçi açılamadı: {exc}.") from exc
@@ -242,16 +258,19 @@ def words_reached(root, repo, state, native, store):
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ValueError(f"Planı okuyacak bağımsız denetçi sonuç vermedi: {exc}. Plan duruyor ama denetçisiz kabul edilmez; "
                          "`project.py run` yalnız okumayı yineler; planı değiştirmek için `project.py revise --feedback-text \"...\"` yaz.") from exc
-    store(root, repo, state)
-    if not lost:
+    if not lost and not wrong:
         return True, 0
-    said = ("Bağımsız denetçi planı kabul etmedi. Kullanıcının şu sözleri hiçbir işe ulaşmamış, planda nedeni de söylenmemiş:\n"
+    said = "" if not lost else ("Bağımsız denetçi planı kabul etmedi. Kullanıcının şu sözleri hiçbir işe ulaşmamış, planda nedeni de söylenmemiş:\n"
             + "\n".join(f"- \"{row['soz']}\" ({row['belge']}): {row['neden']}" for row in lost)
             + f"\nHer biri için sözü ilgili işin İş bölümüne onun sözleriyle yaz ya da neden dışarıda kaldığını {PLAN} içinde "
               "'Kapsam dışı' bölümünde söyle. Biten işin dosyasını değiştirme, iş baştan yapılır: söz üründe zaten varsa bunu orada "
               "söyle, yoksa yeni iş aç. Sonra project.py plan çalıştır.")
+    if wrong:
+        said += (("\n" if said else "") + "Bağımsız denetçi bu turda değişen Şekil bölümünü kabul etmedi. "
+                 + " ".join(f"{name}: {text}." for name, text in wrong.items())
+                 + " Tanımı kullanıcının sözünün söylediğiyle sınırla, dayanağı olmayanı çıkar. Sonra project.py plan çalıştır.")
     print(said, flush=True)
-    native["history"][-1]["kayip_soz"] = len(lost)
+    native["history"][-1]["kayip_soz"] = len(lost) + len(wrong)
     # Every correction makes a new version, so the refusals themselves are counted against the limit of repeated evidence.
     stalled = sum("kayip_soz" in turn for turn in native["history"]) >= goal.STALL_LIMIT
     send_back(root, repo, state, native, said, "stalled" if stalled else "paused", store)

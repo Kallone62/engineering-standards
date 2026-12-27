@@ -91,6 +91,16 @@ class ShapeInJobs(plain.PlainPlan):
                         plan_files.compile_plan(self.repo, state)
                 else:
                     plan_files.compile_plan(self.repo, state)
+        self.write("kararlar/urun.md", plain.DECISIONS)
+        for files in ([str(words)], []):  # Whether or not the owner's words can be reached.
+            state["setup"]["soz_dosyalari"] = files
+            with self.assertRaisesRegex(ValueError, "'## Şekil' bölümü silinmiş"):
+                plan_files.compile_plan(self.repo, state)
+        for before in ("", "## Şekil\nKare.\n"):  # A project that had none, or an old section that only shares the name.
+            self.decide(plain.DECISIONS + before)
+            state["setup"]["kararlar"] = project_inputs.remember(self.repo, {}, registry(self.repo)["kararlar"])
+            self.write("kararlar/urun.md", plain.DECISIONS)
+            plan_files.compile_plan(self.repo, state)
 
     def test_a_finishing_loop_and_a_lived_day_see_the_shape_too(self):
         self.decide(plain.DECISIONS + f"## Şekil\n{SHAPE}\n")

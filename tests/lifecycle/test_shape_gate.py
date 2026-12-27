@@ -8,6 +8,7 @@ from project_angles import QUOTED, items
 from project_inputs import decisions_digest
 from project_shape import LIMIT
 from test_project_roles import only_own_tests
+from test_project_support import angle_reader
 from tests.lifecycle import test_understanding_gate
 
 
@@ -77,6 +78,59 @@ class ShapeGate(test_understanding_gate.UnderstandingGate):
         self.refused(f"en çok {LIMIT} harfle yeniden yaz", "x " * LIMIT + words)
         self.shape("x " + "x" * (LIMIT - len(words) - 2) + words)
         self.begin("anlatim")
+
+    def test_the_reader_of_the_angles_reads_the_shape_in_the_same_call(self):
+        self.say("akşam bi bakışta görücem")
+        self.shape('Akşam açılır, özet durur.\n\n- kısa. Sözü: "özet gösteren"\n- tek bakışta. Sözü: "bi bakışta görücem"\n- Sözü: "akşam"')
+        self.begin("anlatim")
+        self.reader.assert_called_once()
+        sent = json.loads(self.reader.call_args.args[1])
+        rows = {row["aci"]: row for row in sent["satirlar"] if row["aci"].startswith("Şekil")}
+        self.assertEqual(rows["Şekil, paragraf"]["paragraf"], "Akşam açılır, özet durur.")
+        self.assertEqual([rows["Şekil, madde 2"][part] for part in ("tanim", "soz")], ["tek bakışta.", "bi bakışta görücem"])
+        self.assertIn("akşam bi bakışta görücem", {row["no"]: row["metin"] for row in sent["mesajlar"]}[rows["Şekil, madde 2"]["mesaj"]])
+        self.assertEqual(len(rows), 3)  # A quote without a description claims nothing.
+        self.begin("anlatim")
+        self.reader.assert_called_once()  # The same request is read once.
+        self.shape('Akşam açılır, özet hemen durur.\n\n- kısa. Sözü: "özet gösteren"')
+        self.begin("anlatim")
+        self.assertEqual(self.reader.call_count, 2)
+
+    def test_a_refused_line_of_the_shape_stops_the_telling_until_it_changes(self):
+        good, bad = '- kısa. Sözü: "özet gösteren"', '- lüks, altın varaklı. Sözü: "özet"'
+        self.reader = self.enterContext(angle_reader(**{"Şekil, madde 1": ("dayanaksiz", "Lüksten söz etmemiş.")}))
+        for body in (f"Bir bakışta özet.\n\n{bad}\n{good}", f"Bir bakışta özet olur.\n\n{good}\n{bad}"):  # Its place is no new line.
+            self.shape(body)
+            with self.assertRaisesRegex(ValueError, r"Şekil, madde \d: tanım bu sözden çıkmıyor \(Lüksten söz etmemiş\)"):
+                self.begin("anlatim")
+            self.assertNotIn("anlatim", self.record())
+        self.reader.assert_called_once()
+        self.reader = self.enterContext(angle_reader(**{"Şekil, paragraf": ("dayanaksiz", "Altın demedi.")}))
+        self.shape(f'Kullanıcı "altın olsun" dedi.\n\n{good}')
+        with self.assertRaisesRegex(ValueError, r"Şekil, paragraf: kullanıcıya söylemediği bir şey atfediliyor \(Altın demedi\)"):
+            self.begin("anlatim")
+        self.shape(f"Bir bakışta özet.\n\n{good}")
+        self.reader = self.enterContext(angle_reader())
+        self.begin("anlatim")
+
+    def test_a_telling_does_not_outlive_a_later_refusal_of_its_shape(self):
+        self.understood()
+        self.reader = self.enterContext(angle_reader(**{"Şekil, madde 1": ("dayanaksiz", "Vazgeçmiş.")}))
+        self.say("özet gösteren dedim ama vazgeçtim")
+        with self.assertRaisesRegex(ValueError, "Şekil, madde 1: tanım bu sözden"):
+            self.begin("anlatim")
+        with self.assertRaisesRegex(ValueError, "denetçi kabul etmiş değil"):
+            self.init()
+
+    def test_a_telling_the_reader_accepted_before_it_read_the_shape_still_holds(self):
+        self.understood()
+        record = self.record()
+        record["anlatim"]["denetim"] = "eski"
+        record["acilar_denetim"]["uygun"] = ["eski"]
+        self.record_path().write_text(json.dumps(record), encoding="utf-8")
+        self.reader.reset_mock()
+        self.assertTrue(self.init())
+        self.reader.assert_not_called()
 
     def test_the_approved_text_is_kept_and_a_changed_one_is_told_again(self):
         body = 'Açınca özet durur.\n\n- kısa. Sözü: "özet gösteren"'

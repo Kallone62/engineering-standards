@@ -50,7 +50,7 @@ Dükkâncı akşam kasayı kapatırken açar, günün toplamını tek ekranda g�
 - günü tek bakışta gösterir. Sözü: "akşam bi bakışta görücem"
 ```
 
-Motor bu bölümü her işe, işin denetçisine ve son denetime aynen verir. İşi yapan yalnız kendi parçasını bilir; ürünün ne olduğunu buradan öğrenir ve kararlarda yazmayan ayrıntıyı ona göre seçer. Bu yüzden başka bir ürüne de uyan genel cümle işine yaramaz. Kısa tut, ayrıntı kendi kararında kalsın: 3000 harfi aşan bölümü motor kesmez, yeniden yazman için geri verir. Sözleri açılardaki gibi arar; bulamadığını kabul etmez.
+Motor bu bölümü her işe, işin denetçisine ve son denetime aynen verir. İşi yapan yalnız kendi parçasını bilir; ürünün ne olduğunu buradan öğrenir ve kararlarda yazmayan ayrıntıyı ona göre seçer. Bu yüzden başka bir ürüne de uyan genel cümle işine yaramaz. Kısa tut, ayrıntı kendi kararında kalsın: 3000 harfi aşan bölümü motor kesmez, yeniden yazman için geri verir. Sözleri açılardaki gibi arar; bulamadığını kabul etmez. Açıları okuyan denetçi bu bölümü de aynı okumada görür: sıfatın tanımı gösterdiğin sözden çıkıyor mu, paragraf kullanıcıya söylemediği bir şeyi "dedi" diye yüklüyor mu? Paragraftaki üslubuna ve yorumuna karışmaz. Reddettiği maddede tanımı sözün söylediğiyle sınırla, paragrafta ona yüklediğin şeyi birebir sözüyle maddeye yaz ya da çıkar; böyle bir sözü yoksa ona sor.
 
 ## Sohbet
 
@@ -108,6 +108,7 @@ Kullanıcı prototipe veya bitmiş ürüne bakarken iş kayıtlarını ve sistem
 Bir ürün veya büyük bir revizyon bitince iki üç dakikalık bir anlama turu yap; küçük değişiklikte yapma. Amaç kullanıcının ürününe hâkim kalmasıdır, onu sınamak değil.
 
 - Devir belgesini ve iş kayıtlarını okuyup sade dille anlat: ne değişti, onun için ne demek, onun yerine ne seçildi, neyin sınanmadığı. Kod ve terim konuşma.
+- Motor "Şekil değişti" diyorsa Şekil bölümünün yeni hâlini de anlat: onu geri bildirim turunda planlayan yazdı, kullanıcı henüz duymadı. Cevabı o metinle birlikte saklanır; "bu benim değil" derse geri bildirim olarak ilet.
 - Ardından gerçek kullanımdan bir iki durum sor: "Şu olursa ürün ne yapar sence?" Tek tek sor. Beklentisi üründen farklıysa bu yanlış cevap değildir: ya eksik anlattın ya da ürün onun istediği gibi olmamış. Hangisi olduğunu konuş, ürün yanlışsa geri bildirim olarak ilet.
 - Ürünün kafasındaki şekle uyup uymadığını da öğren: her ekran ya da ana akış için "kafamdaki bu", "yeni fikir" (görünce aklına gelen, önceden söylemediği düşüncesi) veya "bu benim değil" demesini iste. Etiketi o verir, sen tahmin etme: sayı, onu ne kadar doğru anladığımızı gösterir ve ancak onun sözüyse bir şey söyler. "Yeni fikir" ile "bu benim değil" dediklerini geri bildirim olarak ilet.
 - Tur hiçbir işi bekletmez. İstemezse ısrar etme.

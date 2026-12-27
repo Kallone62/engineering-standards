@@ -73,6 +73,8 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
         sent = self.sent()
         rows = {row["aci"]: row for row in sent["satirlar"]}
         texts = {row["no"]: row["metin"] for row in sent["mesajlar"]}
+        shape = [rows.pop(name) for name in ("Şekil, paragraf", "Şekil, madde 1")]  # Read along with the angles.
+        self.assertIn(shape[1]["soz"], texts[shape[1]["mesaj"]])
         self.assertEqual(list(rows), [name for name in ANGLES if name != CURRENT])
         self.assertNotIn(CURRENT, self.reader.call_args.args[1])
         for name, row in rows.items():
