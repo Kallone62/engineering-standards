@@ -146,6 +146,9 @@ class KnowledgeTests(unittest.TestCase):
                     "attempt": "attempt-" + suffix, "goal_id": "ledger-goal", "unknown": suffix}})
             self.assertEqual(receipt["request_sha256"], a.digest(original))
             self.assertEqual(json.dumps(request, sort_keys=True).encode(), original)
+            # What the owner wants and what is asked of the work stand last, next to the evidence they are held against.
+            order = [prefix.rindex(f'"{name}"') for name in ("objective", "constraints", "acceptance_criteria")]
+            self.assertEqual(order, sorted(order))
             prefixes.append(prefix)
             schemas.append(json.dumps(call.call_args.args[2]))
         self.assertEqual(prefixes[0], prefixes[1])

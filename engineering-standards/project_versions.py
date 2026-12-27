@@ -209,7 +209,7 @@ def open_update(root, repo, state):
         files, remade = unsaved(repo)
         state["guncelleme"] = {"eski": keep(repo, now(repo)), "dal_ucu": goal.goal_base(repo), "zaman": time.time(),
                                "bolum": section(repo), "disarida": files, "bakilmayan": remade, "basla": owner_words.written(root, repo),
-                               "onay": policy_hash(root, repo), "durum": json.loads(json.dumps(state))}
+                               "onay": policy_hash(root, repo), "anlatilan": owner_words.heard(root, repo), "durum": json.loads(json.dumps(state))}
 
 
 def gaps(repo, pairs, mark):
@@ -549,7 +549,7 @@ def roll_back(root, repo, state, answer, store, confirm_idle=False):
         # the owner gave by hand stays. A file that was already wrong before is not approved by this: run refuses it.
         life.save(life.policy_path(root, repo), {"project": str(repo), "checks_sha256": managed})
     unapproved = bool(managed) and config_hash(repo) != policy_hash(root, repo)
-    owner_words.answered(root, repo, before["release_version"], mark["soz"])
+    owner_words.answered(root, repo, before["release_version"], mark["soz"], mark.get("anlatilan"))
     store(root, repo, {**before, **{key: state[key] for key in KEPT if key in state}})
     lost, others = mark["geri_gelmeyen"], mark["sahipsiz"]
     secrets = sorted(name for group in lost.values() for name in group if secret(name))

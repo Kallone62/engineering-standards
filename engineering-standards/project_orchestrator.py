@@ -8,6 +8,7 @@ import subprocess
 
 import assurance
 import goal
+from clean_session import before_words
 from goal_roles import DIRECTION_QUESTION, ORCHESTRATOR, heard
 from project_inputs import portable_decision_name
 from project_plan import decision_rows, path_in, read, read_json
@@ -114,8 +115,8 @@ def with_notes(spec, state, key):
              for item in answer.get("notlar", []) if item["is"] == key]
     if not notes:
         return spec
-    return {**spec, "constraints": [*spec["constraints"], "Orkestratörün önceki işlerden notu (kararları ve kabul "
-                                    "ölçütlerini değiştirmez): " + " ".join(notes)]}
+    return {**spec, "constraints": before_words(spec["constraints"], ["Orkestratörün önceki işlerden notu (kararları ve kabul "
+                                                                      "ölçütlerini değiştirmez): " + " ".join(notes)])}
 
 
 def consult(repo, rows, state, agent, executable, deadline):

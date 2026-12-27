@@ -11,7 +11,7 @@ import goal
 from clean_session import DOCS, chosen
 from goal_roles import COMPARE_QUESTION, JOB, REVIEWER, SCREEN_QUESTION, WORKER, asked, constraints_for, heard
 from project_orchestrator import RECORD, record_path
-from project_repairs import pairs_of, shape_terms, told_words
+from project_repairs import TOUCH, pairs_of, shape_terms, told_words
 from project_plan import SOURCES, decision_rows, decisions_at, document, given_source, path_in, read_json, saved_paths, sha_file
 import workers
 
@@ -95,18 +95,18 @@ def capture_tree(repo, sources=()):
 
 def task_text(repo, row, record):
     target = read_json(repo, row["hedef"])
-    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), *shape_terms(repo), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip(), *given_source(row),
-             *told_words(repo, row), decisions_at(repo, row)]
+    lines = [target["objective"], *(["Neden: " + row["neden"].strip()] if row.get("neden") else []), *shape_terms(repo, TOUCH), "", "Sözleşme:", document(repo, row["spec"], row.get("bolum")).strip(), *given_source(row),
+             decisions_at(repo, row)]
     if limits := constraints_for({"role": JOB, "spec": target}, reviewer=False):
         lines += ["", "Sınırlar:", *("- " + item for item in limits)]
     for name, path in chosen(row)[0].items():  # A free model sees only its own copy of the project.
         lines += ["", f"Bu iş için seçilen skill, {name}. İşine yarayan kısmını kullan; kararlarla çelişirse kararlar "
                   "geçerlidir:", path.read_text(encoding="utf-8", errors="replace").strip()]
-    # A screen or a comparison never goes to a free model.
-    lines += ["", "Kabul ölçütleri:", *("- " + item for item in {**target["acceptance_criteria"], **asked(REVIEWER, (SCREEN_QUESTION, COMPARE_QUESTION))}.values()),
-              "", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
+    lines += ["", "Yalnız şu dosyaları oluştur veya değiştir (testler dahil):", *("- " + item for item in [*row["sahiplik"], record]),
               "", f"Son olarak {record} dosyasına kendi kaydını yaz: {RECORD} "
-              "Testleri çalıştırmadığını açıkça belirt." + heard(WORKER)]
+              "Testleri çalıştırmadığını açıkça belirt." + heard(WORKER), "", *told_words(repo, row)]
+    # A screen or a comparison never goes to a free model.
+    lines += ["", "Kabul ölçütleri:", *("- " + item for item in {**target["acceptance_criteria"], **asked(REVIEWER, (SCREEN_QUESTION, COMPARE_QUESTION))}.values())]
     return "\n".join(lines)
 
 

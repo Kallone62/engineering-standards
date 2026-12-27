@@ -20,6 +20,7 @@ import project_inputs
 from project_plan import QUEUE, digest_as, queue_rows, registry, sha_file
 import project_policy
 import project_repairs
+import project_shape
 import project_runtime
 from project_runtime import load
 import project_words_review as review
@@ -242,6 +243,8 @@ class PlanningTurn(policy.ProjectApprovals):
     def setUp(self):
         super().setUp()
         self.turns = []
+        # These planners write whole documents to see what happens to their texts; the shape has its tests in test_project_versions.
+        self.enterContext(patch.object(project_shape, "rewritten", return_value=None))
 
     def lost(self):
         return {"sozler": [{"soz": "Ürün özet göstersin.", "belge": policy.fixtures.DECISION, "dayanak": "Özet hiçbir işte yok.",

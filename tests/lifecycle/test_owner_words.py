@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import random
@@ -241,6 +242,8 @@ class OwnerWords(unittest.TestCase):
         state = {"harness": "claude", "setup": None, "plan": {"son": 1}, "original_files": None,
                  "remaining_seconds": 0, "release_version": "v1"}
         args = project.parser().parse_args(["run", "--minutes", "5"])
+        (self.repo / "k.md").write_text("Karar.\n", encoding="utf-8")
+        (self.repo / project.QUEUE).write_text(json.dumps({"kararlar": [{"path": "k.md", "sha256": "0" * 64}]}), encoding="utf-8")
         with patch.multiple(project, load=lambda *a: state, restore_publish=lambda *a: None,
                             drive=lambda *a, **k: {"status": "ready"}, ready_summary=lambda *a: "hazır"), \
                 patch.object(project.goal, "check_controller_entry"), patch.object(project.goal, "lock"), \
@@ -297,6 +300,27 @@ class OwnerWords(unittest.TestCase):
         self.say("Rapor ve giriş, ikisi de kafamdaki gibi!")
         self.told("--answer", "ikisi de", *(part for screen in ("Rapor", "Giriş") for part in ("--label", "kafamdaki bu", screen, "ikisi de kafamdaki gibi.")))
         self.assertEqual(self.fit()[0]["sayilar"]["kafamdaki bu"], 2)
+
+    def round(self):
+        return json.loads(owner_words.round_path(self.root, self.repo).read_text(encoding="utf-8"))
+
+    def test_a_shape_changed_since_the_owner_heard_it_is_told_in_the_round(self):
+        note = lambda: owner_words.round_note(self.root, self.repo)
+        owner_words.owe_round(self.root, self.repo, "v1", "Kısa\nözet.", "Kısa özet.")
+        self.assertNotIn("Şekil", note())
+        self.say("tamam")
+        self.told("--answer", "tamam")
+        self.assertNotIn("anlatilan", self.round())
+        owner_words.owe_round(self.root, self.repo, "v2", "Uzun özet.", "Kısa özet.")
+        owner_words.owe_round(self.root, self.repo, "v3", "Uzun özet.", "Kısa özet.")  # Nobody answered the second one.
+        self.assertIn("Şekil değişti, yeni hâlini anlat", note())
+        self.say("böyle iyi")
+        self.told("--answer", "böyle iyi")
+        self.assertEqual((note(), self.round()["anlatilan"]), ("", {"metin": "Uzun özet.", "cevap": "böyle iyi", "surum": "v3"}))
+        owner_words.owe_round(self.root, self.repo, "v4", "Uzun özet.", "Kısa özet.")
+        self.assertNotIn("Şekil", note())
+        owner_words.owe_round(self.root, self.repo, "v5", "", None)  # A project that has none.
+        self.assertNotIn("Şekil", note())
 
     def test_the_round_closes_without_labels(self):
         owner_words.owe_round(self.root, self.repo, "v1")

@@ -8,7 +8,7 @@ import re
 
 import owner_words
 from project_angles import QUOTED, bare, items, said, unsaid, written
-from project_inputs import sources
+from project_inputs import sources, understanding
 from project_plan import decision_rows, markdown_heading, markdown_lines, path_in, read
 
 TITLE = "Şekil"
@@ -59,6 +59,10 @@ def strange(body):
     return found
 
 
+def whole_of(body):
+    return re.split(r"^[-*] ", body, maxsplit=1, flags=re.M)[0].strip()
+
+
 def described(decisions, words, raw=()):
     """The section as the owner will be told it, or a refusal that names everything still to be done.
 
@@ -70,7 +74,7 @@ def described(decisions, words, raw=()):
     refuse_long(found[0])
     lines, faults = items(f"## {TITLE}\n{found[0]}", TITLE)[0], []
     texts = [*written(words), *(said(path.read_text(encoding="utf-8-sig")) for path in raw)]
-    whole = re.split(r"^[-*] ", found[0], maxsplit=1, flags=re.M)[0]
+    whole = whole_of(found[0])
     faults += [f"{line[:60]}: tanınmayan satır; paragraflardan sonra yalnız '- ' ile başlayan maddeler gelir." for line in strange(found[0])]
     if QUOTES.search(owner_words.plain(whole)):
         faults.append("Paragrafta 'Sözü:' olmaz; kullanıcının sözünü kendi maddesine yaz.")
@@ -92,14 +96,41 @@ def same(told, now):
     return told.split() == now.split()
 
 
-def recheck(repo, begun, words):
-    """Whoever rewrites the section in a feedback turn quotes the owner too; what the turn began with was accepted before it."""
+def judged(body):
+    """What the reader of the angles judges here: whether each description follows from its quote, and what the whole says in the
+    owner's name. A quote without a description claims nothing."""
+    yield {"aci": f"{TITLE}, paragraf", "acinin_anlami": "ajanın ürünü kendi cümleleriyle anlatması", "paragraf": whole_of(body)}
+    for number, line in enumerate(items(f"## {TITLE}\n{body}", TITLE)[0], 1):
+        description, quote = QUOTED.fullmatch(line).groups()
+        if description.strip():
+            yield {"aci": f"{TITLE}, madde {number}", "acinin_anlami": "kullanıcının ürünü anlatan bir sıfatı", "tanim": description, "soz": quote}
+
+
+def rewritten(repo, begun):
+    """The section as a feedback turn changed it, with the raw feedback it may quote; None when the turn left it alone.
+
+    What the turn began with was accepted before it. Taking the section away would leave every later job without the product."""
     own, raw = ([row for row in begun if bool(row["ham"]) == kind] for kind in (False, True))
     paths = [path_in(repo, row["path"]) for row in own]
-    before = [body for row in own for body in bodies(row["haller"][0]["metin"].removeprefix("\ufeff"))]
-    now = sections(paths)
-    if words and now and not same(" ".join(before), " ".join(now)):
-        described(paths, map(Path, words), [path_in(repo, row["path"]) for row in raw])
+    before = " ".join(body for row in own for body in bodies(row["haller"][0]["metin"].removeprefix("\ufeff")))
+    now = " ".join(sections(paths))
+    if not now and QUOTES.search(owner_words.plain(before)):  # Without a quote it only shares the name with this section.
+        raise ValueError(f"'## {TITLE}' bölümü silinmiş. Her iş ürünün ne olduğunu oradan öğrenir: önceki hâlini geri koy, kullanıcının "
+                         "yeni sözünün değiştirdiği yeri yenile.")
+    return None if not now or same(before, now) else (paths, [path_in(repo, row["path"]) for row in raw])
+
+
+def recheck(repo, begun, words):
+    """Whoever rewrites the section in a feedback turn quotes the owner too."""
+    if (changed := rewritten(repo, begun)) and words:
+        described(changed[0], map(Path, words), changed[1])
+
+
+def owe_round(root, repo, version):
+    """The finished product is owed to the owner, and its shape too when it is not the one they last answered."""
+    if owner_words.round_path(root, repo) is not None:
+        owner_words.owe_round(root, repo, version, owner_words.without_secrets(shown(repo)),
+                              understanding(root, repo)[1].get("anlatim", {}).get("sekil"))
 
 
 def shown(repo):

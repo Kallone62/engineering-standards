@@ -4,6 +4,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -21,12 +22,14 @@ from project_plan import registry
 from project_policy import config_hash, policy_hash
 from project_repairs import definition, job_desk
 from project_runtime import load
+from project_shape import bodies
 import project_versions
 from project_versions import KEEP, PAGE, missing_sides
 import project_workers
 import test_plan_files as plain
 import test_project_policy as policy
 from test_project_roles import only_own_tests
+from test_project_support import angle_reader
 
 # Before the shared fixtures replace them.
 REAL = ((life, "git", storage.git), (life, "fingerprint", storage.fingerprint), (goal, "goal_base", review_evidence.goal_base),
@@ -45,6 +48,7 @@ class Update(policy.ProjectApprovals):
         for owner, name, real in REAL:
             self.enterContext(patch.object(owner, name, real))
         self.comparison, self.makes, self.rounds, self.seen = PAIR, (OLD, NEW), 0, []
+        self.reshape = lambda shape: shape  # What the planner of an update makes of that section.
         self.also = lambda: None  # What else happens to the project while the job of an update runs.
 
     def git(self, *args):
@@ -71,7 +75,8 @@ class Update(policy.ProjectApprovals):
                 path = repo / "proje/isler/01_is.md"
                 path.write_text(path.read_text(encoding="utf-8").replace("zorluk: zor", "zorluk: zor\nyanit: devam"), encoding="utf-8")
             if update and project_inputs.deciding(state):
-                self.decision.write_text(f"# Özet\n\"Söz {number}.\"\n", encoding="utf-8")
+                shape = "".join(f"\n## Şekil\n{body}\n" for body in bodies(self.decision.read_text(encoding="utf-8")))
+                self.decision.write_text(f"# Özet\n\"Söz {number}.\"\n" + self.reshape(shape), encoding="utf-8")
             output = StringIO()
             with redirect_stdout(output), redirect_stderr(output):
                 try:
@@ -98,9 +103,10 @@ class Update(policy.ProjectApprovals):
         return output.getvalue()
 
     def finished(self):
-        self.run_command("init", "--harness", "claude", "--minutes", "5", "--no-research", "--decisions", self.decision,
-                         "--reviewer", self.reviewer)
+        printed = self.run_command("init", "--harness", "claude", "--minutes", "5", "--no-research", "--decisions", self.decision,
+                                   "--reviewer", self.reviewer)
         self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+        return printed
 
     def state(self):
         return load(self.root, self.repo)
@@ -645,6 +651,91 @@ class Update(policy.ProjectApprovals):
                 except ValueError as exc:
                     said = str(exc)
                 self.assertEqual("bu söz kullanıcının mesajlarında yok" in said, refused, said)
+
+    def test_a_shape_changed_by_an_update_is_read_told_and_bound_to_the_owners_answer(self):
+        self.finished()
+        refused = {"Şekil, madde 2": ("dayanaksiz", "Lüks dememiş.")}
+        lines = iter(('- lüks. Sözü: "daha kısa olsun"', '- daha da kısa. Sözü: "daha kısa olsun"'))
+        self.reshape = lambda shape: shape.rstrip().partition("\n- daha da")[0].partition("\n- lüks")[0] + "\n" + next(lines) + "\n"
+        with angle_reader(**refused) as reader:
+            accept, calls = reader.side_effect, []
+
+            def once(*args):
+                calls.append(json.loads(args[1]))
+                if len(calls) == 1:
+                    self.rounds -= 1  # The next turn mends the same plan.
+                    return accept(*args)
+                return {"hukumler": [{"aci": name, "hukum": "uygun", "gerekce": ""} for name in args[2]["properties"]["hukumler"]["items"]["properties"]["aci"]["enum"]]}
+            reader.side_effect = once
+            printed = self.revise("Daha kısa olsun.")
+        self.assertEqual(self.state()["last"]["status"], "owner_question", self.state()["last"])
+        self.assertEqual([[row["aci"] for row in sent["satirlar"]] for sent in calls], [["Şekil, paragraf", "Şekil, madde 1", "Şekil, madde 2"]] * 2)
+        self.assertIn("Lüks dememiş", printed)
+        self.assertIn("Şekil değişti, yeni hâlini anlat", printed)
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        kept = json.loads(project.owner_words.round_path(self.root, self.repo).read_text(encoding="utf-8"))["anlatilan"]
+        self.assertIn("daha da kısa", kept["metin"])
+        self.assertNotIn("lüks", kept["metin"])
+        self.assertEqual(kept["cevap"], "tamam")
+
+    def test_a_shape_told_in_an_update_that_was_taken_back_was_not_accepted(self):
+        self.finished()
+        path, note = project.owner_words.round_path(self.root, self.repo), "Şekil değişti"
+        heard = lambda: json.loads(path.read_text(encoding="utf-8")).get("anlatilan")
+        change = lambda shape: shape.replace("Bir bakışta özet.", "Bir bakışta uzun özet.")
+        for before in (None, {"metin": "Daha eski özet.", "cevap": "iyi", "surum": "x"}):
+            if before:
+                path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "anlatilan": before}), encoding="utf-8")
+            self.reshape = change
+            self.assertIn(note, self.revise())
+            self.says("güzel duruyor")
+            self.run_command("told", "--answer", "güzel duruyor")  # The answer to the telling is no answer to the update.
+            self.assertIn("uzun", heard()["metin"])
+            self.back()
+            self.assertEqual((self.code, heard()), (0, before))
+            if not before:
+                self.reshape = lambda shape: shape
+                self.assertNotIn(note, self.revise())  # The shape they went back to is the one they know.
+                self.back()
+
+    def test_an_accepted_update_cannot_be_taken_back(self):
+        self.updated()
+        self.says("tamam")
+        self.run_command("accept", "--answer", "tamam")
+        with self.assertRaisesRegex(ValueError, "Geri alınacak bir güncelleme yok"):
+            self.back()
+
+    def test_what_the_planner_added_itself_is_shown_once_when_the_jobs_begin(self):
+        own, told = "- Akşam kapanınca küçük bir teşekkür (01_is)", "Planı yazanın kendi katkıları"
+        with patch.object(plain, "PLAN", plain.PLAN.replace("## Kontroller", f"## Katkılar\n{own}\n## Kontroller")):
+            begun = []
+            attempt = self.attempt
+
+            def watched(root, repo, native, deadline):
+                if not self.is_setup_attempt(native):
+                    begun.append(sys.stdout.getvalue())
+                return attempt(root, repo, native, deadline)
+            with patch.object(self, "attempt", watched), patch(f"{__name__}.JOB", JOB.replace("zorluk: zor", "zorluk: zor\nkatki: evet")):
+                printed = self.finished()
+            self.assertIn(f"{told}; istemediğini söyle:\n{own}\n", begun[0])  # Before the first job, and nothing waits for it.
+            self.assertEqual(printed.count(told), 1)
+            self.assertEqual(json.loads(self.run_command("status").split("\n}")[0] + "\n}")["planin_katkilari"], own)
+            self.assertNotIn(told, self.revise())
+
+    def test_a_plan_without_such_a_section_shows_nothing(self):
+        self.assertNotIn("Planı yazanın", self.finished())
+        self.assertEqual(project_runtime.snapshot(self.repo, self.state())["planin_katkilari"], "")
+        (self.repo / "proje/PLAN.md").unlink()  # An older project keeps its records in another form.
+        self.assertEqual(plan_files.contributions(self.repo), "")
+
+    def test_an_update_that_leaves_the_shape_alone_reads_and_tells_nothing_about_it(self):
+        self.finished()
+        with angle_reader() as reader:
+            self.assertNotIn("Şekil", self.revise())
+        reader.assert_not_called()
+        self.back()
+        self.assertNotIn("anlatilan", json.loads(project.owner_words.round_path(self.root, self.repo).read_text(encoding="utf-8")))
 
     def test_an_empty_folder_in_the_place_of_a_file_makes_room(self):
         self.write("b", "eski\n")

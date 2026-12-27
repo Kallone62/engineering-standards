@@ -141,14 +141,25 @@ def round_path(root, repo):
     return path and path.with_suffix(".anlatim.json")
 
 
-def owe_round(root, repo, version):
-    """A finished product is owed to the owner until they answer; the same product is owed once."""
+def owe_round(root, repo, version, shape="", approved=None):
+    """A finished product is owed to the owner until they answer; the same product is owed once.
+
+    Its shape is owed with it when it is not the text they last answered, in a round or in the telling."""
     path = round_path(root, repo)
-    if path is None or (path.is_file() and json.loads(path.read_text(encoding="utf-8"))["surum"] == version):
+    row = json.loads(path.read_text(encoding="utf-8")) if path is not None and path.is_file() else {}
+    if path is None or row.get("surum") == version:
         return
+    heard = {"anlatilan": row["anlatilan"]} if "anlatilan" in row else {}
+    told = heard["anlatilan"]["metin"] if heard else approved or ""
     words = words_path(root, "claude", {"cwd": str(repo)})
     path.parent.mkdir(exist_ok=True)
-    _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None})
+    _storage.save(path, {"surum": version, "basla": words.stat().st_size if words.is_file() else 0, "cevap": None, **heard,
+                          **({"sekil": shape} if shape.split() and shape.split() != told.split() else {})})
+
+
+def with_answer(row, said):
+    """The round as the owner's words close it. A shape that was told in it is kept with the answer it got."""
+    return {**row, "cevap": said, **({"anlatilan": {"metin": row["sekil"], "cevap": said, "surum": row["surum"]}} if "sekil" in row else {})}
 
 
 def typed(text, skipped=(">", "<!--")):
@@ -202,11 +213,19 @@ def written(root, repo):
     return size(words) if words else 0
 
 
-def answered(root, repo, version, answer):
-    """The owner went back to this version. Its own telling stays as it was; that of the version they left is over."""
+def heard(root, repo):
+    """The shape that the owner answered last in a round, with that answer; None when no round told one."""
+    path = round_path(root, repo)
+    return json.loads(path.read_text(encoding="utf-8")).get("anlatilan") if path is not None and path.is_file() else None
+
+
+def answered(root, repo, version, answer, known):
+    """The owner went back to this version and to the shape they knew with it. Its own telling stays as it was; that of the
+    version they left is over."""
     path = round_path(root, repo)
     if path is not None and path.is_file() and (row := json.loads(path.read_text(encoding="utf-8")))["surum"] != version:
-        _storage.save(path, {**row, "surum": version, "cevap": answer})
+        row = {key: value for key, value in row.items() if key not in ("sekil", "anlatilan")}
+        _storage.save(path, {**row, "surum": version, "cevap": answer, **({"anlatilan": known} if known else {})})
 
 
 def decided(root, repo, answer, since, shown):
@@ -228,7 +247,7 @@ def decided(root, repo, answer, since, shown):
 def close(root, repo, said):
     """The owner's answer, already found among their words, closes the round of the finished product."""
     path = round_path(root, repo)
-    _storage.save(path, {**json.loads(path.read_text(encoding="utf-8")), "cevap": said})
+    _storage.save(path, with_answer(json.loads(path.read_text(encoding="utf-8")), said))
 
 
 def fitting(labels, texts):
@@ -258,17 +277,29 @@ def close_round(root, repo, answer, labels=()):
         raise ValueError("Bu söz, ürün bittikten sonra kullanıcının yazdıkları arasında yok. Önce ürünü ona anlat, "
                          "sonra cevabını aynen yaz.")
     screens = fitting(labels, [plain(typed(text)) for _, text in messages(words, row["basla"])])
-    _storage.save(path, {**row, "cevap": answer})
+    _storage.save(path, with_answer(row, answer))
     return {"surum": row["surum"], "sayilar": {name: sum(item["etiket"] == name for item in screens) for name in FIT}, "ekranlar": screens}
 
 
-def round_note(root, repo):
+def open_round(root, repo):
     path = round_path(root, repo)
-    if path is None or not path.is_file() or json.loads(path.read_text(encoding="utf-8"))["cevap"] is not None:
+    row = json.loads(path.read_text(encoding="utf-8")) if path is not None and path.is_file() else {"cevap": ""}
+    return row if row["cevap"] is None else {}
+
+
+def shape_note(root, repo):
+    """Only when the shape is not the one the owner knows; their answer to the round is their answer to this text."""
+    return ("Şekil değişti, yeni hâlini anlat: karar belgesindeki Şekil bölümü kullanıcının son onayladığı gibi değil. Cevabı bu yeni "
+            "metinle birlikte saklanır.") if "sekil" in open_round(root, repo) else ""
+
+
+def round_note(root, repo):
+    if not open_round(root, repo):
         return ""
     return ("Biten ürün kullanıcıya henüz anlatılmadı. Uygun ilk anda "
             + (root / "engineering" / "project-understanding.md").as_posix()
-            + " içindeki 'Büyük iş bitince' bölümünü izle. Başka bir iş istiyorsa onu bekletme.")
+            + " içindeki 'Büyük iş bitince' bölümünü izle. Başka bir iş istiyorsa onu bekletme."
+            + (" " + note if (note := shape_note(root, repo)) else ""))
 
 
 def session_guidance(root, harness, payload):

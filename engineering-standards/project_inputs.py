@@ -33,7 +33,7 @@ REVIEW = ("Bağımsız inceleme: önceki tamamlanmış bir spec'te gözlenen kus
 FEEDBACK_CRITERION, FEEDBACK_FOLDER, ARCHIVE = "geri_bildirim", "alinan-geri-bildirim", "proje/karar-arsivi"
 FEEDBACK = f"""
 
-**Kullanıcının tepkisi.** $feedback ve bu tur sürerken gelen öteki geri bildirimler onun ham sözüdür; hiçbirini değiştirme, motor kabul etmez. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Söz ürünün bütününü değiştiriyorsa Şekil bölümünü de yenile: her iş ürünün ne olduğunu oradan öğrenir. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
+**Kullanıcının tepkisi.** $feedback ve bu tur sürerken gelen öteki geri bildirimler onun ham sözüdür; hiçbirini değiştirme, motor kabul etmez. Ürün için söylediği her yeni şeyi ilgili karar belgesine onun sözüyle, tırnak içinde ekle; bu turda o belgeleri değiştirebilirsin. Geçersiz kıldığı eski sözü belgeden çıkar, gerisine dokunma: önceki hâlini motor {ARCHIVE} altında saklar. Söz ürünün bütününü değiştiriyorsa Şekil bölümünü de yenile: her iş ürünün ne olduğunu oradan öğrenir, kullanıcıya da yeni hâli anlatılır. Bölümü silme. Yeni sözü biten bir işin gösterdiği bölüme değil kendi başlığı altına yaz, yoksa yapılmış sanılır. Senin tamamladığın onun sözünden ayrı başlıkta dursun ve ajanın tamamladığı yazsın. Belgeyi değiştirdikten sonra project.py plan çalıştır."""
 RESEARCH_CRITERION = "arastirma"
 RESEARCH = f"""## Araştırma
 
@@ -631,10 +631,15 @@ def setup_definition(action, feedback, *, mode=None, half=None, research=False, 
     return goal.spec({"objective": mode, "constraints": [constraints, *as_constraint(PLANNER, unasked), *answers, *as_constraint(PLAN_REVIEWER, unasked), *unsure],
                       "acceptance_criteria": {
                           "project_check": "project.py check --lifecycle geçiyor. Bekleyen ürün soruları kayıtlı.",
-                          "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu.",
+                          "traceability": "Kararlar, iş sırası, spec'ler ve Goal Engine hedefleri uyumlu. Başında `katki: evet` yazan iş "
+                                          "dosyasında planı yazanın kendi katkısı olarak yazılmış ve bir kararı çiğnemeyen özellik uyumsuzluk "
+                                          "değildir. İşaretsiz işte, kararlarda olmayan ve kullanıcının göreceği yeni bir özellik uyumsuzluktur; işin "
+                                          "gerektirdiği teknik parça ve seçim, kullanıcının bir soruya verdiği cevap ve bu turdan önce biten işte duran "
+                                          "şey bundan sayılmaz.",
                           "product_checks": "Kayıttaki ürün kontrol komutları ve çağırdıkları kod bağımsız olarak incelendi: "
                                             "mevcut izinler ve yaşam döngüsü sınırları içinde çalışıyor ve sınadıkları "
-                                            "davranış kararlardan geliyor. Ürün henüz yokken kontrolün yakalamadığı "
+                                            "davranış kararlardan ya da başında `katki: evet` yazan iş dosyasında planı yazanın kendi katkısı olarak yazılmış "
+                                            "özellikten geliyor. Ürün henüz yokken kontrolün yakalamadığı "
                                             "durumlar ret nedeni değildir. Kararlara uygunluk, işler ve son denetim "
                                             "kapanırken ürünün kendisinde aranır.",
                           "handoff": "Başka bir ajan dosyalardan tek başına devralabiliyor.",

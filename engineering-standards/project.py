@@ -29,6 +29,7 @@ from project_plan import (CHECK_ERROR, MAP, OWNER_QUESTION, QUEUE, STALE_DECISIO
                           check, decision_rows, record_paths, registry, round_summary)
 from project_escalation import AGENTS, ORCHESTRATORS
 import project_loops
+import project_shape
 from project_day import unlived
 from project_versions import accept, open_update, refuse_half_way, roll_back, summary, way_back
 from project_words_review import replan_unread, unread_plan
@@ -403,12 +404,14 @@ def execute(root, repo, args, started):
             print(result["reason"])  # The record above escapes every Turkish letter.
         if result["status"] == "ready":
             print(ready_summary(repo, load(root, repo)))
-            owner_words.owe_round(root, repo, load(root, repo)["release_version"])
+            project_shape.owe_round(root, repo, load(root, repo)["release_version"])
         if result["status"] == "owner_question":
             state = load(root, repo)
             if update := summary(root, repo, state):
-                owner_words.owe_round(root, repo, state["release_version"])  # Its answer is looked for in what they write from now on.
+                project_shape.owe_round(root, repo, state["release_version"])  # Its answer is looked for in what they write from now on.
             print(update or round_summary(repo, state))
+        if result["status"] in ("ready", "owner_question") and (note := owner_words.shape_note(root, repo)):
+            print(note)
         if hint := way_back(root, repo, load(root, repo)):
             print(hint)
         if result["status"] == "owner_question":

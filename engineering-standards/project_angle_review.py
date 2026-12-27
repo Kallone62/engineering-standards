@@ -25,6 +25,7 @@ SECONDS = 300
 FINE, UNRELATED, UNFOUNDED, WRONG_REASON = "uygun", "ilgisiz", "dayanaksiz", "gecersiz_neden"
 MEANING = {UNRELATED: "söz bu açı hakkında değil", UNFOUNDED: "tanım bu sözden çıkmıyor",
            WRONG_REASON: f"'{project_angles.ABSENT}' nedeni bu projede geçersiz"}
+ATTRIBUTED = "kullanıcıya söylemediği bir şey atfediliyor"  # The same verdict, said of the whole of the shape.
 SYSTEM = (
     "Bağımsız bir denetçisin. Bir ajan, kuracağı projeyi sabit açılardan tanımladı ve her tanımı kullanıcının bir sözüne "
     "dayandırdı. Sözün gerçekten yazıldığı doğrulandı; senin işin yalnız şu iki şey: söz o açıyla ilgili mi, tanım o sözden "
@@ -42,7 +43,15 @@ SYSTEM = (
     f"Kararsızsan {FINE} de. Amaç bariz ilgisizliği ve içi boş tanımı yakalamaktır, ajanı ince yorum farkıyla kilitlemek değil: "
     "sözün makul bir okuması tanımı destekliyorsa yeterlidir. Aynı sözün birden çok açıda kullanılması tek başına kusur "
     "değildir; her satıra ayrı bak. Olumsuz hükümde gerekce, neyin tutmadığını söyleyen tek cümledir; uygun hükümde boş kalır. "
-    "Her açı için tam bir satır döndür, açı adlarını aynen yaz."
+    f"Adı '{project_shape.TITLE}' ile başlayan satırlar ürünün kullanıcının zihnindeki şeklidir; açı değildirler ve aşağıda sorulan "
+    "sorular onlara sorulmaz, yalnız dayanaklarına bak:\n"
+    f"- 'madde' satırında tanım bir sıfattır: gösterilen sözden, mesajın bağlamında çıkıyorsa {FINE}. Söz öyle bir şey söylemiyorsa ya da "
+    f"tanımın içinde kullanıcının sözü gibi gösterilen başka bir şey varsa {UNFOUNDED}. Sıfatın kısa olması veya başka bir ürüne de "
+    "uyması kusur değildir.\n"
+    f"- 'paragraf' satırı ajanın kendi cümleleridir; üslubuna, ürünü nasıl yorumladığına ve sözlerden çıkıp çıkmadığına karışma. Yalnız "
+    "kullanıcının bir şey dediğini, istediğini söylüyor ya da ona tırnak içinde söz veriyorsa bak: bu, verilen mesajlarda veya "
+    f"satırlardaki sözlerde yoksa {UNFOUNDED}, kullanıcıya hiçbir şey atfetmiyorsa {FINE}.\n"
+    "Her satır için tam bir satır döndür, açı adlarını aynen yaz."
     + heard(ANGLE_REVIEWER))
 
 
@@ -56,15 +65,15 @@ def judged(rows):
                    **{part: owner_words.without_secrets(text) for part, text in texts.items()}}
 
 
-def request(rows, words):
-    """What the reader sees: the angles, and the owner's messages in the order of time, each once and with a number.
+def request(rows, words, shape, raw=()):
+    """What the reader sees: the angles and the shape, and the owner's messages in the order of time, each once and with a number.
 
     A quote points at the last message that holds it, whole, with what the owner was answering. An angle that is said
     not to apply can only be judged against everything the owner wrote, so then every message goes along."""
     # Two conversations written in the same minute follow the order of their file names.
     wrote = sorted(((stamp, text) for file in sorted(words) for stamp, _, text in owner_words.dated_messages(file)),
-                   key=lambda row: row[0])
-    lines, shown = list(judged(rows)), {}
+                   key=lambda row: row[0]) + [("", text) for text in raw]
+    lines, shown = [*judged(rows), *project_shape.judged(shape)], {}
     for line in lines:
         if "soz" in line:
             quote = project_angles.bare(line["soz"])
@@ -85,7 +94,9 @@ def request(rows, words):
 
 def line_key(line):
     """One row as it is judged: spacing, letter case and punctuation at the ends make no new row."""
-    return goal.json_hash([line["aci"], *(project_angles.bare(line.get(part, "")) for part in ("tanim", "soz", "yok_nedeni"))])
+    name = project_shape.TITLE if line["aci"].startswith(project_shape.TITLE) else line["aci"]  # Moved, it is the same line.
+    return goal.json_hash([name, *(project_angles.bare(line.get(part, "")) for part in ("tanim", "soz", "yok_nedeni")),
+                           *([project_angles.bare(line["paragraf"])] if "paragraf" in line else [])])
 
 
 def request_key(sent):
@@ -159,7 +170,7 @@ def faults(sent, answer):
         if verdict != FINE:
             if verdict not in allowed:
                 raise ValueError(f"{line['aci']} için hüküm geçersiz")
-            found[line["aci"]] = f"{MEANING[verdict]} ({reason.rstrip('.')})"
+            found[line["aci"]] = f"{ATTRIBUTED if 'paragraf' in line else MEANING[verdict]} ({reason.rstrip('.')})"
     return found
 
 
@@ -174,17 +185,18 @@ def gap(root, repo, record, paths=None):
     """Why the approved telling does not hold for these angles; empty when it does. This never opens a session.
 
     The verdict is the one the telling began with: what the owner wrote since then answers the telling."""
-    telling, verdicts, rows = record["anlatim"], record.get(VERDICTS, {}), {}
+    telling, verdicts, lines = record["anlatim"], record.get(VERDICTS, {}), []
     if paths is not None:
         rows, words = described(root, repo, record, paths)
+        shape = project_shape.described(paths, words) if "sekil" in telling else ""
         if goal.json_hash(rows) != telling.get("acilar"):
             return CHANGED
         # A telling approved before this section existed holds as long as there is none.
-        if "sekil" not in telling and project_shape.sections(paths) or "sekil" in telling and not project_shape.same(
-                telling["sekil"], project_shape.described(paths, words)):
+        if project_shape.sections(paths) if "sekil" not in telling else not project_shape.same(telling["sekil"], shape):
             return project_shape.CHANGED
+        lines = [*judged(rows), *(project_shape.judged(shape) if shape else ())]
     # The telling may be older than a refusal of one of its rows, which a later message of the owner brought about.
-    refused = any(line_key(line) in verdicts.get("ret", {}) for line in judged(rows))
+    refused = any(line_key(line) in verdicts.get("ret", {}) for line in lines)
     return "" if telling.get("denetim") in verdicts.get("uygun", []) and not refused else UNREAD
 
 
@@ -196,29 +208,36 @@ def keep(root, repo, key, refused):
     life.save(path, {**record, VERDICTS: {"uygun": good if refused else [*dict.fromkeys([*good, key])], "ret": bad}})
 
 
-def require(root, repo, record, paths):
-    """Refuse the telling until the reader accepts every angle; return the absent angles, what the telling keeps,
-    and the record as it is after the reading, because another start may have added to it meanwhile.
-
-    The same request is read once, and a refused row stays refused until it says something else. The review mode is
-    about jobs and does not reach here: the agent that wrote the angles could choose it."""
-    rows, words = described(root, repo, record, paths)
-    shape = project_shape.described(paths, words)
-    sent, verdicts = request(rows, words), record.get(VERDICTS, {})
+def refusals(root, repo, sent):
+    """The rows that are not accepted, by name. The same request is read once, and a refused row stays refused until it says
+    something else."""
+    verdicts = understanding(root, repo)[1].get(VERDICTS, {})
     lines = {line["aci"]: line_key(line) for line in sent["satirlar"]}
     found = {name: verdicts["ret"][key] for name, key in lines.items() if key in verdicts.get("ret", {})}
     key = request_key(sent)
     if not found and key not in verdicts.get("uygun", []):
-        print("Açıları ayrı bir denetçi okuyor; birkaç dakika sürebilir.", flush=True)
-        try:
-            found = faults(sent["satirlar"], ask(repo, json.dumps(sent, ensure_ascii=False, indent=1), schema(list(lines))))
-        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
-            raise ValueError(f"Açıları okuyacak bağımsız denetçi sonuç vermedi: {exc}. Adım başlamadı; denetçisiz geçilmez. "
-                             "Aynı komutu yeniden çalıştır, limit doluysa açıldıktan sonra.") from exc
+        print("Kullanıcının sözlerine dayanan tanımları ayrı bir denetçi okuyor; birkaç dakika sürebilir.", flush=True)
+        found = faults(sent["satirlar"], ask(repo, json.dumps(sent, ensure_ascii=False, indent=1), schema(list(lines))))
         keep(root, repo, key, {lines[name]: text for name, text in found.items()})
+    return found
+
+
+def require(root, repo, record, paths):
+    """Refuse the telling until the reader accepts every angle and the shape; return the absent angles, what the telling keeps,
+    and the record as it is after the reading, because another start may have added to it meanwhile.
+
+    The review mode is about jobs and does not reach here: the agent that wrote the angles could choose it."""
+    rows, words = described(root, repo, record, paths)
+    shape = project_shape.described(paths, words)
+    sent = request(rows, words, shape)
+    try:
+        found = refusals(root, repo, sent)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise ValueError(f"Açıları okuyacak bağımsız denetçi sonuç vermedi: {exc}. Adım başlamadı; denetçisiz geçilmez. "
+                         "Aynı komutu yeniden çalıştır, limit doluysa açıldıktan sonra.") from exc
     if found:
-        raise ValueError(f"Bağımsız denetçi '## {project_angles.TITLE}' bölümünü kabul etmedi. "
+        raise ValueError(f"Bağımsız denetçi '## {project_angles.TITLE}' ve '## {project_shape.TITLE}' bölümlerinde şunları kabul etmedi. "
                          + " ".join(f"{name}: {text}." for name, text in found.items())
-                         + " Bu açılarda kullanıcının daha ilgili birebir sözünü bul ve tanımı o sözün söylediğiyle sınırla; "
+                         + " Bu satırlarda kullanıcının daha ilgili birebir sözünü bul ve tanımı o sözün söylediğiyle sınırla; "
                            "böyle bir sözü yoksa ona sor. Reddedilen satırın tanımı ve sözü aynı kaldıkça hüküm değişmez.")
-    return project_angles.absent(rows), {"acilar": goal.json_hash(rows), "denetim": key, "sekil": shape}, understanding(root, repo)[1]
+    return project_angles.absent(rows), {"acilar": goal.json_hash(rows), "denetim": request_key(sent), "sekil": shape}, understanding(root, repo)[1]

@@ -35,6 +35,9 @@ SERVERS = (
     "oturumda onaylayan yok; değişkenleri proje dışında geçici bir dosyaya yazıp sunucuyu `node --env-file=<dosya> ...` ile ya da "
     "değişkenleri kendi içinde atayan küçük bir başlatıcı betikle aç. Başlattığın her sunucuyu işini bitirmeden kendin kapat (arkada "
     "çalışanı Claude'da TaskStop ile) ve portun boşaldığını gör; açık kalan sunucu sonraki işlerin portunu tutar.")
+# How the user's own words open in the text of a job. A model uses best what stands at the beginning and the end of a long text, so
+# the words come last, right before what counts as done; whatever is added to the text later goes in front of them.
+OWN_WORDS = "Kullanıcının kendi sözleri, karar dosyasından aynen."
 CODE = (".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".cs", ".java", ".kt", ".php", ".rb", ".swift", ".c", ".cpp")
 
 
@@ -150,6 +153,11 @@ def desk(repo, row, rows):
             "dusunme": row.get("dusunme") if row else None}
 
 
+def before_words(constraints, lines):
+    place = next((number for number, text in enumerate(constraints) if text.startswith(OWN_WORDS)), len(constraints))
+    return [*constraints[:place], *lines, *constraints[place:]]
+
+
 def with_choices(repo, spec, row, rows):
     """Point the agent at what lies on its desk."""
     tools = tools_of(repo, row, rows)
@@ -158,7 +166,7 @@ def with_choices(repo, spec, row, rows):
     if tools:
         lines.append("Bu iş için açılan araçlar: " + "; ".join(USES.get(name, name) for name in tools) + ".")
     lines.append(SERVERS)
-    return {**spec, "constraints": [*spec["constraints"], *lines]}
+    return {**spec, "constraints": before_words(spec["constraints"], lines)}
 
 
 def browser_args(root, server):

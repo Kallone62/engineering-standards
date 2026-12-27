@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
+import clean_session
 import goal_roles
 import owner_words
 import plan_files
@@ -10,6 +11,7 @@ import project_day
 import project_inputs
 import project_loop_work
 import project_repairs
+from project_orchestrator import with_notes
 import project_workers
 from project_plan import QUEUE, check, queue_rows, registry, sha_file
 import test_plan_files as plain
@@ -52,14 +54,27 @@ class ShapeInJobs(plain.PlainPlan):
                     self.assertNotIn("Hesap açılmaz.", text)  # The other decisions are still not read out.
                 fair = "başka işlere düşen kısmının bu işte bulunmaması kusur değildir"
                 self.assertEqual((fair in reviewer, fair in maker), (row["id"] != "son-denetim", False))
+                # What the user did not think of is left to the maker, and its reviewer knows that.
+                touch, allowed = "şekle uyanı seçmekte serbestsin", "kendi katkısı olarak yazılan ayrıntı kusur değildir"
+                makes = row.get("tur", "urun") == "urun"  # A repair is told to choose nothing new.
+                self.assertEqual((touch in maker, allowed in reviewer, allowed in maker), (makes, makes, False))
+                self.assertEqual("sözleşmendeki kadardır" in maker, row["id"].startswith("duzeltme-"))  # It would take the freedom back.
+                # A new feature is the planner's to add: it sees all jobs. A job only suggests one.
+                self.assertEqual(("aklına geleni kaydına öneri olarak yaz" in maker, "sözleşmede olmayan yeni özellik" in reviewer), (makes, makes))
+                self.assertNotIn("özellik de olabilir", maker + reviewer)
+                for told in ("şekle uyan ayrıntı uyumsuzluk değildir", "planı yazanın kendi katkısı", "`katki: evet`", "hiçbir sözleşmede olmayan yeni özelliği yaz"):
+                    self.assertEqual(told in maker, row["id"] == "son-denetim")
         self.assertIn("projenin kalanını ve diğer işleri okuma", goal_roles.JOB_INSTRUCTIONS)
-        self.assertEqual(project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md").count(SHAPE), 1)
+        free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
+        self.assertEqual((free.count(SHAPE), free.count("seçmekte serbestsin")), (1, 1))
 
     def test_a_project_without_the_section_is_told_nothing_about_it(self):
         rows, locations = self.compiled()
         for row in rows.values():
             for text in self.sides(row, locations)[:2]:
                 self.assertNotIn("Ürünün bütünü", text)
+                self.assertNotIn("dokunuş", text)
+                self.assertNotIn("serbestsin", text)
                 self.assertNotIn("zihnindeki şekl", text)
         self.assertNotIn("Ürünün bütünü", project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md"))
 
@@ -91,6 +106,16 @@ class ShapeInJobs(plain.PlainPlan):
                         plan_files.compile_plan(self.repo, state)
                 else:
                     plan_files.compile_plan(self.repo, state)
+        self.write("kararlar/urun.md", plain.DECISIONS)
+        for files in ([str(words)], []):  # Whether or not the owner's words can be reached.
+            state["setup"]["soz_dosyalari"] = files
+            with self.assertRaisesRegex(ValueError, "'## Şekil' bölümü silinmiş"):
+                plan_files.compile_plan(self.repo, state)
+        for before in ("", "## Şekil\nKare.\n"):  # A project that had none, or an old section that only shares the name.
+            self.decide(plain.DECISIONS + before)
+            state["setup"]["kararlar"] = project_inputs.remember(self.repo, {}, registry(self.repo)["kararlar"])
+            self.write("kararlar/urun.md", plain.DECISIONS)
+            plan_files.compile_plan(self.repo, state)
 
     def test_a_finishing_loop_and_a_lived_day_see_the_shape_too(self):
         self.decide(plain.DECISIONS + f"## Şekil\n{SHAPE}\n")
@@ -101,6 +126,8 @@ class ShapeInJobs(plain.PlainPlan):
             for reviewer in (False, True):
                 told = goal_roles.constraints_for({"spec": spec, "role": goal_roles.JOB}, reviewer=reviewer)
                 self.assertEqual("\n".join(told).count(SHAPE), 1)
+                self.assertNotIn("serbestsin", "\n".join(told))  # A loop keeps the product as it is; whoever lives a day makes nothing.
+                self.assertEqual("Yaptığın parça" in "\n".join(told), spec is not day)
 
     def test_a_job_without_a_screen_gets_the_words_it_points_at_and_no_screen_rules(self):
         self.write("proje/isler/02_rapor.md", POINTS)
@@ -117,6 +144,43 @@ class ShapeInJobs(plain.PlainPlan):
         self.assertNotIn("ekran", project_repairs.job_desk(self.repo, {"paths": locations}, "02_rapor", rows))
         repair = project_repairs.repair_row({"id": "x", "spec": "02_rapor"}, locations, rows["02_rapor"])
         self.assertEqual(repair["sozler"], rows["02_rapor"]["sozler"])
+
+    def test_a_job_begins_with_why_and_what_and_ends_with_the_users_words(self):
+        self.decide(plain.DECISIONS + f"## Şekil\n{SHAPE}\n")
+        self.write("proje/isler/02_rapor.md", POINTS)
+        rows, locations = self.compiled()
+        words = "Kullanıcının kendi sözleri, karar dosyasından aynen."
+        office = ("Kullanıcının kararları: ", "Yazacağın dosyalar: ", "Kendi kaydını ", "Dayandığın önceki işte",
+                  "Orkestratörün önceki işlerden notu", clean_session.SERVERS)
+        repair = project_repairs.repair_row({"id": "x", "spec": "02_rapor"}, locations, rows["02_rapor"])
+        project_repairs.repair_files(self.repo, repair, {"id": "x", "kusur": "k", "kanit": "k"}, rows["02_rapor"], locations)
+        for row in (rows["01_prototip"], rows["02_rapor"], repair):
+            note = {"orkestrator_kararlari": [{"notlar": [{"is": row["id"], "not": "Saatler dakika."}]}]}
+            spec = project_repairs.definition(self.repo, row, locations)
+            whole = clean_session.with_choices(self.repo, with_notes(spec, note, row["id"]), row, {**rows, repair["id"]: repair})
+            self.assertLessEqual(set(spec["constraints"]), set(whole["constraints"]))
+            for reviewer in (False, True):
+                lines = goal_roles.constraints_for({"spec": whole, "role": goal_roles.JOB, "desk": {}}, reviewer=reviewer)
+
+                def at(opening):
+                    place, = [number for number, line in enumerate(lines) if line.startswith(opening)]  # There, and only once.
+                    return place
+                with self.subTest(row["id"], reviewer=reviewer):
+                    self.assertLess(at("Ürünün bütünü"), at("İş sözleşmesi ("))
+                    if row is not repair:
+                        self.assertEqual(at("Neden: "), 0)
+                    self.assertLess(max(map(at, (*office, *([project_inputs.REVIEW] if reviewer else [])))), at(words))
+                    self.assertEqual(lines[at(words):] == lines[-1:], not row.get("ekran"))  # A screen is looked at right after them.
+            prompt = goal_roles.prompt_for({"spec": whole, "role": goal_roles.JOB, "history": [], "prompt_format": 4, "attempt": "a"}, "")
+            self.assertLess(prompt.index(words), prompt.index('"acceptance_criteria"'))
+        free = project_workers.task_text(self.repo, rows["02_rapor"], "kayit.md")
+        order = [free.index(part) for part in ("Neden: ", "Ürünün bütünü", "Sözleşme:", "Kullanıcının kararları: ", "Yalnız şu dosyaları",
+                                               "Son olarak kayit.md", words, "Kabul ölçütleri:")]
+        self.assertEqual(order, sorted(order))
+        loop = project_loop_work.definition(self.repo, "dongu.md", [{"id": "g-1", "kusur": "Kötü", "yer": "a:1", "kanit": "x", "neden": "",
+                                                                     "degisen": ""}], project_loop_work.screens(self.repo))
+        lines = goal_roles.constraints_for({"spec": loop, "role": goal_roles.JOB}, reviewer=False)
+        self.assertLess([line.startswith("Kendi kaydını ") for line in lines].index(True), [line.startswith(words) for line in lines].index(True))
 
     def test_a_wrong_place_is_named_and_the_registry_cannot_point_elsewhere(self):
         for text, said in ((POINTS.replace(": Kapsam", ": Yok"), "bölümü bulunamadı"), (POINTS.replace("kararlar/urun.md", "notlar.md"), "kayıtlı karar dosyasını"),
@@ -157,6 +221,31 @@ class ShapeInJobs(plain.PlainPlan):
         guide = Path(plan_files.__file__).with_name("project-bootstrap.md").read_text(encoding="utf-8")
         self.assertIn("tercih edilen yoldur", guide)
         self.assertNotIn("Bu bölüm yalnız ekran işinde bulunur", guide)
+
+    def test_only_a_feature_the_user_would_see_needs_a_decision_or_the_mark(self):
+        said = project_inputs.setup_definition("init", None)["acceptance_criteria"]["traceability"]
+        for part in ("kullanıcının göreceği yeni bir özellik", "teknik", "bir soruya verdiği cevap", "bu turdan önce biten iş"):
+            self.assertIn(part, said)
+
+    def test_the_reviewer_of_a_marked_job_knows_whose_feature_it_is(self):
+        self.write("proje/isler/02_rapor.md", plain.SECOND.replace("zorluk: kolay\n", "zorluk: kolay\nkatki: evet\n"))
+        self.write("proje/PLAN.md", plain.PLAN + "## Katkılar\n- 02_rapor: haftanın en iyi günü\n")
+        rows, locations = self.compiled()
+        for name in ("01_prototip", "02_rapor"):
+            maker, reviewer, _ = self.sides(rows[name], locations)
+            self.assertEqual(("planı yazanın kendi katkısını taşıyor" in reviewer, "planı yazanın" in maker), (name == "02_rapor", False))
+
+    def test_the_planner_may_add_a_feature_and_says_that_it_is_its_own(self):
+        for action in ("init", "revise"):
+            told = project_inputs.setup_definition(action, "geri.md")["constraints"][0]
+            self.assertIn("istemeyi akıl etmediği bir özelliği plana katabilirsin", told)
+            self.assertIn("senin katkın olduğunu söyle", told)
+            self.assertIn("Revizyonda ve düzeltmede katma", told)
+            self.assertIn(f"`## {plan_files.OWN}`", told)
+            self.assertIn("`katki: evet`", told)
+            criteria = project_inputs.setup_definition(action, "geri.md")["acceptance_criteria"]
+            for name in ("product_checks", "traceability"):  # Its reviewer reads the same permission.
+                self.assertRegex(criteria[name], "`katki: evet`.*planı yazanın kendi katkısı olarak yazılmış")
 
 
 if __name__ == "__main__":
