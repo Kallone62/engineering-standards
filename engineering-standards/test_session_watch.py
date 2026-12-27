@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,19 @@ import review_findings
 import session_watch
 
 WRITER = "import sys,time,pathlib\np=pathlib.Path(sys.argv[1])\nfor i in range(int(sys.argv[2])):\n p.write_text(str(i)); time.sleep(.2)\ntime.sleep(float(sys.argv[3]))"
+
+CODEX_WRITER = '''
+import datetime, json, os, sys, time
+path, cwd, steps, rest = sys.argv[1], sys.argv[2], int(sys.argv[3]), float(sys.argv[4])
+began = time.time()
+for number in range(steps):
+    with open(path, "a", encoding="utf-8") as handle:
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        handle.write(json.dumps({"timestamp": now, "payload": {"cwd": cwd}}, ensure_ascii=False, separators=(",", ":")) + "\\n")
+    os.utime(path, (began, began))
+    time.sleep(.2)
+time.sleep(rest)
+'''
 
 
 class SilentSessions(unittest.TestCase):
@@ -73,9 +87,55 @@ class SilentSessions(unittest.TestCase):
         day.mkdir(parents=True)
         (day / "other.jsonl").write_text(json.dumps({"payload": {"cwd": str(self.base)}}) + "\n", encoding="utf-8")
         self.assertIsNone(session_watch.last_step(self.repo, now))
-        (day / "own.jsonl").write_text(json.dumps({"payload": {"cwd": str(self.repo)}}, ensure_ascii=False) + "\n",
-                                       encoding="utf-8")
-        self.assertIsNotNone(session_watch.last_step(self.repo, now))
+        self.codex(day / "own.jsonl", now)
+        self.assertAlmostEqual(session_watch.last_step(self.repo, now), now, delta=1)
+
+    def codex(self, path, *moments, end=b""):
+        """A transcript as Codex keeps it: every line opens with its moment, and the file's own time stays at the first one."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        rows = [{"timestamp": datetime.fromtimestamp(moment, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                 "payload": {"cwd": str(self.repo)} if not number else {"said": 'x\n{"timestamp":"2099-01-01T00:00:00.000Z"' * 9}}
+                for number, moment in enumerate(moments)]
+        path.write_bytes("".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n" for row in rows).encode() + end)
+        os.utime(path, (moments[0], moments[0]))
+
+    def test_a_codex_session_is_judged_by_what_it_wrote_and_not_by_the_time_of_its_file(self):
+        now = time.time()
+        path = self.base / "codex/sessions" / time.strftime("%Y/%m/%d", time.localtime(now)) / "own.jsonl"
+        for moments, end, last in (((now - 9, now), b"", now), ((now - 9, now - 5), b"", now - 5), ((now - 9, now - 5), b'{"times', now - 5),
+                                   ((now - 9, now - 5), b"y" * 5_000_000, now - 5)):
+            with self.subTest(end=end[:9], last=now - last):
+                self.codex(path, *moments, end=end)
+                self.assertAlmostEqual(session_watch.last_step(self.repo, now), last, delta=.1)
+        path.write_text(json.dumps({"payload": {"cwd": str(self.repo)}}, ensure_ascii=False) + "\n", encoding="utf-8")
+        self.assertIsNone(session_watch.last_step(self.repo, now))  # Without a moment nothing is judged.
+        with patch.object(Path, "open", side_effect=PermissionError("kilitli")):
+            self.assertIsNone(session_watch.last_step(self.repo, now))
+
+    def test_a_working_codex_session_is_left_alone_and_a_silent_one_is_closed(self):
+        path = self.base / "codex/sessions" / time.strftime("%Y/%m/%d") / "own.jsonl"
+
+        def run(steps, rest):
+            return session_watch.run([sys.executable, "-c", CODEX_WRITER, str(path), str(self.repo), str(steps), str(rest)],
+                                     cwd=self.repo, input=b"", env=dict(os.environ), timeout=30)
+        path.parent.mkdir(parents=True)
+        self.assertEqual(run(16, 0).returncode, 0)  # Longer than the silence that closes one.
+        path.unlink()
+        with self.assertRaises(session_watch.SessionSilent) as closed:
+            run(2, 60)
+        self.assertAlmostEqual(closed.exception.step, time.time() - 1.5, delta=3)
+
+    def test_the_friction_record_names_the_tool_the_model_and_the_last_step(self):
+        silent = session_watch.SessionSilent("x", 1, step=time.time() - 1860)
+        with patch.object(goal, "run_attempt", side_effect=silent), patch.object(goal, "store"), patch("builtins.print"), \
+                patch.object(goal, "pause_requested", return_value=False), patch.object(goal.friction, "note") as noted:
+            goal.run(self.base, self.repo, {"goal_id": "a" * 64, "harness": "codex", "model": "gpt-6.2-sol", "remaining_seconds": 60, "history": []})
+        self.assertEqual(noted.call_count, 3)
+        self.assertRegex(noted.call_args.args[4], r"codex gpt-6\.2-sol: son adım \d\d:\d\d:\d\d, 31 dk önce")
+
+    def test_a_list_of_silent_sessions_shows_the_last_one_that_says_something(self):
+        rows = [{"tur": "sessiz-oturum", "metin": text, "proje": "p", "is": "i", "zaman": 1} for text in ("", "codex: son adım", "")]
+        self.assertEqual([group["metin"] for group in goal.friction.groups(rows)], ["codex: son adım"])
 
     def test_a_silent_session_restarts_and_a_third_silence_stops(self):
         silent = session_watch.SessionSilent("x", 1)

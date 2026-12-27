@@ -474,6 +474,12 @@ def run_attempt(root, repo, state, deadline):
     return row
 
 
+def silence(state, step):
+    """Which session fell silent and when it last wrote, for the record of the engine's own troubles."""
+    who = " ".join(filter(None, (state["harness"], state.get("model"))))
+    return who + (f": son adım {time.strftime('%H:%M:%S', time.localtime(step))}, {round((time.time() - step) / 60)} dk önce" if step else "")
+
+
 def run(root, repo, state, *, started=None, stop=None):
     deadline = (time.monotonic() if started is None else started) + state["remaining_seconds"]
     try:
@@ -482,7 +488,8 @@ def run(root, repo, state, *, started=None, stop=None):
             if pause_requested(root, repo, state) or (stop and stop(state)):
                 state.update(status="paused", reason="")
                 break
-            row = session_watch.persist(lambda: run_attempt(root, repo, state, deadline), lambda: friction.note(root, repo, state["goal_id"][:12], "sessiz-oturum"))
+            row = session_watch.persist(lambda: run_attempt(root, repo, state, deadline), lambda closed: friction.note(
+                root, repo, state["goal_id"][:12], "sessiz-oturum", silence(state, closed.step)))
             time_left(deadline)
             state["status"] = record(state, row)
             print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)

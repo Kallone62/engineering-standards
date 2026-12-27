@@ -28,6 +28,10 @@ class ReviewRefused(subprocess.TimeoutExpired):
 class SessionSilent(subprocess.TimeoutExpired):
     """The session stopped making progress and was closed together with its children."""
 
+    def __init__(self, cmd, timeout, step=None):
+        super().__init__(cmd, timeout)
+        self.step = step  # When it last wrote.
+
 
 def stop_tree(process):
     if process.poll() is None:
@@ -39,17 +43,43 @@ def stop_tree(process):
     process.wait(timeout=30)
 
 
+# Codex opens every line with its moment; inside a line's own texts the quotation marks are escaped, so nothing else looks like it.
+MOMENT, BLOCK = re.compile(rb'(?:^|\n)\{"timestamp":"([^"]{20,40})"'), 1 << 20
+
+
+def last_moment(path):
+    """The moment of the last line in a Codex transcript. The file's own time is no sign: Codex leaves it at the session's start."""
+    with path.open("rb") as handle:
+        end, after = handle.seek(0, os.SEEK_END), b""
+        while end > 0:
+            start = max(0, end - BLOCK)
+            handle.seek(start)
+            block = handle.read(end - start)
+            if found := MOMENT.findall(block + after):
+                return datetime.fromisoformat(found[-1].decode().replace("Z", "+00:00")).timestamp()
+            end, after = start, block[:80]
+    raise ValueError("No moment in the transcript")
+
+
 def last_step(cwd, started):
-    """When any session in this project last wrote to its transcript; None when there is none to read."""
+    """When any session in this project last wrote to its transcript; None when there is none, or one that cannot be read."""
+    try:
+        return newest_step(cwd, started)
+    except (OSError, ValueError):
+        return None
+
+
+def newest_step(cwd, started):
     homes = hook_config.global_dirs(Path.home().resolve())
-    files = list((homes["claude"] / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))).rglob("*.jsonl"))
+    steps = [path.stat().st_mtime for path in (homes["claude"] / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(cwd))).rglob("*.jsonl")]
     place = json.dumps(str(cwd), ensure_ascii=False)
     for moment in {datetime.fromtimestamp(started).date(), datetime.now().date()}:
         for path in (homes["codex"] / "sessions" / moment.strftime("%Y/%m/%d")).glob("*.jsonl"):
             with path.open(encoding="utf-8", errors="replace") as handle:
-                if place in handle.readline():
-                    files.append(path)
-    return max((path.stat().st_mtime for path in files), default=None)
+                own = place in handle.readline()
+            if own:
+                steps.append(last_moment(path))
+    return max(steps, default=None)
 
 
 def started_marks(kernel):
@@ -188,18 +218,18 @@ def run(argv, *, cwd, input, env, timeout, harness="", watch=True, finished=lamb
             if silence >= FINISHED_SECONDS and step > started and (passed := finished()) and time.time() - passed >= FINISHED_SECONDS:
                 return subprocess.CompletedProcess(argv, 0)
             if silence >= SILENT_SECONDS:
-                raise SessionSilent(argv, SILENT_SECONDS)
+                raise SessionSilent(argv, SILENT_SECONDS, max(step, started))
     finally:
         stop_tree(process)
 
 
-def persist(attempt, silent=lambda: None):
+def persist(attempt, silent=lambda closed: None):
     """Start a silent session again; a third silence in a row is not a passing fault."""
     for left in reversed(range(TRIES)):
         try:
             return attempt()
-        except SessionSilent:
-            silent()
+        except SessionSilent as closed:
+            silent(closed)
             print(f"Oturum {SILENT_SECONDS // 60} dakika ilerlemedi ve kapatıldı.", "Yeniden başlıyor." if left else "", flush=True)
             if not left:
                 raise
