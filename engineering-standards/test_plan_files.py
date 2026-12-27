@@ -298,11 +298,8 @@ class PlainPlan(unittest.TestCase):
             self.assertNotIn("katki", queue_rows(self.repo)[0]["02_rapor"])
 
     def test_only_the_first_plan_may_add_something_of_its_own(self):
-        for action in ("revise", "stuck_job"):
-            with self.subTest(action), self.assertRaisesRegex(ValueError, "02_rapor.md: .*yalnız ilk planda"):
-                self.own(state={"setup": {"action": action}})
         self.own("", "")
-        for state in (None, {}, {"setup": None}, {"setup": {"action": "revise"}}):  # Once there is a plan, no open turn is no first one.
+        for state in (None, {}, {"setup": None}, {"setup": {"action": "revise"}}, {"setup": {"action": "stuck_job"}}):  # Once there is a plan, no open turn is no first one.
             with self.subTest(state), self.assertRaisesRegex(ValueError, "02_rapor.md: .*yalnız ilk planda"):
                 self.own(state=state)
             with self.subTest(state), self.assertRaisesRegex(ValueError, "işaretlenmemiş iş: 02_rapor. Bölümden çıkar.$"):
