@@ -17,6 +17,10 @@ AGENTS = {"fable": ("claude", "fable"), "opus": ("claude", "opus"), "astra": ("c
           "sol": ("codex", "gpt-6.2-sol"), "sonnet": ("claude", "sonnet")}
 # When one subscription is full, the job goes to its equal in the other tool.
 EQUALS = {"opus": "astra", "fable": "astra", "astra": "opus", "sol": "sonnet", "sonnet": "sol"}
+# A check this long red says nothing for certain, so it only brings a stronger model to the job, or lets the
+# repair of another job go first, and never stops it. In the 75 goals on
+# record on 2026-12-27 a check stayed red for more than one turn only in the two jobs that were really stuck.
+RED_TURNS = 2 * goal.STALL_LIMIT
 LONGEST_WAIT = 12 * 3600  # Longer than a night: a weekly window is the user's to plan around.
 # With --harness the whole project stays on one tool: its strong and its light model.
 SINGLE = {"codex": ("astra", "sol"), "claude": ("opus", "sonnet")}
@@ -94,13 +98,7 @@ def out_of_limit(root, repo, state, native, started, store):
 def native_paths(state, harness):
     """Find every tool before the first turn, not in the middle of the project."""
     names = ("claude", "codex") if state.get("orchestrator") else (harness,)
-    paths = {name: goal.native_path(name, state.get("executables", {}).get(name)) for name in names}
-    if state.get("orchestrator"):
-        try:
-            paths["antigravity"] = goal.native_path("antigravity")
-        except (OSError, ValueError):
-            pass  # Only research uses it, and it goes on without it.
-    return paths
+    return {name: goal.native_path(name, state.get("executables", {}).get(name)) for name in names}
 
 
 def parked_path(root, repo, identity):
@@ -130,22 +128,47 @@ def own_record(repo, state, key):
     return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
 
 
+def red_checks(history, turns=RED_TURNS):
+    """What the checks said last that failed in every one of the last turns, whatever else they printed."""
+    failed = [{check["check_id"]: check["message"] for check in row.get("failed_checks", [])} for row in history[-turns:]]
+    return [said for name, said in failed[-1].items() if all(name in row for row in failed)] if len(failed) == turns else []
+
+
+def is_light(native):
+    return (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
+
+
+def can_rise(state, native, others):
+    return bool(others) or is_light(native) and native["goal_id"] not in state.get("raised", [])
+
+
+def long_red(state, native, others=()):
+    """Why a job that is not known to be stuck goes up all the same; empty while it gets on or nobody is left to ask."""
+    said = red_checks(native["history"][native.get("yukseltildi", 0):])
+    if not said or not can_rise(state, native, others):
+        return ""
+    return f"Aynı kontrol {RED_TURNS} turdur kırmızı, çıktısı her turda değişse de: {', '.join(said)}."
+
+
 def escalate(root, repo, state, key, native, harness, store, others=()):
     """Stronger model first, then one new plan. Return False when only the owner is left.
 
-    others: open repairs of other jobs that a stuck repair may be waiting for."""
-    if native["status"] != "stalled" or key == SETUP:
+    others: open repairs of other jobs that a stuck repair may be waiting for; for one that is only long red, none that waits
+    for the owner."""
+    reason = native.get("reason", "") if native["status"] == "stalled" else long_red(state, native, others) if native["status"] == "paused" else ""
+    stuck = native["status"] == "stalled"
+    if key == SETUP or not stuck and not reason:
         return False
-    light = (native["harness"], native.get("model")) in [AGENTS[name] for name in LIGHT_AGENTS]
-    replannable = state.get("replanned_at", -1) < len(state["done"])
+    light = is_light(native)
+    # A long red check alone never takes a job away: fewer failures each turn can look just like the same ones.
+    replannable = stuck and state.get("replanned_at", -1) < len(state["done"])
     # A stronger model cannot settle whether the job itself was described wrongly.
     disputed = replannable and "İtiraz:" in own_record(repo, state, key)
     # A stronger model meets the same wall when this repair itself reported the defect in another job's files.
     reported = others and any(item in others for item in state["findings"][state["jobs"][key].get("bulgu_sayisi", len(state["findings"])):])
     if light and not disputed and not reported and native["goal_id"] not in state.get("raised", []):
         state.setdefault("raised", []).append(native["goal_id"])
-        reason = native.get("reason", "")
-        native.update(status="paused", reason="")
+        native.update(status="paused", reason="", yukseltildi=len(native["history"]))
         goal.store(root, repo, native)
         store(root, repo, state)
         print("Güçlü modele geçiliyor:", key, flush=True)
@@ -154,8 +177,8 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
     if others:
         held = state.setdefault("bekletilen", {})
         held.pop(native["goal_id"], None)  # The order tells which repair was postponed last.
-        held[native["goal_id"]] = len(state["done"])
-        native.update(status="paused", reason="")
+        held[native["goal_id"]] = len(state["done"]) if stuck else -1  # One that may be getting on never rests until the owner answers.
+        native.update(status="paused", reason="", yukseltildi=len(native["history"]))
         goal.store(root, repo, native)
         store(root, repo, state)
         print("Önce başka işin düzeltmesi yapılıyor:", ", ".join(item["id"] for item in others), flush=True)
@@ -163,7 +186,6 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
     # Another plan is worth its cost only if some job was finished since the last one.
     if not replannable:
         return False
-    reason = native.get("reason", "")
     native["status"] = "abandoned"
     goal.store(root, repo, native)
     state["replanned_at"] = len(state["done"])

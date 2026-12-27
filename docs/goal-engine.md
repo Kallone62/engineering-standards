@@ -28,7 +28,7 @@ Projede onaylı teknik kontroller, karar kayıtları ve bağımsız reviewer bul
 }
 ~~~
 
-Örnekteki geliştirme görevi proje dosyalarına ve teslim kaydına yazma izni gerektirir. `codex exec` varsayılan olarak salt okunur çalışır. Bu değişikliklere izin verdiğin güvenilir projede Codex yapılandırmasını `sandbox_mode = "workspace-write"` olarak ayarla. Goal Engine mevcut izin politikasını kullanır. [Codex otomasyon izinleri](https://learn.chatgpt.com/docs/non-interactive-mode) · [Yapılandırma referansı](https://learn.chatgpt.com/docs/config-file/config-reference)
+Örnekteki geliştirme görevi proje dosyalarına ve teslim kaydına yazma izni gerektirir. `codex exec` varsayılan olarak salt okunur çalışır. Bu değişikliklere izin verdiğin güvenilir projede Codex yapılandırmasını `sandbox_mode = "workspace-write"` olarak ayarla. Goal Engine mevcut izin politikasını kullanır. Klasöre güven verilmemişse `start` ve `resume` oturum açmadan durur ve ne yapacağını söyler; güveni yalnız kullanıcı verir. [Codex otomasyon izinleri](https://learn.chatgpt.com/docs/non-interactive-mode) · [Yapılandırma referansı](https://learn.chatgpt.com/docs/config-file/config-reference)
 
 Proje kökünde hedefi seçtiğin süre bütçesiyle başlat. Örnekte bütçe 180 dakikadır.
 

@@ -83,6 +83,8 @@ def groups(rows):
             group = {"kimlik": hashlib.sha256((row["tur"] + (row["metin"] if row["tur"] == "ajan" else "")).encode()).hexdigest()[:8],
                      "tur": row["tur"], "metin": row["metin"], "satirlar": [], "sonuc": ""}
             found.append(group)
+        if row["tur"] != "ajan":
+            group["metin"] = row["metin"] or group["metin"]  # An event of the engine says something else each time; the last is shown.
         group["satirlar"].append(row)
     return found
 

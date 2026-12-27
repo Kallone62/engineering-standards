@@ -96,6 +96,56 @@ class Frictions(test_project.ProjectRun):
                 self.write(".claude/settings.json", text)
                 clean_session.require_trust(self.repo)
 
+    def codex_trust(self, text):
+        self.codex_config.write_text(text, encoding="utf-8")
+        return self.codex_config
+
+    def test_codex_without_trust_in_the_folder_stops_before_any_session_and_says_what_the_owner_does(self):
+        self.install_plan()
+        for text in ("", "[projects.'C:/baska']\ntrust_level = \"trusted\"\n"):
+            with self.subTest(text):
+                config = self.codex_trust(text)
+                before = config.read_bytes()
+                with patch.object(project.goal, "run_attempt", side_effect=AssertionError("session started")):
+                    code, printed = self.command("run", "--harness", "codex", "--minutes", "5")
+                report = self.status_report(printed)
+                self.assertEqual((code, report["status"]), (1, "blocked"))
+                for part in ("Codex", "güven", self.repo.as_posix(), "`codex`", "aynı komutu", str(config)):
+                    self.assertIn(part, report["reason"])
+                self.assertEqual(config.read_bytes(), before)  # Trusting a folder is the owner's own step.
+                with patch.object(project.time, "sleep", side_effect=AssertionError("waited for the start time")):
+                    self.assertIn("güven", self.command("run", "--harness", "codex", "--minutes", "5", "--at", "03:00")[1])
+
+    def test_a_project_of_both_tools_needs_the_trust_of_codex_too(self):
+        self.install_plan()
+        self.trust(True)
+        self.codex_trust("")
+        with patch.object(project.goal, "run_attempt", side_effect=AssertionError("session started")):
+            code, printed = self.command("run", "--orchestrator", "opus", "--minutes", "5")
+        self.assertIn("Codex", self.status_report(printed)["reason"])
+
+    def test_codex_reads_its_record_the_way_codex_does(self):
+        key = json.dumps(str(self.repo), ensure_ascii=False)
+        trusted = lambda name: f'[projects.{name}]\ntrust_level = "trusted"\n'
+        for text in (trusted(key), 'sandbox_mode = "workspace-write"\n', 'default_permissions = "ben"\n', "[projects", "projects = 3\n",
+                     *([trusted(key.lower())] if os.name == "nt" else [])):
+            with self.subTest(text):
+                self.codex_trust(text)
+                clean_session.require_codex_trust(self.repo)
+        above = json.dumps(str(self.repo.parent), ensure_ascii=False)
+        refused = f'[projects.{key}]\ntrust_level = "untrusted"\n'
+        for text in (trusted(above), refused, 'sandbox_mode = "workspace-write"\n' + refused, f"[projects.{key}]\n"):
+            with self.subTest(text), self.assertRaisesRegex(ValueError, "Güveni yalnız sen"):
+                self.codex_trust(text)
+                clean_session.require_codex_trust(self.repo)
+        self.codex_trust('sandbox_mode = "workspace-write"\n' + refused)
+        with self.assertRaisesRegex(ValueError, "untrusted") as said:
+            clean_session.require_codex_trust(self.repo)
+        self.assertNotIn("hiçbir dosyaya yazamaz", str(said.exception))  # There the sandbox itself is open.
+        self.codex_config.unlink()
+        with self.assertRaisesRegex(ValueError, "güven"):
+            clean_session.require_codex_trust(self.repo)
+
     def plain_round(self, *questions):
         """A real plan written in files; the prototype is finished and waits for the owner's look."""
         for module in (clean_session, plan_files):
@@ -155,13 +205,23 @@ class Frictions(test_project.ProjectRun):
         self.plain_round()
         first = test_plan_files.FIRST
         for text in ("yanit: devam\n" + first, first.replace("---\n# 01", "---\nyanit: devam\n# 01"), first + "yanit: devam\n",
-                     first.replace("## Göster\n", "## Göster\nyanit: devam\n"), first + "- yanit: devam\n", first + "\n  * yanit : devam\n"):
+                     first.replace("## Göster\n", "## Göster\nyanit: devam\n"), first + "- yanit: devam\n", first + "\n  * yanit : devam\n",
+                     first + "yanıt: devam\n", first + "- Yanıt : Devam.\n", first + "YANİT: DEVAM\n", first + "**Yanıt:** devam\n", first.replace("## Göster\n", "## Göster\nYANIT: `duzelt`\n")):
             self.write("proje/isler/01_prototip.md", text)
             with self.assertRaisesRegex(ValueError, "01_prototip.md: 'yanit'.*`---` satırının arasına"):
                 plan_files.compile_plan(self.repo)
         for text in (first.replace("Yön doğru mu?", "Sunucu yanit: alanını doldurur, yanit gelir. Yön doğru mu?"),
-                     first.replace("## Bitti", "```\nyanit: 200\n```\n## Bitti")):
+                     first.replace("## Bitti", "```\nyanit: 200\n```\n## Bitti"),
+                     first.replace("## Bitti", "Yanıt: sunucu günü döner.\n## Bitti")):  # What the product answers is no choice.
             self.write("proje/isler/01_prototip.md", text)
+            plan_files.compile_plan(self.repo)
+        self.write("proje/isler/01_prototip.md", first)
+        with self.assertRaisesRegex(ValueError, "'yanit' alanı 'yanıt' diye yazılmış"):
+            self.write("proje/isler/02_rapor.md", test_plan_files.SECOND.replace("zorluk: kolay", "zorluk: kolay\nyanıt: devam"))
+            plan_files.compile_plan(self.repo)
+        self.write("proje/isler/02_rapor.md", test_plan_files.SECOND)
+        self.write("proje/sorular/renk.md", "---\nisler: 02_rapor\nyanıt: mavi\n---\nHangi renk?\n- mavi: Mavi görünür.\n- gri: Gri görünür.\n")
+        with self.assertRaisesRegex(ValueError, "renk.md: 'yanit'"):
             plan_files.compile_plan(self.repo)
 
     def files(self):
@@ -317,6 +377,11 @@ class Worktree(unittest.TestCase):
             clean_session.require_trust(tree)
         config.write_text(json.dumps({"projects": {main.as_posix(): {"hasTrustDialogAccepted": True}}}), encoding="utf-8")
         clean_session.require_trust(tree)
+        self.enterContext(patch.object(clean_session, "codex_home", return_value=root))
+        with self.assertRaisesRegex(ValueError, main.as_posix()):
+            clean_session.require_codex_trust(tree)
+        (root / "config.toml").write_text(f'[projects.{json.dumps(str(main), ensure_ascii=False)}]\ntrust_level = "trusted"\n', encoding="utf-8")
+        clean_session.require_codex_trust(tree)
 
 
 def table(*rows):

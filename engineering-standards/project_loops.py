@@ -10,6 +10,7 @@ from pathlib import Path
 import secrets
 
 import goal
+from clean_session import require_trusts
 from owner_words import plain
 from plan_files import QUESTIONS, compile_plan
 from project_escalation import native_paths, pick_agent
@@ -199,6 +200,11 @@ class Loop:
         elif self.copy is None:
             self.copy = Path(now["yol"])
             self.copy_state = load(self.root, self.copy)
+        try:
+            require_trusts(self.copy, self.paths)
+        except ValueError as exc:
+            raise stop(f"Düzeltmeler ürünün kopyasında yapılır; ürüne verilen güven kopyada geçmez. {exc} Sonraki kopyalar da aynı yere "
+                       "kurulur, bir kez yeter; güveni verdikten sonra o klasörde açık terminal bırakma.") from exc
         self.copy_state["limitler"] = self.state.setdefault("limitler", {})
         return self.loop["kopya"]["bas"]
 

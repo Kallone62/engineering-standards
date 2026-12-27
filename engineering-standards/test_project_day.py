@@ -239,6 +239,76 @@ class LivedDay(test_project.ProjectRun):
         self.assertIn("index.html", round_summary(self.repo, self.state()))
         self.assertIsNone(project_day.begun(self.state()))
 
+    def refused_for_ever(self, spoil, row_of):
+        self.handed_over()
+        live, count = self.live(), []
+
+        def attempt(root, repo, native, deadline):
+            if native["spec"]["objective"] != project_day.OBJECTIVE:
+                return live(root, repo, native, deadline)
+            count.append(1)
+            self.assertLess(len(count), 9, "it went round and round")
+            spoil(len(count))
+            row = live(root, repo, native, deadline)
+            return {**row, "status": "unverified", "version": str(len(count)), "failures": [f"{len(count)}"], "results": {}, **row_of(len(count))}
+        with patch.object(goal.time, "sleep"):
+            self.assertEqual(self.run_queue(self.state(), attempt)["status"], "owner_question")
+        self.assertEqual((len(count), self.stop()[0]), (goal.STALL_LIMIT, DAY))
+        return round_summary(self.repo, self.state())
+
+    def test_a_product_that_changes_elsewhere_in_every_session_goes_to_the_owner(self):
+        def other(turn):
+            (self.repo / f"dosya{turn - 1}.js").unlink(missing_ok=True)  # The last one was put back, another one is there.
+            self.write(f"dosya{turn}.js", "x")
+        self.assertIn(f"dosya{goal.STALL_LIMIT}.js", self.refused_for_ever(other, lambda turn: {}))
+
+    def test_a_check_that_stays_red_during_the_day_goes_to_the_owner(self):
+        shown = self.refused_for_ever(lambda turn: None, lambda turn: {"failed_checks": [
+            {"check_id": "c" * 64, "output_sha256": f"{turn:064d}", "message": "ürün testi: exit 1"}]})
+        self.assertIn("ürün testi: exit 1", shown)
+
+    def old_plan(self, *turns):
+        """Accepted by an engine that did not write down which looks a planning turn brought."""
+        state = self.started()
+        del state["bakislar"]
+        state["approvals"] = [{"kind": "product", "owner_call": {"action": turn}} for turn in turns]
+        project_runtime.store(self.root, self.repo, state)
+        return self.command("delegate")
+
+    def test_the_days_of_an_older_plan_can_be_handed_over_when_it_had_one_planning_turn(self):
+        code, said = self.old_plan("init")
+        self.assertEqual((code, "devredilebilecek durak yok" in said), (0, False), said)
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "owner_question")
+        self.assertEqual((self.stop()[0], self.days), (LOOK, []))  # The direction stays theirs.
+        self.command("answer", LOOK, "devam")
+        self.assertEqual(self.run_queue(self.state(), self.live())["status"], "ready")
+        self.assertEqual(len(self.days), 1)
+
+    def test_an_older_plan_whose_direction_looks_are_unknown_says_so(self):
+        for turns in (("init", "orchestrator"), ("init", "revise"), ()):
+            with self.subTest(turns):
+                self.setUp()
+                code, said = self.old_plan(*turns)
+                self.assertEqual(code, 0)
+                self.assertRegex(said, "devredilebilecek durak yok.*sonraki planlama turu")
+                self.assertNotIn("bakislar", self.state())
+
+    def test_a_plan_that_cannot_be_read_now_does_not_lose_the_owners_word(self):
+        self.started()
+        record = read_json(self.repo, QUEUE)
+        for broken in ({**record, "sira": []}, {**record, "sira": [{"id": 1}]}, {**record, "sira": 3}, []):
+            with self.subTest(broken=str(broken)[-30:]):
+                write_json(self.repo, QUEUE, broken)
+                project_runtime.store(self.root, self.repo, {**self.state(), "gun_devri": False})
+                code, said = self.command("delegate")
+                self.assertEqual((code, self.state()["gun_devri"]), (0, True), said)
+                self.assertIn("okunamadı", said)
+
+    def test_a_plan_without_a_labelled_look_says_what_is_missing(self):
+        self.started(second="")
+        self.assertRegex(self.command("delegate")[1], "devredilebilecek durak yok.*bakis: gun")
+        self.assertNotIn("durak yok", self.command("delegate", "--stop")[1])
+
     def test_the_summary_names_what_could_not_be_compared(self):
         self.handed_over()
         with patch.object(project_day, "ignored_files", return_value=({}, ["veri/buyuk.db"])):
@@ -369,16 +439,42 @@ class IgnoredFiles(unittest.TestCase):
             files, skipped = project_day.ignored_files(self.repo)
             self.assertEqual((sorted(files), sorted(skipped)), ([".env"], ["dist/", "veri/"]))
             self.assertEqual(project_day.missing(self.repo, self.native), "")  # It grew during the day; nothing in it is called changed.
-        for limit in ("LARGE", "TOTAL"):
-            with patch.object(project_day, limit, 0):
-                files, skipped = project_day.ignored_files(self.repo)
-                self.assertEqual((files, {name.rstrip("/").split("/")[0] for name in skipped}), ({}, {".env", "dist", "veri"}), limit)
-                self.assertEqual(project_day.missing(self.repo, self.native), "")
+        with patch.object(project_day, "TOTAL", 0):
+            files, skipped = project_day.ignored_files(self.repo)
+            self.assertEqual((files, {name.rstrip("/").split("/")[0] for name in skipped}), ({}, {".env", "dist", "veri"}))
+            self.assertEqual(project_day.missing(self.repo, self.native), "")
+
+    def test_a_large_file_is_compared_like_any_other(self):
+        path = self.repo / "veri/buyuk.db"
+        with path.open("wb") as handle:
+            handle.truncate(30_000_000)
+        files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((skipped, "veri/buyuk.db" in files), ([], True))
+        native = {**self.native, "yoksayilan": files}
+        self.assertEqual(project_day.missing(self.repo, native), "")
+        with path.open("r+b") as handle:
+            handle.write(b"1")  # As long as before.
+        self.assertIn("veri/buyuk.db", project_day.missing(self.repo, native))
+
+    def test_a_file_beyond_the_total_costs_only_itself_its_comparison(self):
+        with (self.repo / "veri/buyuk.db").open("wb") as handle:
+            handle.truncate(100)
+        with patch.object(project_day, "TOTAL", 50):
+            files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((sorted(files), skipped), ([".env", "dist/app.js", "veri/k.json"], ["veri/buyuk.db"]))
 
     def test_the_total_stops_the_reading_and_not_the_day(self):
-        with patch.object(project_day, "TOTAL", 3):  # Enough for the first of them only.
+        with patch.object(project_day, "TOTAL", 3):  # Enough for the two smallest only.
             files, skipped = project_day.ignored_files(self.repo)
-        self.assertEqual((len(files), len(skipped)), (1, 2))
+        self.assertEqual((len(files), len(skipped)), (2, 1))
+
+    def test_a_large_file_in_an_earlier_folder_does_not_use_up_what_the_small_ones_need(self):
+        (self.repo / ".gitignore").open("a", encoding="utf-8").write("arsiv/\n")
+        (self.repo / "arsiv").mkdir()
+        (self.repo / "arsiv/yedek.db").write_bytes(b"x" * 46)
+        with patch.object(project_day, "TOTAL", 50):
+            files, skipped = project_day.ignored_files(self.repo)
+        self.assertEqual((sorted(files), skipped), ([".env", "dist/app.js", "veri/k.json"], ["arsiv/yedek.db"]))
 
     def test_a_file_nobody_can_read_is_named_and_stops_nothing(self):
         real = open

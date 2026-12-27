@@ -224,15 +224,60 @@ class ProjectApprovals(fixtures.ProjectFixture):
         self.assertEqual(waits[:2], [("claude", False), ("claude", True)])
         self.assertEqual((answers, len(self.researches), round(left[1] - left[0])), ([], 1, 1000))  # The wait is not the user's budget.
 
-    def test_research_waits_only_when_both_are_full_and_codex_alone_is_told_the_way_out(self):
+    def installed(self, *names):
+        def path(name, executable=None):
+            if name not in names:
+                raise ValueError("Native CLI not found: " + name)
+            return self.native_executable
+        return patch.object(goal, "native_path", side_effect=path)
+
+    def test_the_decisions_of_a_private_project_never_reach_antigravity(self):
+        for customers, options, asked in (("başka firma", (), "antigravity"), ("başka firma\nözet göstersin", (), "claude"), (None, (), "claude"),
+                                          ("başka firma", ("--no-workers",), "claude"), ("özet göstersin", ("--workers",), "antigravity")):
+            with self.subTest(customers=customers, options=options):
+                patch.stopall()
+                self.setUp()
+                if customers:
+                    (self.root / "customer-projects.txt").write_text(customers, encoding="utf-8")
+                used = []
+
+                def session(agent, *rest):
+                    used.append(agent[0])
+                    if agent[0] == "claude" and not customers:
+                        raise ValueError("oturum kapandı")  # Nor does it when another tool fails.
+                    return self.researched(agent, *rest)
+                with patch.object(project_research, "session", side_effect=session), patch.object(project_runtime, "draft"):
+                    self.command("init", "--decisions", self.decision, "--reviewer", self.reviewer, "--orchestrator", "opus", *options, harness=None)
+                self.assertEqual(used, [asked] if customers else ["claude", "codex"])
+
+    def test_a_project_of_one_tool_is_researched_by_that_tool_alone(self):
+        for harness, others in (("codex", ("antigravity", "claude")), ("codex", ()), ("claude", ("codex", "antigravity"))):
+            asked = harness
+            with self.subTest(harness=harness, others=others):
+                patch.stopall()
+                self.setUp()
+                used, models = [], []
+
+                def session(agent, *rest):
+                    used.append(agent[0])
+                    return self.researched(agent, *rest)
+
+                def attempt(root, repo, native, deadline):
+                    models.append(native["harness"])
+                    return self.planned(root, repo, native, deadline)
+                with self.installed(harness, *others), patch.object(project_research, "session", side_effect=session):
+                    self.assertEqual(self.init_command(harness=harness, attempt=attempt)[0], "ready")
+                self.assertEqual((used, {*models}), ([asked], {harness}))  # Everything else stays with the user's one tool.
+
+    def test_research_waits_only_when_both_are_full(self):
         waits = []
 
         def wait(root, repo, state, tool, store):
             waits.append(tool)
             return 0, "bekliyor"
         with patch.object(project_runtime, "wait_for_limit", side_effect=wait):
-            self.assertEqual(self.init_command(harness="codex"), ("blocked", []))
-            self.assertRegex(project.load(self.root, self.repo)["last"]["reason"], "araştırma yalnız Claude ile.*yalnız codex.*--no-research")
+            self.assertEqual(self.init_command(harness="codex"), ("paused", []))
+            waits.clear()
             state = {**project.load(self.root, self.repo), "orchestrator": "opus", "limitler": {"claude": time.time() + 3600, "codex": time.time() + 7200, "antigravity": time.time() + 9000}}
             for first in ("claude", "codex"):  # The one that opens first.
                 state["limitler"][first] = time.time() + 1800

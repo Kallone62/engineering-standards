@@ -11,7 +11,7 @@ import lifecycle as life
 import owner_words
 import project_day
 import session_watch
-from clean_session import require_trust, with_choices
+from clean_session import require_trusts, with_choices
 from hook_runtime import configured_checks
 from goal_roles import JOB
 from project_inputs import (GIVEN, IN_SESSION, OUTSIDE, UNKNOWN, archived, deciding, existing_files, previous_decisions, researching, same_decisions, verify_existing, witness,
@@ -23,11 +23,11 @@ from project_policy import REVIEWER_HINT, approve_product, prepare_bootstrap, pr
 from project_orchestrator import preferred, reviewer_questions, with_notes
 from project_repairs import JOB_KINDS, definition, independent, job_desk, reconcile
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
-from project_research import NO_RESEARCH, check_tool, due, gather, researcher
+from project_research import NO_RESEARCH, due, gather, researcher, with_antigravity
 from project_workers import draft
 from project_versions import PAGE, present, waiting
 from project_words_review import words_reached
-from project_escalation import (SETUP, escalate, follow_wake, native_paths, out_of_limit, parked_path,
+from project_escalation import (SETUP, escalate, follow_wake, long_red, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
 
 POLICY_STATE = {"managed_policy": None, "approval_pending": None, "reviewed_checks": None}
@@ -364,14 +364,16 @@ def park_goal(root, repo, job, native=None, *, confirm_idle=False):
         os.replace(active, parked)
 
 
-def other_repairs(state, key, rows):
-    """Open repairs of other jobs that are neither postponed themselves nor bound to this one, so no two wait for each other."""
+def other_repairs(state, key, rows, blocked=()):
+    """Open repairs of other jobs that are neither postponed themselves nor bound to this one, so no two wait for each other.
+
+    blocked: jobs that wait for the owner and are left out."""
     if key not in rows or rows[key].get("tur") != "duzeltme":
         return []
     waits = blocked_targets(rows, {key: {"engelleyici": True, "hedefler": [key]}})
     return [item for item in state["findings"]
             if item["durum"] == "acik" and item["spec"] in state["done"] and item["spec"] not in rows[key]["depends_on"]
-            and item["duzeltme"] not in waits
+            and item["duzeltme"] not in waits and item["duzeltme"] not in blocked
             and state["jobs"].get(item["duzeltme"], {}).get("goal_id") not in state.get("bekletilen", {})]
 
 
@@ -437,7 +439,8 @@ def stop_for_project_wait(root, repo, state, key, current):
         return False
     rows, _, opened = sync_plan(root, repo, state, history=current["history"])
     blocked = blocked_targets(rows, opened)
-    return key in blocked or waiting_for_repairs(state, key, rows, blocked)
+    return (key in blocked or waiting_for_repairs(state, key, rows, blocked)
+            or bool(long_red(state, current, other_repairs(state, key, rows, blocked))))
 
 
 def drive_queue(root, repo, state, harness, deadline, confirm_idle):
@@ -452,8 +455,7 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
         if harness == "codex" and setup.get("action") == "init" and not setup.get("reviewer"):
             raise ValueError(f"{exc} Bağımsız inceleyici için native Codex de gerekli. {REVIEWER_HINT}") from exc
         raise
-    if "claude" in paths:
-        require_trust(repo)
+    require_trusts(repo, paths)
     failed = []  # Tools that brought no research in this run.
     while True:
         restore_publish(root, repo, state)
@@ -466,15 +468,15 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             if setup["action"] == "init":
                 prepare_bootstrap(root, repo, state, setup.get("reviewer"), setup["owner_call"]["harness"], store)
             if due(repo, state):
-                check_tool(state, harness)
-                tool = researcher(repo, state, paths, failed)[0]
+                tools = with_antigravity(root, repo, state, paths)
+                tool = researcher(repo, state, tools, failed)[0]
                 if state.get("limitler", {}).get(tool, 0) > time.time():
                     print(f"Araştırma {tool.capitalize()} limitini bekliyor.", NO_RESEARCH, flush=True)
                 waited, reason = wait_for_limit(root, repo, state, tool, store)
                 deadline += waited
                 if reason:
                     return stop_status(root, repo, state, deadline, "paused", f"{reason} {NO_RESEARCH}")
-                gather(root, repo, state, paths, deadline, store, failed)
+                gather(root, repo, state, tools, deadline, store, failed)
                 continue  # Without a map the subscription was full: its equal goes on, or wait again.
         else:
             rows, final, opened = sync_plan(root, repo, state)
@@ -605,8 +607,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                 if not requested_pause:
                     park_goal(root, repo, job, native)
                     continue
-        others = other_repairs(state, key, rows) if key != SETUP else ()
-        if escalate(root, repo, state, key, native, harness, store, others):
+        others = other_repairs(state, key, rows, () if native["status"] == "stalled" else blocked) if key != SETUP else ()
+        paused = requested_pause and native["status"] == "paused"
+        if not paused and escalate(root, repo, state, key, native, harness, store, others):
             continue
         return stop_status(root, repo, state, deadline, native["status"], job["reason"])
 

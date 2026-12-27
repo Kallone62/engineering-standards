@@ -2,13 +2,14 @@
 import json
 from pathlib import Path
 import re
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
 import project_angle_review as review
 from project_angles import ANGLES, CURRENT
-from project_runtime import load
+from project_runtime import load, store
 from test_project_roles import only_own_tests
 from test_project_support import angle_reader
 from tests.lifecycle import test_understanding_gate
@@ -208,12 +209,12 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
 
     def test_what_another_start_wrote_during_the_reading_is_kept(self):
         def meanwhile(answer):
-            def reading(*args):
+            def reading(*args, **options):
                 record = self.record()
                 verdicts = record.get("acilar_denetim", {"uygun": [], "ret": {}})
                 self.record_path().write_text(json.dumps({**record, "konusmalar": [*record["konusmalar"], "başka.md"],
                                               "acilar_denetim": {**verdicts, "ret": {**verdicts["ret"], "başka": "x"}}}), encoding="utf-8")
-                return answer(*args)
+                return answer(*args, **options)
             return reading
         self.reader.side_effect = meanwhile(self.reader.side_effect)
         self.begin("anlatim")
@@ -233,9 +234,9 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
     def test_words_written_while_the_angles_are_read_do_not_answer_the_telling(self):
         accept = self.reader.side_effect
 
-        def slow(*args):
+        def slow(*args, **options):
             self.say("onaylıyorum")
-            return accept(*args)
+            return accept(*args, **options)
         self.reader.side_effect = slow
         self.begin("anlatim")
         with self.assertRaisesRegex(ValueError, "yazdığı bir mesaj yok"):
@@ -259,6 +260,38 @@ class AngleReview(test_understanding_gate.UnderstandingGate):
 
 
 class ReaderSession(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.repo = self.root / "proje"
+        self.repo.mkdir()
+        self.enterContext(patch.object(review.life, "ROOT", self.root))
+        self.paper = self.repo / "karar.md"
+        self.paper.write_text("Acme için site\n", encoding="utf-8")
+        self.customers("başka firma")
+
+    def customers(self, text):
+        (self.root / "customer-projects.txt").write_text(text, encoding="utf-8")
+
+    def test_a_private_projects_words_never_reach_antigravity(self):
+        def closed(reason, **options):
+            with self.assertRaisesRegex(review.AllClosed, "antigravity kullanılmadı: " + reason):
+                self.ask(None, None, missing={"claude": OSError("yok"), "codex": OSError("yok")}, agy=ANSWER, **options)
+            self.agy.assert_not_called()
+        for name in ("acme", "proje", "veri"):  # In a decision, in the folder's name, in what would be sent.
+            with self.subTest(name):
+                self.customers("başka firma\n" + name)
+                closed("müşteri projesi")
+        self.customers("başka firma")
+        store(self.root, self.repo, {**load(self.root, self.repo), "workers": False})
+        closed("--no-workers")
+        store(self.root, self.repo, {**load(self.root, self.repo), "workers": None})
+        closed("karar kaydı okunamadı", files=None)  # Who the project is for cannot be told.
+        (self.root / "customer-projects.txt").unlink()
+        closed("müşteri listesi yok")
+        with self.assertRaisesRegex(ValueError, "son hata"):  # Nor when the others only failed.
+            self.ask(ValueError("ilk"), ValueError("son hata"), agy=ANSWER)
+        self.agy.assert_not_called()
+
     def ask(self, claude, codex, limits=None, missing=None, agy=None, **options):
         """What was asked of whom; `limits` says until when a tool is full once it is looked at."""
         def native(harness):
@@ -273,7 +306,7 @@ class ReaderSession(unittest.TestCase):
                 patch.object(review.assurance, "claude_call", side_effect=[claude]) as self.claude, \
                 patch.object(review.assurance, "agy_call", side_effect=[agy]) as self.agy, \
                 patch.object(review.assurance, "codex_call", side_effect=[codex]) as self.codex:
-            return review.ask(Path("proje"), "VERİ", {"type": "object"}, **options)
+            return review.ask(self.repo, "VERİ", {"type": "object"}, **{"files": [self.paper], **options})
 
     def test_claude_reads_without_any_tool(self):
         self.assertEqual(self.ask(ANSWER, None), ANSWER)

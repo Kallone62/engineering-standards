@@ -16,11 +16,11 @@ import session_watch
 from clean_session import BROWSER, connectors, desk, with_choices
 from goal_roles import DAY_LIVER, JOB, PRODUCT_QUESTION, REVIEWER_ONLY, REVIEWER_VIEW, as_constraint, heard
 from plan_files import before, sections
-from project_escalation import out_of_limit, pick_agent, wait_for_limit
+from project_escalation import out_of_limit, pick_agent, red_checks, wait_for_limit
 from project_inputs import existing_files
 from project_modules import belongs
 from project_orchestrator import record_path
-from project_plan import decision_rows, path_in, question_hash, read_json
+from project_plan import decision_rows, path_in, question_hash, questions, queue_rows, read_json, record_paths, showings
 from project_repairs import owned, shape_terms, shots_folder, shown
 from project_review import mode, needed, strayed, verify_completion
 
@@ -39,7 +39,7 @@ LIVE = (
 # Git does not follow these, but the product may live on them; what tools make for themselves is not compared.
 TOOLS_OWN = {"node_modules", ".venv", "venv", "__pycache__", ".cache", ".next", ".turbo", ".pytest_cache", "coverage", "test-results",
              "playwright-report", ".playwright-mcp", "target", "vendor"}
-MANY, LARGE, TOTAL = 5000, 20_000_000, 500_000_000  # Files of one folder; bytes of one file and of all together.
+MANY, TOTAL = 5000, 500_000_000  # Files of one folder; bytes of all together.
 
 
 def job_of(rows, key):
@@ -83,6 +83,24 @@ def may_be_lived(state, key, question):
     """Only a marked stop that a planning turn accepted and that is not its first; whatever is unsure is asked of the user."""
     look = state.get("bakislar", {}).get(key)
     return bool(look) and question.get("bakis") == DAY and look["soru"] == question_hash(question) and not look["yon"]
+
+
+def hand_over(repo, state):
+    """Give an older plan the record of its looks, where it is certain, and say why no stop can be lived when none can.
+
+    An engine before that record wrote down each planning turn; when there was one, every look came with it."""
+    if not state["plan"]:
+        return ""
+    rows, _ = queue_rows(repo)
+    turns = {event["owner_call"]["action"] for event in state["approvals"] if event["kind"] == "product"}
+    if "bakislar" not in state and not state["setup"] and turns == {"init"}:
+        state["bakislar"] = looks(rows, showings(repo, rows, record_paths(repo)), {"done": {}})
+    if any(may_be_lived(state, key, question) for key, question in questions(repo, rows).items()):
+        return ""
+    return "Şu an devredilebilecek durak yok: " + (
+        "bu plan eski sürümde kabul edilmiş ve hangi bakışının yön sorusu olduğu bilinmiyor; devir sonraki planlama turundan sonra işler."
+        if "bakislar" not in state else
+        "yalnız iş dosyasının başında `bakis: gun` yazan ve bir planlama turunun ilk yeni bakışı olmayan durak devredilir.")
 
 
 def due(state, rows, opened):
@@ -151,7 +169,7 @@ def ignored_files(repo):
     if not (repo / ".git").exists():
         return {}, []
     from project_versions import listed  # It builds on this module.
-    files, skipped, left = {}, [], TOTAL
+    files, sizes, skipped, left = {}, {}, [], TOTAL
 
     def named(path):
         return os.path.relpath(path, repo).replace(os.sep, "/")
@@ -171,27 +189,26 @@ def ignored_files(repo):
         if entry.endswith("/") and len(found) > MANY:
             skipped.append(entry)
             continue
-        sizes = {}
         for path in found:
             try:
                 about = os.lstat(path)
-                if stat.S_ISREG(about.st_mode) and about.st_size <= LARGE:  # A link, a pipe or a device is never opened.
+                if stat.S_ISREG(about.st_mode):  # A link, a pipe or a device is never opened.
                     sizes[path] = about.st_size
                     continue
             except OSError:
                 pass  # It has gone since it was listed.
             unread.append(named(path))
-        if sum(sizes.values()) > left:
-            skipped.append(entry)
-            continue
-        left -= sum(sizes.values())
-        for path, size in sizes.items():
-            try:
-                with open(path, "rb") as handle:
-                    files[named(path)] = [size, hashlib.file_digest(handle, "sha256").hexdigest()]
-            except OSError:  # Another program holds it.
-                unread.append(named(path))
         skipped += unread
+    for path, size in sorted(sizes.items(), key=lambda item: item[1]):  # What is too much is the largest of all folders.
+        if size > left:
+            skipped.append(named(path))
+            continue
+        left -= size
+        try:
+            with open(path, "rb") as handle:
+                files[named(path)] = [size, hashlib.file_digest(handle, "sha256").hexdigest()]
+        except OSError:  # Another program holds it.
+            skipped.append(named(path))
     return files, skipped
 
 
@@ -227,18 +244,23 @@ def few(names):
 
 
 def beyond_help(repo, native):
-    """Stop before another session when the last two were refused for the same files or the same words: whoever lives the day
-    cannot mend that, and a record that reads a little differently each time would look like progress for ever."""
+    """Stop before another session when the last two were refused for the same files or the same words, or the last few for any
+    file or one red check: whoever lives the day cannot mend that, and a difference each time would look like progress for ever."""
     turns = len(native["history"])
     before_now = native.get("gun_reddi") or {"tur": 0, "dosyalar": [], "neden": ""}
     if turns <= before_now["tur"]:
         return False
     refused = {"tur": turns, "neden": missing(repo, native), "dosyalar": changes(repo, native)[0]}
+    refused["degisen"] = before_now.get("degisen", 0) + 1 if refused["dosyalar"] else 0
     native["gun_reddi"] = refused
     if same := [name for name in refused["dosyalar"] if name in before_now["dosyalar"]]:
         native["birakildi"] = "ürünün şu dosyaları gün sürerken değişti ve eski hâline dönmedi: " + few(same)
     elif refused["neden"] and refused["neden"] == before_now["neden"]:
         native["birakildi"] = refused["neden"]
+    elif refused["degisen"] >= goal.STALL_LIMIT:
+        native["birakildi"] = f"art arda {refused['degisen']} oturumda ürünün dosyaları değişmiş bulundu; sonuncusu: {few(refused['dosyalar'])}"
+    elif said := red_checks(native["history"], goal.STALL_LIMIT):
+        native["birakildi"] = f"ürünün kontrolü art arda {goal.STALL_LIMIT} oturumda geçmedi ve görevli ürünü düzeltemez: {', '.join(said)}"
     return "birakildi" in native
 
 
@@ -317,6 +339,6 @@ def told(state, rows):
         if "olmadi" not in entry and entry["is"] in rows and entry["hedef"] == state["done"].get(entry["is"], {}).get("goal_id"):
             lines += [f"- {entry['is']} | kayıt {entry['kayit']}" + (" | bağımsız denetimden geçmedi" if entry.get("denetlenmedi") else ""),
                       "  Göremedikleri:", *("  " + line for line in entry["goremedikleri"].splitlines() if line.strip()),
-                      *(["  Motor şunların değişip değişmediğine bakamadı (çok büyük ya da okunamıyor): " + few(entry["bakilmayan"])]
+                      *(["  Motor şunların değişip değişmediğine bakamadı (toplamı çok büyük ya da okunamıyor): " + few(entry["bakilmayan"])]
                         if entry.get("bakilmayan") else [])]
     return ["", "Senin yerine motorun yaşadığı günler", *lines] if lines else []

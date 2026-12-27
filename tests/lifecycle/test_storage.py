@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -120,6 +122,53 @@ class StorageTests(fixture.LifecycleFixture):
         allowed = [sys.executable, engine, "context", "--list", "--limit", "5",
                    "--compact-json", "--", query]
         self.assertEqual(storage._checked_command(allowed, self.vault), allowed)
+
+    def refusing_engine(self, *, also_read_only=False):
+        """The memory engine where its index cannot be written, as in the sandbox of Codex."""
+        from lifecycle import storage
+        real, self.asked = storage.subprocess.run, []
+
+        def run(argv, **options):
+            if argv[0] != sys.executable:
+                return real(argv, **options)
+            self.asked.append(argv[2:])
+            if "--no-sync" in argv and not also_read_only:
+                return subprocess.CompletedProcess(argv, 0, b'{"records": []}', b"")
+            return subprocess.CompletedProcess(argv, 1, b"", ("x" * 900 + ' {"error": "OperationalError", "message": "attempt to write a readonly '
+                                                              'database token=abcdef123456", "hint": "State klasoru yazilamiyor"}\r\n').encode())
+        return patch.object(storage.subprocess, "run", side_effect=run)
+
+    def recalled(self):
+        from lifecycle import cli, storage
+        said, warned = StringIO(), StringIO()
+        with patch.object(sys, "argv", ["lifecycle.py", "memory-recall", "sqlite"]), patch.object(storage, "vault_path", return_value=self.vault), \
+                patch.object(storage, "project", return_value=self.repo), patch.object(storage, "policy", return_value={}), \
+                redirect_stdout(said), redirect_stderr(warned):
+            try:
+                cli.main()
+                code = 0
+            except SystemExit as ended:
+                code = ended.code
+        return code, said.getvalue(), warned.getvalue()
+
+    def test_a_search_goes_on_read_only_where_the_index_cannot_be_written(self):
+        with self.refusing_engine():
+            code, said, warned = self.recalled()
+        self.assertEqual((code, json.loads(said or "null")), (0, []), warned)
+        self.assertIn("readonly database", warned)
+        self.assertEqual(["--no-sync" in call for call in self.asked], [False, True])
+
+    def test_a_failed_search_says_why_without_a_secret_and_the_start_of_a_turn_stays_strict(self):
+        from lifecycle import storage
+        with self.refusing_engine(also_read_only=True):
+            code, _, warned = self.recalled()
+        self.assertTrue(code)
+        for part in ("exit 1", "attempt to write a readonly database", "State klasoru"):
+            self.assertIn(part, warned)
+        self.assertNotIn("abcdef123456", warned)
+        self.assertLess(len(warned), 1200)
+        with self.refusing_engine(), self.assertRaisesRegex(ValueError, "readonly database"):
+            storage.recall(self.vault, "sqlite", self.root)
 
     def test_cli_file_inputs_preserve_owner_and_agent_scope_and_byte_bound(self):
         from lifecycle import storage

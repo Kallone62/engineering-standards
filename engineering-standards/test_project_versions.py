@@ -660,11 +660,11 @@ class Update(policy.ProjectApprovals):
         with angle_reader(**refused) as reader:
             accept, calls = reader.side_effect, []
 
-            def once(*args):
+            def once(*args, **options):
                 calls.append(json.loads(args[1]))
                 if len(calls) == 1:
                     self.rounds -= 1  # The next turn mends the same plan.
-                    return accept(*args)
+                    return accept(*args, **options)
                 return {"hukumler": [{"aci": name, "hukum": "uygun", "gerekce": ""} for name in args[2]["properties"]["hukumler"]["items"]["properties"]["aci"]["enum"]]}
             reader.side_effect = once
             printed = self.revise("Daha kısa olsun.")

@@ -12,6 +12,7 @@ from unittest.mock import patch
 import assurance
 import goal
 import lifecycle as life
+from test_project_support import own_codex
 
 
 class GoalTests(unittest.TestCase):
@@ -23,6 +24,7 @@ class GoalTests(unittest.TestCase):
         self.repo.mkdir()
         # The real one lists the processes of this computer.
         self.enterContext(patch.object(goal.session_watch, "leftovers", return_value=None))
+        self.codex_home = self.enterContext(own_codex(self.root / ".codex"))()
         self.spec = {"objective": "Implement the requested behavior", "constraints": ["No unrelated edits"],
                      "acceptance_criteria": {"feature": "Feature works", "regression": "Existing behavior works"}}
         self.state = {"schema": 1, "project": str(self.repo), "goal_id": "a" * 64,
@@ -380,6 +382,31 @@ class GoalTests(unittest.TestCase):
         self.assertEqual(saved["status"], "stalled")
         self.assertIn("Ürün testi: exit 1", saved["reason"])
         self.assertIn("Kullanıcı", saved["reason"])
+
+    def test_without_trust_in_the_folder_neither_start_nor_resume_opens_a_session(self):
+        definition = self.root / "definition.json"
+        definition.write_text(json.dumps(self.spec), encoding="utf-8")
+        for change in (patch.object(life, "ROOT", self.root), patch.object(life, "project", return_value=self.repo),
+                       patch.object(goal, "approval", return_value="b" * 64), patch.object(goal, "goal_base", return_value="b" * 40)):
+            self.enterContext(change)
+        self.enterContext(patch.object(goal, "run_attempt", side_effect=AssertionError("session started")))
+        said = self.enterContext(redirect_stderr(StringIO()))
+        (self.codex_home / "config.toml").write_text("", encoding="utf-8")
+
+        def refused(*args):
+            said.truncate(0)
+            with patch.object(sys, "argv", ["goal.py", *args]), self.assertRaises(SystemExit) as ended:
+                goal.main()
+            self.assertEqual(ended.exception.code, 1)
+            self.assertIn("güven", said.getvalue())
+        refused("start", "--goal-file", str(definition), "--minutes", "1", "--harness", "codex", "--executable", sys.executable)
+        self.assertFalse(goal.state_path(self.root, self.repo).exists())  # The same command starts it once the folder is trusted.
+        self.state["status"] = "paused"
+        for options in ((), ("--harness", "codex")):
+            self.state["harness"] = "claude" if options else "codex"
+            goal.store(self.root, self.repo, self.state)
+            refused("resume", *options)
+            self.assertEqual(goal.load(self.root, self.repo), self.state)
 
     def test_uncertain_or_cancelled_start_cannot_relaunch_without_confirming_idle(self):
         definition = self.root / "definition.json"

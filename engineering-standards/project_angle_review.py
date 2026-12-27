@@ -128,10 +128,25 @@ def read_with(harness, executable, prompt, answer_schema, system):
     return call(executable, prompt, answer_schema, timeout=SECONDS, system=system)
 
 
-def ask(repo, prompt, answer_schema, system=SYSTEM):
-    """One fresh session without commands or web, in the first tool that is installed, open and answers."""
+def private(repo, prompt, files):
+    """Why the owner's words may not go to Antigravity, by the one rule of the free lanes; what cannot be told counts as private."""
+    from project_runtime import load  # Both build on this module.
+    from project_workers import kept_private
+    try:
+        return kept_private(life.ROOT, repo, load(life.ROOT, repo), files=files, sent=prompt)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return f"karar kaydı okunamadı ({exc})"
+
+
+def ask(repo, prompt, answer_schema, system=SYSTEM, *, files=None):
+    """One fresh session without commands or web, in the first tool that is installed, open and answers.
+
+    files: the decisions, as long as the project has no record of them."""
     closed, resets, failed = [], [], []
     for harness in READER_ORDER:
+        if harness == "antigravity" and (reason := private(repo, prompt, files)):
+            closed.append(f"{harness} kullanılmadı: {reason}")
+            continue
         try:
             executable = goal.native_path(harness)
         except (OSError, ValueError):
@@ -208,7 +223,7 @@ def keep(root, repo, key, refused):
     life.save(path, {**record, VERDICTS: {"uygun": good if refused else [*dict.fromkeys([*good, key])], "ret": bad}})
 
 
-def refusals(root, repo, sent):
+def refusals(root, repo, sent, files=None):
     """The rows that are not accepted, by name. The same request is read once, and a refused row stays refused until it says
     something else."""
     verdicts = understanding(root, repo)[1].get(VERDICTS, {})
@@ -217,7 +232,7 @@ def refusals(root, repo, sent):
     key = request_key(sent)
     if not found and key not in verdicts.get("uygun", []):
         print("Kullanıcının sözlerine dayanan tanımları ayrı bir denetçi okuyor; birkaç dakika sürebilir.", flush=True)
-        found = faults(sent["satirlar"], ask(repo, json.dumps(sent, ensure_ascii=False, indent=1), schema(list(lines))))
+        found = faults(sent["satirlar"], ask(repo, json.dumps(sent, ensure_ascii=False, indent=1), schema(list(lines)), files=files))
         keep(root, repo, key, {lines[name]: text for name, text in found.items()})
     return found
 
@@ -231,7 +246,7 @@ def require(root, repo, record, paths):
     shape = project_shape.described(paths, words)
     sent = request(rows, words, shape)
     try:
-        found = refusals(root, repo, sent)
+        found = refusals(root, repo, sent, paths)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise ValueError(f"Açıları okuyacak bağımsız denetçi sonuç vermedi: {exc}. Adım başlamadı; denetçisiz geçilmez. "
                          "Aynı komutu yeniden çalıştır, limit doluysa açıldıktan sonra.") from exc

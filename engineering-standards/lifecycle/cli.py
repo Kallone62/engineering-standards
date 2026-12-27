@@ -114,7 +114,14 @@ def main():
                 repo = _storage.project(Path.cwd())
                 if _storage.policy(_models.ROOT, repo) is None:
                     raise ValueError("Lifecycle must be enabled")
-                hits = _storage.recall(_storage.vault_path(), args.query, _models.ROOT)
+                try:
+                    hits = _storage.recall(_storage.vault_path(), args.query, _models.ROOT)
+                except ValueError as exc:  # Codex may write only in the project, so there the engine cannot renew its index.
+                    try:
+                        hits = _storage.recall(_storage.vault_path(), args.query, _models.ROOT, read_only=True)
+                    except ValueError:
+                        raise exc from None
+                    print("Index not renewed, searched as it is: " + str(exc), file=sys.stderr)
             print(json.dumps(hits, ensure_ascii=True))
         elif args.action == "status":
             repo = _storage.project(args.project)

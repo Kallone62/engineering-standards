@@ -687,6 +687,23 @@ class Loops(test_project.ProjectRun):
         self.assertEqual(self.loop(), 0, self.output.getvalue())
         self.assertEqual(len(self.jobs), jobs)  # The accepted correction is brought in without another session.
 
+    def test_a_copy_without_the_trust_of_codex_stops_before_any_session_and_the_owners_step_counts(self):
+        self.product()
+        self.finds_one(lambda names, turn: self.fix("tamam\n"))
+        self.codex_config.write_text(f"[projects.{json.dumps(str(self.repo), ensure_ascii=False)}]\ntrust_level = \"trusted\"\n", encoding="utf-8")
+        self.assertEqual(self.loop(), 1)
+        place = Path(load(self.root, self.repo)["dongu"]["kopya"]["yol"])
+        self.assertEqual((self.audits, self.jobs), ([], []))
+        for part in ("güven", place.as_posix(), "kopya", "loop --close"):
+            self.assertIn(part, self.reason())
+        self.assertTrue(place.is_dir())  # The owner opens Codex there.
+        with self.codex_config.open("a", encoding="utf-8") as handle:
+            handle.write(f"[projects.{json.dumps(str(place), ensure_ascii=False)}]\ntrust_level = \"trusted\"\n")
+        self.assertEqual(self.loop(), 0, self.output.getvalue())  # Later copies stand in the same place.
+        self.assertEqual((self.said(SOURCE), len(self.jobs)), ("tamam\n", 1))
+        self.finds_one(lambda names, turn: self.fix("yine\n"))
+        self.assertEqual(self.loop(), 0, self.output.getvalue())
+
     def test_a_cut_off_session_starts_again_in_a_new_copy(self):
         self.product()
         self.cut_off()
