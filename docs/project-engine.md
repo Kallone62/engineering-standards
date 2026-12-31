@@ -144,6 +144,8 @@ Takılan (`stalled`) iş şu sırayla yükselir:
 2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
 3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni kullanıcıya bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
 
+Denetçinin aracı üst üste üç denemede aynı hatayı verirse iş bu sıraya girmez: ne güçlü model ne yeni plan aracı düzeltir. Motor `blocked` ile durur ve hatanın kendisini kullanıcıya yazar ([ayrıntı](goal-engine.md#yürütme-sözleşmesi)).
+
 Aynı kontrol altı tur üst üste kırmızı kalan iş, çıktısı her turda değişse de güçlü modele geçer; sayım sonra yeniden başlar. Bu ne durdurmadır ne de işi yeniden plana gönderir: her turda azalan hata da aynı kontrolü kırmızı bırakır ve kaydından ayırt edilemeyebilir. Bilinen sınır: güçlü modelde de çıktısı değişerek kırmızı kalan iş süre bitene kadar dönebilir. Planlama turunda ve tek başına `goal.py` hedefinde yükselecek yer olmadığı için bu sayım yapılmaz.
 
 Takılan iş bir düzeltmeyse ve başka bir işin kendisi bekletilmeyen ve buna bağlı olmayan düzeltmesi açıksa, 2. adımdan önce o yapılır, sonra takılan düzeltme sürer. Takılan düzeltme o kusuru kendisi bildirdiyse 1. adım da atlanır. Beklenen düzeltme, başlamış olsun olmasın, kullanıcının yanıtını bekliyorsa ve bu arada başka bir iş bitmediyse takılan düzeltme yeniden denenmeden bekler. Kontrol kırmızı kaldıkça hiçbir düzeltme kapanmaz.

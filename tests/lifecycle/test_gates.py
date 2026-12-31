@@ -71,6 +71,30 @@ class GatesTests(fixture.LifecycleFixture):
                          decision_review="no change", experience="user fixture claim")
         self.assertIn("Independent reviewer is not configured", self.event("Stop").get("reason", ""))
 
+    def test_a_tool_error_stays_in_the_turn_until_the_reviewer_is_asked_again(self):
+        token = self.start()
+        def reflect():
+            life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo,
+                         decision_review="reviewed", experience="fixture")
+        reflect()
+        error = life.assurance.ToolFailed("Independent Codex session failed: input_too_large")
+        with patch.object(life.assurance, "review", side_effect=error):
+            self.assertIn("input_too_large", self.event("Stop").get("reason", ""))
+        kept = {"message": str(error), "same": error.same}
+        self.assertEqual(life.load(self.p).get("tool_error"), kept)
+        self.assertFalse(life.load(self.p)["reviewer_answered"])
+        self.file.write_text("v2")  # The next close fails before the reviewer is asked.
+        self.assertIn("older version", self.event("Stop").get("reason", ""))
+        self.assertEqual(life.load(self.p).get("tool_error"), kept)
+        self.file.write_text("v1")
+        reflect()
+        with patch.object(life.assurance, "review", side_effect=life.assurance.ReviewRejected("Independent reviewer did not pass")):
+            self.event("Stop")
+        self.assertNotIn("tool_error", life.load(self.p))
+        with patch.object(life.assurance, "review", side_effect=error):
+            self.event("Stop")
+        self.assertTrue(life.load(self.p)["reviewer_answered"])  # Before this error, in the same turn.
+
     def test_decision_and_independent_review_bound_to_version(self):
         record = self.repo / "decisions.md"
         record.write_text("Decision: initial")

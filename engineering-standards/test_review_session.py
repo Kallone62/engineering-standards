@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 import assurance
+import lifecycle as life
 import review_session
 
 SCHEMA = assurance.string_schema(["fixture"])
@@ -230,6 +232,140 @@ class AntigravitySession(unittest.TestCase):
             with self.subTest(stdout=stdout, code=code), self.assertRaises(ValueError) as caught:
                 self.call(stdout, code)
             self.assertEqual(isinstance(caught.exception, review_session.TimedOut), isinstance(stdout, Exception))
+
+
+class ToolErrors(unittest.TestCase):
+    """What the tool itself said is part of the error, and nothing of it is lost."""
+    TOO_LARGE = 'ERROR: {"error": {"message": "Input exceeds the maximum length of 1048576 characters.", "code": "input_too_large"}}'
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(life, "ROOT", self.root))
+
+    def failure(self, call, stdout="", stderr="", code=1, result=None):
+        def run(argv, **_):
+            if result is not None:
+                Path(argv[argv.index("--output-last-message") + 1]).write_text(result, encoding="utf-8")
+            return subprocess.CompletedProcess(argv, code, stdout.encode(), stderr.encode())
+        with patch.object(review_session.subprocess, "run", side_effect=run), self.assertRaises(review_session.ToolFailed) as caught:
+            call(Path("x"), "İnceleme isteği", SCHEMA)
+        return caught.exception
+
+    def test_every_tool_tells_its_own_error(self):
+        for call in (review_session.codex_call, review_session.claude_call, review_session.agy_call):
+            for place in ("stderr", "stdout"):
+                with self.subTest(call=call.__name__, place=place):
+                    self.assertIn(self.TOO_LARGE, str(self.failure(call, **{place: self.TOO_LARGE})))
+        self.assertFalse((self.root / "engineering-state").exists())
+
+    def test_claude_says_its_error_inside_its_json_answer(self):
+        for code in (0, 1):
+            answer = json.dumps({"is_error": True, "result": "Prompt is too long", "usage": {"note": "u" * 2000}})
+            self.assertIn(": Prompt is too long (", str(self.failure(review_session.claude_call, answer, code=code)))
+
+    def test_claude_that_only_talks_is_shown_with_its_words(self):
+        answer = json.dumps({"is_error": False, "result": "Bunu yapamam", "usage": {"note": "u" * 2000}})
+        self.assertIn(": Bunu yapamam (", str(self.failure(review_session.claude_call, answer, code=0)))
+
+    def test_a_long_output_is_whole_in_a_file_that_the_message_names(self):
+        output = "user\nERROR: old\n" + "satır ığüş\n" * 5000 + self.TOO_LARGE + "\ntokens used\n12"
+        said = str(self.failure(review_session.codex_call, stderr=output))
+        self.assertIn(self.TOO_LARGE, said)
+        self.assertNotIn("ERROR: old", said)
+        self.assertLess(len(said), 1500)
+        path = next((self.root / "engineering-state").iterdir())
+        self.assertIn(path.as_posix(), said)
+        self.assertEqual(path.read_text(encoding="utf-8"), output)
+
+    def test_without_a_file_the_message_stays_short_and_says_so(self):
+        with patch.object(life, "state_dir", side_effect=OSError("disk dolu")):
+            said = str(self.failure(review_session.codex_call, stderr="ş" * 100000 + "SON"))
+        self.assertLess(len(said), 1500)
+        self.assertIn("SON", said)
+        self.assertIn("yazılamadı: disk dolu", said)
+
+    def test_only_the_newest_outputs_are_kept(self):
+        for number in range(review_session.KEPT_OUTPUTS + 3):
+            said = str(self.failure(review_session.codex_call, stderr=f"{number} " * 2000))
+        kept = list((self.root / "engineering-state").iterdir())
+        self.assertEqual(len(kept), review_session.KEPT_OUTPUTS)
+        self.assertTrue(any(path.as_posix() in said for path in kept))
+
+    def test_a_session_without_a_usable_answer_failed_too(self):
+        for result in ("", "{", "[]"):
+            said = self.failure(review_session.codex_call, stderr="ERROR: gerçek hata\nWarning: no last agent message", code=0, result=result)
+            self.assertIn("ERROR: gerçek hata", str(said))
+        self.assertIn("Credit balance is too low", str(self.failure(review_session.claude_call, "Credit balance is too low", code=0)))
+        self.assertIn('{"event": bozuk', str(self.failure(review_session.agy_call, '{"event": bozuk', code=0)))
+        for call in (review_session.codex_call, review_session.claude_call, review_session.agy_call):
+            with self.assertRaises(review_session.ToolFailed):
+                call(self.root / "yok.exe", "İnceleme isteği", SCHEMA)
+
+    def test_an_old_error_line_is_not_taken_for_the_one_that_ended_the_session(self):
+        def ended(old, last):
+            return self.failure(review_session.codex_call, stderr=f"error: {old}\n" + "çıktı satırı\n" * 300 + last)
+        real = ended("test_x", "stream disconnected before completion")
+        self.assertIn("stream disconnected", str(real))
+        self.assertNotIn("test_x", str(real))
+        self.assertEqual(real.same, ended("test_y", "stream disconnected before completion").same)
+        self.assertNotEqual(real.same, ended("test_x", "thread panicked").same)
+
+    def test_an_error_in_an_unknown_form_is_shown_and_told_from_another(self):
+        def node(error):
+            return error + "\n    at a (file.js:1:2)\n    at b (file.js:3:4)\n\nNode.js v22.1.0"
+
+        def body(code, text):
+            return "unexpected response:\n" + json.dumps({"error": {"code": code, "message": text}}, indent=2)
+        for before in ("", "çıktı satırı\n" * 300):
+            for one, two, seen in ((node("TypeError: fetch failed"), node("SyntaxError: Unexpected token"), "TypeError: fetch failed"),
+                                   (body(401, "bad key"), body(429, "quota"), "bad key"),
+                                   ("2026-12-31 10:00:00 ERROR kota\nek satır", "2026-12-31 10:00:09 ERROR yetki\nek satır", "ERROR kota"),
+                                   ("Warning: quota full", "Warning: login expired", "quota full")):
+                with self.subTest(one=one, long=bool(before)):
+                    first = self.failure(review_session.codex_call, stderr=before + one)
+                    self.assertIn(seen, str(first))
+                    if before:  # What the tool wrote long before its error does not count.
+                        self.assertEqual(first.same, self.failure(review_session.codex_call, stderr="başka\n" + before + one).same)
+                    self.assertNotEqual(first.same, self.failure(review_session.codex_call, stderr=before + two).same)
+
+    def test_a_megabyte_without_a_space_does_not_hold_the_engine(self):
+        for text in ("x" * 10 ** 6, "1" * 10 ** 6, "\\" * 10 ** 6, "ERROR: " + "1x" * 500000):
+            started = time.perf_counter()
+            self.failure(review_session.codex_call, stderr=text)
+            self.assertLess(time.perf_counter() - started, 5)
+
+    def test_places_times_and_identities_do_not_make_another_error(self):
+        def same(stderr, code=1):
+            return self.failure(review_session.codex_call, stderr=stderr, code=code).same
+        text = ("2026-12-31T10:0{0}:00Z ERROR request req_a{0}b failed for 0198c0de-aaaa-bbbb-cccc-00000000000{0} pid 4{0}: "
+                "wrote C:\\Users\\x\\Temp\\engineering-review-{1}\\result.json and /tmp/{1}/result.json after 1,04{0} characters")
+        self.assertEqual(same(text.format(1, "abcd")), same(text.format(2, "wxyz")))
+        self.assertEqual(same("günlük bir\n" * 500 + self.TOO_LARGE), same("başka günlük\n" * 700 + self.TOO_LARGE))
+        self.assertNotEqual(same(self.TOO_LARGE), same("ERROR: model is overloaded"))
+        for one, two in (("ERROR: 401", "ERROR: 500"), ("API Error: 500 Internal", "API Error: 503 Internal"),
+                         *[["ERROR: " + json.dumps({"message": json.dumps({"code": code})}) for code in ("input_too_large", "invalid_api_key")]],
+                         ('ERROR: {"status":400}', 'ERROR: {"status":500}')):
+            self.assertNotEqual(same(one), same(two), one)
+        for one, two in (("Reading prompt\n" + self.TOO_LARGE, "Reconnecting\nReconnecting\n" + self.TOO_LARGE + "\ntokens used\n1,234"),
+                         ("ERROR: try again in 1 hour 2 minutes", "ERROR: try again in 58 minutes"),
+                         ("ERROR: gave up after 431 ms, pid 412", "ERROR: gave up after 28 ms, pid 97"),
+                         ('ERROR: {"duration_ms": 503}', 'ERROR: {"duration_ms": 12}'),
+                         ("ERROR: request req_abcdef failed", "ERROR: request req_ghijkl failed"),
+                         *[[f"ERROR: cannot read /tmp/{'a' * size} " + "çünkü " * 400 for size in (1, 90)]]):
+            self.assertEqual(same(one), same(two), one[:80])
+        self.assertNotEqual(same("", 1), same("", 2))
+
+
+class PythonReviewer(unittest.TestCase):
+    def test_every_way_it_gives_no_answer_is_a_failure_of_the_tool(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        reviewer = root / "reviewer.py"
+        for body, seen in (("import sys; sys.exit('ERROR: patladı')", "patlad"), ("print('ERROR: kota')", "ERROR: kota"),
+                           ("import time; time.sleep(60)", "timed out")):
+            reviewer.write_text(body, encoding="utf-8")
+            config = {"reviewer": {"path": str(reviewer), "sha256": assurance.digest(reviewer.read_bytes()), "timeout_seconds": 5}}
+            with self.subTest(body=body), self.assertRaisesRegex(assurance.ToolFailed, seen):
+                assurance.review(root / "proje", config, {"required": []})
 
 
 class ClaudeReviewer(unittest.TestCase):
