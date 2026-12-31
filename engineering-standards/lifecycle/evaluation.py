@@ -54,7 +54,7 @@ def evaluation_failure_categories(failures):
     for reason in failures:
         category = next((key for key, prefixes in EVALUATION_FAILURES.items()
                          if isinstance(reason, str) and reason.startswith(prefixes)), None)
-        if category is None and isinstance(reason, str) and re.search(r": (?:exit -?\d+|TimeoutExpired|OSError)$", reason):
+        if category is None and isinstance(reason, str) and re.search(r": (?:exit -?\d+|TimeoutExpired|OSError)$", observations.OUTPUT_NOTE.sub("", reason)):
             category = "checks"
         result.add(category or "other")
     return sorted(result)

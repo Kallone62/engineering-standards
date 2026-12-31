@@ -234,6 +234,8 @@ print(json.dumps({'request_sha256':hashlib.sha256(raw).hexdigest(),'verdict':'pa
             self.assertIn("fixture: exit", str(error.exception))
             self.assertIn("AssertionError", str(error.exception))
             self.assertNotIn("PRIVATE_SENTINEL", str(error.exception))
+            kept = life.observations.OUTPUT.search(str(error.exception))[0]  # The worktree it ran in is gone.
+            self.assertIn("PRIVATE_SENTINEL", (self.repo / kept).read_text(encoding="utf-8"))
             self.assertEqual(improvement.head(self.repo), plan["baseline"])
         finally:
             fail_flag.unlink()

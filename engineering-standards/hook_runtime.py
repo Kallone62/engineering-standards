@@ -337,7 +337,8 @@ def validate_checks(checks):
 def gate(root, approved_sha256=None):
     documents(root)
     failures = []
-    from observations import run_check, diagnostic_hint
+    from observations import run_check, diagnostic_hint, start_checks
+    start_checks(root)
     for check in configured_checks(root, approved_sha256):
         try:
             result, evidence = run_check(check, root, approved_sha256)
@@ -346,7 +347,8 @@ def gate(root, approved_sha256=None):
             else:
                 if result.returncode:
                     failures.append(f"{check['name']}: exit {result.returncode}")
-                    failures.append("Diagnostic evidence: " + json.dumps(diagnostic_hint(evidence), ensure_ascii=True))
+            if evidence["status"] != "passed":
+                failures.append("Diagnostic evidence: " + json.dumps(diagnostic_hint(evidence), ensure_ascii=True))
         except (OSError, subprocess.TimeoutExpired) as exc:
             failures.append(f"{check['name']}: {type(exc).__name__}")
     return failures

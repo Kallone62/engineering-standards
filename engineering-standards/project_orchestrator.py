@@ -18,7 +18,6 @@ WAKE_SECONDS = 600
 RECORD = ("ne yaptın ve neden; sözleşmeden nerede ve neden ayrıldın; kullanıcının yerine neyi seçtin; neyi denemedin; "
           "sıradaki işin bilmesi gereken ne. Seni üründen değil motorun kendisinden gelen bir şey "
           "yavaşlattıysa (çelişen talimat, eksik izin, çalışmayan araç) onu 'Motor:' ile başlayan ayrı bir satıra yaz; yoksa yazma.")
-NOTE_CHARS = 600
 # The user: the orchestrator is not to answer for the direction at every wake-up, but once in a while, like one in three.
 DIRECTION_EVERY = 3
 TASK = (
@@ -111,7 +110,7 @@ def ask(agent, executable, text, timeout, system=SYSTEM, *, project, schema=SCHE
 
 def with_notes(spec, state, key):
     """Pass on what the orchestrator learned from finished jobs without a planning turn."""
-    notes = [item["not"].strip()[:NOTE_CHARS] for answer in state.get("orkestrator_kararlari", [])
+    notes = [item["not"].strip() for answer in state.get("orkestrator_kararlari", [])
              for item in answer.get("notlar", []) if item["is"] == key]
     if not notes:
         return spec
@@ -144,7 +143,7 @@ def consult(repo, rows, state, agent, executable, deadline):
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         # An unanswered question must not disappear: a full planning turn resolves it.
         answer = {"plan": "duzelt" if wake["sorular"] else "surdur", "notlar": [], "siradaki": [],
-                  "neden": "Kısa uyanış yanıtsız kaldı: " + str(exc)[:300]}
+                  "neden": "Kısa uyanış yanıtsız kaldı: " + str(exc)}
     state.setdefault("orkestrator_kararlari", []).append({**wake, **answer})
     state["siradaki"] = answer["siradaki"]
     state["uyanis"] = None

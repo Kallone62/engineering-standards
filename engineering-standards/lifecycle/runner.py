@@ -61,4 +61,5 @@ def dispatch(root, harness, event, payload, vault=None):
         return _state_machine.start_turn(root, repo, p, active, harness, event, payload, vault)
     if event != "Stop":
         return None
+    observations.start_checks(repo)
     return _gates.close_turn(root, repo, p, active, harness, payload, vault, quiet)

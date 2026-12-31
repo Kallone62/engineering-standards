@@ -11,6 +11,7 @@ import secrets
 
 import goal
 from clean_session import require_trusts
+from observations import OUTPUT_NOTE
 from owner_words import plain
 from plan_files import QUESTIONS, compile_plan
 from project_escalation import native_paths, pick_agent
@@ -562,7 +563,7 @@ class Loop:
         self.by_hand = self.settled = False
         reason = "" if job["teslim"] else self.attempt(job, rows, names, record)
         if reason:
-            alone = len(rows) == 1
+            alone, reason = len(rows) == 1, OUTPUT_NOTE.sub("", reason)  # The copy goes, with what its checks said.
             for row in rows:  # What only the user can use is no advice to the worker who tries them one by one.
                 row.update(neden=reason if alone or not self.settled else "", **({"durum": BY_HAND if self.by_hand else UNFIXED} if alone else {}))
             loop["gruplar"][:1] = [] if alone else [[name] for name in job["bulgular"]]
@@ -608,7 +609,7 @@ class Loop:
                 return reason
             job["deneme"] += 1
             for row in rows:
-                row["neden"] = reason
+                row["neden"] = OUTPUT_NOTE.sub("", reason)  # The worker sees neither the product nor what its checks said of its data.
             self.save()
 
     def told(self, ask, otherwise):

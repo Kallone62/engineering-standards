@@ -419,6 +419,11 @@ class Download(unittest.TestCase):
         self.assertRegex(said, "Atlanan 3: .*readme.md")
         self.assertFalse(list(self.folder.parent.rglob("kacak.py")))
 
+    def test_every_file_left_out_of_an_archive_is_named(self):
+        said = self.get(archive("d/a.py", *(f"d/.git/{number}" for number in range(30))))
+        self.assertIn("Atlanan 30: ", said)
+        self.assertIn("depo/.git/29", said)
+
     def test_a_broken_or_locked_archive_is_an_ordinary_error(self):
         whole, locked = archive("d/a", body="x" * 500), bytearray(archive("d/a"))
         for mark, place in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):

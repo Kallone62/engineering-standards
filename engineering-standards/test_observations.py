@@ -126,6 +126,36 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(evidence["status"],"timeout")
         self.assertIsNotNone(evidence["signature"])
 
+    def test_the_whole_output_of_a_failed_check_stays_where_the_agent_can_read_it(self):
+        subprocess.run(["git", "init", "--quiet", str(self.base)], check=True)
+        (self.base / ".engineering-submissions").mkdir()  # There already, and Git has no rule for it.
+        said = self.base / "said.txt"
+        check = {"name": "ürün testi", "argv": [sys.executable, "-c",
+                 "import pathlib, sys; print(pathlib.Path('said.txt').read_text()); sys.exit(1)"]}
+        names = set()
+        for text in ("x" * obs.DIAGNOSTIC_BYTES + "MIDDLE" + "y" * obs.DIAGNOSTIC_BYTES, "second"):
+            said.write_text(text)
+            result, evidence = obs.run_check(check, self.base, "p")
+            names.add(evidence["output_file"])
+            self.assertEqual((self.base / evidence["output_file"]).read_text().strip(), text)
+            self.assertIn(evidence["output_file"], obs.check_failure(check, result, evidence))
+            self.assertEqual(obs.diagnostic_hint(evidence)["output_file"], evidence["output_file"])
+        self.assertEqual(len(names), 1)  # The new output takes the place of the old one.
+        self.assertEqual(len(list((self.base / ".engineering-submissions").glob("*.txt"))), 1)
+        status = subprocess.run(["git", "-C", str(self.base), "status", "--porcelain"], check=True, capture_output=True, text=True)
+        self.assertEqual(status.stdout.split(), ["??", "said.txt"])
+
+    def test_a_check_never_meets_what_it_said_the_last_time(self):
+        code = ("import pathlib, sys; bad = [p for p in pathlib.Path('.').rglob('*') if p.is_file() and 'FORBIDDEN' in p.read_text()]; "
+                "print('FORBIDDEN', bad); sys.exit(bool(bad))")
+        check, source = {"name": "scan", "argv": [sys.executable, "-c", code]}, self.root / "a.txt"
+        source.write_text("FORBIDDEN")
+        kept = self.root / obs.run_check(check, self.root, "p")[1]["output_file"]
+        self.assertTrue(kept.is_file())
+        source.write_text("clean")
+        self.assertEqual(obs.run_check(check, self.root, "p")[1]["status"], "passed")
+        self.assertFalse(kept.exists())
+
     def test_failed_tool_carries_only_structural_diagnostics(self):
         payload={"tool_use_id":"call","tool_name":"Bash","tool_input":{"command":"SECRET_COMMAND"}}
         obs.observe(self.root,self.state,"claude","PreToolUse",payload)

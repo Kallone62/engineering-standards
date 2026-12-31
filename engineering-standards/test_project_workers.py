@@ -336,18 +336,22 @@ class WorkerDrafts(Base):
 
     def test_a_new_plan_that_works_finishes_the_product(self):
         state = self.plan("zor", enabled=False)
-        plans = []
+        plans, said = [], "ürün testi: exit 1 " + "ayrıntı " * 200 + "sonu"
 
         def attempt(root, repo, native, deadline):
             objective = native["spec"]["objective"]
             if "Takılan işi yeniden planla" in objective:
                 plans.append(objective)
-            return self.receipt(native, completed=objective != PRODUCT or bool(plans))
+            if objective == PRODUCT and not plans:
+                return {**self.receipt(native, completed=False), "status": "unverified", "failures": [said],
+                        "failed_checks": [{"check_id": "a", "output_sha256": "b", "message": said}]}
+            return self.receipt(native)
 
         with patch.object(project_runtime, "approve_product"):
             self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(len(plans), 1)
         self.assertIn(PRODUCT, plans[0])
+        self.assertIn(said, plans[0])
 
     def test_one_orchestrator_gives_jobs_to_agents_of_any_tool(self):
         opus, fable, astra = ("claude", "opus"), ("claude", "fable"), ("codex", "gpt-6.3-astra")

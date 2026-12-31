@@ -2,7 +2,8 @@
 
 Inspired by FreeHand hooks/calltrace/snapshots (MIT); independently implemented
 for the existing engineering lifecycle. No raw prompts, command text, tool
-output or secrets are deliberately written to observation files. Checkpoints
+output or secrets are deliberately written to observation files. The output of
+a failed check stays whole in the project's own ignored folder. Checkpoints
 contain tracked source bytes locally, never uploaded by this module.
 """
 import hashlib
@@ -10,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -156,14 +158,63 @@ def tool_failure_projection(response, payload, repo=None):
     return diagnostic_projection("\n".join(parts), repo)
 
 
+# Agents read inside the project, but not always the engine's own folder; Git passes over this one.
+OUTPUT = re.compile(r"\.engineering-submissions/kontrol-[0-9a-f]{16}\.txt")
+OUTPUT_NOTE = re.compile(r" \[tam çıktı: " + OUTPUT.pattern + r"\]")
+
+
+def output_path(check, folder):
+    return Path(folder) / f".engineering-submissions/kontrol-{digest(canonical([check['name'], check['argv']]))[:16]}.txt"
+
+
+STARTING = set()  # The folders whose next check is the first of a new round.
+
+
+def start_checks(folder):
+    """Say that all checks are about to run. What the last round left goes when the first one really does."""
+    STARTING.add(str(folder))
+
+
+def drop_output(check, folder):
+    """A check that looks through the project must not meet what it, or another check, said in an earlier round."""
+    path, first = output_path(check, folder), str(folder) in STARTING
+    STARTING.discard(str(folder))
+    if path.parent.is_symlink():
+        return
+    for old in path.parent.glob("kontrol-*.txt") if first else (path,):
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass  # Another program holds it; the check runs all the same.
+
+
+def keep_output(check, folder, output):
+    """Keep the whole output of a failure where the agent can read it. Returns its name in the folder."""
+    path = output_path(check, folder)
+    rule = path.parent / ".gitignore"
+    try:
+        if path.parent.is_symlink() or path.is_symlink():
+            return None
+        path.parent.mkdir(exist_ok=True)
+        if not rule.exists():
+            rule.write_text("*\n", encoding="utf-8")  # Not every project has the rule of `enable`.
+        output.seek(0)
+        with path.open("wb") as target:
+            shutil.copyfileobj(output, target)
+    except OSError:
+        return None  # The verdict of the check stands without it.
+    return path.relative_to(folder).as_posix()
+
+
 def run_check(check, repo, approved, timeout=None):
     """Execute once; only an explicit timeout limits the check.
 
     Temporary output avoids pipe deadlocks and unbounded RAM.
     """
+    drop_output(check, repo)
     started = time.monotonic()
     identity = digest(canonical([approved, check["name"], check["argv"]]))
-    status, result, size, raw = "returned", None, 0, b""
+    status, result, size, raw, kept = "returned", None, 0, b"", None
     with tempfile.TemporaryFile(mode="w+b") as output:
         try:
             result = subprocess.run(check["argv"], cwd=repo, shell=False, stdin=subprocess.DEVNULL,
@@ -179,6 +230,7 @@ def run_check(check, repo, approved, timeout=None):
             checksum = hashlib.sha256()
             for chunk in iter(lambda: output.read(65536), b""):
                 checksum.update(chunk)
+            kept = keep_output(check, repo, output) if size else None
             output.seek(0)
         if size > DIAGNOSTIC_BYTES:
             raw = output.read(DIAGNOSTIC_BYTES // 2) + b"\n"
@@ -194,6 +246,7 @@ def run_check(check, repo, approved, timeout=None):
                 "diagnostic": diagnostic}
     if status != "passed":
         evidence["output_sha256"] = checksum.hexdigest()
+        evidence["output_file"] = kept
         evidence["repeat_sha256"] = repeat_digest(diagnostic, raw, evidence["output_truncated"])
         evidence["signature"] = (failure_signature(identity, diagnostic) or
                                  (digest(canonical([identity, status])) if status in ("timeout", "launch_error") else None))
@@ -201,18 +254,19 @@ def run_check(check, repo, approved, timeout=None):
 
 
 def check_failure(check, result, evidence):
+    where = f" [tam çıktı: {evidence['output_file']}]" if evidence.get("output_file") else ""
     if evidence["status"] == "timeout":
-        return check["name"] + ": TimeoutExpired"
+        return check["name"] + ": TimeoutExpired" + where
     if evidence["status"] == "launch_error":
         return check["name"] + ": OSError"
     if result is None or result.returncode:
-        return check["name"] + ": exit " + str(evidence["returncode"])
+        return check["name"] + ": exit " + str(evidence["returncode"]) + where
     return None
 
 
 def diagnostic_hint(evidence):
-    return {key: evidence[key] for key in ("check_id", "status", "returncode",
-                                           "diagnostic", "output_truncated")}
+    return {key: evidence.get(key) for key in ("check_id", "status", "returncode",
+                                               "diagnostic", "output_truncated", "output_file")}
 
 
 # A source-range observation is not proof of final model delivery or comprehension.

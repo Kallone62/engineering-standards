@@ -937,7 +937,9 @@ class Update(policy.ProjectApprovals):
         self.write(".gitignore", "*.db\n")
         self.write("a.db", "1\n")
         self.write("b.txt", "1\n")
-        self.updated(lambda: ((self.repo / "a.db").rename(self.root / "a.db"), self.write(".gitignore", "*.db\nb.txt\n")))
+        self.updated(lambda: ((self.repo / "a.db").rename(self.root / "a.db"), self.write(".gitignore", "*.db\nb.txt\n"),
+                              self.write(".engineering-submissions/.gitignore", "*\n"),  # The engine's own is no work of the owner.
+                              self.write(".engineering-submissions/kontrol-0123456789abcdef.txt", "1\n")))
         self.assertEqual(project_versions.not_restored(self.repo, self.state()["guncelleme"]), {"silindi": ["a.db"]})
 
     @unittest.skipUnless(policy.os.name == "nt", "Only Windows knows a file in any letters.")

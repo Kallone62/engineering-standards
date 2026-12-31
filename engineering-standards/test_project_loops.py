@@ -4,6 +4,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ import project_loop_work
 import project_loops
 import project_orchestrator
 import write_guard
+from observations import OUTPUT
 from project_inputs import write_json
 from project_loop_audit import AUDIT, AUDIT_SCHEMA, SCOUT, profile
 from project_loop_git import branch, dirty, head
@@ -490,6 +492,54 @@ class Loops(test_project.ProjectRun):
         self.finds_one(lambda names, turn: self.fix("BOZUK\n"))
         self.loop()
         self.assertIn("Önceki deneme tutmadı: ürün testi: exit 1", "\n".join(self.native["spec"]["constraints"]))
+
+    def test_the_worker_is_shown_the_output_of_its_own_copy_and_never_that_of_the_product(self):
+        says = "data = pathlib.Path('veri/kasa.db'); print('x' * 99999, data.exists() and data.read_text(encoding='utf-8')); "
+        for code in (CHECK, NEEDS_DATA):  # Tried in the copy, and tried in the product.
+            with self.subTest(code=code):
+                patch.stopall()
+                self.setUp()
+                self.write("veri/kasa.db", "müşteri kaydı")
+                self.write(IGNORE, "/veri\n")
+                self.product(code.replace("sys.exit(", says + "sys.exit(", 1))
+                self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki")]}]}
+                heard, shown = [], []
+
+                def work(names, turn):
+                    heard.append("\n".join(self.native["spec"]["constraints"]))
+                    for row in self.native["history"]:
+                        shown.extend(OUTPUT.findall(" ".join(row["failures"])))
+                        self.assertGreater((self.place / shown[-1]).stat().st_size, 99999)
+                    for path in (self.place / ".engineering-submissions").glob("*.txt"):
+                        self.assertNotIn("müşteri", path.read_text(encoding="utf-8"))
+                    self.fix("BOZUK\n")
+                self.work = work
+                self.assertEqual(self.loop(), 1)
+                self.assertEqual(bool(shown), code == CHECK)
+                self.assertIn("Önceki deneme tutmadı: ürün testi: exit 1", heard[-1])
+                self.assertFalse(OUTPUT.search("\n".join(heard)))  # Nobody is sent to a file they cannot open.
+                self.assertFalse(OUTPUT.search(self.output.getvalue().rpartition("Ürüne alınmadı")[2]))
+
+    def test_checks_of_the_product_do_not_meet_what_an_earlier_round_said(self):
+        self.product(CHECK.replace("sys.exit(", "print('neden'); sys.exit(", 1))
+        self.write(SOURCE, "BOZUK\n")
+        self.assertEqual(list(project_loop_work.failing(self.root, self.repo)), ["ürün testi"])
+        old = self.write(".engineering-submissions/kontrol-0123456789abcdef.txt", "eski")
+        project_loop_work.failing(self.root, self.repo)
+        self.assertFalse(old.exists())
+
+    def test_the_whole_reason_of_a_refused_correction_reaches_the_next_worker(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki")]}]}
+        reason, told = "gerekçe " * 200 + "sonu", []
+
+        def work(names, turn):
+            told.append("\n".join(self.native["spec"]["constraints"]))
+            return None if len(names) == 1 else {
+                "status": "unverified", "version": "v", "failures": [reason], "results": {}, "failed_checks": [{"check_id": "a", "message": "x"}]}
+        self.work = work
+        self.loop()
+        self.assertIn("Önceki deneme tutmadı: " + reason, told[-1])
 
     def test_only_the_finding_that_breaks_the_product_is_left_out(self):
         self.product()

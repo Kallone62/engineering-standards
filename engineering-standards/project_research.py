@@ -170,7 +170,7 @@ def download(folder, address, name):
             data.seek(0)
             save(name, data)
     print(f"{len(saved)} dosya indi: {SOURCES}/{name}"
-          + (f". Atlanan {len(skipped)}: {', '.join(skipped[:20])}" if skipped else ""))
+          + (f". Atlanan {len(skipped)}: {', '.join(skipped)}" if skipped else ""))
 
 
 def look(folder, _, name, word=""):

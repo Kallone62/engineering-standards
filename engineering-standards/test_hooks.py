@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from install import NAMES, run
+import hook_runtime
 from hook_runtime import dispatch
 from hook_config import CONFIGS
 from test_scoped_rules import write_rule_fixture
@@ -275,6 +276,19 @@ class HookTests(unittest.TestCase):
         run("update", self.root, self.source, approve_checks=True)
         manifest = json.loads((self.root / "engineering" / "manifest.json").read_text())
         self.assertEqual(dispatch("codex", "Stop", {}, self.root, manifest["checks_sha256"]), {})
+
+    def test_a_check_out_of_time_says_where_its_output_is(self):
+        import sys
+        checks = [{"name": name, "argv": [sys.executable, "-uc", f"print('{name}'); import time; time.sleep(60)"], "timeout_seconds": 2}
+                  for name in ("one", "two")]
+        with patch("hook_runtime.documents"), patch("hook_runtime.configured_checks", return_value=checks) as configured:
+            for names in (("one", "two"), ("two",)):
+                configured.return_value = [check for check in checks if check["name"] in names]
+                said = hook_runtime.gate(self.root)
+                self.assertEqual(said[::2], [name + ": TimeoutExpired" for name in names])
+                files = [json.loads(text.partition(": ")[2])["output_file"] for text in said[1::2]]
+                self.assertEqual([(self.root / name).read_text().strip() for name in files], list(names))
+                self.assertEqual(len(list((self.root / ".engineering-submissions").glob("kontrol-*.txt"))), len(names))
 
     def test_global_install(self):
         outside = self.source / "ambient profiles"

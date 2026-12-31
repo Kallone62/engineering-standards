@@ -49,6 +49,7 @@ def protected(repo):
 def failing(root, repo):
     """The approved checks that do not pass here, each by its name with what it said."""
     approved, found = goal.approval(root, repo), {}
+    observations.start_checks(repo)
     for check in configured_checks(repo, approved):
         result, evidence = observations.run_check(check, repo, approved)
         if text := observations.check_failure(check, result, evidence):
@@ -119,7 +120,7 @@ def work(run, key, record, findings, asked_owner):
         if verify_completion(native, job):
             return ""
         if given_up(native):
-            return "; ".join(native["history"][-1]["failures"])[:500]
+            return "; ".join(native["history"][-1]["failures"])
         waited, reason = wait_for_limit(root, repo, state, tool, run.store)
         run.deadline += waited
         if reason:
@@ -137,7 +138,7 @@ def work(run, key, record, findings, asked_owner):
         last = native["history"][-1] if native["history"] else {}
         refused = last.get("review_feedback") or any(result != "pass" for result in last.get("results", {}).values())
         if native["status"] == "stalled" and refused and not last.get("failed_checks"):
-            return native["reason"][:500]
+            return native["reason"]
         if native["status"] == "completed" or given_up(native) or native["status"] == "stalled" and last.get("failed_checks"):
             continue  # The same broken check twice is one attempt; the owner gave it two.
         raise Halt(native["status"], native.get("reason", ""))

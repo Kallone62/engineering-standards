@@ -42,6 +42,10 @@ class EvaluationTests(fixture.LifecycleFixture):
             self.assertIn("fixture: exit 1", blocker["message"])
             self.assertIn("AssertionError", blocker["message"])
             self.assertNotIn("PRIVATE_SENTINEL", blocker["message"])
+            kept = state["check_diagnostics"][-1]["output_file"]  # The reviewer is given these rows as they are.
+            self.assertIn("PRIVATE_SENTINEL", (self.repo / kept).read_text(encoding="utf-8"))
+            for told in (result["reason"], blocker["message"], state["failures"][0]):
+                self.assertIn(kept, told)
             turns.append(state["nonce"])
         report=life.diagnostic_report(self.root,self.repo,turns[0])
         self.assertEqual(report.get("unavailable"),0)
@@ -149,8 +153,33 @@ class EvaluationTests(fixture.LifecycleFixture):
             self.assertNotIn("routine check", text)
             self.assertNotIn(str(self.repo), text)
 
+    def test_checks_that_look_through_the_project_do_not_keep_each_other_red(self):
+        code = ("import pathlib, sys; word = 'FORB' + 'IDDEN'; bad = [p for p in pathlib.Path('.').rglob('*') if p.is_file() "
+                "and '.git' not in p.parts and word in p.read_text(errors='replace')]; print(word, bad); sys.exit(bool(bad))")
+        cfg = self.repo / "engineering" / "checks.json"
+        cfg.parent.mkdir()
+        cfg.write_text(json.dumps({"checks": [{"name": name, "argv": [sys.executable, "-c", code]} for name in ("one", "two")]}), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-m", "check fixture")
+        life.enable(self.root, self.repo, approve=True)
+        token = self.start()
+        outputs = self.repo / life.SUBMISSIONS
+
+        def stop(text):
+            (self.repo / "a.txt").write_text(text, encoding="utf-8")
+            life.reflect(self.root, token, none="fixture", vault=self.vault, cwd=self.repo, decision_review="reviewed", experience="fixture")
+            self.event("Stop")
+            return [row["status"] for row in life.load(self.p)["check_diagnostics"][-2:]], len(list(outputs.glob("kontrol-*.txt")))
+        self.assertEqual(stop("FORBIDDEN"), (["failed", "failed"], 2))  # The second one leaves the output of the first.
+        (outputs / "kontrol-0123456789abcdef.txt").write_text("FORBIDDEN", encoding="utf-8")  # Of a check that has another name now.
+        (self.repo / "a.txt").write_text("FORBIDDEN too", encoding="utf-8")
+        self.event("Stop")  # Without a new reflection no check runs, and what they said stays.
+        self.assertEqual(len(list(outputs.glob("kontrol-*.txt"))), 3)
+        self.assertEqual(stop("clean"), (["passed", "passed"], 0))
+
     def test_check_launch_and_timeout_categories(self):
-        for failure in ("fixture: exit 1", "fixture: exit -1", "fixture: TimeoutExpired", "fixture: OSError"):
+        for failure in ("fixture: exit 1", "fixture: exit -1", "fixture: TimeoutExpired", "fixture: OSError",
+                        "fixture: exit 1 [tam çıktı: .engineering-submissions/kontrol-0123456789abcdef.txt]"):
             with self.subTest(failure=failure):
                 self.assertEqual(life.evaluation_failure_categories([failure]), ["checks"])
 

@@ -141,7 +141,7 @@ Motor araçların izinlerini değiştirmez. Claude başsız çalışırken izin 
 Takılan (`stalled`) iş şu sırayla yükselir:
 
 1. Kolay veya orta işi güçlü model sürdürür.
-2. Güçlü model de takılırsa orkestratör engeli görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
+2. Güçlü model de takılırsa orkestratör engelin tamamını görerek işi düzeltir, yeniden böler veya engel gerçekten bir ürün tercihiyse soru kaydına yazar.
 3. Yeni plandan sonra hiçbir iş tamamlanmadan yine takılırsa motor durur ve nedeni kullanıcıya bildirir. Kurulum veya yeniden planlama takılırsa da böyledir.
 
 Denetçinin aracı üst üste üç denemede aynı hatayı verirse iş bu sıraya girmez: ne güçlü model ne yeni plan aracı düzeltir. Motor `blocked` ile durur ve hatanın kendisini kullanıcıya yazar ([ayrıntı](goal-engine.md#yürütme-sözleşmesi)).
@@ -316,7 +316,7 @@ Her işi yapan modelin kısa bir notu vardır: `model-astra.md`, `model-opus.md`
 
 ### Harcama
 
-Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör başlamamış işe küçük bilgiyi plan turu açmadan not olarak ekletir; kabul ölçütü değişmez.
+Düzeltme işi hafif modelle başlar, takılırsa yükselir. Orkestratör başlamamış işe küçük bilgiyi plan turu açmadan not olarak ekletir; not kısaltılmadan gider; kabul ölçütü değişmez.
 
 ### Turlar: önce prototip
 
@@ -381,7 +381,7 @@ python "$engine/project.py" loop --close
 1. Motor ürünün son commit'inden, ürün klasörünün dışında ayrı bir kopya kurar. Kopyada yalnız git'in izlediği dosyalar vardır: `.env`, veritabanı, yok sayılan hiçbir şey yoktur; ürüne geri gönderecek bağlantısı da yoktur. Herkes bu kopyada çalışır.
 2. Bir ajan kopyaya bakıp o ürüne özel soruları çıkarır; bunlar profilin sabit sorularına eklenir. Her soru, yalnız okuyan ayrı bir denetime gider.
 3. Bulguların hepsi tek işçiye verilir. İşçi kopyada düzeltir. Kontroller tutmazsa iki kez daha dener.
-4. Kopyada elenmeyen düzeltmeyi motor ürüne yazar, ürünün kendisinde dener ve tutarsa tek commit olarak kaydeder. Tutmayan düzeltme ürünün geçmişine hiç girmez; kopya atılır ve yenisi kurulur. Birden çok bulgu birlikte denendiyse sonra tek tek denenir, yalnız ürünü bozan bulgu geride kalır.
+4. Kopyada elenmeyen düzeltmeyi motor ürüne yazar, ürünün kendisinde dener ve tutarsa tek commit olarak kaydeder. Tutmayan düzeltme ürünün geçmişine hiç girmez; kopya atılır ve yenisi kurulur. Yeniden deneyen işçi önceki denemenin neden tutmadığını kısaltılmadan görür. Kopyada koşan kontrolün tam çıktısını okuyabilir; ürünün kendisinde koşan kontrolünkini göremez, çünkü o çıktı kopyaya alınmayan veriyi içerebilir. Birden çok bulgu birlikte denendiyse sonra tek tek denenir, yalnız ürünü bozan bulgu geride kalır.
 5. Gidermek görünüşü ya da davranışı değiştirecekse işçi yapmaz: soru, projenin soru kaydına hiçbir işi bekletmeyen bir soru olarak yazılır ve döngü sürer. Kullanıcı yapılmasını isterse `revise --feedback-text` ile yazar.
 6. Denetimler yeniden bakar. Düzeltilecek bulgu kalmayınca döngü biter ve bulunanı, düzeltileni, sorulanı ve düzeltilemeyeni söyler. Aynı bulgu üç denetimde çıkarsa döngü durur.
 

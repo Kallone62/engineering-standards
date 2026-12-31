@@ -70,6 +70,9 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
         try:
             for check in checks:
                 proc, evidence = observations.run_check(check, work, active["checks_sha256"])
+                if evidence.get("output_file"):  # The worktree goes; the project keeps what the check said there.
+                    with (work / evidence["output_file"]).open("rb") as output:
+                        evidence["output_file"] = observations.keep_output(check, repo, output)
                 if (failure := observations.check_failure(check, proc, evidence)):
                     raise ValueError("Approved adoption check failed: " + failure + "; " + json.dumps(observations.diagnostic_hint(evidence)))
             engine.clean(work, candidate)
