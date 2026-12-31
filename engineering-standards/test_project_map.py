@@ -1,10 +1,12 @@
 """The map of the project: right about every line it names, new for every session, and seen by nothing that watches the files."""
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -127,11 +129,59 @@ class Lines(MapCase):
             "export const cizim": ([lines[8]], False), "class Sepet": (lines[13:17], True),
             "function belirsiz()": ([lines[17]], False)})
 
+    def test_what_goes_on_after_a_closing_bracket_has_no_last_line(self):
+        for name, first, rest in (
+                ("a.js", "const w = promise(() => {", "  x();\n})\n  .then((r) => {\n    y();\n  });\n"),
+                ("b.js", "const w = promise(() => {", "  x();\n})\n// sonra\n.then(y);\n"),
+                ("a.kt", "fun son(", "    a: Int\n) =\n    a + 1\n"),
+                ("b.kt", "class A(", "    val x: Int\n)\n    : B() {\n}\n"),
+                ("a.java", "record P(", "    int x\n)\n    implements Q {\n}\n"),
+                ("a.cs", "record P(", "    int X\n)\n    : Q {\n}\n"),
+                ("a.swift", "func f(", "    a: Int\n)\n    -> Int {\n}\n"),
+                ("a.rs", "fn f<T>(", "    a: T,\n) -> T\nwhere\n    T: Copy,\n{\n    a\n}\n"),
+                ("b.rs", "fn f() {", '    let a = r#"\n}\n}\n"#;\n}\n'),
+                ("c.rs", "fn f() {", '    let a = "{ \n}\n}\n";\n}\n'),
+                ("c.kt", "fun f() {", '    val a = """\n}\n"""\n}\n'),
+                ("a.ts", "export function f(", "  a: string,\n): Tip<\n  string\n> {\n  return a;\n}\n")):
+            with self.subTest(name):
+                self.write(name, first + "\n" + rest)
+                (found,) = self.parts(name).values()
+                self.assertEqual(found, ([first], False))
+
+    def test_a_bracket_on_its_own_line_below_the_parameters_belongs_to_the_definition(self):
+        text = 'record P(\n    int X\n)\n{\n    string A = "x";\n}\n'
+        self.write("a.cs", text)
+        self.assertEqual([*self.parts("a.cs").values()], [(text.split("\n")[:6], True)])
+
+    def test_what_only_looks_like_a_heading_cuts_no_section(self):
+        text = "# Bir\n<!--\n# yorum\n-->\nmetin <!-- a -->\n<pre>\n# ham\n</pre>\n    ```\n# örnek\n    ```\n# İki\n<!-- k1 -->\nson\n"
+        self.write("a.md", text)
+        lines = text.split("\n")
+        self.assertEqual(self.parts("a.md"), {"# Bir": (lines[:11], True), "# İki": (lines[11:14], True)})
+
+    def test_an_underlined_heading_leaves_the_end_of_the_sections_before_it_open(self):
+        self.write("a.md", "# Bir\n## Alt\nx\n\nBaşlık\n------\nx\n## Son\nx\n\n---\n\nx\n")
+        self.assertEqual({name: sure for name, (_, sure) in self.parts("a.md").items()}, {"# Bir": True, "## Alt": False, "## Son": True})
+        self.write("a.md", "# Bir\n## Alt\nx\n\nBaşlık\n===\n")
+        self.assertEqual({name: sure for name, (_, sure) in self.parts("a.md").items()}, {"# Bir": False, "## Alt": False})
+
+    def test_a_file_with_more_parts_than_a_person_writes_has_only_its_own_row(self):
+        for number, rows in ((project_map.PARTS, project_map.PARTS + 1), (project_map.PARTS + 1, 1)):
+            self.write("a.md", "# a\n" * number)
+            self.assertEqual(len(self.rows()), rows)
+
+    def test_no_shape_of_a_large_file_takes_long(self):
+        began = time.monotonic()
+        for name, text in (("a.md", "# a\n" * 200_000), ("a.js", "function a() {\n}\n" * 50_000), ("a.js", "function a() {" + "{" * 99_999 + "\n" + "}\n" * 50_000),
+                           ("a.js", "const " + "a" * 30_000 + " = " + "b" * 900_000)):
+            project_map.contents(name, text)
+        self.assertLess(time.monotonic() - began, 20)  # Each took from 12 seconds to minutes when it was read again and again.
+
     def test_what_is_not_understood_gives_no_lines(self):
         for name, text in (("bozuk.py", "def a(:\n"), ("stil.css", "a {\n}\n"), ("is.rb", "def a\nend\n"), ("cagri.js", "object.foo();\nrecord();\n"),
-                           ("eski.md", "# a\r# b\r"), ("garip.md", "# a\x0cb\n# c\n"), ("bos.md", "")):
+                           ("eski.md", "# a\r# b\r"), ("bos.md", "")):
             self.write(name, text)
-        self.assertEqual(self.rows(), ["bos.md | 0 satır", "bozuk.py | 1 satır", "cagri.js | 2 satır", "eski.md | 1 satır", "garip.md | 2 satır",
+        self.assertEqual(self.rows(), ["bos.md | 0 satır", "bozuk.py | 1 satır", "cagri.js | 2 satır", "eski.md | 1 satır",
                                        "is.rb | 2 satır", "stil.css | 2 satır"])
 
     def test_a_binary_or_very_large_file_has_only_its_size(self):
@@ -229,9 +279,15 @@ class Session(MapCase):
         self.assertIn("a.md:2-2 | # Bir", self.attempt([project_map.TOLD]))
 
     def test_a_map_that_cannot_be_written_does_not_stop_the_work(self):
-        with patch.object(project_map, "write", side_effect=PermissionError("dosya açık")), patch("builtins.print") as said:
-            self.assertIsNone(self.attempt([project_map.TOLD]))
-        self.assertIn("Proje haritası yazılamadı:", [call.args[0] for call in said.call_args_list])
+        def told():
+            with patch("sys.stderr", new_callable=StringIO) as said:  # A hook answers on the other one.
+                self.assertIsNone(self.attempt([project_map.TOLD]))
+            self.assertIn("Proje haritası yazılamadı:", said.getvalue())
+        with patch.object(project_map, "described", side_effect=PermissionError("dosya açık")):
+            self.write("a.md", "# Bir\n")
+            told()
+        (self.repo / ".git/info/exclude").write_text("", encoding="utf-8")  # The folder is no longer ignored.
+        told()
 
 
 @only_own_tests

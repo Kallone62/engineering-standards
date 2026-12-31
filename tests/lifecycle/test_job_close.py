@@ -10,6 +10,7 @@ import goal
 from goal_roles import COMPARE_QUESTION, REVIEWER, SCREEN_QUESTION, asked
 from install import NAMES
 import lifecycle as life
+import project_map
 from project_inputs import existing_files
 from project_review import strayed
 from review_findings import PRIOR_RULES, open_findings
@@ -20,7 +21,7 @@ SHOTS = "ekran-goruntuleri/is/"
 
 
 class JobClose(LifecycleFixture):
-    def prepare(self, criteria=None, **fields):
+    def prepare(self, criteria=None, constraints=("Alanı koru",), **fields):
         """A running job of a project whose reviewer leaves a mark every time it is asked."""
         self.asked = self.root / "asked.txt"
         reviewer = self.root / "reviewer.py"
@@ -42,7 +43,7 @@ class JobClose(LifecycleFixture):
         self.git("add", ".")
         self.git("commit", "-m", "fixture")
         life.enable(self.root, self.repo, approve=True)
-        self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": ["Alanı koru"],
+        self.goal = goal.create(self.root, self.repo, {"objective": "v2 yaz", "constraints": [*constraints],
                                 "acceptance_criteria": {"whole": "app.txt v2", **(criteria or {})}}, 5, "claude", sys.executable)
         self.goal.update(status="running", attempt="1" * 64, prompt_format=4, onceki=existing_files(self.repo),
                          **{"desk": {"kayit": RECORD, "yazabilir": ["app.txt", RECORD]}, **fields})
@@ -267,6 +268,33 @@ class JobClose(LifecycleFixture):
                 self.work()
                 self.assertEqual(self.event("Stop"), {})
                 self.assertEqual((self.closed()["status"], self.asked.exists()), ("completed", review))
+
+    def test_the_reviewer_finds_a_map_of_the_files_as_they_are_each_time_it_is_asked(self):
+        self.prepare(constraints=("Alanı koru", project_map.TOLD))
+        path, real, seen = self.repo / project_map.PATH, life.assurance.review, []
+        project_map.write(self.repo)  # The one its maker opened with.
+
+        def review(repo, config, request):
+            seen.append([row for row in path.read_text(encoding="utf-8").splitlines() if row.startswith("yeni.md")])
+            self.assertEqual(request["version"], life.fingerprint(self.repo))
+            self.assertNotIn(project_map.PATH, [row["path"] for row in request["review_evidence"]["changes"]])
+            if len(seen) == 1:
+                raise ValueError("ret")
+            return real(repo, config, request)
+        with patch.object(life.assurance, "review", side_effect=review):
+            for text in ("# Bir\n", "\n\n# Bir\n"):
+                (self.repo / "yeni.md").write_text(text, encoding="utf-8")
+                self.work()
+                last = self.event("Stop", stop_hook_active=len(seen) == 1)
+        self.assertEqual(last, {})
+        self.assertEqual(seen, [["yeni.md | 1 satır", "yeni.md:1-1 | # Bir"], ["yeni.md | 3 satır", "yeni.md:3-3 | # Bir"]])
+        self.assertEqual(life.load(self.path)["verified_version"], life.fingerprint(self.repo))
+
+    def test_a_reviewer_who_is_not_told_of_the_map_gets_none(self):
+        self.prepare()
+        self.work()
+        self.assertEqual(self.event("Stop"), {})
+        self.assertFalse((self.repo / project_map.PATH).exists())
 
     def test_a_question_answered_no_sends_the_job_back_until_the_answer_is_yes(self):
         questions = asked(REVIEWER, (SCREEN_QUESTION, COMPARE_QUESTION))

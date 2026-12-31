@@ -175,11 +175,11 @@ Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim h
 
 ### Aranan şeyin yeri haritadan bulunur
 
-İşi yapan, ara ve son denetimi yapan ve onların denetçileri, neyin hangi dosyada ve hangi satırlarda olduğunu `.engineering-submissions/PROJE-HARITASI.md` dosyasından görüp yalnız o satırları okur. Haritayı ajan yazmaz; motor her oturumu açmadan hemen önce dosyalardan üretir (`project_map.py`), model çağrılmaz.
+İşi yapan, ara ve son denetimi yapan ve onların denetçileri, neyin hangi dosyada ve hangi satırlarda olduğunu `.engineering-submissions/PROJE-HARITASI.md` dosyasından görüp yalnız o satırları okur. Haritayı ajan yazmaz; motor onu işi yapanın oturumunu ve ardından denetçinin oturumunu açmadan hemen önce dosyalardan yeniden üretir (`project_map.py`), model çağrılmaz. Üretilemezse iş haritasız sürer.
 
 - Her dosyanın yolu ve satır sayısı yazılır. Markdown'da başlıkların, Python'da üst düzey fonksiyon ve sınıfların, süslü parantezli dillerde (JavaScript, TypeScript, Go, Rust, Java, Kotlin, C#, PHP, Swift, Dart) satır başındaki tanımların satır aralığı eklenir. Tanımın bittiği satır kesin değilse yalnız başladığı satır yazılır; öteki dillerde yalnız yol ve satır sayısı, ikili ya da 1 MB'tan büyük dosyada yol ve boyut vardır.
 - Git'in yok saydığı ve gizli adlı dosyalar girmez. İndirilen kaynakların kendi haritası vardır (`proje/HARITA.md`). Motorun ürettikleri, karar arşivi ve ekran görüntüleri klasör başına tek satırdır.
-- Harita metne gömülmez ve Git'e girmez; parmak izini, denetim paketini, sahiplik denetimini ve güncelleme ekranını etkilemez. Bilinen sınırlar: oturum sırasında değişen dosyanın satırları kayabilir. Klasörleri Git'e bakmadan gezen bir ürün kontrolü haritayı da okur; böyle bir kontrol nokta ile başlayan klasörleri atlamalıdır.
+- Harita metne gömülmez ve Git'e girmez; parmak izini, denetim paketini, sahiplik denetimini ve güncelleme ekranını etkilemez. Bilinen sınırlar: işi yapan çalışırken değiştirdiği dosyanın satırları kayabilir. Dizgi veya yorum içindeki örnek kod tanım sanılabilir. Altı çizilerek yazılmış Markdown başlığı listelenmez. Klasörleri Git'e bakmadan gezen bir ürün kontrolü haritayı da okur; böyle bir kontrol nokta ile başlayan klasörleri atlamalıdır.
 
 ### Kullanıcının hiçbir sözü yolda kaybolmaz
 

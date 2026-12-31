@@ -457,7 +457,7 @@ def run_attempt(root, repo, state, deadline):
         raise ValueError("Approved project policy changed")
     executable = native_path(state["harness"], state["executable"])
     from project_map import refresh  # It builds on this module.
-    refresh(repo, state)
+    refresh(repo, state["spec"]["constraints"])
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
     extra, keys = session_options(root, state)
     argv = native_argv(state["harness"], executable, state.get("model"), extra)
