@@ -459,6 +459,21 @@ class GoalTests(unittest.TestCase):
             refused("resume", *options)
             self.assertEqual(goal.load(self.root, self.repo), self.state)
 
+    def test_the_worker_hears_only_the_last_attempt_but_every_open_finding(self):
+        finding = {"criterion": "feature", "lens": "spec", "description": "OPEN_SINCE_THE_FIRST", "evidence": "app.txt", "kind": "finding"}
+        rejected = {"request_sha256": "1" * 64, "response_sha256": "2" * 64, "version": self.version,
+                    "finding_review": {"new": [finding], "prior": []}}
+        self.state.update(prompt_format=4, history=[
+            {"status": "unverified", "version": self.version, "failures": ["FIRST_FAILURE"], "review_feedback": rejected},
+            {"status": "unverified", "version": self.version, "failures": ["SECOND_FAILURE"]},
+            {"status": "unverified", "version": self.version, "failures": ["LAST_FAILURE"]}])
+        prompt = goal.prompt_for(self.state)
+        self.assertIn("LAST_FAILURE", prompt)
+        self.assertNotIn("SECOND_FAILURE", prompt)
+        self.assertNotIn("FIRST_FAILURE", prompt)
+        self.assertIn("OPEN_SINCE_THE_FIRST", prompt.split("Open independent findings")[1])
+        self.assertIn("SECOND_FAILURE", goal.prompt_for(self.state, legacy=True))  # An older controller's prompt is matched as it was.
+
     def test_uncertain_or_cancelled_start_cannot_relaunch_without_confirming_idle(self):
         definition = self.root / "definition.json"
         definition.write_text(json.dumps(self.spec), encoding="utf-8")
