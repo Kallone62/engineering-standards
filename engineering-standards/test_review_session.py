@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import assurance
+import lifecycle as life
 import review_session
 
 SCHEMA = assurance.string_schema(["fixture"])
@@ -230,6 +231,58 @@ class AntigravitySession(unittest.TestCase):
             with self.subTest(stdout=stdout, code=code), self.assertRaises(ValueError) as caught:
                 self.call(stdout, code)
             self.assertEqual(isinstance(caught.exception, review_session.TimedOut), isinstance(stdout, Exception))
+
+
+class ToolErrors(unittest.TestCase):
+    """What the tool itself said is part of the error, and nothing of it is lost."""
+    TOO_LARGE = 'ERROR: {"error": {"message": "Input exceeds the maximum length of 1048576 characters.", "code": "input_too_large"}}'
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.object(life, "ROOT", self.root))
+
+    def fail(self, call, stdout="", stderr="", code=1):
+        answer = subprocess.CompletedProcess(["x"], code, stdout.encode(), stderr.encode())
+        with patch.object(review_session.subprocess, "run", side_effect=[answer]), self.assertRaises(review_session.ToolFailed) as caught:
+            call(Path("x"), "İnceleme isteği", SCHEMA)
+        return caught.exception
+
+    def test_every_tool_tells_its_own_error(self):
+        for call in (review_session.codex_call, review_session.claude_call, review_session.agy_call):
+            for place in ("stderr", "stdout"):
+                with self.subTest(call=call.__name__, place=place):
+                    self.assertIn(self.TOO_LARGE, str(self.fail(call, **{place: self.TOO_LARGE})))
+        self.assertFalse((self.root / "engineering-state").exists())
+
+    def test_claude_says_its_error_inside_its_json_answer(self):
+        for code in (0, 1):
+            answer = json.dumps({"is_error": True, "result": "Prompt is too long", "usage": {"note": "u" * 2000}})
+            self.assertIn(": Prompt is too long (", str(self.fail(review_session.claude_call, answer, code=code)))
+
+    def test_a_long_output_is_whole_in_a_file_that_the_message_names(self):
+        output = "user\nERROR: old\n" + "satır ığüş\n" * 5000 + self.TOO_LARGE + "\ntokens used\n12"
+        said = str(self.fail(review_session.codex_call, stderr=output))
+        self.assertIn(self.TOO_LARGE, said)
+        self.assertNotIn("ERROR: old", said)
+        self.assertLess(len(said), 1500)
+        path = next((self.root / "engineering-state").iterdir())
+        self.assertIn(path.as_posix(), said)
+        self.assertEqual(path.read_text(encoding="utf-8"), output)
+
+    def test_without_a_file_the_message_keeps_everything(self):
+        with patch.object(life, "state_dir", side_effect=OSError("disk dolu")):
+            self.assertIn("ş" * 5000, str(self.fail(review_session.codex_call, stderr="ş" * 5000)))
+
+    def test_places_times_and_identities_do_not_make_another_error(self):
+        def same(stderr, code=1):
+            return self.fail(review_session.codex_call, stderr=stderr, code=code).same
+        text = ("2026-12-31T10:0{0}:00Z ERROR request req_a{0}b failed for 0198c0de-aaaa-bbbb-cccc-00000000000{0} pid 4{0}: "
+                "wrote C:\\Users\\x\\Temp\\engineering-review-{1}\\result.json and /tmp/{1}/result.json after 1,04{0} characters")
+        self.assertEqual(same(text.format(1, "abcd")), same(text.format(2, "wxyz")))
+        self.assertEqual(same("günlük bir\n" * 500 + self.TOO_LARGE), same("başka günlük\n" * 700 + self.TOO_LARGE))
+        self.assertNotEqual(same(self.TOO_LARGE), same("ERROR: model is overloaded"))
+        self.assertNotEqual(same('ERROR: {"status":400}'), same('ERROR: {"status":500}'))
+        self.assertNotEqual(same("", 1), same("", 2))
 
 
 class ClaudeReviewer(unittest.TestCase):
