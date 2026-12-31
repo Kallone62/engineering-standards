@@ -34,6 +34,8 @@ class ProjectApprovals(fixtures.ProjectFixture):
         stack = self.enterContext(ExitStack())
         stack.enter_context(patch.object(goal, "native_path", return_value=self.native_executable))
         stack.enter_context(patch.object(goal, "goal_base", return_value="b" * 40))
+        for change in fixtures.without_snapshots():
+            stack.enter_context(change)
         stack.enter_context(patch.object(goal, "approval", side_effect=self.approved_policy))
         stack.enter_context(patch.object(life, "project", return_value=self.repo))
         stack.enter_context(patch.object(life, "git", return_value=QUEUE.encode() + b"\0"))

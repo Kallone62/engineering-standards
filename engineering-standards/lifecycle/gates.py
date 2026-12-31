@@ -248,7 +248,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                        "vault": str(vault), "notes": note_evidence, "required": required,
                        "experience": value.get("experience"), "decision_review": value.get("decision_review"),
                        "reflection": value.get("reflection"), "observations": value["observations"],
-                       "campaign_receipts": receipts, "check_diagnostics": value.get("check_diagnostics", [])[-16:],
+                       "campaign_receipts": receipts, "check_diagnostics": executed_checks,
                        "process_evaluation": True,
                        "mechanical_evidence": value["mechanical_evidence"],
                        "task_scope": value.get("task_scope"),
@@ -263,13 +263,13 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
             if "independent" in required:
                 goal_base = (goal_request or {}).get("review_base_commit")
                 base = value.get("review_base_commit") if goal_base is None else goal_base
-                package = review_evidence.capture(repo, base, current)
+                package = review_evidence.capture(repo, base, current, (goal_request or {}).get("review_snapshot"))
                 if package["status"] != "insufficient" and package["head_commit"] != value["mechanical_evidence"]["git_head"]:
                     package = {"status": "insufficient", "base_commit": base, "version": current,
                                "reason": "Review HEAD differs from the mechanical evidence"}
                 request["review_evidence"] = package
                 value["review_scope"] = {key: item for key, item in package.items()
-                                         if key not in ("committed", "staged", "unstaged", "untracked")}
+                                         if key not in ("changes", "not_on_disk")}
             value.pop("rejected_process_review", None)
             value.pop("tool_error", None)  # Kept through later closes of this turn until the reviewer is asked again.
             answered, value["reviewer_answered"] = value.get("reviewer_answered", False), True

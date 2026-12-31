@@ -1,21 +1,253 @@
 import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 from unittest.mock import patch
 
 import lifecycle as life
+import project_versions
 from lifecycle import storage
 from lifecycle import review_evidence as evidence
 from .fixture import LifecycleFixture
 
 
 class ReviewEvidenceTests(LifecycleFixture):
-    def capture(self, base):
-        return evidence.capture(self.repo, base, storage.fingerprint(self.repo))
+    def capture(self, base, snapshot=None):
+        return evidence.capture(self.repo, base, storage.fingerprint(self.repo), snapshot)
 
-    def test_pinned_range_index_worktree_and_untracked_are_separate(self):
+    def begin(self):
+        """What a goal keeps when it starts."""
+        return evidence.goal_base(self.repo), project_versions.now(self.repo)
+
+    def work(self, base, snapshot):
+        package = self.capture(base, snapshot)
+        self.assertIn(package["status"], ("complete", "complete_with_omissions"), package)
+        return {row["path"]: row for row in package["changes"]}, package
+
+    def write(self, name, data):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def test_only_the_files_this_work_added_changed_or_deleted_are_in_the_package(self):
+        for number in range(40):
+            self.write(f"earlier/{number}.py", b"earlier work\n" * 30)
+        self.write("earlier/touched.py", b"".join(b"line %d\n" % number for number in range(60)))
+        self.write("earlier/gone.py", b"gone one\ngone two\n")
+        self.file.write_bytes(b"left uncommitted by an earlier job\n")
+        base, snapshot = self.begin()
+        self.assertEqual(self.work(base, snapshot)[1]["changes"], [])
+        text = (self.repo / "earlier/touched.py").read_bytes()
+        self.write("earlier/touched.py", text.replace(b"line 41\n", b"line forty-one\n"))
+        (self.repo / "earlier/gone.py").unlink()
+        self.write("new.py", "yeni satır\n".encode())
+        rows, package = self.work(base, snapshot)
+        self.assertEqual({name: row["status"] for name, row in rows.items()},
+                         {"earlier/touched.py": "modified", "earlier/gone.py": "deleted", "new.py": "added"})
+        self.assertEqual(package["status"], "complete")
+        patch_text = rows["earlier/touched.py"]["patch"]
+        self.assertIn("@@ -39,7 +39,7 @@", patch_text)
+        self.assertIn("-line 41\n+line forty-one\n", patch_text)
+        self.assertNotIn("line 20", patch_text)
+        self.assertIn("-gone one\n-gone two\n", rows["earlier/gone.py"]["patch"])
+        self.assertIn("+yeni satır\n", rows["new.py"]["patch"])
+        self.assertNotIn("earlier work", str(package))
+        self.assertEqual(package["not_on_disk"], [])
+
+    def test_the_snapshot_leaves_branch_index_and_status_alone(self):
+        self.write("staged.txt", b"staged")
+        self.git("add", "staged.txt")
+        self.file.write_bytes(b"changed")
+        self.write("untracked.txt", b"untracked")
+
+        def seen():
+            return [self.fixture_git(self.repo, *args) for args in (
+                ("status", "--porcelain", "-uall"), ("ls-files", "--stage"), ("symbolic-ref", "HEAD"), ("log", "--all", "--oneline", "HEAD"),
+                ("branch", "--list"))] + [(self.repo / ".git/index").read_bytes(), storage.fingerprint(self.repo)]
+        before = seen()
+        project_versions.now(self.repo)
+        self.assertEqual(seen(), before)
+        base, snapshot = self.begin()
+        self.assertEqual(self.work(base, snapshot)[1]["changes"], [])
+
+    def test_commits_made_during_the_work_are_its_changes(self):
+        base, snapshot = self.begin()
+        self.write("made.py", b"committed line\n")
+        self.file.write_bytes(b"committed too\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "during the work")
+        rows, package = self.work(base, snapshot)
+        self.assertNotEqual(package["head_commit"], base)
+        self.assertEqual(rows.keys(), {"made.py", "app.txt"})
+        self.assertIn("+committed line", rows["made.py"]["patch"])
+        self.assertEqual(package["not_on_disk"], [])
+        # Taken back on disk only: the commit still delivers it.
+        (self.repo / "made.py").unlink()
+        rows, package = self.work(base, snapshot)
+        self.assertNotIn("made.py", rows)
+        self.assertEqual([(row["path"], row["in"]) for row in package["not_on_disk"]], [("made.py", "commit")])
+        self.assertEqual(storage.git(self.repo, "cat-file", "blob", package["not_on_disk"][0]["object"]), b"committed line\n")
+
+    def test_a_file_without_its_lines_says_why_in_a_short_row(self):
+        self.write("old.bin", b"\0old")
+        base, snapshot = self.begin()
+        self.write("old.bin", b"\0new!")
+        self.write("shot.png", b"\x89PNG\0" + b"x" * 50)
+        self.write("lock.json", b"a line of a lock file\n" * 20000)
+        self.write("data.txt", b"x\n" * (evidence.MAX_COMPARED // 2 + 1))
+        with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):  # Their size says it already.
+            rows, package = self.work(base, snapshot)
+        self.assertEqual(package["status"], "complete_with_omissions")
+        self.assertEqual(rows["shot.png"], {"path": "shot.png", "status": "added", "not_inline": "Binary or non-UTF-8 content", "size": 55})
+        self.assertEqual((rows["old.bin"]["status"], rows["old.bin"]["size"]), ("modified", 5))
+        self.assertEqual(storage.git(self.repo, "cat-file", "blob", rows["old.bin"]["before_object"]), b"\0old")
+        self.assertEqual(rows["lock.json"], {"path": "lock.json", "status": "added", "not_inline": "changes too long to carry",
+                                             "size": 440000, "lines": 20000})
+        self.assertEqual((rows["data.txt"]["not_inline"], rows["data.txt"]["lines"]), ("large file", evidence.MAX_COMPARED // 2 + 1))
+        self.assertLess(len(json.dumps(package["changes"])), 800)
+
+    def test_small_changes_of_a_long_file_are_shown_and_a_slow_comparison_is_not_begun(self):
+        unique = [b'  "k%d": 1,\n' % number for number in range(6000)]
+        repeated = [b"%d\n" % (number % 150) for number in range(19000)]
+        self.write("unique.json", b"".join(unique))
+        self.write("repeated.txt", b"".join(repeated))
+        base, snapshot = self.begin()
+        unique[10], unique[5000] = b'  "k10": 2,\n', b'  "k5000": 2,\n'
+        repeated[9000] = b"changed\n"
+        self.write("unique.json", b"".join(unique))
+        self.write("repeated.txt", b"".join(repeated))
+        rows, _ = self.work(base, snapshot)
+        self.assertIn("@@ -8,7 +8,7 @@", rows["unique.json"]["patch"])
+        self.assertIn("@@ -4998,7 +4998,7 @@", rows["unique.json"]["patch"])
+        self.assertIn('-  "k5000": 1,\n+  "k5000": 2,\n', rows["unique.json"]["patch"])
+        self.assertEqual(rows["repeated.txt"]["patch"], "--- before\n+++ after\n@@ -8998,7 +8998,7 @@\n 147\n 148\n 149\n-0\n+changed\n 1\n 2\n 3\n")
+        self.write("repeated.txt", b"".join(b"%d\n" % (number * 7 % 150) for number in range(19000)))
+        self.write("unique.json", storage.git(self.repo, "cat-file", "blob", evidence.entries(self.repo, snapshot)["unique.json"][1]))
+        with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):
+            row = self.work(base, snapshot)[0]["repeated.txt"]
+        self.assertEqual((row["not_inline"], row["lines"]), ("large change", 19000))
+
+    def test_only_a_change_that_cannot_fit_is_refused_before_comparing(self):
+        choice = random.Random(7)
+        words = ["a\n", "b\n", "ğ\n", '"tırnak"\t\n', "\\\n", "uzun satır " * 3 + "\n", "\n", "😀\n"]
+        refused = 0
+        for _ in range(400):
+            before, after = ([choice.choice(words) for _ in range(choice.randrange(1, 40))] for _ in range(2))
+            if choice.random() < 0.3:
+                after[-1] = after[-1].rstrip("\n") or "x"
+            old, new = "".join(before).encode(), "".join(after).encode()
+            size = len(json.dumps(evidence.patch(old, new)))
+            with patch.object(evidence, "MAX_PATCH", size):  # It just fits.
+                self.assertFalse(evidence.certainly_too_long(evidence.text_lines(old), evidence.text_lines(new)))
+                self.assertTrue(evidence.patch(old, new) or old == new)
+            with patch.object(evidence, "MAX_PATCH", size // 3):
+                refused += evidence.certainly_too_long(evidence.text_lines(old), evidence.text_lines(new))
+        self.assertGreater(refused, 100)
+
+    def test_changes_all_over_a_long_file_are_refused_without_comparing(self):
+        old, new = ("".join(f'{{\n"id": {number},\n"price": {number * 7 + step}\n}},\n' for number in range(10000)).encode() for step in (0, 1))
+        with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):
+            with self.assertRaisesRegex(evidence.ContentOmitted, "too long to carry"):
+                evidence.patch(old, new)
+
+    def test_the_lines_of_a_patch_are_those_of_the_whole_file(self):
+        """Applying what is shown gives the new file, whatever both sides share."""
+        for old, new in (("a b c d e f g h i", "a b c d X f g h i"), ("a a a a a a", "a a a a a a a a"), ("a a a a a a a a", "a a a"),
+                         ("a b c", "b c"), ("a b c", "a b c d"), ("a", "b"), ("x a b c d e f", "a b c d e f y"), ("1 2 3 4 5 6 7 8 9", "1 2 3 4 6 7 8 9")):
+            before, after = ("".join(word + "\n" for word in text.split()) for text in (old, new))
+            with self.subTest(old=old, new=new):
+                expected = "".join(evidence.difflib.unified_diff(before.splitlines(True), after.splitlines(True), "before", "after", n=3))
+                shown = evidence.patch(before.encode(), after.encode())
+                folder = self.root / "patch"
+                folder.mkdir(exist_ok=True)
+                (folder / "f").write_bytes(before.encode())
+                subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--unidiff-zero", "-p0", "-"], cwd=folder, check=True, capture_output=True,
+                               input=shown.replace("--- before\n+++ after\n", "--- f\n+++ f\n").encode())
+                self.assertEqual((folder / "f").read_bytes(), after.encode())
+                self.assertEqual(shown.count("@@"), expected.count("@@"))
+
+    def test_there_is_no_limit_on_all_changes_together(self):
+        base, snapshot = self.begin()
+        for number in range(8):
+            self.write(f"part{number}.txt", b"y" * 100_000)
+        rows, package = self.work(base, snapshot)
+        self.assertEqual((package["status"], len(rows)), ("complete", 8))
+        self.assertTrue(all("y" * 100_000 in row["patch"] for row in rows.values()))
+
+    def test_secret_and_ignored_files_are_never_carried(self):
+        self.write(".gitignore", b"ignored.txt\n")
+        self.write("known.pem", b"KEY-ONE")
+        self.git("add", ".")
+        self.git("commit", "-m", "base with a key")
+        self.write("later.txt", b"plain")
+        base, snapshot = self.begin()
+        self.assertEqual(self.work(base, snapshot)[1]["changes"], [])
+        self.write("known.pem", b"KEY-TWO")
+        self.write(".env", b"KEY-THREE")
+        self.write("ignored.txt", b"KEY-FOUR")
+        self.write(".gitignore", b"ignored.txt\nlater.txt\n")
+        self.write("later.txt", b"KEY-FIVE")
+        rows, package = self.work(base, snapshot)
+        self.assertEqual({name: (row["status"], row.get("not_inline")) for name, row in rows.items()}, {
+            ".env": ("added", "secret name"), "known.pem": ("modified", "secret name"), ".gitignore": ("modified", None),
+            "later.txt": ("modified", "ignored by Git")})
+        self.assertNotIn("KEY-", str(package))
+        (self.repo / "known.pem").unlink()
+        self.assertEqual(self.work(base, snapshot)[0]["known.pem"]["status"], "deleted")
+
+    def test_an_untracked_secret_is_named_also_when_it_is_deleted(self):
+        self.write(".env", b"A=1")
+        base, snapshot = self.begin()
+        self.assertEqual(self.work(base, snapshot)[0][".env"]["status"], "unknown")  # Its content is not kept to compare with.
+        (self.repo / ".env").unlink()
+        rows, package = self.work(base, snapshot)
+        self.assertEqual(rows, {".env": {"path": ".env", "status": "deleted", "not_inline": "secret name"}})
+        self.assertEqual(package["status"], "complete_with_omissions")
+        # Also when the work rested after it, and others began to use a key of their own.
+        left = project_versions.now(self.repo)
+        self.write("other.pem", b"B")
+        rows, _ = self.work(base, project_versions.own_start(self.repo, [(snapshot, left)]))
+        self.assertEqual({name: row["status"] for name, row in rows.items()}, {".env": "deleted", "other.pem": "unknown"})
+
+    def test_the_form_of_a_secret_file_is_shown(self):
+        base, snapshot = self.begin()
+        self.write(".env.example", b"API_KEY=\n")
+        self.assertIn("+API_KEY=", self.work(base, snapshot)[0][".env.example"]["patch"])
+
+    def test_what_others_changed_while_work_rested_is_not_its_change(self):
+        for name in ("mine.txt", "both.txt", "theirs.txt", "gone.txt"):
+            self.write(name, b"start\n")
+        base, start = self.begin()
+        self.write("mine.txt", b"mine\n")
+        self.write("both.txt", b"mine\n")
+        left = project_versions.now(self.repo)
+        self.write("both.txt", b"theirs\n")
+        self.write("theirs.txt", b"theirs\n")
+        self.write("other.txt", b"theirs\n")
+        (self.repo / "gone.txt").unlink()
+        rows, _ = self.work(base, project_versions.own_start(self.repo, [(start, left)]))
+        self.assertEqual(rows.keys(), {"mine.txt", "both.txt"})
+        self.assertIn("-start\n+theirs", rows["both.txt"]["patch"])
+
+    def test_a_change_during_the_capture_of_a_goal_is_refused(self):
+        base, snapshot = self.begin()
+        self.file.write_bytes(b"work")
+        version, original = storage.fingerprint(self.repo), evidence.with_content
+
+        def late(*args):
+            row = original(*args)
+            self.write("late.txt", b"late")
+            return row
+        with patch.object(evidence, "with_content", side_effect=late):
+            package = evidence.capture(self.repo, base, version, snapshot)
+        self.assertEqual(package["status"], "insufficient")
+        self.assertIn("stale during", package["reason"])
+        self.assertNotIn("changes", package)
+
+    def test_without_a_snapshot_the_disk_is_compared_with_the_base_commit(self):
         (self.repo / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
         self.git("add", ".gitignore")
         self.git("commit", "-m", "ignore fixture")
@@ -34,18 +266,18 @@ class ReviewEvidenceTests(LifecycleFixture):
         (self.repo / "new.txt").write_bytes(b"untracked contents")
         (self.repo / "ignored.txt").write_bytes(b"never send this")
         package = self.capture(base)
-        self.assertEqual(package.get("status"), "complete", package)
+        self.assertEqual(package.get("status"), "complete_with_omissions", package)
         self.assertEqual((package.get("base_commit"), package.get("head_commit")), (base, head))
-        committed = package.get("committed")
-        self.assertTrue(committed, "Expected a committed change in the pinned range")
-        self.assertEqual(committed[0].get("path"), "app.txt")
-        for layer, lines in {"committed": ("-v1", "+second commit"),
-                             "staged": ("-second commit", "+index version"),
-                             "unstaged": ("-index version", "+working version"),
-                             "untracked": ("+untracked contents", "No newline at end of file")}.items():
-            rows = package.get(layer, [])
-            self.assertEqual(len(rows), 1, layer)
-            self.assertTrue(all(line in rows[0].get("patch", "") for line in lines), package)
+        rows = {row["path"]: row for row in package["changes"]}
+        self.assertEqual(rows.keys(), {"app.txt", "new.txt"})
+        self.assertIn("-v1\n\\ No newline at end of file\n+working version\n", rows["app.txt"]["patch"])
+        self.assertNotIn("second commit", str(rows))
+        # Nobody can tell when it was made, so it is named and not taken for this work's.
+        self.assertEqual(rows["new.txt"], {"path": "new.txt", "status": "unknown", "size": 18,
+                                           "not_inline": "not in the base commit; may be older than this work"})
+        self.assertEqual([(row["path"], row["in"], storage.git(self.repo, "cat-file", "blob", row["object"]))
+                          for row in package["not_on_disk"]],
+                         [("app.txt", "commit", b"second commit\n"), ("app.txt", "index", b"index version\n")])
         self.assertNotIn("never send this", str(package))
         self.assertEqual(self.capture("moving-base").get("status"), "insufficient")
 
@@ -67,7 +299,7 @@ class ReviewEvidenceTests(LifecycleFixture):
             package = evidence.capture(self.repo, base, version)
         self.assertEqual(package.get("status"), "insufficient")
         self.assertIn("stale during", package.get("reason", ""))
-        self.assertNotIn("unstaged", package)
+        self.assertNotIn("changes", package)
         self.assertIn("stale before", evidence.capture(self.repo, base, version).get("reason", ""))
 
     def test_mode_changes_and_index_only_links_are_inventoried(self):
@@ -75,32 +307,23 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.git("update-index", "--chmod=+x", "app.txt")
         package = self.capture(base)
         self.assertEqual(package.get("status"), "complete", package)
-        staged = package.get("staged")
-        self.assertTrue(staged, "Expected a staged mode change")
-        mode = staged[0]
-        self.assertEqual((mode.get("before_mode"), mode.get("after_mode"), mode.get("patch")), ("100644", "100755", ""))
+        self.assertEqual(package["changes"], [])
+        self.assertEqual([(row["path"], row["in"], row["mode"]) for row in package["not_on_disk"]], [("app.txt", "index", "100755")])
         # Index-only link works on Windows without OS symlink privileges.
         link_blob = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"],
                                    capture_output=True, input=b"app.txt", check=True).stdout.strip().decode()
         self.git("update-index", "--add", "--cacheinfo", "120000," + link_blob + ",linked.txt")
         package = self.capture(base)
-        self.assertEqual(package.get("status"), "complete_with_omissions", package)
-        row = next((row for row in package.get("staged", []) if row.get("path") == "linked.txt"), None)
-        self.assertIsNotNone(row, "Expected the staged symlink in the review inventory")
-        self.assertEqual((row.get("layer"), row.get("before_mode"), row.get("after_mode")),
-                         ("staged", "000000", "120000"))
-        self.assertEqual((row.get("after_object_id"), row.get("after_size")), (link_blob, len(b"app.txt")))
-        self.assertIn("symlink", row.get("content_omitted", ""))
-        self.assertNotIn("patch", row)
+        link = {"path": "linked.txt", "in": "index", "mode": "120000", "object": link_blob}
+        self.assertIn(link, package["not_on_disk"])
         guidance = evidence.review_guidance({"review_evidence": package})
         self.assertIn("existing read permissions", guidance)
         self.assertIn("Return insufficient", guidance)
         self.git("config", "core.symlinks", "false")
         (self.repo / "linked.txt").write_bytes(b"app.txt")
-        unstaged = self.capture(base).get("unstaged")
-        self.assertIsInstance(unstaged, list)
-        self.assertTrue(all("path" in item for item in unstaged), unstaged)
-        self.assertNotIn("linked.txt", {item["path"] for item in unstaged})
+        package = self.capture(base)
+        self.assertIn(link, package["not_on_disk"])
+        self.assertEqual([row["path"] for row in package["changes"]], ["linked.txt"])
 
     def test_live_symlink_target_changes_remain_unverifiable(self):
         version, base = evidence.start_snapshot(self.repo)
@@ -162,24 +385,21 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.git("update-index", "--add", "--cacheinfo", "160000," + oid + ",nested")
         package = self.capture(base)
         self.assertEqual(package.get("status"), "complete_with_omissions", package)
-        staged = package.get("staged", [])
-        self.assertEqual(len(staged), 1)
-        row = staged[0]
-        self.assertEqual((row.get("path"), row.get("after_mode"), row.get("after_object_id"), row.get("after_size")),
-                         ("nested", "160000", oid, len(oid) // 2))
-        self.assertIn("unstaged", package)
-        self.assertFalse(package["unstaged"])
-        before = storage.fingerprint(self.repo)
-        nested_file.write_bytes(b"nested work")
-        self.assertNotEqual(storage.fingerprint(self.repo), before)
-        unstaged = self.capture(base).get("unstaged", [])
-        self.assertEqual(len(unstaged), 1)
-        row = unstaged[0]
-        self.assertEqual((row.get("path"), row.get("before_object_id"), row.get("after_object_id")), ("nested", oid, oid))
-        self.assertTrue(row.get("after_sha256"))
-        self.assertNotIn("patch", row)
-        nested_file.write_bytes(b"base contents")
-        self.assertEqual(storage.fingerprint(self.repo), before)
+        self.assertEqual([(row["path"], row["status"], row["not_inline"]) for row in package["changes"]],
+                         [("nested", "unknown", "repository inside this one")])
+        self.assertEqual(package["not_on_disk"], [])
+        self.git("commit", "-m", "pointer")
+        base, snapshot = self.begin()
+        for start in (None, snapshot):  # A snapshot holds no such repository.
+            with self.subTest(snapshot=start):
+                self.assertEqual(self.capture(base, start)["changes"], [])
+                before = storage.fingerprint(self.repo)
+                nested_file.write_bytes(b"nested work")
+                self.assertNotEqual(storage.fingerprint(self.repo), before)
+                self.assertEqual(self.capture(base, start)["changes"], [
+                    {"path": "nested", "status": "modified", "not_inline": "repository inside this one", "before_object": oid}])
+                nested_file.write_bytes(b"base contents")
+                self.assertEqual(storage.fingerprint(self.repo), before)
 
     def test_gitlink_without_populated_worktree_is_unverifiable(self):
         _, base = evidence.start_snapshot(self.repo)
@@ -199,10 +419,8 @@ class ReviewEvidenceTests(LifecycleFixture):
         index = storage.git(self.repo, "ls-files", "--stage", "-z")
         (linked / "linked-only.txt").write_bytes(b"linked worktree bytes")
         package = evidence.capture(linked, base, storage.fingerprint(linked))
-        self.assertEqual(package.get("status"), "complete", package)
-        self.assertIn("staged", package)
-        self.assertFalse(package["staged"])
-        self.assertEqual([row.get("path") for row in package.get("untracked", [])], ["linked-only.txt"])
+        self.assertEqual([row["path"] for row in package["changes"]], ["linked-only.txt"], package)
+        self.assertEqual(package["not_on_disk"], [])
         self.assertEqual(storage.git(self.repo, "ls-files", "--stage", "-z"), index)
 
     def test_git_checkout_crlf_and_sparse_paths(self):
@@ -214,10 +432,10 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.file.write_bytes(b"clean\r\nlines\r\n")
         package = self.capture(base)
         self.assertEqual(package.get("status"), "complete", package)
-        self.assertIn("unstaged", package)
-        self.assertFalse(package["unstaged"])
+        self.assertEqual((package["changes"], package["not_on_disk"]), ([], []))
         self.file.write_bytes(b"changed\r\nlines\r\n")
-        self.assertEqual(len(self.capture(base).get("unstaged", [])), 1)
+        row, = self.capture(base)["changes"]
+        self.assertIn("-clean\n+changed\n lines\n", row["patch"])  # Git's own line ends are no change.
         self.git("update-index", "--skip-worktree", "app.txt")
         self.assertIn("Skip-worktree", self.capture(base).get("reason", ""))
 
@@ -256,20 +474,9 @@ class ReviewEvidenceTests(LifecycleFixture):
     def test_stop_verifies_binary_with_metadata_and_independent_source_evidence(self):
         self.approve_review(
             "assert package.get('status') == 'complete_with_omissions'\n"
-            "staged = package.get('staged', [])\n"
-            "assert len(staged) == 1\n"
-            "row = staged[0]\n"
-            "assert row.get('path') == 'changed.data' and 'Binary' in row.get('content_omitted', '')\n"
-            "assert row.get('layer') == 'staged' and row.get('before_mode') == '000000'\n"
-            "assert row.get('after_mode') == '100644' and row.get('before_size') == 0\n"
-            "assert 'project' in request\n"
+            "row, = [r for r in package['changes'] if r['path'] == 'changed.data']\n"
             "raw_file = (Path(request['project']) / row['path']).read_bytes()\n"
-            "assert row.get('after_size') == len(raw_file) and 'before_object_id' in row and row['before_object_id'] is None\n"
-            "git_blob = b'blob %d\\x00' % len(raw_file) + raw_file\n"
-            "assert 'after_object_id' in row\n"
-            "algorithm = 'sha1' if len(row['after_object_id']) == 40 else 'sha256'\n"
-            "assert row['after_object_id'] == hashlib.new(algorithm, git_blob).hexdigest()\n"
-            "assert 'patch' not in row\n")
+            "assert row['size'] == len(raw_file) and 'patch' not in row and row['not_inline']\n")
         token = self.start()
         (self.repo / "changed.data").write_bytes(b"binary\0data")
         self.git("add", "changed.data")
@@ -279,30 +486,6 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.assertEqual(record.get("status"), "verified", record.get("failures"))
         self.assertEqual(record.get("review_scope", {}).get("status"), "complete_with_omissions")
         self.assertEqual(record.get("verified_version"), storage.fingerprint(self.repo))
-
-    def test_stop_verifies_over_budget_layers_without_losing_later_paths(self):
-        self.approve_review(
-            "assert package.get('status') == 'complete_with_omissions'\n"
-            "rows = package.get('untracked', [])\n"
-            "assert [r.get('path') for r in rows] == ['a.txt', 'b.txt', 'c.txt', 'd.txt']\n"
-            "assert 'patch' in rows[0] and all('budget' in r.get('content_omitted', '') for r in rows[1:])\n"
-            "assert 'project' in request\n"
-            "for row in rows[1:]:\n"
-            "    data = (Path(request['project']) / row['path']).read_bytes()\n"
-            "    assert row.get('after_size') == len(data)\n"
-            "    assert row.get('after_sha256') == hashlib.sha256(data).hexdigest()\n")
-        self.git("add", "decisions.md", "engineering/checks.json")
-        self.git("commit", "-m", "review setup")
-        token = self.start()
-        limit = evidence.MAX_PACKAGE_BYTES
-        for name, contents in (("a.txt", b"x" * (limit // 2)), ("b.txt", b"x" * (limit + 1)),
-                               ("c.txt", b"\n" * (limit // 2 - 700)), ("d.txt", b"small")):
-            (self.repo / name).write_bytes(contents)
-        self.reflect_for_stop(token)
-        self.event("Stop")
-        record = life.load(self.p)
-        self.assertEqual(record.get("status"), "verified", record.get("failures"))
-        self.assertEqual(record.get("review_scope", {}).get("status"), "complete_with_omissions")
 
     def test_stop_rejects_legacy_pass_when_change_inventory_cannot_be_read(self):
         self.approve_review("assert package.get('status') == 'insufficient'\n")
@@ -362,19 +545,10 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.file = self.repo / "app.txt"
         self.file.write_bytes(b"initial content")
         self.approve_review(
-            "assert package.get('status') == 'complete'\n"
             "assert package.get('base_commit') == package.get('head_commit') == 'unborn'\n"
             "assert request.get('mechanical_evidence', {}).get('git_head') == 'unborn'\n"
-            "assert 'committed' in package and not package['committed']\n"
-            "staged = package.get('staged', [])\n"
-            "unstaged = package.get('unstaged', [])\n"
-            "assert len(staged) == len(unstaged) == 1\n"
-            "assert staged[0].get('path') == unstaged[0].get('path') == 'app.txt'\n"
-            "assert '+initial content' in staged[0].get('patch', '')\n"
-            "assert '+working content' in unstaged[0].get('patch', '')\n"
-            "untracked = package.get('untracked', [])\n"
-            "assert all('path' in r for r in untracked)\n"
-            "assert {r['path'] for r in untracked} >= {'new.txt'}\n")
+            "assert {r['path'] for r in package['changes']} >= {'app.txt', 'new.txt'}\n"
+            "assert [(r['path'], r['in']) for r in package['not_on_disk']] == [('app.txt', 'index')]\n")
         definition = {"objective": "Inspect initial work", "constraints": ["Keep the fixture"],
                       "acceptance_criteria": {"initial": "Initial source is reviewed"}}
         state = goal.create(self.root, self.repo, definition, 1, "claude", sys.executable)
@@ -395,12 +569,11 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.assertEqual(result.get("verified_version"), storage.fingerprint(self.repo))
         self.git("add", "--", "app.txt", "decisions.md", "engineering/checks.json")
         self.git("commit", "-m", "first commit on branch")
-        package = self.capture(state["review_base_commit"])
-        self.assertEqual(package.get("status"), "complete", package)
-        committed = package.get("committed", [])
-        self.assertEqual({row.get("path") for row in committed},
-                         {"app.txt", "decisions.md", "engineering/checks.json"})
-        self.assertTrue(all(row.get("before_mode") == "000000" for row in committed))
+        rows, package = self.work(state["review_base_commit"], state["review_snapshot"])
+        self.assertEqual(rows.keys(), {"app.txt", "new.txt"})
+        self.assertIn("-initial content", rows["app.txt"]["patch"])
+        self.assertIn("+working content", rows["app.txt"]["patch"])
+        self.assertEqual(package["not_on_disk"], [])
 
     def test_directory_without_git_is_not_an_unborn_repository(self):
         folder = self.repo.parent / "without-git"

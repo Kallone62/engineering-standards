@@ -24,11 +24,9 @@ def sha(data):
 _GIT_FIXED_ARGS = frozenset({
     ("rev-parse", "--show-toplevel"),
     ("rev-parse", "HEAD"),
-    ("rev-parse", "--show-object-format"),
     ("ls-files", "--stage", "-z"),
     ("ls-files", "--cached", "--others", "--exclude-standard", "-z"),
     ("config", "--type=bool", "--default=true", "--get", "core.filemode"),
-    ("config", "--type=bool", "--default=true", "--get", "core.symlinks"),
     ("rev-parse", "--path-format=absolute", "--git-common-dir"),
     ("rev-parse", "--path-format=absolute", "--git-path", "info/exclude"),
     ("config", "--default", "false", "--get", "core.autocrlf"),

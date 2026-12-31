@@ -189,6 +189,8 @@ class ProjectQueuePauseConsistency(fixtures.ProjectFixture):
         patch.object(goal, "native_path", return_value=self.native_executable).start()
         patch.object(goal, "approval", return_value="a" * 64).start()
         patch.object(goal, "goal_base", return_value="b" * 40).start()
+        for change in fixtures.without_snapshots():
+            change.start()
         patch.object(life, "project", return_value=self.repo).start()
         patch.object(life, "git", return_value=b"").start()
         patch.object(life, "fingerprint", side_effect=self.version).start()

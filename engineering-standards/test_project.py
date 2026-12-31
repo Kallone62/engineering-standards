@@ -12,6 +12,7 @@ import goal
 import lifecycle as life
 import project
 import project_runtime
+import project_versions
 from project_inputs import capture, existing_files, portable_decision_name, write_json
 from project_plan import QUEUE, decision_rows, read_json, registry, sha_file
 from project_runtime import SETUP, drive, load, ready_summary, sync_plan
@@ -286,6 +287,14 @@ class ProjectChecks(ProjectFixture):
         self.assertEqual(self.cli_check(lifecycle=True)[0], 0)
 
 
+def without_snapshots():
+    """For a project folder that is no Git repository."""
+    return [patch.object(project_versions, "now", return_value="d" * 40), patch.object(project_versions, "commit", return_value="d" * 40),
+            patch.object(project_versions, "keep", side_effect=lambda repo, commit, name=None: commit),
+            patch.object(project_versions, "snapshot_files", side_effect=lambda repo, commit: ({}, set())),
+            patch.object(project_versions, "release"), patch.object(project_runtime, "sweep")]
+
+
 class ProjectRun(ProjectFixture):
     def setUp(self):
         super().setUp()
@@ -296,6 +305,8 @@ class ProjectRun(ProjectFixture):
         patch.object(goal, "approval", side_effect=lambda root, repo:
                      (life.policy(root, repo) or {"checks_sha256": "a" * 64})["checks_sha256"]).start()
         patch.object(goal, "goal_base", return_value="b" * 40).start()
+        for change in without_snapshots():
+            change.start()
         patch.object(life, "project", return_value=self.repo).start()
         patch.object(life, "git", return_value=QUEUE.encode() + b"\0").start()
         patch.object(life, "prepare_submissions").start()
@@ -325,6 +336,32 @@ class ProjectRun(ProjectFixture):
         state["jobs"][SETUP] = {"goal_id": "c" * 64}
         sync_plan(self.root, self.repo, state, finished=SETUP, setup=True)
         return state
+
+    def test_work_dropped_after_the_final_audit_began_opens_the_audit_again(self):
+        for chosen, audits in ((None, 2), ("kapali", 1)):
+            with self.subTest(mode=chosen):
+                self.calls.clear()
+                state = {**self.install_plan(), "review_mode": chosen}
+                self.assertEqual(self.run_queue(state)["status"], "ready")
+                state = load(self.root, self.repo)
+                state["onaysiz"] = {"f" * 64: ["a", "b", "f" * 64, "unborn"]}
+                self.assertEqual(self.run_queue(state)["status"], "ready")
+                self.assertEqual([call[0] for call in self.calls].count(FINAL), audits)
+                state = load(self.root, self.repo)
+                self.assertEqual(bool(state["onaysiz"]), chosen == "kapali")
+                self.assertEqual("1 oturumun değişikliklerini hiçbir denetçi görmedi" in ready_summary(self.repo, state), chosen == "kapali")
+                project_runtime.journal_path(self.root, self.repo).unlink()
+                goal.state_path(self.root, self.repo).unlink()
+
+    def test_dropped_work_stays_on_record_until_its_taker_was_reviewed(self):
+        for history, left in (([{"unreviewed": True}], {"eski": ["a", "b", "c"]}), ([{}], {})):
+            with self.subTest(left=left):
+                state = self.install_plan()
+                state["onaysiz"] = {"eski": ["a", "b", "c"]}
+                state["jobs"][PRODUCT] = {"goal_id": "e" * 64, "devraldi": ["eski"]}
+                sync_plan(self.root, self.repo, state, finished=PRODUCT, history=history)
+                self.assertEqual(state["onaysiz"], left)
+                life.state_dir(self.root).joinpath(project_runtime.journal_path(self.root, self.repo).name).unlink()
 
     def attempt(self, root, repo, native, deadline):
         self.calls.append((native["spec"]["objective"], deadline))

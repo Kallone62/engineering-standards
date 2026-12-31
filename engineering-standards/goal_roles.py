@@ -173,7 +173,7 @@ def prompt_for(state, marker, *, legacy=False):
                "unmet_evidence": evidence(h),
                "failures": h.get("failures", []) if full else [x[:500] for x in h.get("failures", [])[:4]],
                "review_feedback": without_questions(h.get("review_feedback", {}))}
-              for h in state["history"][-2:]]
+              for h in state["history"][-2 if legacy else -1:]]
     definition = state["spec"]
     if not legacy:
         # Use the same field order across native adapters.

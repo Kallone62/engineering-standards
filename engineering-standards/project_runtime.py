@@ -25,7 +25,7 @@ from project_repairs import JOB_KINDS, definition, independent, job_desk, reconc
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_research import NO_RESEARCH, due, gather, researcher, with_antigravity
 from project_workers import draft
-from project_versions import PAGE, present, waiting
+from project_versions import PAGE, begin_work, common_base, leave_work, left_work, own_start, present, rest, seen, sweep, waiting
 from project_words_review import words_reached
 from project_escalation import (SETUP, escalate, follow_wake, long_red, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -225,7 +225,9 @@ def sync_plan(root, repo, state, *, finished=None, history=(), setup=False):
     state["sistem_kararlari"] = [goal.json_hash(entry) for entry in entries]
     state["findings"] = findings
     if finished:
-        state["jobs"].pop(finished)
+        job = state["jobs"].pop(finished)
+        if not mark(history):
+            seen(state, job)
     if setup:
         state["bakislar"] = project_day.looks(rows, showings(repo, rows, locations), state)
         state["inputs"] = goal.json_hash(decisions)
@@ -285,6 +287,7 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
         # moved. A started job finishes with the text it was approved with.
         expected = job["spec_sha256"]
     if job and current and current["goal_id"] == job["goal_id"] and current["status"] == "abandoned":
+        leave_work(repo, state, key, current)
         state["jobs"].pop(key)
         job = None
     if current and current["status"] not in goal.TERMINAL and (
@@ -305,12 +308,19 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
             os.replace(parked, active)
             current = goal.load(root, repo)
         elif job["status"] == "pending":
+            job["devraldi"] = left_work(state, key)
+            left = [state["onaysiz"][name] for name in job["devraldi"]]
             current = goal.create(root, repo, spec, goal.time_left(deadline) / 60, harness,
-                                  executable, goal_id=job["goal_id"])
+                                  executable, goal_id=job["goal_id"], snapshot=own_start(repo, left) if left else None,
+                                  base=common_base(repo, [row[3] for row in left]) if left else None)
+            store(root, repo, state)
         else:
             raise ValueError("Sıradaki işe bağlı Goal Engine durumu bulunamadı")
     if current["goal_id"] != job["goal_id"] or current["spec_sha256"] != expected:
         raise ValueError("Sıradaki iş ve Goal Engine kimliği uyuşmuyor")
+    if left := current.pop("rest_snapshot", None):
+        current["review_snapshot"] = begin_work(repo, current["goal_id"], own_start(repo, [(current["review_snapshot"], left)]))
+        goal.store(root, repo, current)
     completed = verify_completion(current, job)
     # Parked jobs may span several updates. Never cross a product approval.
     previous = state["managed_policy"]
@@ -360,6 +370,8 @@ def park_goal(root, repo, job, native=None, *, confirm_idle=False):
         if parked.exists() or parked.is_symlink():
             raise ValueError("Bekleyen hedefin yinelenen durum kaydı")
         native["status"] = "paused"
+        if native.get("review_snapshot"):  # A goal of an older engine has none.
+            native["rest_snapshot"] = rest(repo, native)
         goal.store(root, repo, native)
         os.replace(active, parked)
 
@@ -428,6 +440,8 @@ def drive(root, repo, state, harness, deadline, *, confirm_idle=False, owner_act
     except (OSError, ValueError, TypeError, KeyError) as exc:
         # Reload the durable record if a partially prepared change raised an error.
         return stop_status(root, repo, load(root, repo), deadline, "blocked", str(exc))
+    finally:
+        sweep(root, repo, load(root, repo))
 
 
 def stop_for_project_wait(root, repo, state, key, current):
@@ -492,7 +506,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                     return stop_status(root, repo, state, deadline, *stop)
                 continue
             blocked = blocked_targets(rows, opened)
-            if final in state["done"] and state["release_version"] != life.fingerprint(repo):
+            # Work dropped after the final audit had begun is not in what its reviewer saw.
+            unseen = mode(state) != "kapali" and left_work(state, final)
+            if final in state["done"] and (unseen or state["release_version"] != life.fingerprint(repo)):
                 state["done"].pop(final)
                 rows, final, opened = sync_plan(root, repo, state)
             resting = {name for name in state["jobs"].keys() & rows.keys() if waiting_for_repairs(state, name, rows, blocked)}
@@ -628,6 +644,8 @@ def ready_summary(repo, state):
     unreviewed = unreviewed_jobs(state)
     result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}"
                   + (" | bağımsız denetimden geçmedi" if name in unreviewed else "") for name in state["done"])
+    if state.get("onaysiz"):
+        result.append(f"- Onaylanmadan bırakılan {len(state['onaysiz'])} oturumun değişikliklerini hiçbir denetçi görmedi")
     result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
     result.extend(project_day.told(state, rows))
     if opened:

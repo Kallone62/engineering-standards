@@ -4,11 +4,10 @@ The product before the update is kept as a commit on no branch, together with th
 update's jobs are done the engine only checks that both sides of the comparison exist, shows them on one page and waits
 for one answer to the whole update. It goes back only when the owner says so, and never touches a branch or the index.
 """
-from fnmatch import fnmatchcase
 from html import escape
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import subprocess
 import tempfile
 import time
@@ -16,9 +15,10 @@ from urllib.parse import quote
 
 import goal
 import lifecycle as life
-from lifecycle.review_evidence import NO_BASE_COMMIT, checked_path
+from lifecycle.review_evidence import LOST, NO_BASE_COMMIT, checked_path, entries, secret, snapshot_files
 import owner_words
 from plan_files import COMPARISON, IMAGES, JOBS, MADE, PLAN, QUESTIONS, comparison, sections
+from project_escalation import SETUP
 from project_inputs import ARCHIVE, FEEDBACK_FOLDER, IMPORTED_DECISIONS, RUNTIME
 from project_modules import belongs
 from project_plan import MAP, QUEUE, path_in, read, registry, sha_file
@@ -33,20 +33,14 @@ KEEP = "refs/project-engine/"
 KEPT = ("gun_devri", "harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds", "uyum")
 TEXT_LIMIT = 200_000
 FEW = 5  # So many changed files of one folder are named one by one; more are told as the folder and their number.
-PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "*credentials*.json",
-           "token.json", "*service-account*.json", "*service_account*.json", "client_secret*.json", "*adminsdk*.json", "*.pem", "*.key",
-           "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
-# Every file of these names is a secret but the ones a program or its documents are written in.
-PRIVATE_NAMES = ("secrets", "credentials")
-WRITTEN = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue", "svelte",
-           "sh", "sql", "tf", "c", "h", "cpp", "proto", "md", "mdx", "rst", "html", "css", "scss"}
 # Tools write these again by themselves; their files would only hide the ones that matter.
 REMADE = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", ".next", ".cache", ".vite"}
 HASHED = 16 * 1024 * 1024  # A larger file is known by its size and its time.
 
 
 def run(repo, *args, data=None, **env):
-    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", *args],
+    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+                           "-c", "core.hooksPath=/dev/null", *args],  # The user's own hooks are not for the engine's records.
                           env={**os.environ, **IDENTITY, **env}, input=data or b"", capture_output=True)
     if done.returncode:
         raise ValueError(f"git {args[0]}: {(done.stderr or done.stdout).decode('utf-8', 'replace').strip()[:500]}")
@@ -59,13 +53,6 @@ def git(repo, *args, **options):
 
 def listed(repo, *options):
     return [os.fsdecode(name) for name in run(repo, "ls-files", "-z", *options).split(b"\0") if name]
-
-
-def secret(name):
-    """Names that usually hold a key or a password; what they say never enters a commit of the engine."""
-    last = PurePosixPath(name).name.casefold()
-    parts = last.split(".")
-    return parts[0] in PRIVATE_NAMES and parts[-1] not in WRITTEN or any(fnmatchcase(last, form) for form in PRIVATE)
 
 
 def file_in(repo, name):
@@ -96,33 +83,132 @@ def on_disk(repo, names, keep_bytes=False):
 
 def now(repo):
     """The files as they are at this moment, byte for byte, as a commit on no branch; secrets and ignored files stay out."""
-    names = {name for name in listed(repo, "--cached", "--others", "--exclude-standard") if not secret(name)}
+    names = {name for name in listed(repo, "--cached", "--others", "--exclude-standard")}
+    secrets = {name for name in names if secret(name)}
+    names -= secrets
     names.add(CHECKS)  # Its approval goes back with it, so it has to go back even where Git ignores it.
-    rows = b"".join(f"{mode} {digest}\t".encode() + os.fsencode(name) + b"\0"
-                    for name, (mode, digest) in sorted(on_disk(repo, names, keep_bytes=True).items()))
+    return commit(repo, on_disk(repo, names, keep_bytes=True), {name for name in secrets if file_in(repo, name).is_file()})
+
+
+def commit(repo, files, secrets=()):
+    """These files, each with its mode and identity, as a commit on no branch. Its message names the secret ones left out."""
+    said = "Project Engine: files around an update" + (f"\n\n{json.dumps(sorted(secrets))}" if secrets else "")
+    rows = b"".join(f"{mode} {digest}\t".encode() + os.fsencode(name) + b"\0" for name, (mode, digest) in sorted(files.items()))
     with tempfile.TemporaryDirectory() as folder:
         index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(repo, "read-tree", "--empty", **index)
         git(repo, "update-index", "-z", "--index-info", data=rows, **index)
         tip = goal.goal_base(repo)
-        return git(repo, "commit-tree", git(repo, "write-tree", **index), "-m", "Project Engine: files around an update",
-                   *([] if tip == NO_BASE_COMMIT else ["-p", tip]))
+        return git(repo, "commit-tree", git(repo, "write-tree", **index),
+                   *([] if tip == NO_BASE_COMMIT else ["-p", tip]), data=said.encode())
 
 
-def keep(repo, commit):
+def keep(repo, commit, name=None):
     """Git throws away a commit that nothing names."""
-    git(repo, "update-ref", KEEP + commit, commit)
+    git(repo, "update-ref", KEEP + (name or commit), commit)
     return commit
+
+
+def goals_of(repo):
+    """Where the snapshots of this folder's goals are named: the worktrees of a repository share their references."""
+    return f"goal/{life.sha(os.fsencode(str(repo)))[:16]}/"
+
+
+def begin_work(repo, goal_id, start=None):
+    """The files as they are when a goal begins; its reviewer sees what changed since. start: an earlier beginning it takes over."""
+    try:
+        if start:
+            snapshot_files(repo, start)
+    except ValueError:
+        return LOST  # The work goes on; its reviewer is told and sees every file the base commit does not have so.
+    return keep(repo, start or now(repo), f"{goals_of(repo)}{goal_id}/start")
+
+
+def common_base(repo, commits):
+    """The newest commit older than each of these and in the branch: what the dropped work of others has committed is no part of
+    it. Without one the work is compared with nothing, so that every file is named."""
+    commits = [goal.goal_base(repo), *commits]
+    if NO_BASE_COMMIT in commits:
+        return NO_BASE_COMMIT
+    try:
+        return git(repo, "merge-base", "--octopus", *commits)
+    except ValueError:
+        return NO_BASE_COMMIT
+
+
+def rest(repo, native):
+    """The files as an unfinished goal leaves them, while others work or for whoever takes its work over."""
+    return keep(repo, now(repo), f"{goals_of(repo)}{native['goal_id']}/rest")
+
+
+def own_start(repo, pieces):
+    """The beginning of work that rested, or of dropped work that somebody takes over: what others changed meanwhile was already
+    there, so its reviewer is not shown it. A file the work itself had touched stays as it was at the start.
+
+    pieces: the snapshots at the start and at the end of each, the oldest first."""
+    files, secrets = snapshot_files(repo, now(repo))
+    try:
+        ends = [(snapshot_files(repo, start), snapshot_files(repo, left)) for start, left, *_ in pieces]
+    except ValueError:
+        return LOST
+    for (old, hidden), (rested, kept) in reversed(ends):
+        for name in {*old, *rested}:
+            if old.get(name) != rested.get(name):
+                files.pop(name, None)
+                files.update({name: old[name]} if name in old else {})
+        secrets |= hidden - kept
+    return commit(repo, files, secrets)
+
+
+def release(repo, goal_id):
+    """The snapshots of a goal that nobody needs any more."""
+    for name in git(repo, "for-each-ref", "--format=%(refname)", f"{KEEP}{goals_of(repo)}{goal_id}/").splitlines():
+        git(repo, "update-ref", "-d", name)
+
+
+def sweep(root, repo, state):
+    """Release the snapshots of every goal of this folder that is finished, or dropped with its changes seen by a reviewer."""
+    try:
+        needed = {job["goal_id"] for job in state["jobs"].values()}
+        for record in (state, (state.get("guncelleme") or {}).get("durum") or {}):  # The second comes back with a rollback.
+            needed |= {row[2] for row in record.get("onaysiz", {}).values()}
+        if goal.state_path(root, repo).exists() and (active := goal.load(root, repo))["status"] != "completed":
+            needed.add(active["goal_id"])
+        kept = {name.split("/")[4] for name in git(repo, "for-each-ref", "--format=%(refname)", KEEP + goals_of(repo)).splitlines()}
+        for goal_id in kept - needed:
+            release(repo, goal_id)
+    except (OSError, ValueError):
+        pass  # They only take room; the next run looks again.
+
+
+def is_day(key):
+    """A session that lives the user's day (project_day): it is no job of the plan and changes nothing of the product."""
+    return key.startswith("@") and key != SETUP
+
+
+def leave_work(repo, state, key, native):
+    """Remember what a dropped goal has changed: nobody approved it, so it stays on record until a reviewer has seen it."""
+    if native.get("review_snapshot"):  # A goal of an older engine has none.
+        state.setdefault("onaysiz", {})[native["goal_id"] if is_day(key) else key] = [
+            native["review_snapshot"], native.get("rest_snapshot") or rest(repo, native), native["goal_id"],
+            native["review_base_commit"]]
+
+
+def left_work(state, key):
+    """The dropped work a new goal takes over: its own, and for a job of the plan also what no job still to come will take."""
+    plan, done = state["plan"], state["done"]
+    return [] if is_day(key) else [name for name in state.get("onaysiz", {}) if name == key or key in plan and name != SETUP
+                                   and (name not in plan or name in done)]
+
+
+def seen(state, job):
+    """A reviewer has accepted this goal, and with it the dropped work it had taken over."""
+    for name in job.get("devraldi", []):
+        state["onaysiz"].pop(name, None)
 
 
 def tree(repo, commit):
     return git(repo, "rev-parse", commit + "^{tree}")
-
-
-def entries(repo, commit):
-    """Every file of a commit with its mode and identity."""
-    rows = (row.partition(b"\t") for row in run(repo, "ls-tree", "-r", "-z", commit).split(b"\0") if row)
-    return {os.fsdecode(name): (head.split()[0].decode(), head.split()[2].decode()) for head, _, name in rows}
 
 
 def look(path):

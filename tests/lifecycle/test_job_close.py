@@ -101,6 +101,27 @@ class JobClose(LifecycleFixture):
         prompt = self.reviewer_prompt(desk=None)
         self.assertTrue(all("# " + name in prompt for name in NAMES))
 
+    def test_the_reviewer_gets_this_jobs_change_and_only_the_current_checks(self):
+        (self.repo / "onceki-is.py").write_text("baska isin satiri", encoding="utf-8")
+        self.prepare()
+        self.git("rm", "-q", "--cached", "onceki-is.py")  # The jobs of a project leave their files uncommitted.
+        self.git("commit", "-m", "uncommitted again")
+        self.goal.update(review_base_commit=goal.goal_base(self.repo))
+        goal.store(self.root, self.repo, self.goal)
+        self.work(text="kirmizi")
+        self.assertEqual(self.event("Stop")["decision"], "block")
+        self.work()
+        with patch.object(life.assurance, "review", wraps=life.assurance.review) as review:
+            self.assertEqual(self.event("Stop", stop_hook_active=True), {})
+        request = review.call_args.args[2]
+        self.assertEqual([row["status"] for row in life.load(self.path)["check_diagnostics"]], ["failed", "passed"])
+        self.assertEqual([row["status"] for row in request["check_diagnostics"]], ["passed"])
+        package = request["review_evidence"]
+        self.assertEqual({row["path"]: row["status"] for row in package["changes"]}, {"app.txt": "modified", RECORD: "added"})
+        self.assertNotIn("baska isin satiri", json.dumps(request))
+        scope = life.load(self.path)["review_scope"]
+        self.assertEqual((scope["status"], "changes" in scope), ("complete", False))
+
     def test_unreviewed_work_still_passes_the_checks_and_never_looks_reviewed(self):
         self.prepare(review=False)
         self.work(text="kirmizi")
@@ -205,7 +226,7 @@ class JobClose(LifecycleFixture):
                 self.setUp()
                 self.prepare(review=review)
                 self.goal["desk"].update(yazabilir=["app.txt", RECORD, "eski.txt", "yeni.txt"], karsilastirma={
-                    "ciftler": [["eski.txt", "yeni.txt", "aynı girdi"]], "eski": "HEAD", "zaman": 0})
+                    "ciftler": [["eski.txt", "yeni.txt", "aynı girdi"]], "eski": self.goal["review_base_commit"], "zaman": 0})
                 goal.store(self.root, self.repo, self.goal)
                 (self.repo / "eski.txt").write_text("v1", encoding="utf-8")
                 self.work()

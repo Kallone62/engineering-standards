@@ -15,12 +15,14 @@ import lifecycle as life
 from lifecycle import review_evidence, storage
 import plan_files
 import project
+import project_day
 import project_inputs
 import project_loops
 import project_runtime
 from project_plan import registry
 from project_policy import config_hash, policy_hash
 from project_repairs import definition, job_desk
+from project_review import needed
 from project_runtime import load
 from project_shape import bodies
 import project_versions
@@ -33,7 +35,9 @@ from test_project_support import angle_reader
 
 # Before the shared fixtures replace them.
 REAL = ((life, "git", storage.git), (life, "fingerprint", storage.fingerprint), (goal, "goal_base", review_evidence.goal_base),
-        (project, "open_update", project.open_update))
+        (project, "open_update", project.open_update),
+        *((project_versions, name, getattr(project_versions, name)) for name in ("now", "commit", "keep", "snapshot_files", "release")),
+        (project_runtime, "sweep", project_versions.sweep))
 PROJECT = storage.project
 OLD, NEW, GIVEN = "cikti/eski.txt", "cikti/yeni.txt", "kış kampanyası <1>"
 PAIR = f"- `{OLD}` | `{NEW}` | {GIVEN}\n"
@@ -106,6 +110,7 @@ class Update(policy.ProjectApprovals):
         printed = self.run_command("init", "--harness", "claude", "--minutes", "5", "--no-research", "--decisions", self.decision,
                                    "--reviewer", self.reviewer)
         self.assertEqual(self.state()["last"]["status"], "ready", self.state()["last"])
+        self.assertEqual(self.git("for-each-ref", KEEP + "goal/"), "")  # No snapshot outlives its goal.
         return printed
 
     def state(self):
@@ -913,6 +918,10 @@ class Update(policy.ProjectApprovals):
             self.assertTrue(project_versions.secret(name), name)
         for name in ("env.py", "token.py", "keyboard.js", "credentials.md"):
             self.assertFalse(project_versions.secret(name), name)
+        for name in (".env.example", ".env.sample", ".env.template", ".env.dist", ".env.d.ts", "secrets.example.json", "a/service-account.example.json"):
+            self.assertFalse(project_versions.secret(name), name)
+        for name in (".npmrc", ".env.local", "www.example.com.key", "secrets.examples.json"):
+            self.assertTrue(project_versions.secret(name), name)
 
     def test_folders_of_tools_are_not_told_but_never_deleted_unseen(self):
         self.write(".gitignore", "node_modules/\nara/\n")
@@ -1242,6 +1251,271 @@ class Update(policy.ProjectApprovals):
         self.assertIn('<img src="../../a%20b.png" alt="Eski">', page)
         self.assertIn('<a href="../../ses.bin">Aç: ses.bin</a>', page)
         self.assertNotIn("<b>x</b>", page)
+
+
+@only_own_tests
+class OwnChange(policy.ProjectApprovals):
+    """What the reviewer of each job is shown, in a project whose jobs never commit."""
+
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q")
+        for owner, name, real in REAL:
+            self.enterContext(patch.object(owner, name, real))
+        self.enterContext(patch.object(goal, "approval", return_value="a" * 64))
+        self.state = load(self.root, self.repo)
+        self.state["plan"] = {"A": "", "B": ""}
+        self.write("eski.txt", "eski\n")
+
+    git = Update.git
+
+    def native(self, key):
+        spec = {"objective": key, "constraints": [], "acceptance_criteria": {"a": "b"}}
+        return project_runtime.native_state(self.root, self.repo, self.state, key, spec, "codex", time.monotonic() + 60, False,
+                                            self.native_executable)
+
+    def shown(self, native):
+        package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                          native["review_snapshot"])
+        self.assertEqual(package["status"], "complete", package)
+        return {row["path"] for row in package["changes"]}
+
+    def close(self, native, key, status, reviewed=True):
+        goal.store(self.root, self.repo, {**native, "status": status})
+        if status == "completed":
+            job = self.state["jobs"].pop(key)
+            self.state["done"][key] = {}
+            if reviewed:
+                project_versions.seen(self.state, job)
+
+    def drop(self, key, name):
+        """A job that wrote one file and was given up before anybody approved it."""
+        native = self.native(key)
+        self.write(name, "yarım\n")
+        self.close(native, key, "abandoned")
+        project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+        return native
+
+    def refs(self):
+        project_versions.sweep(self.root, self.repo, self.state)
+        return {name.split("/")[4] for name in self.git("for-each-ref", "--format=%(refname)", KEEP + "goal/").split()}
+
+    def test_a_job_that_waited_is_not_shown_what_others_did_meanwhile(self):
+        first = self.native("A")
+        self.assertEqual(self.shown(first), set())
+        self.write("a.txt", "a\n")
+        project_runtime.park_goal(self.root, self.repo, self.state["jobs"]["A"])
+        other = self.native("B")
+        self.assertEqual(self.shown(other), set())
+        self.write("b.txt", "b\n")
+        self.write("eski.txt", "B değiştirdi\n")
+        self.assertEqual(self.shown(other), {"b.txt", "eski.txt"})
+        self.close(other, "B", "completed")
+        first = self.native("A")
+        self.assertEqual(self.shown(first), {"a.txt"})
+        self.assertNotIn("rest_snapshot", goal.load(self.root, self.repo))
+        self.assertEqual(self.shown(self.native("A")), {"a.txt"})  # Asked again after a stop, it is the same.
+
+    def test_work_nobody_approved_is_shown_to_the_reviewer_of_whoever_goes_on(self):
+        for name in ("A", "yeni"):  # The same job again, then one that took its place in a new plan.
+            with self.subTest(goes_on=name):
+                dropped = self.native("A")
+                self.write(f"{name}-yarim.txt", "yarım\n")
+                self.close(dropped, "A", "abandoned")
+                project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+                planning = self.native(project_runtime.SETUP)
+                self.write(f"{name}-plan.md", "plan\n")
+                self.assertEqual(self.shown(planning), {f"{name}-plan.md"})
+                self.close(planning, project_runtime.SETUP, "completed")
+                self.state.update(plan={name: "", "B": ""}, done={})
+                self.assertEqual(self.shown(self.native(name)), {f"{name}-yarim.txt"})
+                self.assertEqual(self.state["onaysiz"].keys(), {"A"})  # On record until the reviewer has accepted it.
+                self.close(goal.load(self.root, self.repo), name, "completed")
+                self.assertEqual(self.state["onaysiz"], {})
+
+    def test_a_job_nobody_reviews_does_not_use_up_the_dropped_work_of_another(self):
+        self.drop("A", "a.txt")
+        self.state["plan"] = {"B": "", "C": ""}
+        self.assertFalse(needed(self.state, "B", {"hassas": False}))
+        unreviewed = self.native("B")
+        self.write("b.txt", "b\n")
+        self.assertEqual(self.shown(unreviewed), {"a.txt", "b.txt"})  # Should it go to a reviewer after all.
+        self.close(unreviewed, "B", "completed", reviewed=False)
+        reviewed = self.native("C")
+        self.assertEqual(self.shown(reviewed), {"a.txt"})
+        self.close(reviewed, "C", "completed")
+        self.assertEqual(self.state["onaysiz"], {})
+
+    def test_a_dropped_job_done_again_without_a_review_is_seen_by_the_next_reviewer(self):
+        self.drop("A", "a.txt")
+        self.close(self.native("A"), "A", "completed", reviewed=False)
+        self.assertEqual(self.shown(self.native("B")), {"a.txt"})
+
+    def test_every_dropped_job_is_taken_over(self):
+        first = self.native("A")
+        self.write("a.txt", "a\n")
+        project_runtime.park_goal(self.root, self.repo, self.state["jobs"]["A"])
+        second = self.drop("B", "b.txt")
+        self.state["plan"] = {"SON": ""}
+        last = self.native("SON")
+        self.assertEqual(self.shown(last), {"a.txt", "b.txt"})
+        self.assertEqual(self.refs(), {native["goal_id"] for native in (first, second, last)})
+        self.close(last, "SON", "completed")
+        self.assertEqual(self.refs(), set())
+
+    def test_what_a_dropped_day_changed_in_the_product_is_shown_to_the_next_reviewer(self):
+        for _ in range(2):  # A second day of the same question is shown nothing of the first, and hides nothing of it.
+            day = self.native(project_day.KEY + "q")
+            self.assertEqual(self.shown(day), set())
+            name = f"urun-{len(self.state.get('onaysiz', {}))}.txt"
+            self.write(name, "gün ajanı değiştirdi\n")
+            project_day.drop(self.root, self.repo, self.state, "q", False, project_runtime.store)
+        self.assertEqual(self.shown(self.native("A")), {"urun-0.txt", "urun-1.txt"})
+
+    def test_a_goal_abandoned_by_hand_is_taken_over_with_its_beginning(self):
+        self.native("A")
+        self.write("a.txt", "a\n")
+        self.close(goal.load(self.root, self.repo), "A", "abandoned")
+        self.assertEqual(self.shown(self.native("A")), {"a.txt"})
+        self.close(goal.load(self.root, self.repo), "A", "abandoned")
+        spec = {"objective": "elle", "constraints": [], "acceptance_criteria": {"a": "b"}}
+        self.assertEqual(self.shown(goal.create(self.root, self.repo, spec, 1, "codex", "x")), {"a.txt"})
+
+    def test_only_unfinished_goals_keep_their_snapshots(self):
+        parked = self.native("A")
+        project_runtime.park_goal(self.root, self.repo, self.state["jobs"]["A"])
+        done = self.native("B")
+        self.assertEqual(self.refs(), {parked["goal_id"], done["goal_id"]})
+        self.close(done, "B", "completed")
+        self.native("A")  # It comes back without a new goal.
+        self.assertEqual(self.refs(), {parked["goal_id"]})
+        dropped = self.drop("A", "a.txt")
+        self.assertEqual(self.refs(), {dropped["goal_id"]})  # Still needed: nobody has seen it.
+        again = self.native("A")
+        self.close(again, "A", "completed")
+        self.assertEqual(self.refs(), set())
+
+    def test_goals_started_by_hand_leave_no_snapshots_behind(self):
+        spec = {"objective": "elle", "constraints": [], "acceptance_criteria": {"a": "b"}}
+        for status in ("completed", "abandoned"):
+            goal.store(self.root, self.repo, {**goal.create(self.root, self.repo, spec, 1, "codex", "x"), "status": status})
+        last = goal.create(self.root, self.repo, spec, 1, "codex", "x")
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", KEEP), f"{KEEP}{project_versions.goals_of(self.repo)}{last['goal_id']}/start")
+
+    def test_a_rolled_back_update_still_finds_the_dropped_work_of_before(self):
+        dropped = self.drop("A", "a.txt")
+        self.state["guncelleme"] = {"durum": {"onaysiz": self.state.pop("onaysiz")}}
+        goal.state_path(self.root, self.repo).unlink()
+        self.assertEqual(self.refs(), {dropped["goal_id"]})
+
+    def test_the_users_hooks_do_not_run_for_a_snapshot(self):
+        for name in ("reference-transaction", "post-index-change"):
+            hook = self.repo / ".git/hooks" / name
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text("#!/bin/sh\necho ran >> \"$(git rev-parse --git-dir)/hooklog\"\n", encoding="utf-8")
+            hook.chmod(0o755)
+        self.native("A")
+        self.assertFalse((self.repo / ".git/hooklog").exists())
+
+    def test_a_lost_snapshot_locks_nobody_and_the_reviewer_is_told(self):
+        def lost(native):
+            package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                              native["review_snapshot"])
+            self.assertIn("no longer in the repository", package["snapshot_lost"])
+            self.assertEqual(package["status"], "complete_with_omissions")
+            return {row["path"] for row in package["changes"]}
+        running = self.native("A")
+        self.write("a.txt", "a\n")
+        for name in self.git("for-each-ref", "--format=%(refname)").split():
+            self.git("update-ref", "-d", name)
+        self.git("gc", "--prune=now", "-q")
+        self.assertLessEqual({"a.txt", "eski.txt"}, lost(running))
+        project_runtime.park_goal(self.root, self.repo, self.state["jobs"]["A"])
+        running = self.native("A")
+        self.assertIn("a.txt", lost(running))
+        for name in ("A", "B"):  # Opened again, then left out of a new plan.
+            self.close(goal.load(self.root, self.repo), "A", "abandoned")
+            project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+            self.state["plan"] = {name: ""}
+            running = self.native(name)
+            self.assertIn("a.txt", lost(running))
+        self.close(running, "B", "completed")
+        self.assertEqual(self.state["onaysiz"], {})
+        self.state["plan"] = {"C": ""}
+        self.assertEqual(self.shown(self.native("C")), set())
+        # A goal started by hand after such a one begins too.
+        self.close(goal.load(self.root, self.repo), "C", "abandoned")
+        goal.store(self.root, self.repo, {**goal.load(self.root, self.repo), "review_snapshot": "e" * 40})
+        spec = {"objective": "elle", "constraints": [], "acceptance_criteria": {"a": "b"}}
+        self.assertIn("a.txt", lost(goal.create(self.root, self.repo, spec, 1, "codex", "x")))
+
+    def forget(self):
+        """Git loses every snapshot."""
+        for name in self.git("for-each-ref", "--format=%(refname)", KEEP).split():
+            self.git("update-ref", "-d", name)
+        self.git("reflog", "expire", "--expire=now", "--all")
+        self.git("gc", "--prune=now", "-q")
+
+    def test_what_dropped_work_committed_is_shown_also_when_its_snapshot_is_lost(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ilk")
+        begun = self.git("rev-parse", "HEAD")
+        dropped = self.native("A")
+        self.write("a.txt", "onaysız\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "A'nın işi")
+        self.close(dropped, "A", "abandoned")
+        project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+        for when in ("önce", "sonra", "dal yeniden yazıldı"):  # Lost before it is taken over, and after.
+            with self.subTest(lost=when):
+                if when == "dal yeniden yazıldı":  # The branch no longer holds the commit that work began at.
+                    self.git("checkout", "-q", "--orphan", "yeni")
+                    self.git("commit", "-qm", "baştan")
+                if when != "sonra":
+                    self.forget()
+                self.state["plan"] = {"B": ""}
+                taker = self.native("B")
+                self.assertEqual(taker["review_base_commit"], "unborn" if when == "dal yeniden yazıldı" else begun)
+                if when == "sonra":
+                    self.forget()
+                package = review_evidence.capture(self.repo, taker["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                                  taker["review_snapshot"])
+                self.assertEqual((package["status"], "snapshot_lost" in package), ("complete_with_omissions", True), package)
+                self.assertIn("a.txt", {row["path"] for row in package["changes"]})
+                self.close(taker, "B", "abandoned")
+                project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+
+    def test_a_lost_snapshot_is_never_called_complete(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ilk")
+        native = self.native("A")
+        self.forget()
+        package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                          native["review_snapshot"])
+        self.assertEqual((package["changes"], package["status"]), ([], "complete_with_omissions"))
+
+    def test_another_worktree_does_not_delete_the_snapshot_of_a_running_goal(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ilk")
+        other = self.root / "baska-agac"
+        self.git("worktree", "add", "-q", "--detach", str(other))
+        native = self.native("A")
+        project_versions.sweep(self.root, other.resolve(), {"jobs": {}})
+        self.assertEqual(self.refs(), {native["goal_id"]})
+        self.write("a.txt", "a\n")
+        self.assertEqual(self.shown(native), {"a.txt"})
+
+    def test_a_job_an_older_engine_began_goes_on_and_is_compared_with_its_commit(self):
+        native = self.native("A")
+        del native["review_snapshot"]
+        goal.store(self.root, self.repo, native)
+        project_runtime.park_goal(self.root, self.repo, self.state["jobs"]["A"])
+        native = self.native("A")
+        self.assertNotIn("review_snapshot", native)
+        package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                          native.get("review_snapshot"))
+        self.assertEqual(package["status"], "complete_with_omissions")
+        self.assertIn("eski.txt", {row["path"] for row in package["changes"]})
 
 
 if __name__ == "__main__":

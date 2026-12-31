@@ -106,12 +106,14 @@ def parked_path(root, repo, identity):
 
 
 def retire_parked_jobs(root, repo, state):
+    from project_versions import leave_work  # It builds on this module.
     active = goal.state_path(root, repo)
     native = goal.load(root, repo) if active.exists() else None
     for key, job in state["jobs"].items():
         if key == SETUP:
             continue
         if native and native["goal_id"] == job["goal_id"] and native["status"] == "abandoned":
+            leave_work(repo, state, key, native)
             continue
         path = parked_path(root, repo, job["goal_id"])
         if not path.is_file() or path.is_symlink():
@@ -120,6 +122,7 @@ def retire_parked_jobs(root, repo, state):
         if (parked.get("status") != "paused" or parked.get("started_at") is not None
                 or parked.get("goal_id") != job["goal_id"] or parked.get("spec_sha256") != job["spec_sha256"]):
             raise ValueError("Başlamış ürün hedefi var. Önce etkin işi güvenli biçimde kapat.")
+        leave_work(repo, state, key, parked)
     state["jobs"] = {key: job for key, job in state["jobs"].items() if key == SETUP}
 
 
