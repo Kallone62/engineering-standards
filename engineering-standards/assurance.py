@@ -17,6 +17,7 @@ from hook_runtime import verify_runtime_module
 
 for _module in ("review_findings", "clean_session", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
+from clean_session import review_graph
 from review_findings import PRIOR_RULES, ReviewRejected, normalize, refuse_answers, rejection, response_schema
 from review_session import KINDS, TimedOut, ToolFailed, agy_call, claude_call, codex_call, review_notes, tool_failed
 
@@ -241,10 +242,12 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
     project = request["project"]
     scope = method_review_scope(request)
 
-    def call(prompt, answer):
+    graph = review_graph(project) if "independent" in required else None
+
+    def call(prompt, answer, **more):
         if kind == "claude":
-            return claude_call(executable, prompt, answer, timeout=timeout, project=project)
-        return codex_call(executable, prompt, answer, timeout=timeout)
+            return claude_call(executable, prompt, answer, timeout=timeout, project=project, **more)
+        return codex_call(executable, prompt, answer, timeout=timeout, **more)
 
     standards = request.get("engineering_standards")
     if standards is not None:
@@ -412,6 +415,9 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
         if reviewer_questions().keys() & goal_criteria.keys():
             prompt += " A criterion written as a question passes when its answer is yes and fails when it is no."
     prompt += review_guidance(request)
+    if graph:
+        prompt += ("\nThe codebase-memory-mcp tools show where code is used and what a change can affect; their index can be "
+                   "old or missing this project, so confirm what they show in the source files.")
     if goal_review and goal_review.get("finding_protocol") == 1:
         open_ids = [row["id"] for row in goal_review.get("open_findings", [])]
         schema["properties"]["finding_review"] = response_schema(open_ids)
@@ -425,7 +431,7 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
         expected.add("finding_review")
     current = (verification_advice(request, criteria) + native_review_data(request) + review_notes(request, kind) +
                "\nBlind reconstruction data: " + json.dumps(blind, ensure_ascii=True))
-    data = call(render_context(prompt, current), schema)
+    data = call(render_context(prompt, current), schema, **({"graph": graph} if graph else {}))
     if goal_review and goal_review.get("finding_protocol") == 1:
         finding_review = data.get("finding_review")
         prior = finding_review.get("prior") if isinstance(finding_review, dict) else None
