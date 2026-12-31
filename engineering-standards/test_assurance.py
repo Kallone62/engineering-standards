@@ -271,7 +271,7 @@ class KnowledgeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exact request"):
                 a.review(repo, cfg, {"required": ["independent"], "version": "new"})
             script.write_text("print('changed')")
-            with self.assertRaisesRegex(ValueError, "changed"):
+            with self.assertRaisesRegex(ValueError, "^Approved reviewer changed"):
                 a.review(repo, cfg, {"required": ["independent"]})
 
     def test_external_rejection_reaches_next_goal_turn_without_accepting_it(self):
