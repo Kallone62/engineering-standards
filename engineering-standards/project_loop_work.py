@@ -49,6 +49,7 @@ def protected(repo):
 def failing(root, repo):
     """The approved checks that do not pass here, each by its name with what it said."""
     approved, found = goal.approval(root, repo), {}
+    observations.start_checks(repo)
     for check in configured_checks(repo, approved):
         result, evidence = observations.run_check(check, repo, approved)
         if text := observations.check_failure(check, result, evidence):

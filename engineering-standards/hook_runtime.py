@@ -337,7 +337,8 @@ def validate_checks(checks):
 def gate(root, approved_sha256=None):
     documents(root)
     failures = []
-    from observations import run_check, diagnostic_hint
+    from observations import run_check, diagnostic_hint, start_checks
+    start_checks(root)
     for check in configured_checks(root, approved_sha256):
         try:
             result, evidence = run_check(check, root, approved_sha256)

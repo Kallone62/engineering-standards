@@ -520,6 +520,14 @@ class Loops(test_project.ProjectRun):
                 self.assertFalse(OUTPUT.search("\n".join(heard)))  # Nobody is sent to a file they cannot open.
                 self.assertFalse(OUTPUT.search(self.output.getvalue().rpartition("Ürüne alınmadı")[2]))
 
+    def test_checks_of_the_product_do_not_meet_what_an_earlier_round_said(self):
+        self.product(CHECK.replace("sys.exit(", "print('neden'); sys.exit(", 1))
+        self.write(SOURCE, "BOZUK\n")
+        self.assertEqual(list(project_loop_work.failing(self.root, self.repo)), ["ürün testi"])
+        old = self.write(".engineering-submissions/kontrol-0123456789abcdef.txt", "eski")
+        project_loop_work.failing(self.root, self.repo)
+        self.assertFalse(old.exists())
+
     def test_the_whole_reason_of_a_refused_correction_reaches_the_next_worker(self):
         self.product()
         self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki")]}]}

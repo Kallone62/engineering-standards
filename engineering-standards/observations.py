@@ -167,14 +167,25 @@ def output_path(check, folder):
     return Path(folder) / f".engineering-submissions/kontrol-{digest(canonical([check['name'], check['argv']]))[:16]}.txt"
 
 
+STARTING = set()  # The folders whose next check is the first of a new round.
+
+
+def start_checks(folder):
+    """Say that all checks are about to run. What the last round left goes when the first one really does."""
+    STARTING.add(str(folder))
+
+
 def drop_output(check, folder):
-    """A check that looks through the project must not meet what it said itself the last time."""
-    path = output_path(check, folder)
-    try:
-        if not path.parent.is_symlink():
-            path.unlink(missing_ok=True)
-    except OSError:
-        pass  # Another program holds it; the check runs all the same.
+    """A check that looks through the project must not meet what it, or another check, said in an earlier round."""
+    path, first = output_path(check, folder), str(folder) in STARTING
+    STARTING.discard(str(folder))
+    if path.parent.is_symlink():
+        return
+    for old in path.parent.glob("kontrol-*.txt") if first else (path,):
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass  # Another program holds it; the check runs all the same.
 
 
 def keep_output(check, folder, output):
