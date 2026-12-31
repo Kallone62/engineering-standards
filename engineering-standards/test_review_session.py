@@ -6,10 +6,12 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import tomllib
 import unittest
 from unittest.mock import patch
 
 import assurance
+import clean_session
 import lifecycle as life
 import review_session
 
@@ -403,6 +405,141 @@ class ClaudeReviewer(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed before review"):
                 assurance.codex_review(Path("claude"), request, "bound", kind="claude")
             claude.assert_called_once()
+
+
+class LargeProject(unittest.TestCase):
+    """Only the reviewer of a large project may ask the map of its code, and only by reading."""
+    ANSWER = {"verdict": "pass", "evidence": {"independent": "fixture"}, "findings": ""}
+    MAP = {"codebase-memory-mcp": {"command": "C:\\harita\\cbm.exe", "env": {"KEY": "cok-gizli"}}}
+    READS = ["list_projects", "search_graph", "trace_path", "check_index_coverage"]
+    CLAUDE = ["denetci", "-p", "--model", "sonnet", "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--tools",
+              "Read,Grep,Glob,WebSearch,WebFetch", "--settings", '{"disableAllHooks":true}', "--system-prompt",
+              review_session.CLAUDE_SYSTEM, "--output-format", "json", "--json-schema", "<sema>"]
+    CODEX = ["denetci", "exec", "--ephemeral", "--ignore-user-config", "-c", "features.hooks=false", "-c", 'approval_policy="never"']
+    CODEX_END = ["--sandbox", "read-only", "--skip-git-repo-check", "--output-schema", "<sema>", "--output-last-message", "<sonuc>", "-"]
+
+    def setUp(self):
+        self.repo = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        REAL_RUN(["git", "init", "-q", str(self.repo)], check=True)
+        self.enterContext(patch.object(review_session.sys, "platform", "linux"))
+
+    def files(self, count, ending=".dart"):
+        for number in range(count):
+            (self.repo / f"d{number}{ending}").write_text("x", encoding="utf-8")
+
+    def review(self, kind, connectors=None, required=("independent",)):
+        """The command line, the text and the environment of the session that gives the verdict."""
+        def run(argv, **given):
+            if argv[0] != "denetci":
+                return REAL_RUN(argv, **given)
+            self.argv, self.text, self.env = list(argv), given["input"].decode("utf-8"), given.get("env")
+            for option, name in (("--json-schema", "<sema>"), ("--output-schema", "<sema>"), ("--output-last-message", "<sonuc>")):
+                if option in argv:
+                    self.argv[argv.index(option) + 1] = name
+            if kind == "codex":
+                Path(argv[argv.index("--output-last-message") + 1]).write_text(json.dumps(answer), encoding="utf-8")
+            return reply({"structured_output": answer})
+        answer = {**self.ANSWER, "evidence": {name: "fixture" for name in required}}
+        request = {"required": list(required), "project": str(self.repo)}
+        with patch.object(clean_session, "connectors", return_value=self.MAP if connectors is None else connectors), \
+                patch.object(review_session.subprocess, "run", side_effect=run):
+            assurance.codex_review(Path("denetci"), request, "bound", kind=kind)
+        return self.argv, self.text, self.env
+
+    def plain(self, kind):
+        return ([*self.CLAUDE, "--allowedTools", "WebSearch,WebFetch", "--add-dir", str(self.repo)] if kind == "claude"
+                else [*self.CODEX, *self.CODEX_END])
+
+    def test_mobile_and_component_files_count_as_code(self):
+        for ending in (".dart", ".vue", ".svelte"):
+            with self.subTest(ending=ending):
+                self.files(49, ending)
+                self.assertFalse(clean_session.large_code(self.repo))
+                (self.repo / ("son" + ending)).write_text("x", encoding="utf-8")
+                self.assertTrue(clean_session.large_code(self.repo))
+            for path in self.repo.glob("*" + ending):
+                path.unlink()
+
+    def test_a_small_project_is_reviewed_exactly_as_before(self):
+        self.files(49)
+        for kind in ("claude", "codex"):
+            with self.subTest(kind=kind):
+                argv, text, env = self.review(kind)
+                self.assertEqual((argv, env), (self.plain(kind), None))
+                self.assertNotIn("codebase-memory", text)
+
+    def test_without_the_tool_or_without_a_code_change_a_large_project_is_too(self):
+        self.files(50)
+        for kind in ("claude", "codex"):
+            for options in ({"connectors": {}}, {"required": ("learning",)}):
+                with self.subTest(kind=kind, options=options):
+                    argv, text, env = self.review(kind, **options)
+                    self.assertEqual((argv, env), (self.plain(kind), None))
+                    self.assertNotIn("codebase-memory", text)
+
+    def test_an_unreadable_connector_list_does_not_stop_the_review(self):
+        self.files(50)
+        with patch.object(clean_session, "connectors", side_effect=ValueError("bozuk")):
+            self.assertIsNone(clean_session.review_graph(self.repo))
+        with patch.object(clean_session, "connectors", return_value=self.MAP):
+            self.assertIsNone(clean_session.review_graph(self.repo / "yok"))
+
+    def test_claude_gets_the_reading_tools_of_the_map_and_nothing_else(self):
+        self.files(50)
+        argv, text, env = self.review("claude")
+        place = argv.index("--mcp-config")
+        given = json.loads(argv[place + 1])["mcpServers"]
+        variable = "ENGINEERING_CODEBASE_MEMORY_MCP_ENV_0"
+        self.assertEqual(given, {"codebase-memory-mcp": {"command": "C:\\harita\\cbm.exe", "env": {"KEY": "${" + variable + "}"}}})
+        self.assertEqual(env, {**os.environ, variable: "cok-gizli"})
+        self.assertNotIn("cok-gizli", " ".join(argv) + text)
+        self.assertEqual([*argv[:place], *argv[place + 2:]],
+                         [*self.CLAUDE, "--allowedTools", "WebSearch,WebFetch", *("mcp__codebase-memory-mcp__" + name for name in self.READS),
+                          "--add-dir", str(self.repo)])
+        self.assertEqual(text.count("codebase-memory-mcp tools"), 1)
+
+    def test_codex_gets_the_reading_tools_of_the_map_and_stays_read_only(self):
+        self.files(50)
+        argv, text, env = self.review("codex")
+        self.assertEqual((argv[:len(self.CODEX)], argv[-len(self.CODEX_END):], env), (self.CODEX, self.CODEX_END, None))
+        added = argv[len(self.CODEX):-len(self.CODEX_END)]
+        self.assertEqual(set(added[::2]), {"-c"})
+        self.assertEqual(tomllib.loads("\n".join(added[1::2])), {"mcp_servers": {"codebase-memory-mcp": {
+            "command": "C:\\harita\\cbm.exe", "args": [], "enabled_tools": self.READS, "env_vars": ["CBM_CACHE_DIR", "CBM_RUNTIME_DIR"],
+            "default_tools_approval_mode": "approve"}}})
+        self.assertNotIn("cok-gizli", " ".join(argv) + text)
+        self.assertEqual(text.count("codebase-memory-mcp tools"), 1)
+
+    def test_codex_finds_a_map_whose_folder_only_the_connector_names(self):
+        self.files(50)
+        server = {"command": "cbm", "env": {"CBM_CACHE_DIR": "D:/ozel-harita", "CBM_EK": "ek-deger", "PATH": "baska", "API_KEY": "cok-gizli"}}
+        with patch.dict(os.environ, {"CBM_CACHE_DIR": "C:/eski"}):
+            argv, text, env = self.review("codex", {"codebase-memory-mcp": server})
+            self.assertEqual(env, {**os.environ, "CBM_CACHE_DIR": "D:/ozel-harita", "CBM_EK": "ek-deger"})
+        self.assertIn('mcp_servers.codebase-memory-mcp.env_vars=["CBM_CACHE_DIR", "CBM_RUNTIME_DIR", "CBM_EK"]', argv)
+        for value in ("ozel-harita", "ek-deger", "cok-gizli"):
+            self.assertNotIn(value, " ".join(argv) + text)
+
+    def test_the_reviewer_leaves_the_map_of_another_folder_alone(self):
+        self.files(50)
+        for kind in ("claude", "codex"):
+            with self.subTest(kind=kind):
+                text = self.review(kind)[1]
+                self.assertRegex(text, "only for the project whose root path is the folder under review")
+                self.assertRegex(text, "another copy or a similarly named project, leave them out of this review and read the source files")
+
+    def test_the_request_is_the_same_with_and_without_the_map(self):
+        self.files(50)
+        config = {"reviewer": {"kind": "claude", "path": "x", "sha256": "x"}}
+        request = {"required": ["independent"], "project": str(self.repo)}
+        bound = []
+        for connectors in (self.MAP, self.MAP, {}):
+            with patch.object(clean_session, "connectors", return_value=connectors), \
+                    patch.object(assurance, "reviewer_path", return_value=Path("denetci")), \
+                    patch.object(assurance, "claude_call", return_value=dict(self.ANSWER)):
+                result = assurance.review(self.repo, config, request)
+                bound.append((result["request_sha256"], result["response_sha256"]))
+        self.assertEqual(len(set(bound)), 1)
 
 
 if __name__ == "__main__":

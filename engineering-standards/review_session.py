@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from clean_session import WEB_TOOLS
+from clean_session import WEB_TOOLS, claude_graph, codex_graph
 
 KINDS = ("codex", "claude")
 # The only place that says which tool is tried first; one that is not installed, is full or fails gives way to the next.
@@ -134,12 +134,12 @@ CODEX_TOOLS = ("shell_tool", "apps", "plugins", "view_image", "multi_agent", "im
                "browser_use_external", "in_app_browser")
 
 
-def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=None, web=False, tools=True):
+def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=None, web=False, tools=True, graph=None):
     """Fresh approved read-only session, or one that may write in the given folder; no prompt-size-derived deadline.
 
     Without tools it has no command, web, app, browser or helper agent. With tools="read" only its command tool stays,
     because Codex reads files with it; the sandbox stays read-only. Codex offers no switch for its file editing
-    tool; the read-only sandbox refuses the write."""
+    tool; the read-only sandbox refuses the write. graph is the connector of a large project's map; only its reading tools open."""
     with tempfile.TemporaryDirectory(prefix="engineering-review-") as own:
         base = Path(own)
         spec, result = base / "schema.json", base / "result.json"
@@ -159,11 +159,14 @@ def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=N
             argv.extend(["-c", 'web_search="disabled"'])
             for name in CODEX_TOOLS[1:] if tools == "read" else CODEX_TOOLS:
                 argv.extend(["-c", f"features.{name}=false"])
+        given, env = codex_graph(graph) if graph else ([], {})
+        argv.extend(given)
         argv.extend(["--sandbox", "workspace-write" if folder else "read-only", "--skip-git-repo-check",
                      "--output-schema", str(spec), "--output-last-message", str(result), "-"])
         try:
             proc = subprocess.run(argv, cwd=folder or base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, timeout=timeout, check=False)
+                                  stderr=subprocess.PIPE, timeout=timeout, check=False,
+                                  **({"env": {**os.environ, **env}} if env else {}))
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Codex review timed out; no verified evidence") from None
         except OSError as exc:
@@ -206,24 +209,27 @@ def claude_error(data, stderr):
 
 
 def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL, system=CLAUDE_SYSTEM, project=None,
-                folder=None, tools="", allowed=(), run=None):
+                folder=None, tools="", allowed=(), run=None, graph=None):
     """Same contract as codex_call. Without a project or tools of its own the session has no tools at all.
 
     Tools given together with a project replace the usual reading and web tools.
+    graph is the connector of a large project's map; only its reading tools open, next to the usual ones.
     run replaces subprocess.run for a caller that has to start or stop the session its own way."""
     argv = [str(executable), "-p", "--model", model, "--restricted", "--strict-mcp-config",
             "--disable-slash-commands", "--tools", tools or ("Read,Grep,Glob," + WEB_TOOLS if project else ""),
             "--settings", '{"disableAllHooks":true}', "--system-prompt", system,
             "--output-format", "json", "--json-schema", json.dumps(schema)]
+    given, reads, env = claude_graph(graph) if graph else ([], [], {})
+    argv.extend(given)
     if project:
         # Nobody can answer a permission question in this session.
-        argv.extend([*(() if tools else ("--allowedTools", WEB_TOOLS)), "--add-dir", str(project)])
+        argv.extend([*(() if tools else ("--allowedTools", WEB_TOOLS, *reads)), "--add-dir", str(project)])
     if allowed:
         argv.extend(["--allowedTools", *allowed])
     with nullcontext(folder) if folder else tempfile.TemporaryDirectory(prefix="engineering-review-") as place:
         try:
             proc = (run or subprocess.run)(argv, cwd=Path(place), input=prompt.encode("utf-8"), capture_output=True,
-                                           timeout=timeout, check=False)
+                                           timeout=timeout, check=False, **({"env": {**os.environ, **env}} if env else {}))
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Claude session timed out; no verified evidence") from None
         except OSError as exc:

@@ -26,6 +26,9 @@ GRAPH, DOCS, BROWSER, WEB = "codebase-memory-mcp", "context7", "playwright", "we
 WEB_TOOLS = "WebSearch,WebFetch"  # Built into the host, so it is no connector.
 # Only code nobody planned here needs a map; every job of our own plan already names its files.
 LARGE_CODE = 50
+# What a reviewer may ask the map: tools that only read it, and none that hands out source text, because the map also knows the
+# user's other projects. detect_changes stays out: it compares whole branches, not the reviewed work, and starts Git itself.
+GRAPH_READS = ("list_projects", "search_graph", "trace_path", "check_index_coverage")
 USES = {
     GRAPH: "codebase-memory-mcp (kodda ilgili yeri ve değişikliğin etkisini bulur)",
     DOCS: "context7 (kullandığın kütüphanenin veya API'nin güncel belgesi)",
@@ -39,7 +42,8 @@ SERVERS = (
 # How the user's own words open in the text of a job. A model uses best what stands at the beginning and the end of a long text, so
 # the words come last, right before what counts as done; whatever is added to the text later goes in front of them.
 OWN_WORDS = "Kullanıcının kendi sözleri, karar dosyasından aynen."
-CODE = (".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".cs", ".java", ".kt", ".php", ".rb", ".swift", ".c", ".cpp")
+CODE = (".py", ".js", ".ts", ".tsx", ".jsx", ".rs", ".go", ".cs", ".java", ".kt", ".php", ".rb", ".swift", ".c", ".cpp",
+        ".dart", ".vue", ".svelte")
 
 
 def read_object(path):
@@ -212,15 +216,45 @@ def browser_args(root, server):
     return [*server["args"], "--isolated", "--output-dir", str(root / STATE / "browser")]
 
 
+def codex_server(name, options):
+    return [part for key, value in options.items()
+            for part in ("-c", f"mcp_servers.{name}.{key}=" + json.dumps(value, ensure_ascii=False))]
+
+
 def codex_browser(root, desk):
     """Codex reads its own connector list; it is lent the user's browser for this session only."""
     server = connectors().get(BROWSER, {}) if BROWSER in desk.get("araclar", []) else {}
     if "command" not in server or "args" not in server:
         return []
-    options = {"command": server["command"], "args": browser_args(root, server), "startup_timeout_sec": 60,
-               "default_tools_approval_mode": "approve"}
-    return [part for key, value in options.items()
-            for part in ("-c", f"mcp_servers.{BROWSER}.{key}=" + json.dumps(value, ensure_ascii=False))]
+    return codex_server(BROWSER, {"command": server["command"], "args": browser_args(root, server), "startup_timeout_sec": 60,
+                                  "default_tools_approval_mode": "approve"})
+
+
+def review_graph(repo):
+    """The map of a large project for its reviewer; None leaves the review as it is without one."""
+    try:
+        server = connectors().get(GRAPH, {})
+        return server if "command" in server and large_code(repo) else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def codex_graph(server):
+    """The connector and the variables of its own that Codex must run with: the command line may only name them.
+
+    Codex hands a connector only the variables it is told to; without the first two the map's own folder is not found.
+    Codex itself and its commands see these variables too, so only the map's own settings go along, never a PATH or a key."""
+    env = {name: value for name, value in server.get("env", {}).items() if name.startswith("CBM_")}
+    names = list(dict.fromkeys(("CBM_CACHE_DIR", "CBM_RUNTIME_DIR", *env)))
+    return codex_server(GRAPH, {"command": server["command"], "args": server.get("args", []), "enabled_tools": GRAPH_READS,
+                                "env_vars": names, "default_tools_approval_mode": "approve"}), env
+
+
+def claude_graph(server):
+    """The connector, the tools that may run without a question, and the variables that hold its keys."""
+    env = {}
+    servers = {"mcpServers": {GRAPH: without_secrets(GRAPH, server, env)}}
+    return ["--mcp-config", json.dumps(servers)], [f"mcp__{GRAPH}__{name}" for name in GRAPH_READS], env
 
 
 def claude_options(root, desk):
