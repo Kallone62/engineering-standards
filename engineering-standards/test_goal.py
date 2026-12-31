@@ -384,17 +384,22 @@ class GoalTests(unittest.TestCase):
         self.assertIn("Kullanıcı", saved["reason"])
 
     def tool_failures(self, turns):
-        """Each turn: its tool error, or none; an error after + follows an answered review of the same turn."""
+        """Each turn: its tool error, None for a review that was answered, or RED for a check that kept the reviewer from being asked.
+
+        An error after + follows an answered review of the same turn."""
         def attempt(root, repo, state, deadline):
             index = len(state["history"])
             if index == len(turns):
                 raise KeyboardInterrupt
             text, receipt = turns[index], self.receipt("unverified")
-            if text:
+            if text == "RED":
+                receipt["failed_checks"] = [{"check_id": "a", "output_sha256": str(index), "message": "Testler: exit 1"}]
+            elif text:
                 error = assurance.ToolFailed("Independent Codex session failed: " + text.strip("+"))
-                receipt.update(failures=[str(error)], tool_error={"message": str(error), "same": error.same})
-                if text.startswith("+"):
-                    receipt["review_feedback_history"] = [{"version": "x", "blocking_reason": f"eksik {index}"}]
+                receipt.update(failures=[str(error)], tool_error={"message": str(error), "same": error.same},
+                               reviewer_answered=text.startswith("+"))
+            else:
+                receipt["reviewer_answered"] = True
             return goal.evaluate_receipt(state, receipt, f"sürüm {index}")  # The agent changes files in every turn.
         output = StringIO()
         with patch.object(goal, "run_attempt", side_effect=attempt) as launch, patch.object(goal.time, "sleep"), redirect_stdout(output):
@@ -422,6 +427,11 @@ class GoalTests(unittest.TestCase):
                 self.assertEqual((saved["status"], count), ("interrupted", 5))
         self.state.update(history=[], status="running", remaining_seconds=300)
         self.assertEqual(self.tool_failures(["a", "b", "b", "b", "b"])[1], 4)
+
+    def test_a_turn_that_never_asked_the_reviewer_neither_counts_nor_starts_again(self):
+        saved, count, _ = self.tool_failures(["input_too_large", "RED"] * 6)
+        self.assertEqual((saved["status"], count), ("blocked", 5))
+        self.assertIn("3 denemede", saved["reason"])
 
     def test_without_trust_in_the_folder_neither_start_nor_resume_opens_a_session(self):
         definition = self.root / "definition.json"

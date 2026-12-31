@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -241,9 +242,12 @@ class ToolErrors(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.object(life, "ROOT", self.root))
 
-    def fail(self, call, stdout="", stderr="", code=1):
-        answer = subprocess.CompletedProcess(["x"], code, stdout.encode(), stderr.encode())
-        with patch.object(review_session.subprocess, "run", side_effect=[answer]), self.assertRaises(review_session.ToolFailed) as caught:
+    def fail(self, call, stdout="", stderr="", code=1, result=None):
+        def run(argv, **_):
+            if result is not None:
+                Path(argv[argv.index("--output-last-message") + 1]).write_text(result, encoding="utf-8")
+            return subprocess.CompletedProcess(argv, code, stdout.encode(), stderr.encode())
+        with patch.object(review_session.subprocess, "run", side_effect=run), self.assertRaises(review_session.ToolFailed) as caught:
             call(Path("x"), "İnceleme isteği", SCHEMA)
         return caught.exception
 
@@ -269,9 +273,44 @@ class ToolErrors(unittest.TestCase):
         self.assertIn(path.as_posix(), said)
         self.assertEqual(path.read_text(encoding="utf-8"), output)
 
-    def test_without_a_file_the_message_keeps_everything(self):
+    def test_without_a_file_the_message_stays_short_and_says_so(self):
         with patch.object(life, "state_dir", side_effect=OSError("disk dolu")):
-            self.assertIn("ş" * 5000, str(self.fail(review_session.codex_call, stderr="ş" * 5000)))
+            said = str(self.fail(review_session.codex_call, stderr="ş" * 100000 + "SON"))
+        self.assertLess(len(said), 1500)
+        self.assertIn("SON", said)
+        self.assertIn("yazılamadı: disk dolu", said)
+
+    def test_only_the_newest_outputs_are_kept(self):
+        for number in range(review_session.KEPT_OUTPUTS + 3):
+            said = str(self.fail(review_session.codex_call, stderr=f"{number} " * 2000))
+        kept = list((self.root / "engineering-state").iterdir())
+        self.assertEqual(len(kept), review_session.KEPT_OUTPUTS)
+        self.assertTrue(any(path.as_posix() in said for path in kept))
+
+    def test_a_session_without_a_usable_answer_failed_too(self):
+        for result in ("", "{", "[]"):
+            said = self.fail(review_session.codex_call, stderr="ERROR: gerçek hata\nWarning: no last agent message", code=0, result=result)
+            self.assertIn("ERROR: gerçek hata", str(said))
+        self.assertIn("Credit balance is too low", str(self.fail(review_session.claude_call, "Credit balance is too low", code=0)))
+        self.assertIn('{"event": bozuk', str(self.fail(review_session.agy_call, '{"event": bozuk', code=0)))
+        for call in (review_session.codex_call, review_session.claude_call, review_session.agy_call):
+            with self.assertRaises(review_session.ToolFailed):
+                call(self.root / "yok.exe", "İnceleme isteği", SCHEMA)
+
+    def test_an_old_error_line_is_not_taken_for_the_one_that_ended_the_session(self):
+        def ended(old, last):
+            return self.fail(review_session.codex_call, stderr=f"error: {old}\n" + "çıktı satırı\n" * 300 + last)
+        real = ended("test_x", "stream disconnected before completion")
+        self.assertIn("stream disconnected", str(real))
+        self.assertNotIn("test_x", str(real))
+        self.assertEqual(real.same, ended("test_y", "stream disconnected before completion").same)
+        self.assertNotEqual(real.same, ended("test_x", "thread panicked").same)
+
+    def test_a_megabyte_without_a_space_does_not_hold_the_engine(self):
+        for text in ("x" * 10 ** 6, "1" * 10 ** 6, "\\" * 10 ** 6, "ERROR: " + "1x" * 500000):
+            started = time.perf_counter()
+            self.fail(review_session.codex_call, stderr=text)
+            self.assertLess(time.perf_counter() - started, 5)
 
     def test_places_times_and_identities_do_not_make_another_error(self):
         def same(stderr, code=1):
@@ -281,7 +320,15 @@ class ToolErrors(unittest.TestCase):
         self.assertEqual(same(text.format(1, "abcd")), same(text.format(2, "wxyz")))
         self.assertEqual(same("günlük bir\n" * 500 + self.TOO_LARGE), same("başka günlük\n" * 700 + self.TOO_LARGE))
         self.assertNotEqual(same(self.TOO_LARGE), same("ERROR: model is overloaded"))
-        self.assertNotEqual(same('ERROR: {"status":400}'), same('ERROR: {"status":500}'))
+        for one, two in (("ERROR: 401", "ERROR: 500"), ("API Error: 500 Internal", "API Error: 503 Internal"),
+                         *[["ERROR: " + json.dumps({"message": json.dumps({"code": code})}) for code in ("input_too_large", "invalid_api_key")]],
+                         ('ERROR: {"status":400}', 'ERROR: {"status":500}')):
+            self.assertNotEqual(same(one), same(two), one)
+        for one, two in (("Reading prompt\n" + self.TOO_LARGE, "Reconnecting\nReconnecting\n" + self.TOO_LARGE + "\ntokens used\n1,234"),
+                         ("ERROR: try again in 1 hour 2 minutes", "ERROR: try again in 58 minutes"),
+                         ("ERROR: request req_abcdef failed", "ERROR: request req_ghijkl failed"),
+                         *[[f"ERROR: cannot read /tmp/{'a' * size} " + "çünkü " * 400 for size in (1, 90)]]):
+            self.assertEqual(same(one), same(two), one[:80])
         self.assertNotEqual(same("", 1), same("", 2))
 
 

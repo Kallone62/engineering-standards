@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 for _module in ("review_findings", "clean_session", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import PRIOR_RULES, ReviewRejected, normalize, refuse_answers, rejection, response_schema
-from review_session import KINDS, ToolFailed, agy_call, claude_call, codex_call, review_notes
+from review_session import KINDS, ToolFailed, agy_call, claude_call, codex_call, review_notes, tool_failed
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
 STATES = ("verified", "hypothesis", "rejected")
@@ -485,7 +485,7 @@ def review(repo, config, request):
                                     input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     timeout=config["reviewer"].get("timeout_seconds"), check=False)
         if result.returncode or len(result.stdout) > 1024 * 1024:
-            raise ValueError("Independent reviewer failed or returned oversized evidence")
+            raise tool_failed("Independent reviewer failed or returned oversized evidence", result.stderr, result.stdout)
         response = result.stdout
         data = json.loads(response.decode("utf-8"))
         if isinstance(data, dict) and data.get("request_sha256") == key and "verdict" in data:

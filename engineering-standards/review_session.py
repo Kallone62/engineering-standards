@@ -38,15 +38,21 @@ CLAUDE_SYSTEM = ("You are an independent reviewer in a fresh read-only session. 
 
 
 SHOWN = 1000  # Letters of a tool's own error in the message; when there is more, the message names the file that has all of it.
-ERROR_LINE = re.compile(r"\s*(?:\S*\d\S*\s+)?(?:error|fatal)\b", re.I)  # A time may stand before the word.
+LAST_LINES = 20  # An error stands this near the end, also when it is JSON over several lines; an older one is not what ended the session.
+KEPT_OUTPUTS = 20
+# Each looks only at the beginning of a line or at one short word: the output may hold a megabyte without a space.
+ERROR_LINE = re.compile(r"(?:\S*\d\S*\s+)?(?:error|fatal)\b", re.I)  # A time may stand before the word.
+AFTERWORD = re.compile(r"tokens used|[\d.,\s]+$|warning:|note:", re.I)  # What a tool still writes after its error.
+IDENTITY = re.compile(r"(?:req|msg|resp|sess)_[a-z]+")
+UNITS = {"ms", "s", "sec", "second", "seconds", "m", "min", "minute", "minutes", "h", "hour", "hours", "day", "days", "am", "pm"}
 
 
 class ToolFailed(ValueError):
     """The tool itself gave no answer. `same` is equal for two failures that differ only in places, times and identities."""
 
-    def __init__(self, message, error=""):
+    def __init__(self, message, error=None):
         super().__init__(message)
-        self.same = same_error(f"{message}: {error}")
+        self.same = same_error(message if error is None else error)
 
 
 class TimedOut(ToolFailed):
@@ -54,34 +60,67 @@ class TimedOut(ToolFailed):
 
 
 def same_error(text):
-    codes = re.findall(r"(?:status|code|http(?:/[\d.]+)?|exit)\W{0,5}(\d+)", text, re.I)  # The only numbers that tell errors apart.
-    text = re.sub(r"[^\s\"'(){},;]*[\\/][^\s\"'(){},;]*", "<yol>", text)
-    text = re.sub(r"\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b", "#", text, flags=re.I)
-    text = re.sub(r"#(?:[\s.,:\-]*#)*", "#", re.sub(r"\w*\d\w*", "#", text))
-    return " ".join([*text.casefold().split(), *codes])
+    """The words of an error; a number stays only when it is an exit code or an HTTP error."""
+    kept = []
+    for word in re.split(r"[\s\"'(){}\[\]:;=]+", text.replace("\\n", " ").casefold()):
+        path = "/" in word or "\\" in word.strip("\\")
+        word = word.strip("\\.,")
+        if path:
+            word = "<yol>"
+        elif any(letter.isdigit() for letter in word):
+            code = word.isdecimal() and (len(word) == 3 and word[0] in "45" or kept and kept[-1] in ("exit", "code", "status"))
+            word = word if code else "#"
+        elif len(word) < 100 and IDENTITY.fullmatch(word):
+            word = "#"
+        # "1 hour 2 minutes" and "58 minutes" are both only a time.
+        if word and not (kept and kept[-1] == "#" and (word == "#" or word in UNITS)):
+            kept.append(word)
+    return hashlib.sha256(" ".join(kept).encode("utf-8")).hexdigest()
 
 
-def tool_failed(message, stderr, stdout, said=""):
-    """The error with the tool's own words; said: its answer in plain text, when stdout only wraps it."""
-    stderr, stdout = ((part or b"").decode("utf-8", errors="replace").strip() for part in (stderr, stdout))
-    full = "\n".join(filter(None, (stderr, stdout)))
-    lines = "\n".join(filter(None, (stderr, said or stdout))).splitlines()
-    # Codex writes the whole session to stderr, the request too; its last error line is the one that ended it.
-    last = next((number for number in reversed(range(len(lines))) if ERROR_LINE.match(lines[number])), None)
-    text = " ".join(" ".join(lines[last or 0:]).split())
-    error = text[-SHOWN:] if last is None else text[:SHOWN]
-    whole = " ".join(full.split())
-    if not whole:
-        return ToolFailed(message)
-    if len(whole) <= SHOWN:
-        return ToolFailed(f"{message}: {whole}", error)
+def last_error(parts):
+    """The last thing a tool said about its failure, and that without what follows it.
+
+    parts: its outputs, the most telling first. One with an error line goes first; without any, a last line speaks."""
+    spoken = []
+    for part in parts:
+        lines = [line for line in map(str.strip, part.splitlines()) if line]
+        telling = [number for number, line in enumerate(lines) if not AFTERWORD.match(line[:200])]
+        if not telling:
+            continue
+        found = next((number for number in reversed(telling[-LAST_LINES:]) if ERROR_LINE.match(lines[number][:200])), None)
+        first = telling[-1] if found is None else found
+        spoken.append((found is None, "\n".join(lines[first:]), " ".join(lines[number] for number in telling if number >= first)))
+    return min(spoken, key=lambda row: row[0])[1:] if spoken else ("", "")
+
+
+def keep_output(full):
+    """Write the whole output where the user can read it; only the newest ones stay."""
+    import lifecycle as life
+    folder = life.state_dir(life.ROOT)
+    path = folder / f"tool-error-{hashlib.sha256(full).hexdigest()[:16]}.txt"
+    path.write_bytes(full)
+    for old in sorted(folder.glob("tool-error-*.txt"), key=lambda item: item.stat().st_mtime)[:-KEPT_OUTPUTS]:
+        old.unlink(missing_ok=True)
+    return path.as_posix()
+
+
+def tool_failed(message, *outputs, said=""):
+    """The error with the tool's own words. outputs: the most telling first; said: its error alone, when an output only wraps it."""
+    parts = [part if isinstance(part, str) else (part or b"").decode("utf-8", errors="replace") for part in outputs]
+    full = "\n".join(filter(None, map(str.strip, parts)))
+    shown, error = last_error([said] if said else parts)
+    error = f"{message} {error}"
+    if len(full) <= SHOWN:
+        return ToolFailed(": ".join(filter(None, (message, " ".join(full.split())))), error)
+    shown = " ".join((shown or full[-SHOWN:]).split())
+    if len(shown) > SHOWN:
+        shown = shown[:SHOWN // 2] + " … " + shown[-SHOWN // 2:]
     try:
-        import lifecycle as life
-        path = life.state_dir(life.ROOT) / f"tool-error-{hashlib.sha256(full.encode('utf-8')).hexdigest()[:16]}.txt"
-        path.write_bytes(full.encode("utf-8"))
+        where = "aracın bütün çıktısı: " + keep_output(full.encode("utf-8"))
     except (OSError, ValueError) as exc:
-        return ToolFailed(f"{message}: {full} (çıktı dosyaya yazılamadı: {exc})", error)
-    return ToolFailed(f"{message}: {error} (aracın bütün çıktısı: {path.as_posix()})", error)
+        where = f"aracın bütün çıktısı dosyaya yazılamadı: {exc}"
+    return ToolFailed(f"{message}: {shown} ({where})", error)
 
 
 # Commands first, then connected apps and everything else that acts outside the prompt. Codex refuses a flag it does not know.
@@ -121,11 +160,17 @@ def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=N
                                   stderr=subprocess.PIPE, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Codex review timed out; no verified evidence") from None
+        except OSError as exc:
+            raise tool_failed("Independent Codex session did not start", str(exc)) from exc
         if proc.returncode or not result.is_file() or result.is_symlink() or result.stat().st_size > 1024 * 1024:
             raise tool_failed(f"Independent Codex session failed or returned no evidence (exit {proc.returncode})", proc.stderr, proc.stdout)
-        data = json.loads(result.read_text(encoding="utf-8"))
+        answer = result.read_bytes()
+        try:
+            data = json.loads(answer.decode("utf-8"))
+        except ValueError:
+            data = None
         if not isinstance(data, dict):
-            raise ValueError("Invalid independent Codex response")
+            raise tool_failed("Invalid independent Codex response", proc.stderr, proc.stdout, answer)
         return data
 
 
@@ -147,13 +192,11 @@ def review_notes(request, kind):
             + json.dumps(texts, ensure_ascii=False))
 
 
-def claude_words(stdout):
-    """What Claude says in its JSON answer; its errors stand there too."""
-    try:
-        data = json.loads(stdout.decode("utf-8"))
-        return "\n".join(str(text) for text in (data.get("result"), *(data.get("errors") or ())) if text)
-    except (ValueError, AttributeError, TypeError):
-        return ""
+def claude_error(data):
+    """What Claude says went wrong inside its JSON answer."""
+    errors = data.get("errors")
+    said = [data.get("result") if data.get("is_error") else None, *(errors if isinstance(errors, list) else ())]
+    return "\n".join(str(text) for text in said if text)
 
 
 def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL, system=CLAUDE_SYSTEM, project=None,
@@ -177,12 +220,19 @@ def claude_call(executable, prompt, schema, *, timeout=None, model=CLAUDE_MODEL,
                                            timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Claude session timed out; no verified evidence") from None
+        except OSError as exc:
+            raise tool_failed("Independent Claude session did not start", str(exc)) from exc
+    try:
+        answer = json.loads(proc.stdout.decode("utf-8"))
+    except ValueError:
+        answer = None
+    answer = answer if isinstance(answer, dict) else {}
     if proc.returncode or len(proc.stdout) > 1024 * 1024:
-        raise tool_failed(f"Independent Claude session failed or returned no evidence (exit {proc.returncode})", proc.stderr, proc.stdout,
-                          claude_words(proc.stdout))
-    data = json.loads(proc.stdout.decode("utf-8")).get("structured_output")
+        raise tool_failed(f"Independent Claude session failed or returned no evidence (exit {proc.returncode})", proc.stdout, proc.stderr,
+                          said=claude_error(answer))
+    data = answer.get("structured_output")
     if not isinstance(data, dict):
-        raise tool_failed("Invalid independent Claude response", proc.stderr, proc.stdout, claude_words(proc.stdout))
+        raise tool_failed("Invalid independent Claude response", proc.stdout, proc.stderr, said=claude_error(answer))
     return data
 
 
@@ -278,10 +328,19 @@ def agy_call(executable, prompt, schema, *, timeout=None, model=AGY_MODEL, syste
                                   input=(json.dumps({"event": "user", "message": {"content": prompt}}) + "\n").encode("utf-8"))
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Antigravity session timed out; no verified evidence") from None
-    events = [json.loads(line) for line in proc.stdout.decode("utf-8").splitlines() if line.startswith("{")]
+        except OSError as exc:
+            raise tool_failed("Independent Antigravity session did not start", str(exc)) from exc
+    events = []
+    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+        try:
+            events.append(json.loads(line) if line.startswith("{") else {})
+        except ValueError:
+            continue  # A broken line is no answer; the failure below shows it.
     result = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
     # A refused session may also end with SUCCESS, but then without the asked object.
     data = result.get("structured_output") if isinstance(result, dict) and result.get("status") == "SUCCESS" else None
     if proc.returncode or not isinstance(data, dict) or not data.keys() >= set(schema.get("required", ())):
-        raise tool_failed(f"Independent Antigravity session failed or returned no evidence (exit {proc.returncode})", proc.stderr, proc.stdout)
+        error = result.get("error") if isinstance(result, dict) else None
+        raise tool_failed(f"Independent Antigravity session failed or returned no evidence (exit {proc.returncode})", proc.stdout, proc.stderr,
+                          said=json.dumps(error, ensure_ascii=False) if error else "")
     return data

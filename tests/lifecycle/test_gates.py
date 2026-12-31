@@ -82,6 +82,7 @@ class GatesTests(fixture.LifecycleFixture):
             self.assertIn("input_too_large", self.event("Stop").get("reason", ""))
         kept = {"message": str(error), "same": error.same}
         self.assertEqual(life.load(self.p).get("tool_error"), kept)
+        self.assertFalse(life.load(self.p)["reviewer_answered"])
         self.file.write_text("v2")  # The next close fails before the reviewer is asked.
         self.assertIn("older version", self.event("Stop").get("reason", ""))
         self.assertEqual(life.load(self.p).get("tool_error"), kept)
@@ -90,6 +91,9 @@ class GatesTests(fixture.LifecycleFixture):
         with patch.object(life.assurance, "review", side_effect=life.assurance.ReviewRejected("Independent reviewer did not pass")):
             self.event("Stop")
         self.assertNotIn("tool_error", life.load(self.p))
+        with patch.object(life.assurance, "review", side_effect=error):
+            self.event("Stop")
+        self.assertTrue(life.load(self.p)["reviewer_answered"])  # Before this error, in the same turn.
 
     def test_decision_and_independent_review_bound_to_version(self):
         record = self.repo / "decisions.md"

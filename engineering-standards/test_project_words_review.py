@@ -703,6 +703,19 @@ class PlanningTurn(policy.ProjectApprovals):
                 self.assertEqual(self.evidence[-1].get("changed_outside_turn"), None if restored else [policy.fixtures.DECISION])
                 before = self.decision.read_bytes()
 
+    def test_a_planning_turn_stopped_by_a_tool_error_leaves_its_text_as_the_planners(self):
+        self.assertEqual(self.start(), "ready")
+        error = goal.assurance.ToolFailed("input_too_large")
+
+        def refused(root, repo, native, deadline):
+            self.decision.write_text(f"Taslak {len(native['history'])}.", encoding="utf-8")
+            return {"status": "unverified", "version": str(len(native["history"])), "failures": [str(error)], "results": {},
+                    "tool_error": {"message": str(error), "same": error.same}}
+        with patch.object(goal.time, "sleep"):
+            self.assertEqual(self.command("revise", "--feedback-text", "Kısa olsun.", attempt=refused)[0], "blocked")
+        self.assertEqual({text["zaman"] for row in load(self.root, self.repo)["setup"]["kararlar"] for text in row["haller"][1:]},
+                         {"planlama oturumunda"})
+
     def test_an_open_turn_calls_nothing_changed_outside_it(self):
         self.assertEqual(self.start(), "ready")
         self.answers(*[TimedOut("timed out")] * 3)

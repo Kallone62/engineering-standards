@@ -558,7 +558,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
             native = goal.run(root, repo, native, started=started, stop=partial(stop_for_project_wait, root, repo, state, key))
             report_open_servers(root, repo, key, opened)
             if key == SETUP:
-                witness(repo, state, IN_SESSION if native["status"] in ("completed", "stalled", "paused") else UNKNOWN)
+                closed = (native["status"] in ("completed", "stalled", "paused")
+                          or native["status"] == "blocked" and goal.tool_errors(native["history"]) >= goal.STALL_LIMIT)
+                witness(repo, state, IN_SESSION if closed else UNKNOWN)
                 state["setup"]["oturum"] = native["status"] == "interrupted"  # Its processes may still be writing.
                 store(root, repo, state)
             if out_of_limit(root, repo, state, native, started, store):

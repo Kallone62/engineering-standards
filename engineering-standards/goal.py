@@ -310,13 +310,16 @@ def same_failure(history):
 
 
 def tool_errors(history):
-    """In how many last turns in a row the reviewer's tool gave the same error, whatever happened to the files meanwhile."""
-    same, count = (history[-1].get("tool_error") or {}).get("same"), 0
+    """How often in a row the reviewer's tool gave the error of the last turn, whatever happened to the files meanwhile.
+
+    A turn that never asked the reviewer, for a red check, says nothing about the tool and is passed over."""
+    same, count = (history[-1].get("tool_error") or {}).get("same") if history else None, 0
     for row in reversed(history) if same else ():
-        if (row.get("tool_error") or {}).get("same") != same:
+        error = row.get("tool_error")
+        if error and error["same"] != same:
             break
-        count += 1
-        if row.get("stop_rejections"):  # Earlier in that turn the reviewer did answer.
+        count += bool(error)
+        if row.get("reviewer_answered") or row["status"] != "unverified":  # In the same turn, before its error.
             break
     return count
 
