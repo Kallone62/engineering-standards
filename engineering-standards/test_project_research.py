@@ -92,8 +92,8 @@ class Research(Desk):
         self.assertNotIn(CODE, existing_files(self.repo))  # What ownership is compared with.
         version = life.fingerprint(self.repo)
         package = capture(self.repo, "unborn", version)
-        self.assertEqual(package["status"], "complete")
-        self.assertEqual({row["path"] for row in package["untracked"]}, {QUEUE, "karar.md", "urun.py", MAP})
+        self.assertEqual(package["status"], "complete_with_omissions")  # Without a snapshot nobody knows when they were made.
+        self.assertEqual({row["path"] for row in package["changes"]}, {QUEUE, "karar.md", "urun.py", MAP})
         self.write(CODE, "baska\n")
         self.assertEqual(life.fingerprint(self.repo), version)
         self.git("add", "-A")

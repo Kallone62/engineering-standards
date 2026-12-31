@@ -25,7 +25,7 @@ from project_repairs import JOB_KINDS, definition, independent, job_desk, reconc
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_research import NO_RESEARCH, due, gather, researcher, with_antigravity
 from project_workers import draft
-from project_versions import PAGE, present, waiting
+from project_versions import PAGE, begin_work, leave_work, left_work, own_start, present, rest, waiting
 from project_words_review import words_reached
 from project_escalation import (SETUP, escalate, follow_wake, long_red, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -285,6 +285,7 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
         # moved. A started job finishes with the text it was approved with.
         expected = job["spec_sha256"]
     if job and current and current["goal_id"] == job["goal_id"] and current["status"] == "abandoned":
+        leave_work(repo, state, key, current)
         state["jobs"].pop(key)
         job = None
     if current and current["status"] not in goal.TERMINAL and (
@@ -305,12 +306,17 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
             os.replace(parked, active)
             current = goal.load(root, repo)
         elif job["status"] == "pending":
+            left = left_work(state, key)
             current = goal.create(root, repo, spec, goal.time_left(deadline) / 60, harness,
-                                  executable, goal_id=job["goal_id"])
+                                  executable, goal_id=job["goal_id"], snapshot=own_start(repo, *left) if left else None)
+            store(root, repo, state)
         else:
             raise ValueError("Sıradaki işe bağlı Goal Engine durumu bulunamadı")
     if current["goal_id"] != job["goal_id"] or current["spec_sha256"] != expected:
         raise ValueError("Sıradaki iş ve Goal Engine kimliği uyuşmuyor")
+    if left := current.pop("rest_snapshot", None):
+        current["review_snapshot"] = begin_work(repo, current["goal_id"], own_start(repo, current["review_snapshot"], left))
+        goal.store(root, repo, current)
     completed = verify_completion(current, job)
     # Parked jobs may span several updates. Never cross a product approval.
     previous = state["managed_policy"]
@@ -360,6 +366,8 @@ def park_goal(root, repo, job, native=None, *, confirm_idle=False):
         if parked.exists() or parked.is_symlink():
             raise ValueError("Bekleyen hedefin yinelenen durum kaydı")
         native["status"] = "paused"
+        if native.get("review_snapshot"):  # A goal of an older engine has none.
+            native["rest_snapshot"] = rest(repo, native)
         goal.store(root, repo, native)
         os.replace(active, parked)
 

@@ -12,6 +12,7 @@ import goal
 import lifecycle as life
 import project
 import project_runtime
+import project_versions
 from project_inputs import capture, existing_files, portable_decision_name, write_json
 from project_plan import QUEUE, decision_rows, read_json, registry, sha_file
 from project_runtime import SETUP, drive, load, ready_summary, sync_plan
@@ -286,6 +287,13 @@ class ProjectChecks(ProjectFixture):
         self.assertEqual(self.cli_check(lifecycle=True)[0], 0)
 
 
+def without_snapshots():
+    """For a project folder that is no Git repository."""
+    return [patch.object(project_versions, "now", return_value="d" * 40), patch.object(project_versions, "commit", return_value="d" * 40),
+            patch.object(project_versions, "keep", side_effect=lambda repo, commit, name=None: commit),
+            patch.object(project_versions, "entries", return_value={}), patch.object(project_versions, "release")]
+
+
 class ProjectRun(ProjectFixture):
     def setUp(self):
         super().setUp()
@@ -296,6 +304,8 @@ class ProjectRun(ProjectFixture):
         patch.object(goal, "approval", side_effect=lambda root, repo:
                      (life.policy(root, repo) or {"checks_sha256": "a" * 64})["checks_sha256"]).start()
         patch.object(goal, "goal_base", return_value="b" * 40).start()
+        for change in without_snapshots():
+            change.start()
         patch.object(life, "project", return_value=self.repo).start()
         patch.object(life, "git", return_value=QUEUE.encode() + b"\0").start()
         patch.object(life, "prepare_submissions").start()

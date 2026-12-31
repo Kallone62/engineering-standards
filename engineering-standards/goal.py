@@ -167,7 +167,7 @@ def review_request(root, repo, binding_value, *, turn=None):
     return {**binding_value, **state["spec"], "finding_protocol": 1,
             "constraints": goal_roles.constraints_for(state, reviewer=turn is not None),
             "open_findings": open_findings([*state["history"], *turn_history(turn or {})]),
-            "review_base_commit": state.get("review_base_commit")}
+            "review_base_commit": state.get("review_base_commit"), "review_snapshot": state.get("review_snapshot")}
 
 
 def native_argv(harness, executable, model=None, extra=()):
@@ -368,7 +368,9 @@ def pause_requested(root, repo, state):
     return p.exists() and life.load(p).get("goal_id") == state["goal_id"]
 
 
-def create(root, repo, definition, minutes, harness, executable, *, goal_id=None):
+def create(root, repo, definition, minutes, harness, executable, *, goal_id=None, snapshot=None):
+    """snapshot: the beginning of earlier work that nobody approved and this goal takes over."""
+    from project_versions import begin_work, release  # It builds on this module.
     if minutes <= 0:
         raise ValueError("Positive owner-approved time budget required")
     p = state_path(root, repo)
@@ -377,12 +379,17 @@ def create(root, repo, definition, minutes, harness, executable, *, goal_id=None
         if old["status"] not in TERMINAL:
             raise ValueError("An unfinished goal already exists; resume or abandon it")
         life.save(p.with_name("goal-history-" + old["goal_id"] + ".json"), old)
-    state = {"schema": 1, "project": str(repo), "goal_id": goal_id or secrets.token_hex(32),
+        if old["status"] == "completed":
+            release(repo, old)
+        elif goal_id is None:  # The Project Engine says itself whose work goes on.
+            snapshot = old.get("review_snapshot")
+    goal_id = goal_id or secrets.token_hex(32)
+    state = {"schema": 1, "project": str(repo), "goal_id": goal_id,
              "spec": spec(definition), "spec_sha256": json_hash(definition),
              "approved_sha256": approval(root, repo), "harness": harness,
              "executable": str(executable), "remaining_seconds": minutes * 60,
              "status": "paused", "attempt": None, "started_at": None, "history": [],
-             "review_base_commit": goal_base(repo)}
+             "review_base_commit": goal_base(repo), "review_snapshot": begin_work(repo, goal_id, snapshot)}
     store(root, repo, state)
     return state
 

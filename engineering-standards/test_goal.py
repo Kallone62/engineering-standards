@@ -12,6 +12,7 @@ from unittest.mock import patch
 import assurance
 import goal
 import lifecycle as life
+import project_versions
 from test_project_support import own_codex
 
 
@@ -467,6 +468,8 @@ class GoalTests(unittest.TestCase):
                 stack.enter_context(patch.object(life, "ROOT", self.root))
                 stack.enter_context(patch.object(life, "project", return_value=self.repo))
                 stack.enter_context(patch.object(goal, "approval", return_value="b" * 64))
+                stack.enter_context(patch.object(project_versions, "begin_work", return_value="d" * 40))
+                stack.enter_context(patch.object(project_versions, "release"))
                 stack.enter_context(patch.object(life, "git", return_value=("b" * 40).encode()))
                 stack.enter_context(patch.object(life, "fingerprint", return_value=self.version))
                 stack.enter_context(redirect_stderr(StringIO()))

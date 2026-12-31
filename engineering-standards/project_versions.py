@@ -4,11 +4,10 @@ The product before the update is kept as a commit on no branch, together with th
 update's jobs are done the engine only checks that both sides of the comparison exist, shows them on one page and waits
 for one answer to the whole update. It goes back only when the owner says so, and never touches a branch or the index.
 """
-from fnmatch import fnmatchcase
 from html import escape
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import subprocess
 import tempfile
 import time
@@ -16,9 +15,10 @@ from urllib.parse import quote
 
 import goal
 import lifecycle as life
-from lifecycle.review_evidence import NO_BASE_COMMIT, checked_path
+from lifecycle.review_evidence import NO_BASE_COMMIT, checked_path, entries, secret
 import owner_words
 from plan_files import COMPARISON, IMAGES, JOBS, MADE, PLAN, QUESTIONS, comparison, sections
+from project_escalation import SETUP
 from project_inputs import ARCHIVE, FEEDBACK_FOLDER, IMPORTED_DECISIONS, RUNTIME
 from project_modules import belongs
 from project_plan import MAP, QUEUE, path_in, read, registry, sha_file
@@ -33,13 +33,6 @@ KEEP = "refs/project-engine/"
 KEPT = ("gun_devri", "harness", "orchestrator", "workers", "review_mode", "research", "executables", "limitler", "remaining_seconds", "uyum")
 TEXT_LIMIT = 200_000
 FEW = 5  # So many changed files of one folder are named one by one; more are told as the folder and their number.
-PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credentials", "*credentials*.json",
-           "token.json", "*service-account*.json", "*service_account*.json", "client_secret*.json", "*adminsdk*.json", "*.pem", "*.key",
-           "*.p12", "*.pfx", "*.jks", "id_rsa*", "id_ecdsa*", "id_ed25519*", ".npmrc", ".pypirc", ".netrc")
-# Every file of these names is a secret but the ones a program or its documents are written in.
-PRIVATE_NAMES = ("secrets", "credentials")
-WRITTEN = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue", "svelte",
-           "sh", "sql", "tf", "c", "h", "cpp", "proto", "md", "mdx", "rst", "html", "css", "scss"}
 # Tools write these again by themselves; their files would only hide the ones that matter.
 REMADE = {".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".venv", "venv", "node_modules", ".next", ".cache", ".vite"}
 HASHED = 16 * 1024 * 1024  # A larger file is known by its size and its time.
@@ -59,13 +52,6 @@ def git(repo, *args, **options):
 
 def listed(repo, *options):
     return [os.fsdecode(name) for name in run(repo, "ls-files", "-z", *options).split(b"\0") if name]
-
-
-def secret(name):
-    """Names that usually hold a key or a password; what they say never enters a commit of the engine."""
-    last = PurePosixPath(name).name.casefold()
-    parts = last.split(".")
-    return parts[0] in PRIVATE_NAMES and parts[-1] not in WRITTEN or any(fnmatchcase(last, form) for form in PRIVATE)
 
 
 def file_in(repo, name):
@@ -98,8 +84,12 @@ def now(repo):
     """The files as they are at this moment, byte for byte, as a commit on no branch; secrets and ignored files stay out."""
     names = {name for name in listed(repo, "--cached", "--others", "--exclude-standard") if not secret(name)}
     names.add(CHECKS)  # Its approval goes back with it, so it has to go back even where Git ignores it.
-    rows = b"".join(f"{mode} {digest}\t".encode() + os.fsencode(name) + b"\0"
-                    for name, (mode, digest) in sorted(on_disk(repo, names, keep_bytes=True).items()))
+    return commit(repo, on_disk(repo, names, keep_bytes=True))
+
+
+def commit(repo, files):
+    """These files, each with its mode and identity, as a commit on no branch."""
+    rows = b"".join(f"{mode} {digest}\t".encode() + os.fsencode(name) + b"\0" for name, (mode, digest) in sorted(files.items()))
     with tempfile.TemporaryDirectory() as folder:
         index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(repo, "read-tree", "--empty", **index)
@@ -109,20 +99,52 @@ def now(repo):
                    *([] if tip == NO_BASE_COMMIT else ["-p", tip]))
 
 
-def keep(repo, commit):
+def keep(repo, commit, name=None):
     """Git throws away a commit that nothing names."""
-    git(repo, "update-ref", KEEP + commit, commit)
+    git(repo, "update-ref", KEEP + (name or commit), commit)
     return commit
+
+
+def begin_work(repo, goal_id, start=None):
+    """The files as they are when a goal begins; its reviewer sees what changed since. start: an earlier beginning it takes over."""
+    return keep(repo, start or now(repo), f"goal/{goal_id}/start")
+
+
+def rest(repo, native):
+    """The files as an unfinished goal leaves them, while others work or for whoever takes its work over."""
+    return keep(repo, now(repo), f"goal/{native['goal_id']}/rest")
+
+
+def own_start(repo, start, left):
+    """The beginning of work that rested since `left`: what others changed meanwhile was already there, so its reviewer is not
+    shown it again. A file the work itself had touched stays as it was at the start."""
+    old, rested = entries(repo, start), entries(repo, left)
+    own = {name for name in {*old, *rested} if old.get(name) != rested.get(name)}
+    return commit(repo, {**{name: row for name, row in entries(repo, now(repo)).items() if name not in own},
+                         **{name: old[name] for name in own if name in old}})
+
+
+def release(repo, native):
+    """A finished goal's snapshots are not needed any more."""
+    for name in git(repo, "for-each-ref", "--format=%(refname)", f"{KEEP}goal/{native['goal_id']}/").splitlines():
+        git(repo, "update-ref", "-d", name)
+
+
+def leave_work(repo, state, key, native):
+    """Remember what a dropped job has changed: nobody approved it, so the reviewer of whoever goes on has to see it."""
+    if native.get("review_snapshot"):
+        state.setdefault("onaysiz", {})[key] = [native["review_snapshot"], native.get("rest_snapshot") or rest(repo, native)]
+
+
+def left_work(state, key):
+    """What the new goal of a job takes over: its own dropped work, else that of a job the new plan no longer has."""
+    left = state.get("onaysiz", {})
+    gone = (name for name in left if key in state["plan"] and name != SETUP and name not in state["plan"])
+    return left.pop(key if key in left else next(gone, None), None)
 
 
 def tree(repo, commit):
     return git(repo, "rev-parse", commit + "^{tree}")
-
-
-def entries(repo, commit):
-    """Every file of a commit with its mode and identity."""
-    rows = (row.partition(b"\t") for row in run(repo, "ls-tree", "-r", "-z", commit).split(b"\0") if row)
-    return {os.fsdecode(name): (head.split()[0].decode(), head.split()[2].decode()) for head, _, name in rows}
 
 
 def look(path):
