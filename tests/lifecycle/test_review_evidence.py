@@ -97,7 +97,8 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.write("shot.png", b"\x89PNG\0" + b"x" * 50)
         self.write("lock.json", b"a line of a lock file\n" * 20000)
         self.write("data.txt", b"x\n" * (evidence.MAX_COMPARED // 2 + 1))
-        rows, package = self.work(base, snapshot)
+        with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):  # Their size says it already.
+            rows, package = self.work(base, snapshot)
         self.assertEqual(package["status"], "complete_with_omissions")
         self.assertEqual(rows["shot.png"], {"path": "shot.png", "status": "added", "not_inline": "Binary or non-UTF-8 content", "size": 55})
         self.assertEqual((rows["old.bin"]["status"], rows["old.bin"]["size"]), ("modified", 5))
@@ -106,6 +107,15 @@ class ReviewEvidenceTests(LifecycleFixture):
                                              "size": 440000, "lines": 20000})
         self.assertEqual((rows["data.txt"]["not_inline"], rows["data.txt"]["lines"]), ("large file", evidence.MAX_COMPARED // 2 + 1))
         self.assertLess(len(json.dumps(package["changes"])), 800)
+
+    def test_a_file_of_too_many_lines_is_not_compared(self):
+        lines = [b"%d\n" % (number % 150) for number in range(evidence.MAX_LINES + 1)]
+        self.write("long.txt", b"".join(lines))
+        base, snapshot = self.begin()
+        self.write("long.txt", b"".join(lines[1:]) + b"new\n")
+        with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):
+            row = self.work(base, snapshot)[0]["long.txt"]
+        self.assertEqual((row["not_inline"], row["lines"]), ("large file", evidence.MAX_LINES + 1))
 
     def test_there_is_no_limit_on_all_changes_together(self):
         base, snapshot = self.begin()
@@ -130,11 +140,30 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.write("later.txt", b"KEY-FIVE")
         rows, package = self.work(base, snapshot)
         self.assertEqual({name: (row["status"], row.get("not_inline")) for name, row in rows.items()}, {
-            ".env": ("unknown", "secret name"), "known.pem": ("modified", "secret name"), ".gitignore": ("modified", None),
+            ".env": ("added", "secret name"), "known.pem": ("modified", "secret name"), ".gitignore": ("modified", None),
             "later.txt": ("modified", "ignored by Git")})
         self.assertNotIn("KEY-", str(package))
         (self.repo / "known.pem").unlink()
         self.assertEqual(self.work(base, snapshot)[0]["known.pem"]["status"], "deleted")
+
+    def test_an_untracked_secret_is_named_also_when_it_is_deleted(self):
+        self.write(".env", b"A=1")
+        base, snapshot = self.begin()
+        self.assertEqual(self.work(base, snapshot)[0][".env"]["status"], "unknown")  # Its content is not kept to compare with.
+        (self.repo / ".env").unlink()
+        rows, package = self.work(base, snapshot)
+        self.assertEqual(rows, {".env": {"path": ".env", "status": "deleted", "not_inline": "secret name"}})
+        self.assertEqual(package["status"], "complete_with_omissions")
+        # Also when the work rested after it, and others began to use a key of their own.
+        left = project_versions.now(self.repo)
+        self.write("other.pem", b"B")
+        rows, _ = self.work(base, project_versions.own_start(self.repo, [(snapshot, left)]))
+        self.assertEqual({name: row["status"] for name, row in rows.items()}, {".env": "deleted", "other.pem": "unknown"})
+
+    def test_the_form_of_a_secret_file_is_shown(self):
+        base, snapshot = self.begin()
+        self.write(".env.example", b"API_KEY=\n")
+        self.assertIn("+API_KEY=", self.work(base, snapshot)[0][".env.example"]["patch"])
 
     def test_what_others_changed_while_work_rested_is_not_its_change(self):
         for name in ("mine.txt", "both.txt", "theirs.txt", "gone.txt"):
@@ -147,7 +176,7 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.write("theirs.txt", b"theirs\n")
         self.write("other.txt", b"theirs\n")
         (self.repo / "gone.txt").unlink()
-        rows, _ = self.work(base, project_versions.own_start(self.repo, start, left))
+        rows, _ = self.work(base, project_versions.own_start(self.repo, [(start, left)]))
         self.assertEqual(rows.keys(), {"mine.txt", "both.txt"})
         self.assertIn("-start\n+theirs", rows["both.txt"]["patch"])
 

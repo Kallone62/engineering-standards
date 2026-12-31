@@ -272,6 +272,9 @@ def drop(root, repo, state, key, confirm_idle, store):
         goal.recover(native, confirm_idle)
         native["status"] = "abandoned"
         goal.store(root, repo, native)
+    if native and native["goal_id"] == job["goal_id"] and native["status"] != "completed":
+        from project_versions import leave_work  # It builds on this module.
+        leave_work(repo, state, KEY + key, native)  # It should have changed nothing of the product, but nobody has checked that.
     state["jobs"].pop(KEY + key)
     store(root, repo, state)
 

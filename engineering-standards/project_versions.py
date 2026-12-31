@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import goal
 import lifecycle as life
-from lifecycle.review_evidence import NO_BASE_COMMIT, checked_path, entries, secret
+from lifecycle.review_evidence import NO_BASE_COMMIT, checked_path, entries, secret, snapshot_files
 import owner_words
 from plan_files import COMPARISON, IMAGES, JOBS, MADE, PLAN, QUESTIONS, comparison, sections
 from project_escalation import SETUP
@@ -39,7 +39,8 @@ HASHED = 16 * 1024 * 1024  # A larger file is known by its size and its time.
 
 
 def run(repo, *args, data=None, **env):
-    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", *args],
+    done = subprocess.run(["git", "-C", str(repo), "-c", "core.longpaths=true", "-c", "core.fsmonitor=false",
+                           "-c", "core.hooksPath=/dev/null", *args],  # The user's own hooks are not for the engine's records.
                           env={**os.environ, **IDENTITY, **env}, input=data or b"", capture_output=True)
     if done.returncode:
         raise ValueError(f"git {args[0]}: {(done.stderr or done.stdout).decode('utf-8', 'replace').strip()[:500]}")
@@ -82,21 +83,24 @@ def on_disk(repo, names, keep_bytes=False):
 
 def now(repo):
     """The files as they are at this moment, byte for byte, as a commit on no branch; secrets and ignored files stay out."""
-    names = {name for name in listed(repo, "--cached", "--others", "--exclude-standard") if not secret(name)}
+    names = {name for name in listed(repo, "--cached", "--others", "--exclude-standard")}
+    secrets = {name for name in names if secret(name)}
+    names -= secrets
     names.add(CHECKS)  # Its approval goes back with it, so it has to go back even where Git ignores it.
-    return commit(repo, on_disk(repo, names, keep_bytes=True))
+    return commit(repo, on_disk(repo, names, keep_bytes=True), {name for name in secrets if file_in(repo, name).is_file()})
 
 
-def commit(repo, files):
-    """These files, each with its mode and identity, as a commit on no branch."""
+def commit(repo, files, secrets=()):
+    """These files, each with its mode and identity, as a commit on no branch. Its message names the secret ones left out."""
+    said = "Project Engine: files around an update" + (f"\n\n{json.dumps(sorted(secrets))}" if secrets else "")
     rows = b"".join(f"{mode} {digest}\t".encode() + os.fsencode(name) + b"\0" for name, (mode, digest) in sorted(files.items()))
     with tempfile.TemporaryDirectory() as folder:
         index = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
         git(repo, "read-tree", "--empty", **index)
         git(repo, "update-index", "-z", "--index-info", data=rows, **index)
         tip = goal.goal_base(repo)
-        return git(repo, "commit-tree", git(repo, "write-tree", **index), "-m", "Project Engine: files around an update",
-                   *([] if tip == NO_BASE_COMMIT else ["-p", tip]))
+        return git(repo, "commit-tree", git(repo, "write-tree", **index),
+                   *([] if tip == NO_BASE_COMMIT else ["-p", tip]), data=said.encode())
 
 
 def keep(repo, commit, name=None):
@@ -115,32 +119,66 @@ def rest(repo, native):
     return keep(repo, now(repo), f"goal/{native['goal_id']}/rest")
 
 
-def own_start(repo, start, left):
-    """The beginning of work that rested since `left`: what others changed meanwhile was already there, so its reviewer is not
-    shown it again. A file the work itself had touched stays as it was at the start."""
-    old, rested = entries(repo, start), entries(repo, left)
-    own = {name for name in {*old, *rested} if old.get(name) != rested.get(name)}
-    return commit(repo, {**{name: row for name, row in entries(repo, now(repo)).items() if name not in own},
-                         **{name: old[name] for name in own if name in old}})
+def own_start(repo, pieces):
+    """The beginning of work that rested, or of dropped work that somebody takes over: what others changed meanwhile was already
+    there, so its reviewer is not shown it. A file the work itself had touched stays as it was at the start.
+
+    pieces: the snapshots at the start and at the end of each, the oldest first."""
+    files, secrets = snapshot_files(repo, now(repo))
+    for start, left, *_ in reversed(pieces):
+        (old, hidden), (rested, kept) = snapshot_files(repo, start), snapshot_files(repo, left)
+        for name in {*old, *rested}:
+            if old.get(name) != rested.get(name):
+                files.pop(name, None)
+                files.update({name: old[name]} if name in old else {})
+        secrets |= hidden - kept
+    return commit(repo, files, secrets)
 
 
-def release(repo, native):
-    """A finished goal's snapshots are not needed any more."""
-    for name in git(repo, "for-each-ref", "--format=%(refname)", f"{KEEP}goal/{native['goal_id']}/").splitlines():
+def release(repo, goal_id):
+    """The snapshots of a goal that nobody needs any more."""
+    for name in git(repo, "for-each-ref", "--format=%(refname)", f"{KEEP}goal/{goal_id}/").splitlines():
         git(repo, "update-ref", "-d", name)
 
 
+def sweep(root, repo, state):
+    """Release the snapshots of every goal that is finished, or dropped with its changes seen by a reviewer."""
+    try:
+        needed = {job["goal_id"] for job in state["jobs"].values()}
+        for record in (state, (state.get("guncelleme") or {}).get("durum") or {}):  # The second comes back with a rollback.
+            needed |= {row[2] for row in record.get("onaysiz", {}).values()}
+        if goal.state_path(root, repo).exists() and (active := goal.load(root, repo))["status"] != "completed":
+            needed.add(active["goal_id"])
+        kept = {name.split("/")[3] for name in git(repo, "for-each-ref", "--format=%(refname)", KEEP + "goal/").splitlines()}
+        for goal_id in kept - needed:
+            release(repo, goal_id)
+    except (OSError, ValueError):
+        pass  # They only take room; the next run looks again.
+
+
+def is_day(key):
+    """A session that lives the user's day (project_day): it is no job of the plan and changes nothing of the product."""
+    return key.startswith("@") and key != SETUP
+
+
 def leave_work(repo, state, key, native):
-    """Remember what a dropped job has changed: nobody approved it, so the reviewer of whoever goes on has to see it."""
-    if native.get("review_snapshot"):
-        state.setdefault("onaysiz", {})[key] = [native["review_snapshot"], native.get("rest_snapshot") or rest(repo, native)]
+    """Remember what a dropped goal has changed: nobody approved it, so it stays on record until a reviewer has seen it."""
+    if native.get("review_snapshot"):  # A goal of an older engine has none.
+        state.setdefault("onaysiz", {})[native["goal_id"] if is_day(key) else key] = [
+            native["review_snapshot"], native.get("rest_snapshot") or rest(repo, native), native["goal_id"]]
 
 
 def left_work(state, key):
-    """What the new goal of a job takes over: its own dropped work, else that of a job the new plan no longer has."""
-    left = state.get("onaysiz", {})
-    gone = (name for name in left if key in state["plan"] and name != SETUP and name not in state["plan"])
-    return left.pop(key if key in left else next(gone, None), None)
+    """The dropped work a new goal takes over: its own, and for a job of the plan also what no job still to come will take."""
+    plan, done = state["plan"], state["done"]
+    return [] if is_day(key) else [name for name in state.get("onaysiz", {}) if name == key or key in plan and name != SETUP
+                                   and (name not in plan or name in done)]
+
+
+def seen(state, job):
+    """A reviewer has accepted this goal, and with it the dropped work it had taken over."""
+    for name in job.get("devraldi", []):
+        state["onaysiz"].pop(name, None)
 
 
 def tree(repo, commit):

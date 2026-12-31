@@ -6,6 +6,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import stat
 
@@ -13,7 +14,7 @@ from . import storage
 
 # One generated file must not hide the rest: its place and its number of lines are told instead, and why.
 MAX_PATCH = 128 * 1024
-MAX_COMPARED, MAX_LINES = 1024 * 1024, 20_000  # Of one side; comparing more can take minutes.
+MAX_COMPARED, MAX_LINES = 1024 * 1024, 5_000  # Of one side, looked at before comparing: 19,000 lines that repeat took over a minute.
 DIFF = ("diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-color", "--no-relative",
         "--no-ext-diff", "--no-textconv", "--ignore-submodules=none")
 ABSENT, SUBMODULE = "000000", "160000"
@@ -27,6 +28,8 @@ PRIVATE = (".env*", "*.env", ".dev.vars", "ayarlar.yerel.json", ".git-credential
 PRIVATE_NAMES = ("secrets", "credentials")
 WRITTEN = {"py", "pyi", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "cs", "rb", "php", "swift", "dart", "vue", "svelte",
            "sh", "sql", "tf", "c", "h", "cpp", "proto", "md", "mdx", "rst", "html", "css", "scss"}
+# A form to fill in, or the types of the values. Only of a data file: "www.example.com.key" is a real key.
+FORM = re.compile(r"[._-](example|sample|template|dist)(\.(json|ya?ml|toml|ini|env|xml|properties))?$|\.d\.ts$")
 
 
 class ContentOmitted(ValueError):
@@ -46,7 +49,7 @@ def read_arguments(args, object_id):
     if args in (("ls-files", "--eol", "-z"), ("ls-files", "-t", "-z"),
                 VERIFY_HEAD, ("symbolic-ref", "--quiet", "HEAD")):
         return True
-    if len(args) == 3 and args[:2] == ("cat-file", "-s"):
+    if len(args) == 3 and args[:2] in (("cat-file", "-s"), ("cat-file", "commit")):
         return object_id(args[2])
     if len(args) == 4 and args[:3] == ("ls-tree", "-r", "-z"):
         return object_id(args[3])
@@ -81,6 +84,8 @@ def secret(name):
     """Names that usually hold a key or a password; what they say never enters a commit of the engine or a review."""
     last = PurePosixPath(name).name.casefold()
     parts = last.split(".")
+    if FORM.search(last):
+        return False
     return parts[0] in PRIVATE_NAMES and parts[-1] not in WRITTEN or any(fnmatchcase(last, form) for form in PRIVATE)
 
 
@@ -220,8 +225,11 @@ def text_lines(data):
 
 
 def patch(old, new):
-    if max(old.count(b"\n"), new.count(b"\n")) > MAX_LINES:
-        raise ContentOmitted("large file")
+    if old and new:
+        if max(old.count(b"\n"), new.count(b"\n")) > MAX_LINES:
+            raise ContentOmitted("large file")
+    elif len(old or new) > MAX_PATCH and b"\0" not in (old or new):  # All of its lines are the change.
+        raise ContentOmitted("changes too long to carry")
     changes = difflib.unified_diff(text_lines(old), text_lines(new), fromfile="before", tofile="after", n=3)
     text = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in changes)
     if len(json.dumps(text)) > MAX_PATCH:
@@ -263,6 +271,15 @@ def entries(repo, commit):
     """Every file of a commit with its mode and identity."""
     rows = (row.partition(b"\t") for row in inventory_fields(storage.git(repo, "ls-tree", "-r", "-z", commit)))
     return {os.fsdecode(name): (head.split()[0].decode(), head.split()[2].decode()) for head, _, name in rows}
+
+
+def snapshot_files(repo, commit):
+    """The files of a snapshot, and the names of the secret ones that it leaves out."""
+    try:
+        said = storage.git(repo, "cat-file", "commit", commit).partition(b"\n\n")[2].partition(b"\n\n")[2]
+        return entries(repo, commit), set(json.loads(said or b"[]"))
+    except ValueError as exc:
+        raise ValueError(f"İşin başındaki dosyaların görüntüsü depoda bulunamadı ({commit[:12]})") from exc
 
 
 def index_entries(index):
@@ -343,11 +360,11 @@ def holds(repo, name, path, entry, oid, checkouts=None):
                                             normalize_crlf=True).hex() == oid
 
 
-def disk_changes(repo, before, base=None):
+def disk_changes(repo, before, base=None, secrets=()):
     """The files on disk that are not as `before` has them, with why the content of one is not to be carried.
 
     base: the files of the base commit when `before` is a snapshot. A snapshot holds no secret and no repository inside this
-    one, so these are compared with the commit."""
+    one, so these are compared with the commit. secrets: the names of the secret files that were there."""
     if any(entry.startswith(b"S ") for entry in inventory_fields(storage.git(repo, "ls-files", "-t", "-z"))):
         raise ValueError("Skip-worktree or sparse paths require separate verification")
     index = index_entries(storage.git(repo, "ls-files", "--stage", "-z"))
@@ -355,14 +372,14 @@ def disk_changes(repo, before, base=None):
     tracked = {os.fsdecode(name): mode for name, (mode, _) in index.items()}
     track_mode, checkouts = tracks_executable(repo), functools.cache(lambda: crlf_checkouts(repo))
     outside = {name: row for name, row in (base or {}).items() if secret(name) or row[0] == SUBMODULE}
-    for name in sorted({*listed, *before, *outside}):
+    for name in sorted({*listed, *before, *outside, *secrets}):
         path = checked_path(repo, name)
         known = before if name in before else outside
         old_mode, old_id = known.get(name, (ABSENT, None))
         entry = worktree_entry(path, tracked.get(name, ABSENT if old_mode == SUBMODULE else old_mode), track_mode)
         withheld = ""
         if entry.mode == ABSENT:
-            if old_mode == ABSENT:
+            if old_mode == ABSENT and name not in secrets:
                 if name not in tracked:
                     raise ValueError("Non-ignored untracked entry is missing or unsupported")
                 continue  # Staged only; told with what Git holds.
@@ -383,10 +400,13 @@ def disk_changes(repo, before, base=None):
             withheld = "not in the base commit; may be older than this work"
         elif old_mode not in MODES:
             withheld = "symlink"
-        if old_mode == ABSENT:
-            status = "unknown" if withheld else "added"
+        if entry.mode == ABSENT:
+            status = "deleted"
+        elif old_mode == ABSENT:  # Of a secret only the name was kept.
+            new_secret = withheld == "secret name" and base is not None and name not in secrets
+            status = "unknown" if withheld and not new_secret else "added"
         else:
-            status = "deleted" if entry.mode == ABSENT else "modified"
+            status = "modified"
         row = {"path": name, "status": status}
         if status == "modified" and track_mode and old_mode != entry.mode:
             row["mode"] = f"{old_mode} -> {entry.mode}"
@@ -465,7 +485,11 @@ def capture(repo, base, expected_version, snapshot=None):
                 tree_base = base
             ranges = (("commit", (tree_base, head)), ("index", ("--cached", head)))
         committed = entries(repo, base) if base != NO_BASE_COMMIT else {}
-        found = disk_changes(repo, entries(repo, snapshot), committed) if snapshot else disk_changes(repo, committed)
+        if snapshot:
+            files, secrets = snapshot_files(repo, snapshot)
+            found = disk_changes(repo, files, committed, secrets)
+        else:
+            found = disk_changes(repo, committed)
         changes = [with_content(repo, *change) for change in found]
         hidden = list(not_on_disk(repo, ranges))
         if storage.fingerprint(repo) != expected_version or goal_base(repo) != head:
