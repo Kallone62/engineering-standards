@@ -42,8 +42,8 @@ LAST_LINES = 20  # An error stands this near the end, also when it is JSON over 
 CLOSING_LINES = 3  # Without an error line these are compared: enough for JSON over several lines, few enough to leave out the log before it.
 KEPT_OUTPUTS = 20
 # Each looks only at the beginning of a line or at one short word: the output may hold a megabyte without a space.
-ERROR_LINE = re.compile(r"(?:\S*\d\S*\s+){0,2}(?:(?:error|fatal)\b|[\w.]*(?:error|exception):)", re.I)  # A date and a time may stand before it.
-WORDLESS = re.compile(r"tokens used|[\W\d_]*$", re.I)  # Codex ends with its token count; a bracket or a number alone says nothing either.
+ERROR_LINE = re.compile(r"(?:[^\s\d]*\d\S*\s+){0,2}(?:(?:error|fatal)\b|[\w.]*(?:(?<=error)|(?<=exception)):)", re.I)  # A date and a time may stand before it.
+WORDLESS = re.compile(r"(?:tokens used)|(?:[\W\d_]*$)", re.I)  # Codex ends with its token count; a bracket or a number alone says nothing either.
 IDENTITY = re.compile(r"(?:req|msg|resp|sess)_[a-z]+")
 UNITS = {"", "m", "sec", "second", "min", "minute", "h", "hour", "day", "am", "pm"}  # Without their last s.
 
@@ -60,19 +60,21 @@ class TimedOut(ToolFailed):
     """The session was cut off by its time limit; the same request would be cut off again."""
 
 
+def lasting(word, before):
+    """What stays of a word when the same error comes again; a number stays only when the word before it makes it a code."""
+    if "/" in word or "\\" in word.strip("\\"):
+        return "<yol>"
+    word = word.strip("\\.,")
+    if any(letter.isdigit() for letter in word):
+        return word if word.isdecimal() and before.endswith(("exit", "code", "status", "http", "error")) else "#"
+    return "#" if len(word) < 100 and IDENTITY.fullmatch(word) else word
+
+
 def same_error(text):
-    """The words of an error; a number stays only when the word before it makes it a code."""
+    """One mark for all tellings of the same error."""
     kept = []
     for word in re.split(r"[\s\"'(){}\[\]:;=]+", text.replace("\\n", " ").casefold()):
-        path = "/" in word or "\\" in word.strip("\\")
-        word = word.strip("\\.,")
-        if path:
-            word = "<yol>"
-        elif any(letter.isdigit() for letter in word):
-            code = word.isdecimal() and kept and kept[-1].endswith(("exit", "code", "status", "http", "error"))
-            word = word if code else "#"
-        elif len(word) < 100 and IDENTITY.fullmatch(word):
-            word = "#"
+        word = lasting(word, kept[-1] if kept else "")
         # "1 hour 2 minutes" and "58 minutes" are both only a time.
         if word and not (kept and kept[-1] == "#" and (word == "#" or word.removesuffix("s") in UNITS)):
             kept.append(word)
@@ -313,6 +315,18 @@ def agy_home(home, system, folder, writes, commands):
     (home / ".gemini" / "antigravity-cli" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
 
 
+def agy_result(stdout):
+    """The last result Antigravity wrote; empty without a usable one."""
+    events = []
+    for line in stdout.decode("utf-8", errors="replace").splitlines():
+        try:
+            events.append(json.loads(line) if line.startswith("{") else {})
+        except ValueError:
+            continue  # A broken line is no answer; the caller shows it.
+    result = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
+    return result if isinstance(result, dict) else {}
+
+
 def agy_call(executable, prompt, schema, *, timeout=None, model=AGY_MODEL, system=CLAUDE_SYSTEM, folder=None, writes="", commands=()):
     """Same contract as codex_call. Without a folder the session has no tools at all.
 
@@ -334,17 +348,11 @@ def agy_call(executable, prompt, schema, *, timeout=None, model=AGY_MODEL, syste
             raise TimedOut("Independent Antigravity session timed out; no verified evidence") from None
         except OSError as exc:
             raise tool_failed("Independent Antigravity session did not start", str(exc)) from exc
-    events = []
-    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
-        try:
-            events.append(json.loads(line) if line.startswith("{") else {})
-        except ValueError:
-            continue  # A broken line is no answer; the failure below shows it.
-    result = next((event.get("result") for event in reversed(events) if event.get("event") == "result"), None)
+    result = agy_result(proc.stdout)
     # A refused session may also end with SUCCESS, but then without the asked object.
-    data = result.get("structured_output") if isinstance(result, dict) and result.get("status") == "SUCCESS" else None
+    data = result.get("structured_output") if result.get("status") == "SUCCESS" else None
     if proc.returncode or not isinstance(data, dict) or not data.keys() >= set(schema.get("required", ())):
-        error = result.get("error") if isinstance(result, dict) else None
+        error = result.get("error")
         raise tool_failed(f"Independent Antigravity session failed or returned no evidence (exit {proc.returncode})", proc.stdout, proc.stderr,
                           said=json.dumps(error, ensure_ascii=False) if error else "")
     return data
