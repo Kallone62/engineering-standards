@@ -1449,6 +1449,51 @@ class OwnChange(policy.ProjectApprovals):
         spec = {"objective": "elle", "constraints": [], "acceptance_criteria": {"a": "b"}}
         self.assertIn("a.txt", lost(goal.create(self.root, self.repo, spec, 1, "codex", "x")))
 
+    def forget(self):
+        """Git loses every snapshot."""
+        for name in self.git("for-each-ref", "--format=%(refname)", KEEP).split():
+            self.git("update-ref", "-d", name)
+        self.git("reflog", "expire", "--expire=now", "--all")
+        self.git("gc", "--prune=now", "-q")
+
+    def test_what_dropped_work_committed_is_shown_also_when_its_snapshot_is_lost(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ilk")
+        begun = self.git("rev-parse", "HEAD")
+        dropped = self.native("A")
+        self.write("a.txt", "onaysız\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "A'nın işi")
+        self.close(dropped, "A", "abandoned")
+        project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+        for when in ("önce", "sonra", "dal yeniden yazıldı"):  # Lost before it is taken over, and after.
+            with self.subTest(lost=when):
+                if when == "dal yeniden yazıldı":  # The branch no longer holds the commit that work began at.
+                    self.git("checkout", "-q", "--orphan", "yeni")
+                    self.git("commit", "-qm", "baştan")
+                if when != "sonra":
+                    self.forget()
+                self.state["plan"] = {"B": ""}
+                taker = self.native("B")
+                self.assertEqual(taker["review_base_commit"], "unborn" if when == "dal yeniden yazıldı" else begun)
+                if when == "sonra":
+                    self.forget()
+                package = review_evidence.capture(self.repo, taker["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                                  taker["review_snapshot"])
+                self.assertEqual((package["status"], "snapshot_lost" in package), ("complete_with_omissions", True), package)
+                self.assertIn("a.txt", {row["path"] for row in package["changes"]})
+                self.close(taker, "B", "abandoned")
+                project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+
+    def test_a_lost_snapshot_is_never_called_complete(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ilk")
+        native = self.native("A")
+        self.forget()
+        package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                          native["review_snapshot"])
+        self.assertEqual((package["changes"], package["status"]), ([], "complete_with_omissions"))
+
     def test_another_worktree_does_not_delete_the_snapshot_of_a_running_goal(self):
         self.git("add", "-A")
         self.git("commit", "-qm", "ilk")

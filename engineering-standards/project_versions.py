@@ -124,6 +124,18 @@ def begin_work(repo, goal_id, start=None):
     return keep(repo, start or now(repo), f"{goals_of(repo)}{goal_id}/start")
 
 
+def common_base(repo, commits):
+    """The newest commit older than each of these and in the branch: what the dropped work of others has committed is no part of
+    it. Without one the work is compared with nothing, so that every file is named."""
+    commits = [goal.goal_base(repo), *commits]
+    if NO_BASE_COMMIT in commits:
+        return NO_BASE_COMMIT
+    try:
+        return git(repo, "merge-base", "--octopus", *commits)
+    except ValueError:
+        return NO_BASE_COMMIT
+
+
 def rest(repo, native):
     """The files as an unfinished goal leaves them, while others work or for whoever takes its work over."""
     return keep(repo, now(repo), f"{goals_of(repo)}{native['goal_id']}/rest")
@@ -178,7 +190,8 @@ def leave_work(repo, state, key, native):
     """Remember what a dropped goal has changed: nobody approved it, so it stays on record until a reviewer has seen it."""
     if native.get("review_snapshot"):  # A goal of an older engine has none.
         state.setdefault("onaysiz", {})[native["goal_id"] if is_day(key) else key] = [
-            native["review_snapshot"], native.get("rest_snapshot") or rest(repo, native), native["goal_id"]]
+            native["review_snapshot"], native.get("rest_snapshot") or rest(repo, native), native["goal_id"],
+            native["review_base_commit"]]
 
 
 def left_work(state, key):

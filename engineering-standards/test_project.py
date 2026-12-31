@@ -344,7 +344,7 @@ class ProjectRun(ProjectFixture):
                 state = {**self.install_plan(), "review_mode": chosen}
                 self.assertEqual(self.run_queue(state)["status"], "ready")
                 state = load(self.root, self.repo)
-                state["onaysiz"] = {"f" * 64: ["a", "b", "f" * 64]}
+                state["onaysiz"] = {"f" * 64: ["a", "b", "f" * 64, "unborn"]}
                 self.assertEqual(self.run_queue(state)["status"], "ready")
                 self.assertEqual([call[0] for call in self.calls].count(FINAL), audits)
                 state = load(self.root, self.repo)

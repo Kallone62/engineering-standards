@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 from unittest.mock import patch
@@ -128,6 +129,29 @@ class ReviewEvidenceTests(LifecycleFixture):
         with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):
             row = self.work(base, snapshot)[0]["repeated.txt"]
         self.assertEqual((row["not_inline"], row["lines"]), ("large change", 19000))
+
+    def test_only_a_change_that_cannot_fit_is_refused_before_comparing(self):
+        choice = random.Random(7)
+        words = ["a\n", "b\n", "ğ\n", '"tırnak"\t\n', "\\\n", "uzun satır " * 3 + "\n", "\n", "😀\n"]
+        refused = 0
+        for _ in range(400):
+            before, after = ([choice.choice(words) for _ in range(choice.randrange(1, 40))] for _ in range(2))
+            if choice.random() < 0.3:
+                after[-1] = after[-1].rstrip("\n") or "x"
+            old, new = "".join(before).encode(), "".join(after).encode()
+            size = len(json.dumps(evidence.patch(old, new)))
+            with patch.object(evidence, "MAX_PATCH", size):  # It just fits.
+                self.assertFalse(evidence.certainly_too_long(evidence.text_lines(old), evidence.text_lines(new)))
+                self.assertTrue(evidence.patch(old, new) or old == new)
+            with patch.object(evidence, "MAX_PATCH", size // 3):
+                refused += evidence.certainly_too_long(evidence.text_lines(old), evidence.text_lines(new))
+        self.assertGreater(refused, 100)
+
+    def test_changes_all_over_a_long_file_are_refused_without_comparing(self):
+        old, new = ("".join(f'{{\n"id": {number},\n"price": {number * 7 + step}\n}},\n' for number in range(10000)).encode() for step in (0, 1))
+        with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):
+            with self.assertRaisesRegex(evidence.ContentOmitted, "too long to carry"):
+                evidence.patch(old, new)
 
     def test_the_lines_of_a_patch_are_those_of_the_whole_file(self):
         """Applying what is shown gives the new file, whatever both sides share."""

@@ -368,9 +368,9 @@ def pause_requested(root, repo, state):
     return p.exists() and life.load(p).get("goal_id") == state["goal_id"]
 
 
-def create(root, repo, definition, minutes, harness, executable, *, goal_id=None, snapshot=None):
-    """snapshot: the beginning of earlier work that nobody approved and this goal takes over."""
-    from project_versions import begin_work, release  # It builds on this module.
+def create(root, repo, definition, minutes, harness, executable, *, goal_id=None, snapshot=None, base=None):
+    """snapshot: the beginning of earlier work that nobody approved and this goal takes over; base: a commit older than that work."""
+    from project_versions import begin_work, common_base, release  # It builds on this module.
     if minutes <= 0:
         raise ValueError("Positive owner-approved time budget required")
     p, old = state_path(root, repo), None
@@ -381,15 +381,15 @@ def create(root, repo, definition, minutes, harness, executable, *, goal_id=None
         life.save(p.with_name("goal-history-" + old["goal_id"] + ".json"), old)
         if goal_id is not None:
             old = None  # The Project Engine says itself whose work goes on, and what is not needed any more.
-        elif old["status"] == "abandoned":
-            snapshot = old.get("review_snapshot")
+        elif old["status"] == "abandoned" and old.get("review_snapshot"):
+            snapshot, base = old["review_snapshot"], common_base(repo, [old["review_base_commit"]])
     goal_id = goal_id or secrets.token_hex(32)
     state = {"schema": 1, "project": str(repo), "goal_id": goal_id,
              "spec": spec(definition), "spec_sha256": json_hash(definition),
              "approved_sha256": approval(root, repo), "harness": harness,
              "executable": str(executable), "remaining_seconds": minutes * 60,
              "status": "paused", "attempt": None, "started_at": None, "history": [],
-             "review_base_commit": goal_base(repo), "review_snapshot": begin_work(repo, goal_id, snapshot)}
+             "review_base_commit": base or goal_base(repo), "review_snapshot": begin_work(repo, goal_id, snapshot)}
     store(root, repo, state)
     if old:
         release(repo, old["goal_id"])

@@ -25,7 +25,7 @@ from project_repairs import JOB_KINDS, definition, independent, job_desk, reconc
 from project_review import mark, mode, needed, unreviewed_jobs, verify_completion
 from project_research import NO_RESEARCH, due, gather, researcher, with_antigravity
 from project_workers import draft
-from project_versions import PAGE, begin_work, leave_work, left_work, own_start, present, rest, seen, sweep, waiting
+from project_versions import PAGE, begin_work, common_base, leave_work, left_work, own_start, present, rest, seen, sweep, waiting
 from project_words_review import words_reached
 from project_escalation import (SETUP, escalate, follow_wake, long_red, native_paths, out_of_limit, parked_path,
                                 pick_agent, retire_parked_jobs, wait_for_limit)  # noqa: F401
@@ -311,7 +311,8 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
             job["devraldi"] = left_work(state, key)
             left = [state["onaysiz"][name] for name in job["devraldi"]]
             current = goal.create(root, repo, spec, goal.time_left(deadline) / 60, harness,
-                                  executable, goal_id=job["goal_id"], snapshot=own_start(repo, left) if left else None)
+                                  executable, goal_id=job["goal_id"], snapshot=own_start(repo, left) if left else None,
+                                  base=common_base(repo, [row[3] for row in left]) if left else None)
             store(root, repo, state)
         else:
             raise ValueError("Sıradaki işe bağlı Goal Engine durumu bulunamadı")

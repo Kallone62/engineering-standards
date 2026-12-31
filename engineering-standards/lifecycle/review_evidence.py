@@ -236,6 +236,12 @@ def slow_to_compare(before, after):
     return sum(count * there[line] for line, count in here.items() if there[line] <= len(after) // 100 + 1) > MAX_REPEATS
 
 
+def certainly_too_long(before, after):
+    """The lines that one side has more often are in the patch however the two are compared; are they alone too much?"""
+    here, there = Counter(before), Counter(after)
+    return sum(count * (len(json.dumps(line)) - 1) for line, count in [*(here - there).items(), *(there - here).items()]) > MAX_PATCH
+
+
 def patch(old, new):
     if not (old and new) and len(old or new) > MAX_PATCH and b"\0" not in (old or new):  # All of its lines are the change.
         raise ContentOmitted("changes too long to carry")
@@ -247,6 +253,8 @@ def patch(old, new):
                 len(pairs) - first)
     first, last = max(first - 3, 0), max(last - 3, 0)
     before, after = before[first:len(before) - last], after[first:len(after) - last]
+    if certainly_too_long(before, after):
+        raise ContentOmitted("changes too long to carry")
     if slow_to_compare(before, after):
         raise ContentOmitted("large change")
     text = ""
@@ -512,7 +520,7 @@ def capture(repo, base, expected_version, snapshot=None):
             try:
                 files, secrets = snapshot_files(repo, snapshot)
                 found = disk_changes(repo, files, committed, secrets)
-            except ValueError as exc:  # More is shown then, never less.
+            except ValueError as exc:  # More is named then, never less.
                 package["snapshot_lost"] = f"{exc}; files are compared with the base commit instead"
         changes = [with_content(repo, *change) for change in found]
         hidden = list(not_on_disk(repo, ranges))
@@ -520,7 +528,7 @@ def capture(repo, base, expected_version, snapshot=None):
             raise ValueError("Review evidence became stale during capture")
     except (OSError, ValueError, RuntimeError) as exc:
         return {**package, "reason": str(exc)}
-    status = "complete_with_omissions" if any("not_inline" in row for row in changes) else "complete"
+    status = "complete_with_omissions" if "snapshot_lost" in package or any("not_inline" in row for row in changes) else "complete"
     return {**package, "status": status, "changes": changes, "not_on_disk": hidden}
 
 
