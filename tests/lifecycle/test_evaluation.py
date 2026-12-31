@@ -42,6 +42,10 @@ class EvaluationTests(fixture.LifecycleFixture):
             self.assertIn("fixture: exit 1", blocker["message"])
             self.assertIn("AssertionError", blocker["message"])
             self.assertNotIn("PRIVATE_SENTINEL", blocker["message"])
+            kept = state["check_diagnostics"][-1]["output_file"]  # The reviewer is given these rows as they are.
+            self.assertIn("PRIVATE_SENTINEL", (self.repo / kept).read_text(encoding="utf-8"))
+            for told in (result["reason"], blocker["message"], state["failures"][0]):
+                self.assertIn(kept, told)
             turns.append(state["nonce"])
         report=life.diagnostic_report(self.root,self.repo,turns[0])
         self.assertEqual(report.get("unavailable"),0)
@@ -150,7 +154,8 @@ class EvaluationTests(fixture.LifecycleFixture):
             self.assertNotIn(str(self.repo), text)
 
     def test_check_launch_and_timeout_categories(self):
-        for failure in ("fixture: exit 1", "fixture: exit -1", "fixture: TimeoutExpired", "fixture: OSError"):
+        for failure in ("fixture: exit 1", "fixture: exit -1", "fixture: TimeoutExpired", "fixture: OSError",
+                        "fixture: exit 1 [tam çıktı: .engineering-submissions/kontrol-0123456789abcdef.txt]"):
             with self.subTest(failure=failure):
                 self.assertEqual(life.evaluation_failure_categories([failure]), ["checks"])
 

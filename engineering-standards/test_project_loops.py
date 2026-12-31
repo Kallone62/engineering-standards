@@ -4,6 +4,7 @@ from io import StringIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -490,6 +491,46 @@ class Loops(test_project.ProjectRun):
         self.finds_one(lambda names, turn: self.fix("BOZUK\n"))
         self.loop()
         self.assertIn("Önceki deneme tutmadı: ürün testi: exit 1", "\n".join(self.native["spec"]["constraints"]))
+
+    def test_the_worker_can_read_all_that_the_check_said_about_the_attempt_that_did_not_hold(self):
+        says = "import os; print(os.getcwd(), 'x' * 99999, pathlib.Path('src/İş 0.py').read_text(encoding='utf-8'), 'y' * 99999); "
+        for code in (CHECK, NEEDS_DATA):  # Tried in the copy, and tried in the product.
+            with self.subTest(code=code):
+                patch.stopall()
+                self.setUp()
+                self.write("veri/kasa.db", "müşteri kaydı")
+                self.write(IGNORE, "/veri\n")
+                self.product(code.replace("sys.exit(", says + "sys.exit(", 1))
+                self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki")]}]}
+                heard = []
+
+                def work(names, turn):
+                    told = re.findall(r"Önceki deneme tutmadı: .*?tam çıktı: ([^\]]+)\]", "\n".join(self.native["spec"]["constraints"]))
+                    texts = {(self.place / name).read_text(encoding="utf-8") for name in told}
+                    self.assertFalse([text for text in texts if self.repo.name in text])  # The copy is not told where the product is.
+                    heard.append((len(names), {re.search(r"BOZUK \d+", text)[0] for text in texts}))
+                    self.fix(f"BOZUK {len(heard)}\n")
+                self.work = work
+                self.assertEqual(self.loop(), 1)
+                together = max(number for number, (count, _) in enumerate(heard, 1) if count == 2)
+                first = [texts for count, texts in heard if count == 1]
+                self.assertEqual(first[0], {f"BOZUK {together}"})
+                self.assertEqual(first[len(first) // 2], {f"BOZUK {together}"})  # What the first one alone broke has not replaced it.
+                self.assertNotIn("tam çıktı", self.output.getvalue().rpartition("Hazırlama döngüsü bitti")[2])  # The copies are gone.
+                self.assertFalse((self.repo / ".engineering-submissions").exists())
+
+    def test_the_whole_reason_of_a_refused_correction_reaches_the_next_worker(self):
+        self.product()
+        self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki")]}]}
+        reason, told = "gerekçe " * 200 + "sonu", []
+
+        def work(names, turn):
+            told.append("\n".join(self.native["spec"]["constraints"]))
+            return None if len(names) == 1 else {
+                "status": "unverified", "version": "v", "failures": [reason], "results": {}, "failed_checks": [{"check_id": "a", "message": "x"}]}
+        self.work = work
+        self.loop()
+        self.assertIn("Önceki deneme tutmadı: " + reason, told[-1])
 
     def test_only_the_finding_that_breaks_the_product_is_left_out(self):
         self.product()

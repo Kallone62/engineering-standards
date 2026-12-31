@@ -126,6 +126,30 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(evidence["status"],"timeout")
         self.assertIsNotNone(evidence["signature"])
 
+    def test_the_whole_output_of_a_failed_check_stays_where_the_agent_can_read_it(self):
+        subprocess.run(["git", "init", "--quiet", str(self.base)], check=True)
+        said = self.base / "said.txt"
+        check = {"name": "ürün testi", "argv": [sys.executable, "-c",
+                 "import pathlib, sys; print(pathlib.Path('said.txt').read_text()); sys.exit(1)"]}
+        names = set()
+        for text in ("x" * obs.DIAGNOSTIC_BYTES + "MIDDLE" + "y" * obs.DIAGNOSTIC_BYTES, "second"):
+            said.write_text(text)
+            result, evidence = obs.run_check(check, self.base, "p")
+            names.add(evidence["output_file"])
+            self.assertEqual((self.base / evidence["output_file"]).read_text().strip(), text)
+            self.assertIn(evidence["output_file"], obs.check_failure(check, result, evidence))
+            self.assertEqual(obs.diagnostic_hint(evidence)["output_file"], evidence["output_file"])
+        self.assertEqual(len(names), 1)  # The new output takes the place of the old one.
+        self.assertEqual(len(list((self.base / ".engineering-submissions").glob("*.txt"))), 1)
+        status = subprocess.run(["git", "-C", str(self.base), "status", "--porcelain"], check=True, capture_output=True, text=True)
+        self.assertEqual(status.stdout.split(), ["??", "said.txt"])
+
+    def test_the_output_of_a_failed_check_can_be_kept_for_a_reader_elsewhere(self):
+        check = {"name": "test", "argv": [sys.executable, "-c", "raise SystemExit('why')"]}
+        _, evidence = obs.run_check(check, self.root, "p", keep=self.base)
+        self.assertIn("why", (self.base / evidence["output_file"]).read_text())
+        self.assertFalse((self.root / ".engineering-submissions").exists())
+
     def test_failed_tool_carries_only_structural_diagnostics(self):
         payload={"tool_use_id":"call","tool_name":"Bash","tool_input":{"command":"SECRET_COMMAND"}}
         obs.observe(self.root,self.state,"claude","PreToolUse",payload)

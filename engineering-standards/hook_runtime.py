@@ -346,7 +346,8 @@ def gate(root, approved_sha256=None):
             else:
                 if result.returncode:
                     failures.append(f"{check['name']}: exit {result.returncode}")
-                    failures.append("Diagnostic evidence: " + json.dumps(diagnostic_hint(evidence), ensure_ascii=True))
+            if evidence["status"] != "passed":
+                failures.append("Diagnostic evidence: " + json.dumps(diagnostic_hint(evidence), ensure_ascii=True))
         except (OSError, subprocess.TimeoutExpired) as exc:
             failures.append(f"{check['name']}: {type(exc).__name__}")
     return failures

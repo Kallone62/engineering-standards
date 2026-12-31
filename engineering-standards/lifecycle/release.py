@@ -69,7 +69,7 @@ def adopt_campaign(root, repo, campaign_id, before_merge=None):
         engine.git(repo, "-c", "core.hooksPath=" + str(hooks), "worktree", "add", "--detach", str(work), candidate)
         try:
             for check in checks:
-                proc, evidence = observations.run_check(check, work, active["checks_sha256"])
+                proc, evidence = observations.run_check(check, work, active["checks_sha256"], keep=repo)
                 if (failure := observations.check_failure(check, proc, evidence)):
                     raise ValueError("Approved adoption check failed: " + failure + "; " + json.dumps(observations.diagnostic_hint(evidence)))
             engine.clean(work, candidate)
