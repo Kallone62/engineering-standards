@@ -159,13 +159,14 @@ def codex_call(executable, prompt, schema, *, timeout=None, model=None, folder=N
             argv.extend(["-c", 'web_search="disabled"'])
             for name in CODEX_TOOLS[1:] if tools == "read" else CODEX_TOOLS:
                 argv.extend(["-c", f"features.{name}=false"])
-        if graph:
-            argv.extend(codex_graph(graph))
+        given, env = codex_graph(graph) if graph else ([], {})
+        argv.extend(given)
         argv.extend(["--sandbox", "workspace-write" if folder else "read-only", "--skip-git-repo-check",
                      "--output-schema", str(spec), "--output-last-message", str(result), "-"])
         try:
             proc = subprocess.run(argv, cwd=folder or base, input=prompt.encode("utf-8"), stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, timeout=timeout, check=False)
+                                  stderr=subprocess.PIPE, timeout=timeout, check=False,
+                                  **({"env": {**os.environ, **env}} if env else {}))
         except subprocess.TimeoutExpired:
             raise TimedOut("Independent Codex review timed out; no verified evidence") from None
         except OSError as exc:

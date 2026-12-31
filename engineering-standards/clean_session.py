@@ -240,9 +240,14 @@ def review_graph(repo):
 
 
 def codex_graph(server):
-    """Codex hands a connector only the variables it is told to; without these two the map's own folder is not found."""
+    """The connector and the variables of its own that Codex must run with: the command line may only name them.
+
+    Codex hands a connector only the variables it is told to; without the first two the map's own folder is not found.
+    Codex itself and its commands see these variables too, so only the map's own settings go along, never a PATH or a key."""
+    env = {name: value for name, value in server.get("env", {}).items() if name.startswith("CBM_")}
+    names = list(dict.fromkeys(("CBM_CACHE_DIR", "CBM_RUNTIME_DIR", *env)))
     return codex_server(GRAPH, {"command": server["command"], "args": server.get("args", []), "enabled_tools": GRAPH_READS,
-                                "env_vars": ["CBM_CACHE_DIR", "CBM_RUNTIME_DIR"], "default_tools_approval_mode": "approve"})
+                                "env_vars": names, "default_tools_approval_mode": "approve"}), env
 
 
 def claude_graph(server):

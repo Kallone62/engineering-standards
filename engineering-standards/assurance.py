@@ -416,8 +416,10 @@ def codex_review(executable, request, key, *, timeout=None, kind="codex"):
             prompt += " A criterion written as a question passes when its answer is yes and fails when it is no."
     prompt += review_guidance(request)
     if graph:
-        prompt += ("\nThe codebase-memory-mcp tools show where code is used and what a change can affect; their index can be "
-                   "old or missing this project, so confirm what they show in the source files.")
+        prompt += ("\nThe codebase-memory-mcp tools show where code is used and what a change can affect. Use them only for the "
+                   "project whose root path is the folder under review; when the index holds only another copy or a similarly "
+                   "named project, leave them out of this review and read the source files. The index can be old, so confirm "
+                   "what they show in the source files.")
     if goal_review and goal_review.get("finding_protocol") == 1:
         open_ids = [row["id"] for row in goal_review.get("open_findings", [])]
         schema["properties"]["finding_review"] = response_schema(open_ids)

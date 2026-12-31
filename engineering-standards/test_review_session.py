@@ -510,6 +510,24 @@ class LargeProject(unittest.TestCase):
         self.assertNotIn("cok-gizli", " ".join(argv) + text)
         self.assertEqual(text.count("codebase-memory-mcp tools"), 1)
 
+    def test_codex_finds_a_map_whose_folder_only_the_connector_names(self):
+        self.files(50)
+        server = {"command": "cbm", "env": {"CBM_CACHE_DIR": "D:/ozel-harita", "CBM_EK": "ek-deger", "PATH": "baska", "API_KEY": "cok-gizli"}}
+        with patch.dict(os.environ, {"CBM_CACHE_DIR": "C:/eski"}):
+            argv, text, env = self.review("codex", {"codebase-memory-mcp": server})
+            self.assertEqual(env, {**os.environ, "CBM_CACHE_DIR": "D:/ozel-harita", "CBM_EK": "ek-deger"})
+        self.assertIn('mcp_servers.codebase-memory-mcp.env_vars=["CBM_CACHE_DIR", "CBM_RUNTIME_DIR", "CBM_EK"]', argv)
+        for value in ("ozel-harita", "ek-deger", "cok-gizli"):
+            self.assertNotIn(value, " ".join(argv) + text)
+
+    def test_the_reviewer_leaves_the_map_of_another_folder_alone(self):
+        self.files(50)
+        for kind in ("claude", "codex"):
+            with self.subTest(kind=kind):
+                text = self.review(kind)[1]
+                self.assertRegex(text, "only for the project whose root path is the folder under review")
+                self.assertRegex(text, "another copy or a similarly named project, leave them out of this review and read the source files")
+
     def test_the_request_is_the_same_with_and_without_the_map(self):
         self.files(50)
         config = {"reviewer": {"kind": "claude", "path": "x", "sha256": "x"}}
