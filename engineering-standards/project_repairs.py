@@ -4,6 +4,7 @@ from pathlib import PurePosixPath
 import re
 
 import goal
+import project_map
 import project_shape
 from goal_roles import COMPARE_QUESTION, PRODUCT_QUESTION, REVIEWER, REVIEWER_ONLY, REVIEWER_VIEW, SCREEN_QUESTION, as_constraint, asked
 from project_inputs import REVIEW, RISK, researching, template, write_json, write_once
@@ -189,6 +190,7 @@ def job_definition(repo, row, locations, spec, contract, compare):
                "dosyalarda dursun; motor ikisinin varlığını ve yeninin bu turda üretildiğini kapanışta denetler:\n"
                + "\n".join(f"- eski: {old}, yeni: {new}, aynı girdi: {given}" for old, new, given in pairs)] if pairs else []),
             decisions_at(repo, row),
+            project_map.TOLD,
             *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
@@ -239,6 +241,7 @@ def definition(repo, row, locations, *, compare=False):
             *spec["constraints"],
             f"İş sözleşmesi {contract}. Devir {locations['devir']}. "
             f"Kullanıcı soruları {locations['sorular']}. Kayıt {QUEUE}.",
+            project_map.TOLD,
             RISK, REVIEW, *as_constraint(REVIEWER_VIEW, () if row.get("tur") == "son-denetim" else (PRODUCT_QUESTION,)), *final,
             (f"Ürün sonucunu veya sonraki işleri etkileyen teknik seçimlerini gerekçeleriyle "
              f"{locations['sistem_kararlari']} kaydına ekleyebilirsin."

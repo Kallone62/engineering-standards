@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 
 for module in ("project", "project_plan", "project_inputs", "project_runtime", "project_repairs", "project_policy",
                "project_workers", "project_escalation", "project_orchestrator", "project_research", "workers", "clean_session", "owner_words", "usage_limits", "plan_files", "project_review", "project_modules",
-               "project_angles", "project_shape", "project_angle_review", "project_words_review", "project_versions", "project_day",
+               "project_angles", "project_shape", "project_angle_review", "project_words_review", "project_versions", "project_map", "project_day",
                "project_loop_git", "project_loop_copy", "project_loop_audit", "project_loop_work", "project_loops"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 

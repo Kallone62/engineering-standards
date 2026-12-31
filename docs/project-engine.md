@@ -173,6 +173,14 @@ Bağımsız inceleme ayrı bir oturumda, işi yapanın beyanını kanıt saymada
 
 Projeler ayrı klasörlerde birbirinden bağımsız yürür. Yalnız öğrenim hafızası ortaktır; iki proje aynı anda kaydederse ikincisi sırasını bekler.
 
+### Aranan şeyin yeri haritadan bulunur
+
+İşi yapan, ara ve son denetimi yapan ve onların denetçileri, neyin hangi dosyada ve hangi satırlarda olduğunu `.engineering-submissions/PROJE-HARITASI.md` dosyasından görüp yalnız o satırları okur. Haritayı ajan yazmaz; motor onu işi yapanın oturumunu ve ardından denetçinin oturumunu açmadan hemen önce dosyalardan yeniden üretir (`project_map.py`), model çağrılmaz. Üretilemezse iş haritasız sürer.
+
+- Her dosyanın yolu ve satır sayısı yazılır. Markdown'da başlıkların, Python'da üst düzey fonksiyon ve sınıfların, süslü parantezli dillerde (JavaScript, TypeScript, Go, Rust, Java, Kotlin, C#, PHP, Swift, Dart) satır başındaki tanımların satır aralığı eklenir. Tanımın bittiği satır kesin değilse yalnız başladığı satır yazılır; öteki dillerde yalnız yol ve satır sayısı, ikili ya da 1 MB'tan büyük dosyada yol ve boyut vardır.
+- Git'in yok saydığı ve gizli adlı dosyalar girmez. İndirilen kaynakların kendi haritası vardır (`proje/HARITA.md`). Motorun ürettikleri, karar arşivi ve ekran görüntüleri klasör başına tek satırdır.
+- Harita metne gömülmez ve Git'e girmez; parmak izini, denetim paketini, sahiplik denetimini ve güncelleme ekranını etkilemez. Bilinen sınırlar: işi yapan çalışırken değiştirdiği dosyanın satırları kayabilir. Dizgi veya yorum içindeki örnek kod tanım sanılabilir. Altı çizilerek yazılmış Markdown başlığı listelenmez. Klasörleri Git'e bakmadan gezen bir ürün kontrolü haritayı da okur; böyle bir kontrol nokta ile başlayan klasörleri atlamalıdır.
+
 ### Kullanıcının hiçbir sözü yolda kaybolmaz
 
 Karar belgesi ürünün kullanıcının zihnindeki şeklini onun sözleriyle anlatır. Orkestratör her işe bunun o işe düşen parçasını onun sözleriyle verir, ajanın çıkarımını öyle olduğunu belirterek verir, hiçbir işe vermediği sözü PLAN.md'de nedeniyle söyler. Bunun için bir işaret, etiket veya söz sayısı kuralı yoktur.

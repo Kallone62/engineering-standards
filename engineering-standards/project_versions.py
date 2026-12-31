@@ -17,6 +17,7 @@ import goal
 import lifecycle as life
 from lifecycle.review_evidence import LOST, NO_BASE_COMMIT, checked_path, entries, secret, snapshot_files
 import owner_words
+import project_map
 from plan_files import COMPARISON, IMAGES, JOBS, MADE, PLAN, QUESTIONS, comparison, sections
 from project_escalation import SETUP
 from project_inputs import ARCHIVE, FEEDBACK_FOLDER, IMPORTED_DECISIONS, RUNTIME
@@ -235,6 +236,7 @@ def unsaved(repo):
             folders[:] = [folder for folder in folders if folder not in REMADE]
             files.update({path.relative_to(repo).as_posix(): look(path) for path in (Path(place) / file for file in inside) if path.is_file()})
     files.pop(CHECKS, None)
+    files.pop(project_map.PATH, None)  # The engine makes it anew for every session.
     return files, sorted(remade)
 
 

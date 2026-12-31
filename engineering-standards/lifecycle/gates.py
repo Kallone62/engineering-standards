@@ -270,6 +270,9 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 request["review_evidence"] = package
                 value["review_scope"] = {key: item for key, item in package.items()
                                          if key not in ("changes", "not_on_disk")}
+            if goal_request is not None:
+                import project_map
+                project_map.refresh(repo, goal_request["constraints"])  # The work moved the lines its reviewer looks for.
             value.pop("rejected_process_review", None)
             value.pop("tool_error", None)  # Kept through later closes of this turn until the reviewer is asked again.
             answered, value["reviewer_answered"] = value.get("reviewer_answered", False), True

@@ -21,7 +21,7 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard", "friction", "project_versions"):
+for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard", "friction", "project_versions", "project_map"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
 import friction, goal_roles, goal_worker, session_watch
 from clean_session import require_trusts, session_options
@@ -456,6 +456,8 @@ def run_attempt(root, repo, state, deadline):
     if approval(root, repo) != state["approved_sha256"]:
         raise ValueError("Approved project policy changed")
     executable = native_path(state["harness"], state["executable"])
+    from project_map import refresh  # It builds on this module.
+    refresh(repo, state["spec"]["constraints"])
     state.update(attempt=secrets.token_hex(32), prompt_format=4)
     extra, keys = session_options(root, state)
     argv = native_argv(state["harness"], executable, state.get("model"), extra)
