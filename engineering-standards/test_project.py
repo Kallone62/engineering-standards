@@ -337,6 +337,22 @@ class ProjectRun(ProjectFixture):
         sync_plan(self.root, self.repo, state, finished=SETUP, setup=True)
         return state
 
+    def test_work_dropped_after_the_final_audit_began_opens_the_audit_again(self):
+        for chosen, audits in ((None, 2), ("kapali", 1)):
+            with self.subTest(mode=chosen):
+                self.calls.clear()
+                state = {**self.install_plan(), "review_mode": chosen}
+                self.assertEqual(self.run_queue(state)["status"], "ready")
+                state = load(self.root, self.repo)
+                state["onaysiz"] = {"f" * 64: ["a", "b", "f" * 64]}
+                self.assertEqual(self.run_queue(state)["status"], "ready")
+                self.assertEqual([call[0] for call in self.calls].count(FINAL), audits)
+                state = load(self.root, self.repo)
+                self.assertEqual(bool(state["onaysiz"]), chosen == "kapali")
+                self.assertEqual("1 oturumun değişikliklerini hiçbir denetçi görmedi" in ready_summary(self.repo, state), chosen == "kapali")
+                project_runtime.journal_path(self.root, self.repo).unlink()
+                goal.state_path(self.root, self.repo).unlink()
+
     def test_dropped_work_stays_on_record_until_its_taker_was_reviewed(self):
         for history, left in (([{"unreviewed": True}], {"eski": ["a", "b", "c"]}), ([{}], {})):
             with self.subTest(left=left):

@@ -505,7 +505,9 @@ def drive_queue(root, repo, state, harness, deadline, confirm_idle):
                     return stop_status(root, repo, state, deadline, *stop)
                 continue
             blocked = blocked_targets(rows, opened)
-            if final in state["done"] and state["release_version"] != life.fingerprint(repo):
+            # Work dropped after the final audit had begun is not in what its reviewer saw.
+            unseen = mode(state) != "kapali" and left_work(state, final)
+            if final in state["done"] and (unseen or state["release_version"] != life.fingerprint(repo)):
                 state["done"].pop(final)
                 rows, final, opened = sync_plan(root, repo, state)
             resting = {name for name in state["jobs"].keys() & rows.keys() if waiting_for_repairs(state, name, rows, blocked)}
@@ -641,6 +643,8 @@ def ready_summary(repo, state):
     unreviewed = unreviewed_jobs(state)
     result.extend(f"- {name} | {definition(repo, rows[name], locations)['objective']}"
                   + (" | bağımsız denetimden geçmedi" if name in unreviewed else "") for name in state["done"])
+    if state.get("onaysiz"):
+        result.append(f"- Onaylanmadan bırakılan {len(state['onaysiz'])} oturumun değişikliklerini hiçbir denetçi görmedi")
     result.extend(("", document(repo, locations["devir"], locations.get("devir_bolumu")).strip()))
     result.extend(project_day.told(state, rows))
     if opened:

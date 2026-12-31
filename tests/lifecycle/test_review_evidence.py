@@ -108,14 +108,42 @@ class ReviewEvidenceTests(LifecycleFixture):
         self.assertEqual((rows["data.txt"]["not_inline"], rows["data.txt"]["lines"]), ("large file", evidence.MAX_COMPARED // 2 + 1))
         self.assertLess(len(json.dumps(package["changes"])), 800)
 
-    def test_a_file_of_too_many_lines_is_not_compared(self):
-        lines = [b"%d\n" % (number % 150) for number in range(evidence.MAX_LINES + 1)]
-        self.write("long.txt", b"".join(lines))
+    def test_small_changes_of_a_long_file_are_shown_and_a_slow_comparison_is_not_begun(self):
+        unique = [b'  "k%d": 1,\n' % number for number in range(6000)]
+        repeated = [b"%d\n" % (number % 150) for number in range(19000)]
+        self.write("unique.json", b"".join(unique))
+        self.write("repeated.txt", b"".join(repeated))
         base, snapshot = self.begin()
-        self.write("long.txt", b"".join(lines[1:]) + b"new\n")
+        unique[10], unique[5000] = b'  "k10": 2,\n', b'  "k5000": 2,\n'
+        repeated[9000] = b"changed\n"
+        self.write("unique.json", b"".join(unique))
+        self.write("repeated.txt", b"".join(repeated))
+        rows, _ = self.work(base, snapshot)
+        self.assertIn("@@ -8,7 +8,7 @@", rows["unique.json"]["patch"])
+        self.assertIn("@@ -4998,7 +4998,7 @@", rows["unique.json"]["patch"])
+        self.assertIn('-  "k5000": 1,\n+  "k5000": 2,\n', rows["unique.json"]["patch"])
+        self.assertEqual(rows["repeated.txt"]["patch"], "--- before\n+++ after\n@@ -8998,7 +8998,7 @@\n 147\n 148\n 149\n-0\n+changed\n 1\n 2\n 3\n")
+        self.write("repeated.txt", b"".join(b"%d\n" % (number * 7 % 150) for number in range(19000)))
+        self.write("unique.json", storage.git(self.repo, "cat-file", "blob", evidence.entries(self.repo, snapshot)["unique.json"][1]))
         with patch.object(evidence.difflib, "unified_diff", side_effect=AssertionError("compared")):
-            row = self.work(base, snapshot)[0]["long.txt"]
-        self.assertEqual((row["not_inline"], row["lines"]), ("large file", evidence.MAX_LINES + 1))
+            row = self.work(base, snapshot)[0]["repeated.txt"]
+        self.assertEqual((row["not_inline"], row["lines"]), ("large change", 19000))
+
+    def test_the_lines_of_a_patch_are_those_of_the_whole_file(self):
+        """Applying what is shown gives the new file, whatever both sides share."""
+        for old, new in (("a b c d e f g h i", "a b c d X f g h i"), ("a a a a a a", "a a a a a a a a"), ("a a a a a a a a", "a a a"),
+                         ("a b c", "b c"), ("a b c", "a b c d"), ("a", "b"), ("x a b c d e f", "a b c d e f y"), ("1 2 3 4 5 6 7 8 9", "1 2 3 4 6 7 8 9")):
+            before, after = ("".join(word + "\n" for word in text.split()) for text in (old, new))
+            with self.subTest(old=old, new=new):
+                expected = "".join(evidence.difflib.unified_diff(before.splitlines(True), after.splitlines(True), "before", "after", n=3))
+                shown = evidence.patch(before.encode(), after.encode())
+                folder = self.root / "patch"
+                folder.mkdir(exist_ok=True)
+                (folder / "f").write_bytes(before.encode())
+                subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--unidiff-zero", "-p0", "-"], cwd=folder, check=True, capture_output=True,
+                               input=shown.replace("--- before\n+++ after\n", "--- f\n+++ f\n").encode())
+                self.assertEqual((folder / "f").read_bytes(), after.encode())
+                self.assertEqual(shown.count("@@"), expected.count("@@"))
 
     def test_there_is_no_limit_on_all_changes_together(self):
         base, snapshot = self.begin()

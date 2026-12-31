@@ -1298,7 +1298,7 @@ class OwnChange(policy.ProjectApprovals):
 
     def refs(self):
         project_versions.sweep(self.root, self.repo, self.state)
-        return {name.split("/")[3] for name in self.git("for-each-ref", "--format=%(refname)", KEEP + "goal/").split()}
+        return {name.split("/")[4] for name in self.git("for-each-ref", "--format=%(refname)", KEEP + "goal/").split()}
 
     def test_a_job_that_waited_is_not_shown_what_others_did_meanwhile(self):
         first = self.native("A")
@@ -1400,7 +1400,7 @@ class OwnChange(policy.ProjectApprovals):
         for status in ("completed", "abandoned"):
             goal.store(self.root, self.repo, {**goal.create(self.root, self.repo, spec, 1, "codex", "x"), "status": status})
         last = goal.create(self.root, self.repo, spec, 1, "codex", "x")
-        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", KEEP), KEEP + f"goal/{last['goal_id']}/start")
+        self.assertEqual(self.git("for-each-ref", "--format=%(refname)", KEEP), f"{KEEP}{project_versions.goals_of(self.repo)}{last['goal_id']}/start")
 
     def test_a_rolled_back_update_still_finds_the_dropped_work_of_before(self):
         dropped = self.drop("A", "a.txt")
@@ -1417,11 +1417,48 @@ class OwnChange(policy.ProjectApprovals):
         self.native("A")
         self.assertFalse((self.repo / ".git/hooklog").exists())
 
-    def test_a_lost_snapshot_is_named_in_plain_words(self):
+    def test_a_lost_snapshot_locks_nobody_and_the_reviewer_is_told(self):
+        def lost(native):
+            package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo),
+                                              native["review_snapshot"])
+            self.assertIn("no longer in the repository", package["snapshot_lost"])
+            self.assertEqual(package["status"], "complete_with_omissions")
+            return {row["path"] for row in package["changes"]}
+        running = self.native("A")
+        self.write("a.txt", "a\n")
+        for name in self.git("for-each-ref", "--format=%(refname)").split():
+            self.git("update-ref", "-d", name)
+        self.git("gc", "--prune=now", "-q")
+        self.assertLessEqual({"a.txt", "eski.txt"}, lost(running))
+        project_runtime.park_goal(self.root, self.repo, self.state["jobs"]["A"])
+        running = self.native("A")
+        self.assertIn("a.txt", lost(running))
+        for name in ("A", "B"):  # Opened again, then left out of a new plan.
+            self.close(goal.load(self.root, self.repo), "A", "abandoned")
+            project_runtime.retire_parked_jobs(self.root, self.repo, self.state)
+            self.state["plan"] = {name: ""}
+            running = self.native(name)
+            self.assertIn("a.txt", lost(running))
+        self.close(running, "B", "completed")
+        self.assertEqual(self.state["onaysiz"], {})
+        self.state["plan"] = {"C": ""}
+        self.assertEqual(self.shown(self.native("C")), set())
+        # A goal started by hand after such a one begins too.
+        self.close(goal.load(self.root, self.repo), "C", "abandoned")
+        goal.store(self.root, self.repo, {**goal.load(self.root, self.repo), "review_snapshot": "e" * 40})
+        spec = {"objective": "elle", "constraints": [], "acceptance_criteria": {"a": "b"}}
+        self.assertIn("a.txt", lost(goal.create(self.root, self.repo, spec, 1, "codex", "x")))
+
+    def test_another_worktree_does_not_delete_the_snapshot_of_a_running_goal(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "ilk")
+        other = self.root / "baska-agac"
+        self.git("worktree", "add", "-q", "--detach", str(other))
         native = self.native("A")
-        package = review_evidence.capture(self.repo, native["review_base_commit"], review_evidence.fingerprint(self.repo), "e" * 40)
-        self.assertEqual(package["status"], "insufficient")
-        self.assertIn("görüntüsü depoda bulunamadı", package["reason"])
+        project_versions.sweep(self.root, other.resolve(), {"jobs": {}})
+        self.assertEqual(self.refs(), {native["goal_id"]})
+        self.write("a.txt", "a\n")
+        self.assertEqual(self.shown(native), {"a.txt"})
 
     def test_a_job_an_older_engine_began_goes_on_and_is_compared_with_its_commit(self):
         native = self.native("A")

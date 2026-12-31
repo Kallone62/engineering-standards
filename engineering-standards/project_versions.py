@@ -15,7 +15,7 @@ from urllib.parse import quote
 
 import goal
 import lifecycle as life
-from lifecycle.review_evidence import NO_BASE_COMMIT, checked_path, entries, secret, snapshot_files
+from lifecycle.review_evidence import LOST, NO_BASE_COMMIT, checked_path, entries, secret, snapshot_files
 import owner_words
 from plan_files import COMPARISON, IMAGES, JOBS, MADE, PLAN, QUESTIONS, comparison, sections
 from project_escalation import SETUP
@@ -109,14 +109,24 @@ def keep(repo, commit, name=None):
     return commit
 
 
+def goals_of(repo):
+    """Where the snapshots of this folder's goals are named: the worktrees of a repository share their references."""
+    return f"goal/{life.sha(os.fsencode(str(repo)))[:16]}/"
+
+
 def begin_work(repo, goal_id, start=None):
     """The files as they are when a goal begins; its reviewer sees what changed since. start: an earlier beginning it takes over."""
-    return keep(repo, start or now(repo), f"goal/{goal_id}/start")
+    try:
+        if start:
+            snapshot_files(repo, start)
+    except ValueError:
+        return LOST  # The work goes on; its reviewer is told and sees every file the base commit does not have so.
+    return keep(repo, start or now(repo), f"{goals_of(repo)}{goal_id}/start")
 
 
 def rest(repo, native):
     """The files as an unfinished goal leaves them, while others work or for whoever takes its work over."""
-    return keep(repo, now(repo), f"goal/{native['goal_id']}/rest")
+    return keep(repo, now(repo), f"{goals_of(repo)}{native['goal_id']}/rest")
 
 
 def own_start(repo, pieces):
@@ -125,8 +135,11 @@ def own_start(repo, pieces):
 
     pieces: the snapshots at the start and at the end of each, the oldest first."""
     files, secrets = snapshot_files(repo, now(repo))
-    for start, left, *_ in reversed(pieces):
-        (old, hidden), (rested, kept) = snapshot_files(repo, start), snapshot_files(repo, left)
+    try:
+        ends = [(snapshot_files(repo, start), snapshot_files(repo, left)) for start, left, *_ in pieces]
+    except ValueError:
+        return LOST
+    for (old, hidden), (rested, kept) in reversed(ends):
         for name in {*old, *rested}:
             if old.get(name) != rested.get(name):
                 files.pop(name, None)
@@ -137,19 +150,19 @@ def own_start(repo, pieces):
 
 def release(repo, goal_id):
     """The snapshots of a goal that nobody needs any more."""
-    for name in git(repo, "for-each-ref", "--format=%(refname)", f"{KEEP}goal/{goal_id}/").splitlines():
+    for name in git(repo, "for-each-ref", "--format=%(refname)", f"{KEEP}{goals_of(repo)}{goal_id}/").splitlines():
         git(repo, "update-ref", "-d", name)
 
 
 def sweep(root, repo, state):
-    """Release the snapshots of every goal that is finished, or dropped with its changes seen by a reviewer."""
+    """Release the snapshots of every goal of this folder that is finished, or dropped with its changes seen by a reviewer."""
     try:
         needed = {job["goal_id"] for job in state["jobs"].values()}
         for record in (state, (state.get("guncelleme") or {}).get("durum") or {}):  # The second comes back with a rollback.
             needed |= {row[2] for row in record.get("onaysiz", {}).values()}
         if goal.state_path(root, repo).exists() and (active := goal.load(root, repo))["status"] != "completed":
             needed.add(active["goal_id"])
-        kept = {name.split("/")[3] for name in git(repo, "for-each-ref", "--format=%(refname)", KEEP + "goal/").splitlines()}
+        kept = {name.split("/")[4] for name in git(repo, "for-each-ref", "--format=%(refname)", KEEP + goals_of(repo)).splitlines()}
         for goal_id in kept - needed:
             release(repo, goal_id)
     except (OSError, ValueError):
