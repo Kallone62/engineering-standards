@@ -18,7 +18,7 @@ from hook_runtime import verify_runtime_module
 for _module in ("review_findings", "clean_session", "review_session"):
     verify_runtime_module(Path(__file__).resolve().parent, _module)
 from review_findings import PRIOR_RULES, ReviewRejected, normalize, refuse_answers, rejection, response_schema
-from review_session import KINDS, ToolFailed, agy_call, claude_call, codex_call, review_notes, tool_failed
+from review_session import KINDS, TimedOut, ToolFailed, agy_call, claude_call, codex_call, review_notes, tool_failed
 
 FIELDS = ("Status", "Origin", "Evidence", "Scope", "Limits")
 STATES = ("verified", "hypothesis", "rejected")
@@ -481,13 +481,19 @@ def review(repo, config, request):
         response = json.dumps(data, sort_keys=True, ensure_ascii=True).encode()
     else:
         with tempfile.TemporaryDirectory(prefix="engineering-review-") as cwd:
-            result = subprocess.run([sys.executable, "-I", str(p)], cwd=cwd,
-                                    input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    timeout=config["reviewer"].get("timeout_seconds"), check=False)
+            try:
+                result = subprocess.run([sys.executable, "-I", str(p)], cwd=cwd,
+                                        input=raw, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                        timeout=config["reviewer"].get("timeout_seconds"), check=False)
+            except subprocess.TimeoutExpired:
+                raise TimedOut("Independent reviewer timed out; no verified evidence") from None
         if result.returncode or len(result.stdout) > 1024 * 1024:
             raise tool_failed("Independent reviewer failed or returned oversized evidence", result.stderr, result.stdout)
         response = result.stdout
-        data = json.loads(response.decode("utf-8"))
+        try:
+            data = json.loads(response.decode("utf-8"))
+        except ValueError:
+            raise tool_failed("Independent reviewer returned a broken answer", result.stderr, result.stdout) from None
         if isinstance(data, dict) and data.get("request_sha256") == key and "verdict" in data:
             refuse_answers(data, request, reviewer_questions())
     if not isinstance(data, dict) or data.get("request_sha256") != key or data.get("verdict") != "pass":
