@@ -195,7 +195,7 @@ def escalate(root, repo, state, key, native, harness, store, others=()):
         f"Takılan işi yeniden planla: {key}. "
         + (f"İşi yapan denetçinin bulgusuna itiraz etti, yeni denetçi bulguyu açık tuttu: {record_path(state['paths'], key)} "
            "kaydını oku. Denetimi yeniden yapma; işi veya ölçütü yanlış tarif edip etmediğine bak. "
-           if disputed else "Güçlü model de ilerleyemedi. ") + f"Engel: {reason[:700]} "
+           if disputed else "Güçlü model de ilerleyemedi. ") + f"Engel: {reason} "
         "İşin sözleşmesini düzelt veya onu sınanabilir işlere yeniden böl. Kullanıcının kararlarını değiştirme, "
         "kapsamı ve kabul ölçütlerini yalnız geçmek için daraltma. Engel gerçekten kullanıcının vereceği bir ürün "
         "tercihiyse sorular kaydına seçenekleriyle ekle."), store)

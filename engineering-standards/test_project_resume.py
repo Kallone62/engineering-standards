@@ -1,8 +1,10 @@
 """Trial 9 (22 December 2026): what wasted turns or stopped a running project."""
 import copy
+import time
 from unittest.mock import patch
 
 import goal
+import project_orchestrator
 import project_plan
 import project_repairs
 import project_runtime
@@ -68,10 +70,10 @@ class ResumeAndRepairs(Base):
 
     def test_a_small_remark_reaches_the_waiting_job_without_a_planning_turn(self):
         state = self.install_plan()
-        told = {}
+        told, note = {}, "1024 genişliği de ölç. " + "ayrıntı " * 200 + "Sonu da duyulur."
         self.wake.side_effect = lambda agent, executable, text, timeout, **_: {
             "plan": "surdur", "siradaki": [], "neden": "Not yeter.",
-            "notlar": [{"is": MIDDLE, "not": "1024 genişliği de ölç."}, {"is": PRODUCT, "not": "Bitmiş işe not."},
+            "notlar": [{"is": MIDDLE, "not": note}, {"is": PRODUCT, "not": "Bitmiş işe not."},
                        {"is": "uydurma", "not": "Yok."}] if f"Biten iş: {PRODUCT}" in text else []}
 
         def attempt(root, repo, native, deadline):
@@ -81,11 +83,20 @@ class ResumeAndRepairs(Base):
         with patch.object(project_runtime, "approve_product"):
             self.assertEqual(self.run_queue(state, attempt)["status"], "ready")
         self.assertEqual(list(told), [PRODUCT, MIDDLE, FINAL])
-        self.assertIn("1024 genişliği de ölç.", told[MIDDLE])
+        self.assertIn(note, told[MIDDLE])
         self.assertNotIn("1024", told[PRODUCT] + told[FINAL])
         self.assertNotIn("Bitmiş işe not.", " ".join(told.values()))
         first = load(self.root, self.repo)["orkestrator_kararlari"][0]
-        self.assertEqual(first["notlar"], [{"is": MIDDLE, "not": "1024 genişliği de ölç."}])
+        self.assertEqual(first["notlar"], [{"is": MIDDLE, "not": note}])
+
+    def test_the_new_plan_hears_the_whole_reason_why_the_wake_up_had_no_answer(self):
+        said = "yanıt " * 200 + "sonu"
+        state = {"uyanis": {"is": "a", "sorular": ["Hangisi?"]}, "done": {}, "jobs": {}}
+        with patch.object(project_orchestrator, "message", return_value=""), \
+                patch.object(project_orchestrator, "ask", side_effect=ValueError(said)):
+            answer = project_orchestrator.consult(self.repo, {}, state, ("claude", "opus"), None, time.monotonic() + 60)
+        self.assertEqual(answer["plan"], "duzelt")
+        self.assertIn(said, answer["neden"])
 
     def test_a_repair_starts_light_and_is_raised_only_when_it_stalls(self):
         for harness, models in (("claude", ["sonnet", "opus"]), ("codex", ["gpt-6.2-sol", "gpt-6.3-astra"])):
