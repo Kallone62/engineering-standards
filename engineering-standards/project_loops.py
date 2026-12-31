@@ -162,8 +162,6 @@ class Loop:
 
     def make_copy(self):
         """A new clone, written down before it exists, so that nothing of the engine's is ever left unknown."""
-        found = (self.state.get("dongu") or {"bulgular": {}})["bulgular"].values()
-        held = copies.outputs(self.state.get("kopyalar", []), [row["neden"] for row in found])
         self.sweep()
         place, number = copies.area(self.root, self.repo), 1
         while (place / f"urun-{number}").exists():
@@ -173,7 +171,6 @@ class Loop:
         durable = {**load(self.root, self.repo), "kopyalar": self.state["kopyalar"]}
         store(self.root, self.repo, durable)
         copies.clone(self.root, self.repo, place)
-        copies.hand_on(place, held)
         return place
 
     def sweep(self, keep=None):
@@ -301,8 +298,7 @@ class Loop:
         A check may put a file right by itself. Then it does the same in the copy, where nobody else writes; a change the
         copy does not repeat may be the user's, and is never committed: `moved` finds it."""
         self.running = True
-        if broken := failing(self.root, self.repo, keep=self.copy):
-            copies.unnamed(self.repo, self.copy)
+        if broken := failing(self.root, self.repo):
             return "; ".join(broken.values())
         if touched := copies.strange(self.repo, told):
             said = {name: copies.digest(self.repo / name) for name in touched}
@@ -567,9 +563,7 @@ class Loop:
         self.by_hand = self.settled = False
         reason = "" if job["teslim"] else self.attempt(job, rows, names, record)
         if reason:
-            alone = len(rows) == 1
-            # The copy goes; only a worker who tries again gets a new one with the outputs in it.
-            reason = OUTPUT_NOTE.sub("", reason) if alone else copies.set_apart(self.copy, reason, job["anahtar"])
+            alone, reason = len(rows) == 1, OUTPUT_NOTE.sub("", reason)  # The copy goes, with what its checks said.
             for row in rows:  # What only the user can use is no advice to the worker who tries them one by one.
                 row.update(neden=reason if alone or not self.settled else "", **({"durum": BY_HAND if self.by_hand else UNFIXED} if alone else {}))
             loop["gruplar"][:1] = [] if alone else [[name] for name in job["bulgular"]]
@@ -614,9 +608,8 @@ class Loop:
             if not reason or self.by_hand or job["deneme"] >= ATTEMPTS:
                 return reason
             job["deneme"] += 1
-            reason = copies.set_apart(self.copy, reason, f"{job['anahtar']}-{job['deneme']}")
             for row in rows:
-                row["neden"] = reason
+                row["neden"] = OUTPUT_NOTE.sub("", reason)  # The worker sees neither the product nor what its checks said of its data.
             self.save()
 
     def told(self, ask, otherwise):

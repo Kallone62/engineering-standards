@@ -25,6 +25,7 @@ import project_loop_work
 import project_loops
 import project_orchestrator
 import write_guard
+from observations import OUTPUT
 from project_inputs import write_json
 from project_loop_audit import AUDIT, AUDIT_SCHEMA, SCOUT, profile
 from project_loop_git import branch, dirty, head
@@ -492,8 +493,8 @@ class Loops(test_project.ProjectRun):
         self.loop()
         self.assertIn("Önceki deneme tutmadı: ürün testi: exit 1", "\n".join(self.native["spec"]["constraints"]))
 
-    def test_the_worker_can_read_all_that_the_check_said_about_the_attempt_that_did_not_hold(self):
-        says = "import os; print(os.getcwd(), 'x' * 99999, pathlib.Path('src/İş 0.py').read_text(encoding='utf-8'), 'y' * 99999); "
+    def test_the_worker_is_shown_the_output_of_its_own_copy_and_never_that_of_the_product(self):
+        says = "data = pathlib.Path('veri/kasa.db'); print('x' * 99999, data.exists() and data.read_text(encoding='utf-8')); "
         for code in (CHECK, NEEDS_DATA):  # Tried in the copy, and tried in the product.
             with self.subTest(code=code):
                 patch.stopall()
@@ -502,22 +503,22 @@ class Loops(test_project.ProjectRun):
                 self.write(IGNORE, "/veri\n")
                 self.product(code.replace("sys.exit(", says + "sys.exit(", 1))
                 self.answers = {FIXED_QUESTIONS[0]: [{"bulgular": [finding("Bir"), finding("İki")]}]}
-                heard = []
+                heard, shown = [], []
 
                 def work(names, turn):
-                    told = re.findall(r"Önceki deneme tutmadı: .*?tam çıktı: ([^\]]+)\]", "\n".join(self.native["spec"]["constraints"]))
-                    texts = {(self.place / name).read_text(encoding="utf-8") for name in told}
-                    self.assertFalse([text for text in texts if self.repo.name in text])  # The copy is not told where the product is.
-                    heard.append((len(names), {re.search(r"BOZUK \d+", text)[0] for text in texts}))
-                    self.fix(f"BOZUK {len(heard)}\n")
+                    heard.append("\n".join(self.native["spec"]["constraints"]))
+                    for row in self.native["history"]:
+                        shown.extend(OUTPUT.findall(" ".join(row["failures"])))
+                        self.assertGreater((self.place / shown[-1]).stat().st_size, 99999)
+                    for path in (self.place / ".engineering-submissions").glob("*.txt"):
+                        self.assertNotIn("müşteri", path.read_text(encoding="utf-8"))
+                    self.fix("BOZUK\n")
                 self.work = work
                 self.assertEqual(self.loop(), 1)
-                together = max(number for number, (count, _) in enumerate(heard, 1) if count == 2)
-                first = [texts for count, texts in heard if count == 1]
-                self.assertEqual(first[0], {f"BOZUK {together}"})
-                self.assertEqual(first[len(first) // 2], {f"BOZUK {together}"})  # What the first one alone broke has not replaced it.
-                self.assertNotIn("tam çıktı", self.output.getvalue().rpartition("Hazırlama döngüsü bitti")[2])  # The copies are gone.
-                self.assertFalse((self.repo / ".engineering-submissions").exists())
+                self.assertEqual(bool(shown), code == CHECK)
+                self.assertIn("Önceki deneme tutmadı: ürün testi: exit 1", heard[-1])
+                self.assertFalse(OUTPUT.search("\n".join(heard)))  # Nobody is sent to a file they cannot open.
+                self.assertFalse(OUTPUT.search(self.output.getvalue().rpartition("Ürüne alınmadı")[2]))
 
     def test_the_whole_reason_of_a_refused_correction_reaches_the_next_worker(self):
         self.product()

@@ -6,7 +6,6 @@ way to push. Only the difference of its files is looked at; whatever else a work
 from contextlib import contextmanager
 import errno
 import json
-import locale
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -19,7 +18,6 @@ from urllib.parse import unquote
 
 import goal
 import lifecycle as life
-import observations
 from project_loop_git import commit, dirty, git, head, listed, packed, parts, stop, sync
 from project_plan import path_in, sha_file
 from project_policy import CHECKS
@@ -98,41 +96,6 @@ def clone(root, repo, place):
     if rules.is_file():
         (place / ".git/info").mkdir(exist_ok=True)
         shutil.copyfile(rules, place / ".git/info/exclude")
-
-
-def unnamed(repo, place):
-    """Let what the product's checks said in the copy name the copy wherever it named the product."""
-    drive, *folders = repo.as_posix().split("/")
-    drive = f"(?:{drive}|/{drive[0]})" if drive.endswith(":") else re.escape(drive)
-    form = r"[\\/]+".join([drive, *map(re.escape, folders)])
-    for path in (place / ".engineering-submissions").glob("kontrol-*.txt"):
-        text = path.read_bytes()
-        for code in {"utf-8", locale.getpreferredencoding(False)}:
-            text = re.sub(form.encode(code, "replace"), lambda _: place.as_posix().encode(code, "replace"), text, flags=re.IGNORECASE)
-        path.write_bytes(text)
-
-
-def set_apart(place, reason, label):
-    """Keep the outputs a reason names from the next run of the same check, which would replace them."""
-    def own(found):
-        name = f"{found[0][:-4]}-{life.sha(label.encode())[:8]}.txt"
-        if not (place / found[0]).is_file():
-            return found[0]
-        shutil.copyfile(place / found[0], place / name)
-        return name
-    return observations.OUTPUT.sub(own, reason)
-
-
-def outputs(places, reasons):
-    """The outputs these reasons name, from the copies that are about to go."""
-    names = {name for reason in reasons for name in observations.OUTPUT.findall(reason)}
-    return {name: (Path(place) / name).read_bytes() for place in places for name in names if (Path(place) / name).is_file()}
-
-
-def hand_on(place, held):
-    for name, text in held.items():
-        (place / name).parent.mkdir(exist_ok=True)
-        (place / name).write_bytes(text)
 
 
 @contextmanager

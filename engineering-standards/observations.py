@@ -159,34 +159,48 @@ def tool_failure_projection(response, payload, repo=None):
 
 
 # Agents read inside the project, but not always the engine's own folder; Git passes over this one.
-OUTPUT = re.compile(r"\.engineering-submissions/kontrol-[0-9a-f]{16}(?:-[0-9a-f]{8})?\.txt")
+OUTPUT = re.compile(r"\.engineering-submissions/kontrol-[0-9a-f]{16}\.txt")
 OUTPUT_NOTE = re.compile(r" \[tam çıktı: " + OUTPUT.pattern + r"\]")
 
 
+def output_path(check, folder):
+    return Path(folder) / f".engineering-submissions/kontrol-{digest(canonical([check['name'], check['argv']]))[:16]}.txt"
+
+
+def drop_output(check, folder):
+    """A check that looks through the project must not meet what it said itself the last time."""
+    path = output_path(check, folder)
+    try:
+        if not path.parent.is_symlink():
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass  # Another program holds it; the check runs all the same.
+
+
 def keep_output(check, folder, output):
-    """Keep the whole output where the agent can read it, in place of what this check said before. Returns its name."""
-    name = f".engineering-submissions/kontrol-{digest(canonical([check['name'], check['argv']]))[:16]}.txt"
-    path = Path(folder) / name
+    """Keep the whole output of a failure where the agent can read it. Returns its name in the folder."""
+    path = output_path(check, folder)
+    rule = path.parent / ".gitignore"
     try:
         if path.parent.is_symlink() or path.is_symlink():
             return None
-        if not path.parent.exists():
-            path.parent.mkdir()
-            (path.parent / ".gitignore").write_text("*\n", encoding="utf-8")  # Not every project has the rule of `enable`.
+        path.parent.mkdir(exist_ok=True)
+        if not rule.exists():
+            rule.write_text("*\n", encoding="utf-8")  # Not every project has the rule of `enable`.
         output.seek(0)
         with path.open("wb") as target:
             shutil.copyfileobj(output, target)
     except OSError:
         return None  # The verdict of the check stands without it.
-    return name
+    return path.relative_to(folder).as_posix()
 
 
-def run_check(check, repo, approved, timeout=None, keep=None):
+def run_check(check, repo, approved, timeout=None):
     """Execute once; only an explicit timeout limits the check.
 
-    Temporary output avoids pipe deadlocks and unbounded RAM. keep: the folder whose
-    reader needs the output of a failure, when that is not the one the check runs in.
+    Temporary output avoids pipe deadlocks and unbounded RAM.
     """
+    drop_output(check, repo)
     started = time.monotonic()
     identity = digest(canonical([approved, check["name"], check["argv"]]))
     status, result, size, raw, kept = "returned", None, 0, b"", None
@@ -205,7 +219,7 @@ def run_check(check, repo, approved, timeout=None, keep=None):
             checksum = hashlib.sha256()
             for chunk in iter(lambda: output.read(65536), b""):
                 checksum.update(chunk)
-            kept = keep_output(check, keep or repo, output) if size else None
+            kept = keep_output(check, repo, output) if size else None
             output.seek(0)
         if size > DIAGNOSTIC_BYTES:
             raw = output.read(DIAGNOSTIC_BYTES // 2) + b"\n"

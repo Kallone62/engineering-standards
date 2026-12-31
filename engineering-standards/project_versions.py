@@ -140,6 +140,8 @@ def unsaved(repo):
     files, remade = {}, set()
     for name in names:
         top = repo / name
+        if name.startswith(".engineering-submissions/"):
+            continue  # The engine's own notes, not the owner's work.
         if REMADE.intersection(Path(name).parts):
             remade.add(name)
         elif top.is_file():

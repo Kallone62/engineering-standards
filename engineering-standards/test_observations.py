@@ -128,6 +128,7 @@ class ObservationTests(unittest.TestCase):
 
     def test_the_whole_output_of_a_failed_check_stays_where_the_agent_can_read_it(self):
         subprocess.run(["git", "init", "--quiet", str(self.base)], check=True)
+        (self.base / ".engineering-submissions").mkdir()  # There already, and Git has no rule for it.
         said = self.base / "said.txt"
         check = {"name": "ürün testi", "argv": [sys.executable, "-c",
                  "import pathlib, sys; print(pathlib.Path('said.txt').read_text()); sys.exit(1)"]}
@@ -144,11 +145,16 @@ class ObservationTests(unittest.TestCase):
         status = subprocess.run(["git", "-C", str(self.base), "status", "--porcelain"], check=True, capture_output=True, text=True)
         self.assertEqual(status.stdout.split(), ["??", "said.txt"])
 
-    def test_the_output_of_a_failed_check_can_be_kept_for_a_reader_elsewhere(self):
-        check = {"name": "test", "argv": [sys.executable, "-c", "raise SystemExit('why')"]}
-        _, evidence = obs.run_check(check, self.root, "p", keep=self.base)
-        self.assertIn("why", (self.base / evidence["output_file"]).read_text())
-        self.assertFalse((self.root / ".engineering-submissions").exists())
+    def test_a_check_never_meets_what_it_said_the_last_time(self):
+        code = ("import pathlib, sys; bad = [p for p in pathlib.Path('.').rglob('*') if p.is_file() and 'FORBIDDEN' in p.read_text()]; "
+                "print('FORBIDDEN', bad); sys.exit(bool(bad))")
+        check, source = {"name": "scan", "argv": [sys.executable, "-c", code]}, self.root / "a.txt"
+        source.write_text("FORBIDDEN")
+        kept = self.root / obs.run_check(check, self.root, "p")[1]["output_file"]
+        self.assertTrue(kept.is_file())
+        source.write_text("clean")
+        self.assertEqual(obs.run_check(check, self.root, "p")[1]["status"], "passed")
+        self.assertFalse(kept.exists())
 
     def test_failed_tool_carries_only_structural_diagnostics(self):
         payload={"tool_use_id":"call","tool_name":"Bash","tool_input":{"command":"SECRET_COMMAND"}}

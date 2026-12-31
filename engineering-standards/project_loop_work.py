@@ -46,11 +46,11 @@ def protected(repo):
     return {name: sha_file(path_in(repo, name)) if path_in(repo, name).is_file() else None for name in sorted(names)}
 
 
-def failing(root, repo, keep=None):
+def failing(root, repo):
     """The approved checks that do not pass here, each by its name with what it said."""
     approved, found = goal.approval(root, repo), {}
     for check in configured_checks(repo, approved):
-        result, evidence = observations.run_check(check, repo, approved, keep=keep)
+        result, evidence = observations.run_check(check, repo, approved)
         if text := observations.check_failure(check, result, evidence):
             said = evidence["diagnostic"]
             details = ", ".join(said["error_types"] + said["tests"] + said["patterns"])
