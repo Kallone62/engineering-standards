@@ -242,6 +242,8 @@ def evaluate_receipt(state, receipt, version):
     if receipt["status"] != "verified":
         if receipt.get("failed_checks"):
             result["failed_checks"] = receipt["failed_checks"]
+        if receipt.get("tool_error"):
+            result["tool_error"] = receipt["tool_error"]
         rejected = receipt.get("rejected_review")
         if rejected and rejected.get("version", version) == version:
             result["review_feedback"] = feedback(rejected, version)

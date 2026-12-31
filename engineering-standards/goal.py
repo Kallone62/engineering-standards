@@ -309,12 +309,26 @@ def same_failure(history):
             and all(checks == last[0] for checks in last))
 
 
+def tool_errors(history):
+    """In how many last turns in a row the reviewer's tool gave the same error, whatever happened to the files meanwhile."""
+    same, count = (history[-1].get("tool_error") or {}).get("same"), 0
+    for row in reversed(history) if same else ():
+        if (row.get("tool_error") or {}).get("same") != same:
+            break
+        count += 1
+        if row.get("stop_rejections"):  # Earlier in that turn the reviewer did answer.
+            break
+    return count
+
+
 def record(state, row):
     row["signature"] = signature(row)
     history = state["history"]
     history.append(row)
     if row["status"] == "completed":
         return "completed"
+    if tool_errors(history) >= STALL_LIMIT:
+        return "blocked"  # Not stalled: neither a stronger model nor another plan mends a tool.
     if row["status"] == "unverified" and row.get("failed_checks"):
         previous = history[-2] if len(history) > 1 else {}
         if (previous.get("status") == "unverified"
@@ -493,8 +507,13 @@ def run(root, repo, state, *, started=None, stop=None):
             time_left(deadline)
             state["status"] = record(state, row)
             print("Goal evidence:", row["status"], json.dumps(row["results"], ensure_ascii=True), flush=True)
+            if row.get("tool_error"):
+                print("Denetçi oturumu hata verdi:", row["tool_error"]["message"], flush=True)
             state["reason"] = ("Repeated unchanged evidence; inspect the blocker"
                                if state["status"] == "stalled" else "")
+            if state["status"] == "blocked":
+                state.update(attempt=None, reason=f"Denetçi oturumu üst üste {tool_errors(state['history'])} denemede aynı hatayı verdi: "
+                             f"{row['tool_error']['message'].rstrip('.')}. Motor yeniden denemeyi bıraktı; hata giderilince işi yeniden başlat.")
             if state["status"] == "stalled" and row.get("failed_checks"):
                 messages = ", ".join(check["message"] for check in row["failed_checks"])
                 state["reason"] = f"Aynı kontrol aynı çıktıyla tekrar başarısız oldu ({messages}). Kullanıcı engeli gidermeli."

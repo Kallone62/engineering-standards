@@ -383,6 +383,46 @@ class GoalTests(unittest.TestCase):
         self.assertIn("Ürün testi: exit 1", saved["reason"])
         self.assertIn("Kullanıcı", saved["reason"])
 
+    def tool_failures(self, turns):
+        """Each turn: its tool error, or none; an error after + follows an answered review of the same turn."""
+        def attempt(root, repo, state, deadline):
+            index = len(state["history"])
+            if index == len(turns):
+                raise KeyboardInterrupt
+            text, receipt = turns[index], self.receipt("unverified")
+            if text:
+                error = assurance.ToolFailed("Independent Codex session failed: " + text.strip("+"))
+                receipt.update(failures=[str(error)], tool_error={"message": str(error), "same": error.same})
+                if text.startswith("+"):
+                    receipt["review_feedback_history"] = [{"version": "x", "blocking_reason": f"eksik {index}"}]
+            return goal.evaluate_receipt(state, receipt, f"sürüm {index}")  # The agent changes files in every turn.
+        output = StringIO()
+        with patch.object(goal, "run_attempt", side_effect=attempt) as launch, patch.object(goal.time, "sleep"), redirect_stdout(output):
+            goal.run(self.root, self.repo, self.state)
+        return goal.load(self.root, self.repo), launch.call_count, output.getvalue()
+
+    def test_the_same_tool_error_three_times_waits_for_the_user_and_says_it(self):
+        saved, count, output = self.tool_failures([f"input_too_large, pid {number}" for number in range(5)])
+        self.assertEqual((saved["status"], count, saved["attempt"]), ("blocked", 3, None))
+        self.assertIn("input_too_large, pid 2", saved["reason"])
+        self.assertIn("3 denemede aynı hatayı", saved["reason"])
+        self.assertEqual(output.count("Denetçi oturumu hata verdi: Independent Codex session failed: input_too_large"), 3)
+        # Started again by the user, it asks once more; the same error stops it at once.
+        goal.recover(self.state, False)
+        self.state["status"] = "paused"
+        saved, count, _ = self.tool_failures([f"input_too_large, pid {number}" for number in range(5)])
+        self.assertEqual((saved["status"], count), ("blocked", 1))
+
+    def test_another_error_or_an_answer_in_between_starts_the_count_again(self):
+        for between in ("model is overloaded", None, "+input_too_large"):
+            with self.subTest(between=between):
+                self.state.update(history=[], status="running", remaining_seconds=300)
+                turns = ["input_too_large"] * 2 + [between, "input_too_large"]
+                saved, count, _ = self.tool_failures(turns)
+                self.assertEqual((saved["status"], count), ("interrupted", 5))
+        self.state.update(history=[], status="running", remaining_seconds=300)
+        self.assertEqual(self.tool_failures(["a", "b", "b", "b", "b"])[1], 4)
+
     def test_without_trust_in_the_folder_neither_start_nor_resume_opens_a_session(self):
         definition = self.root / "definition.json"
         definition.write_text(json.dumps(self.spec), encoding="utf-8")

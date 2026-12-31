@@ -271,6 +271,7 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 value["review_scope"] = {key: item for key, item in package.items()
                                          if key not in ("committed", "staged", "unstaged", "untracked")}
             value.pop("rejected_process_review", None)
+            value.pop("tool_error", None)  # Kept through later closes of this turn until the reviewer is asked again.
             try:
                 reviewed = assurance.review(repo, cfg, request)
                 if value.get("review_scope", {}).get("status") == "insufficient":
@@ -278,6 +279,9 @@ def close_turn(root, repo, p, active, harness, payload, vault, quiet):
                 value["independent_evidence"] = reviewed
                 _evaluation.retain_process_review(value, reviewed.get("process_quality"), "pass", current,
                                       reviewed.get("request_sha256"),reviewed.get("response_sha256"))
+            except assurance.ToolFailed as exc:
+                value["tool_error"] = {"message": str(exc), "same": exc.same}
+                raise
             except assurance.ReviewRejected as exc:
                 if (_storage.fingerprint(repo) != current or assurance.decisions(repo, cfg) != decision_snapshot
                         or _storage.policy(root, repo) != active

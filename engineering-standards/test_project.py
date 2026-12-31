@@ -604,6 +604,22 @@ class ProjectRun(ProjectFixture):
         self.assertEqual(self.calls[-1][0], FINAL)
         self.assertEqual(read_json(self.repo, FINDINGS)[0]["durum"], "kapali")
 
+    def test_a_tool_error_that_repeats_waits_for_the_user_without_another_model_or_plan(self):
+        state = self.install_plan()
+        error = goal.assurance.ToolFailed("Independent Codex session failed: input_too_large")
+        def refused(root, repo, native, deadline):
+            self.calls.append((native["spec"]["objective"], deadline))
+            return {"status": "unverified", "version": str(len(self.calls)), "failures": [str(error)], "results": {},
+                    "tool_error": {"message": str(error), "same": error.same}}
+        with patch.object(goal.time, "sleep"):
+            for count in (3, 4):  # The user's next run tries once and finds the same error.
+                result = self.run_queue(state, refused)
+                self.assertEqual((result["status"], len(self.calls)), ("blocked", count), result)
+                self.assertIn("input_too_large", result["reason"])
+                state = load(self.root, self.repo)
+                self.assertFalse(state.get("raised") or state["setup"])
+        self.assertEqual(self.run_queue(state)["status"], "ready")
+
     def test_budget_and_pause_do_not_start_next_goal(self):
         state = self.install_plan()
         result = self.run_queue(state, deadline=time.monotonic() - 1)
