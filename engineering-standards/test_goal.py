@@ -267,6 +267,8 @@ class GoalTests(unittest.TestCase):
             count += 1
             self.assertEqual(kwargs.get("env", {}).get(goal.ENV), goal.GOAL_SESSION_SCOPE + self.state["attempt"])
             self.assertEqual(goal.load(self.root, self.repo).get("prompt_format"), 4)
+            relay = kwargs["env"][goal.recall_relay.RELAY_ENV]  # While the session runs, its memory searches are answered.
+            self.assertTrue((goal.life.state_dir(self.root) / ("recall-" + relay)).is_dir())
             if not missing_hook:
                 row = self.receipt(complete=complete_sequence[min(count-1, len(complete_sequence)-1)])
                 self.save_receipt(row, str(count))
