@@ -1,4 +1,6 @@
 """The memory search of a sandboxed session, with real processes on both sides."""
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -6,11 +8,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 import lifecycle as life
-from lifecycle import storage
+from lifecycle import cli, storage
 import recall_relay
 
 HERE = Path(__file__).resolve().parent
@@ -124,7 +128,7 @@ class RecallRelayTests(unittest.TestCase):
         self.assertEqual(list(recall_relay.answer(self.root, self.repo, outside)), ["error"])
         self.assertEqual(self.asked(), [])
         request.write_text('{"query": "--state ../elma"}')
-        self.assertEqual(recall_relay.answer(self.root, self.repo, request), {"hits": []})
+        self.assertEqual(recall_relay.answer(self.root, self.repo, request), {"query": "--state ../elma", "hits": []})
         self.assertEqual(self.asked()[0][-2:], ["--", "--state ../elma"])
 
     def test_a_waiting_request_is_no_change_of_the_project(self):
@@ -140,6 +144,69 @@ class RecallRelayTests(unittest.TestCase):
             with patch.object(recall_relay.time, "sleep", side_effect=look), self.assertRaises(ValueError):
                 recall_relay.ask(self.root, self.repo, "elma")
         self.assertEqual(seen[0], (1, b"", before))
+
+    def test_an_answer_to_another_query_is_no_answer(self):
+        real = recall_relay.answer
+
+        def changed(root, repo, request):
+            request.write_text('{"query": "armut"}')  # Before the engine reads it.
+            return real(root, repo, request)
+        with patch.object(recall_relay, "answer", side_effect=changed), recall_relay.serving(self.root, self.repo) as relay:
+            self.assertNotSearched(self.search("elma", relay), "another query")
+
+    def test_a_linked_folder_is_neither_searched_nor_cleaned(self):
+        folder, outside = self.repo / ".engineering-submissions", self.home / "outside"
+        outside.mkdir()
+        with patch.object(recall_relay, "answer", return_value={"error": "x"}) as asked, recall_relay.serving(self.root, self.repo) as relay:
+            kept = outside / f"recall-{relay[recall_relay.RELAY_ENV]}-{'c' * 32}.json"
+            kept.write_text('{"query": "elma"}')
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(outside), str(folder))
+            else:
+                folder.symlink_to(outside, target_is_directory=True)
+            time.sleep(5 * recall_relay.LOOK_SECONDS)
+        self.assertTrue(kept.exists())
+        asked.assert_not_called()
+
+    def test_closing_removes_only_the_exact_names_of_its_session(self):
+        folder = self.repo / ".engineering-submissions"
+        folder.mkdir(exist_ok=True)
+        with patch.object(recall_relay, "answer", return_value={"error": "x"}), recall_relay.serving(self.root, self.repo) as relay:
+            start = f"recall-{relay[recall_relay.RELAY_ENV]}-"
+            for name in ("c" * 32 + ".json", "d" * 32 + ".part", "notlar.json", "c" * 32 + ".json.bak"):
+                (folder / (start + name)).write_text("{}")
+        self.assertEqual(sorted(path.name for path in folder.glob("recall-*")), [start + "c" * 32 + ".json.bak", start + "notlar.json"])
+
+    def test_closing_starts_no_further_search(self):
+        folder, begun = self.repo / ".engineering-submissions", threading.Event()
+        folder.mkdir(exist_ok=True)
+
+        def slow(*_):
+            begun.set()
+            time.sleep(1)
+            return {"error": "x"}
+        with patch.object(recall_relay, "answer", side_effect=slow) as asked:
+            with recall_relay.serving(self.root, self.repo) as relay:
+                for letter in "cd":
+                    part = folder / (letter + ".part")
+                    part.write_text('{"query": "elma"}')
+                    part.replace(folder / f"recall-{relay[recall_relay.RELAY_ENV]}-{letter * 32}.json")
+                self.assertTrue(begun.wait(30))
+                time.sleep(0.1)
+            self.assertEqual(asked.call_count, 1)
+
+    def test_a_refused_file_goes_to_the_orchestrator_like_a_refused_index(self):
+        said, warned = StringIO(), StringIO()
+        with patch.object(sys, "argv", ["lifecycle.py", "memory-recall", "elma"]), patch.object(storage, "project", return_value=self.repo), \
+                patch.object(storage, "policy", return_value={}), patch.object(storage, "load", side_effect=PermissionError("identity refused")), \
+                patch.object(recall_relay, "ask", side_effect=[["found"], ValueError("nobody")]) as ask, redirect_stdout(said), redirect_stderr(warned):
+            cli.main()
+            self.assertEqual(json.loads(said.getvalue()), ["found"])
+            with self.assertRaises(SystemExit) as ended:
+                cli.main()
+        self.assertEqual((ended.exception.code, ask.call_count), (1, 2))
+        self.assertIn("identity refused", warned.getvalue())
 
 
 if __name__ == "__main__":
