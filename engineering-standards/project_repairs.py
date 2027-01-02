@@ -198,9 +198,9 @@ def job_definition(repo, row, locations, spec, contract, compare):
             decisions_at(repo, row),
             project_map.TOLD,
             *(["Yazacağın dosyalar: " + ", ".join([*row["sahiplik"], *others]) + "."
-               # The contract of a repair opened by an earlier engine names only its own file.
-               + (" İlki bu işin kendi kaydıdır, ötekiler düzeltilen işindir; bulgunun gerektirdiği değişiklik onlarda da kapsam içidir. "
-                  "Sözleşmedeki 'Sahip Olunan Dosyalar' bölümü yalnız bu işin kendi kaydını sayıyorsa da bu satır geçerlidir." if others else "")]
+               # The contract of a repair opened by an earlier engine names only its evidence file.
+               + (" İlk dosya bu düzeltmenin kanıt dosyasıdır, ötekiler düzeltilen işin dosyalarıdır; bulgunun gerektirdiği değişiklik onlarda da "
+                  "kapsam içidir. Sözleşmedeki 'Sahip Olunan Dosyalar' bölümü yalnız kanıt dosyasını sayıyorsa da bu satır geçerlidir." if others else "")]
               if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",

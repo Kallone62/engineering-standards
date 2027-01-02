@@ -68,6 +68,59 @@ class ResumeAndRepairs(Base):
             self.assertEqual(self.run_queue(load(self.root, self.repo), finish)["status"], "ready")
         self.assertEqual(told, [(MIDDLE, False), (FINAL, True)])
 
+    def test_a_job_recorded_just_before_an_update_starts_with_the_new_text(self):
+        state, create = self.install_plan(), goal.create
+
+        def stop(root, repo, spec, *args, **options):
+            if spec["objective"] == MIDDLE:
+                raise OSError("Bilgisayar kapandı")
+            return create(root, repo, spec, *args, **options)
+
+        with patch.object(goal, "create", side_effect=stop):
+            self.assertEqual(self.run_queue(state)["status"], "blocked")
+        job = load(self.root, self.repo)["jobs"][MIDDLE]
+        self.assertEqual(job["status"], "pending")
+        told = []
+
+        def finish(root, repo, native, deadline):
+            told.append((native["spec"]["objective"], native["goal_id"] == job["goal_id"], "Yeni motor cümlesi." in native["spec"]["constraints"]))
+            return self.receipt(native)
+
+        with patch.object(project_repairs, "REVIEW", "Yeni motor cümlesi."):
+            result = self.run_queue(load(self.root, self.repo), finish)
+        self.assertEqual(result["status"], "ready", result)
+        self.assertEqual(told, [(MIDDLE, True, True), (FINAL, False, True)])
+
+    def test_a_goal_that_exists_keeps_its_text_although_its_job_is_still_recorded_as_pending(self):
+        for parked in (False, True):
+            with self.subTest(parked=parked):
+                self.setUp()
+                state = self.install_plan()
+
+                def interrupt(root, repo, native, deadline):
+                    if native["spec"]["objective"] == MIDDLE:
+                        raise goal.TurnInterrupted("Bilgisayar kapandı")
+                    return self.receipt(native)
+
+                self.assertEqual(self.run_queue(state, interrupt)["status"], "interrupted")
+                state, native = load(self.root, self.repo), goal.load(self.root, self.repo)
+                state["jobs"][MIDDLE]["status"] = "pending"  # The engine stopped before it wrote how the turn ended.
+                project_runtime.store(self.root, self.repo, state)
+                native.update(status="paused", started_at=None)
+                goal.store(self.root, self.repo, native)
+                if parked:
+                    project_runtime.park_goal(self.root, self.repo, state["jobs"][MIDDLE])
+                told = []
+
+                def finish(root, repo, native, deadline):
+                    told.append((native["spec"]["objective"], "Yeni motor cümlesi." in native["spec"]["constraints"]))
+                    return self.receipt(native)
+
+                with patch.object(project_repairs, "REVIEW", "Yeni motor cümlesi."):
+                    result = self.run_queue(state, finish)
+                self.assertEqual(result["status"], "ready", result)
+                self.assertEqual(told, [(MIDDLE, False), (FINAL, True)])
+
     def test_a_small_remark_reaches_the_waiting_job_without_a_planning_turn(self):
         state = self.install_plan()
         told, note = {}, "1024 genişliği de ölç. " + "ayrıntı " * 200 + "Sonu da duyulur."

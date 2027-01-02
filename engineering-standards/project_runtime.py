@@ -285,7 +285,13 @@ def native_state(root, repo, state, key, spec, harness, deadline, confirm_idle, 
             raise ValueError(f"Başlamış hedefin sözleşmesi değiştirildi: {key}")
         # sync_plan has just verified the project's contract, so only the engine's wording
         # moved. A started job finishes with the text it was approved with.
-        expected = job["spec_sha256"]
+        parked = parked_path(root, repo, job["goal_id"])
+        if (job["status"] == "pending" and (current is None or current["goal_id"] != job["goal_id"])
+                and not parked.exists() and not parked.is_symlink()):
+            job["spec_sha256"] = expected  # The engine stopped before it created the goal; nothing was approved yet.
+            store(root, repo, state)
+        else:
+            expected = job["spec_sha256"]
     if job and current and current["goal_id"] == job["goal_id"] and current["status"] == "abandoned":
         leave_work(repo, state, key, current)
         state["jobs"].pop(key)

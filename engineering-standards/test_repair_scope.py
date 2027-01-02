@@ -54,6 +54,7 @@ class RepairScope(test_project.ProjectRun):
             with self.subTest(row["id"]):
                 line = told_files(definition(self.repo, row, LOCATIONS))
                 self.assertTrue(line.startswith(OPENING + ", ".join(files) + ". "), line)
+                self.assertIn("İlk dosya bu düzeltmenin kanıt dosyasıdır", line)  # Not the job's record, which the next line names.
                 self.assertIn("'Sahip Olunan Dosyalar' bölümü", line)  # Contracts written earlier name only the evidence there.
 
     def test_a_new_repair_contract_names_the_same_files(self):
