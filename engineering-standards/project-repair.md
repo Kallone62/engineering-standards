@@ -21,7 +21,7 @@ Do NOT load: ilgisiz spec'lerin kaynakları.
 
 ## Sahip Olunan Dosyalar
 
-- `$evidence`
+- `$evidence`$mended
 
 ## Bağlı Kararlar
 

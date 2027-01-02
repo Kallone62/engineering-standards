@@ -60,6 +60,11 @@ def owned(row, rows):
     return names
 
 
+def mended(repo, row):
+    """The files a repair may change besides its own: those of the job it repairs. Other jobs have none."""
+    return owned(row, {item["id"]: item for item in registry(repo)["sira"]})[len(row.get("sahiplik", [])):]
+
+
 def produced(name, row, rows, locations):
     """Whether a job writes this file or keeps it among its pictures; a repair works on what the repaired job made."""
     own = [*row.get("sahiplik", []), *([shots_folder(record_path(locations, row["id"]))] if row.get("ekran") else [])]
@@ -170,6 +175,7 @@ def job_definition(repo, row, locations, spec, contract, compare):
     words, seen = screen_terms(repo, row, record)
     pairs = pairs_of(repo, row, locations) if compare else []
     makes = row.get("tur", "urun") == "urun"  # A repair mends what was found and chooses nothing new.
+    others = mended(repo, row)
     shape = shape_terms(repo, TOUCH if makes else PART)
     return goal.spec({
         "objective": spec["objective"],
@@ -191,7 +197,11 @@ def job_definition(repo, row, locations, spec, contract, compare):
                + "\n".join(f"- eski: {old}, yeni: {new}, aynı girdi: {given}" for old, new, given in pairs)] if pairs else []),
             decisions_at(repo, row),
             project_map.TOLD,
-            *(["Yazacağın dosyalar: " + ", ".join(row["sahiplik"]) + "."] if row.get("sahiplik") else []),
+            *(["Yazacağın dosyalar: " + ", ".join([*row["sahiplik"], *others]) + "."
+               # The contract of a repair opened by an earlier engine names only its own file.
+               + (" İlki bu işin kendi kaydıdır, ötekiler düzeltilen işindir; bulgunun gerektirdiği değişiklik onlarda da kapsam içidir. "
+                  "Sözleşmedeki 'Sahip Olunan Dosyalar' bölümü yalnız bu işin kendi kaydını sayıyorsa da bu satır geçerlidir." if others else "")]
+              if row.get("sahiplik") else []),
             f"Kendi kaydını {record} dosyasına yaz: {RECORD} Ölçüm çıktısını, "
             "değişiklik listesini ve sözleşmeyi kopyalama.",
             REVIEWER_ONLY + " iş kaydının uzunluğu ret nedeni değildir.",
@@ -301,8 +311,12 @@ def repair_row(finding, locations, original):
 def repair_files(repo, row, finding, original, locations):
     evidence = row["sahiplik"][0]
     contract = original["spec"] + (f" — bölüm: {original['bolum']}" if original.get("bolum") else "")
-    body = Template(template("project-repair.md")).substitute(
-        finding=finding["id"], spec=contract, evidence=evidence, findings=locations["bulgular"])
+    others = mended(repo, row)
+    listed = ("\n\nDüzeltilen işin dosyaları; bulgunun gerektirdiği kadar değiştirilebilir:\n\n"
+              + "\n".join(f"- `{name}`" for name in others)) if others else ""
+    # An earlier engine, stopped before it stored the repair, left the contract without that list.
+    body, earlier = (Template(template("project-repair.md")).substitute(
+        finding=finding["id"], spec=contract, evidence=evidence, findings=locations["bulgular"], mended=text) for text in (listed, ""))
     spec = goal.spec({
         "objective": f"{finding['id']} bulgusunu gider: {finding['kusur']}",
         "constraints": [
@@ -317,13 +331,13 @@ def repair_files(repo, row, finding, original, locations):
             "regression": "İlgili sözleşme ve onaylı kontroller geçiyor.",
         },
     })
-    for name, value in ((row["spec"], body), (row["hedef"], spec)):
+    for name, value, known in ((row["spec"], body, (body, earlier)), (row["hedef"], spec, (spec,))):
         if not path_in(repo, name).exists():
             if isinstance(value, str):
                 write_once(repo, name, value)
             else:
                 write_json(repo, name, value)
-        elif (read(repo, name) if isinstance(value, str) else read_json(repo, name)) != value:
+        elif (read(repo, name) if isinstance(value, str) else read_json(repo, name)) not in known:
             raise ValueError(f"Düzeltme dosyasında yönetilmeyen değişiklik: {name}")
 
 
