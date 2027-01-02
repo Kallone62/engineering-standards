@@ -21,9 +21,9 @@ from lifecycle.models import GOAL_ATTEMPT_ENV, GOAL_SESSION_SCOPE
 from lifecycle.review_evidence import goal_base
 from hook_runtime import render_context, verify_runtime_module
 
-for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "write_guard", "friction", "project_versions", "project_map"):
+for module in ("review_findings", "goal_roles", "goal_worker", "clean_session", "session_watch", "recall_relay", "write_guard", "friction", "project_versions", "project_map"):
     verify_runtime_module(Path(__file__).resolve().parent, module)
-import friction, goal_roles, goal_worker, session_watch
+import friction, goal_roles, goal_worker, recall_relay, session_watch
 from clean_session import require_trusts, session_options
 from goal_roles import GOAL_INSTRUCTIONS, JOB_INSTRUCTIONS
 from review_findings import evaluate_receipt, obstacle_key, open_findings, persistent, turn_history
@@ -471,8 +471,9 @@ def run_attempt(root, repo, state, deadline):
     store(root, repo, state)
     print("Goal attempt", state["attempt"][:12], "using", worker or state.get("model") or state["harness"], flush=True)
     try:
-        process = session_watch.run(argv, cwd=repo, input=data, env=env, timeout=time_left(deadline), harness=state["harness"], watch=not worker,
-                                    finished=lambda: verified_at(root, repo, state))
+        with recall_relay.serving(root, repo) as relay:
+            process = session_watch.run(argv, cwd=repo, input=data, env={**env, **relay}, timeout=time_left(deadline), harness=state["harness"],
+                                        watch=not worker, finished=lambda: verified_at(root, repo, state))
     except (FileNotFoundError, PermissionError):
         raise  # The native process could not start.
     except OSError as exc:

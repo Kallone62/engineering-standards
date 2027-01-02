@@ -116,12 +116,16 @@ def main():
                     raise ValueError("Lifecycle must be enabled")
                 try:
                     hits = _storage.recall(_storage.vault_path(), args.query, _models.ROOT)
-                except ValueError as exc:  # Codex may write only in the project, so there the engine cannot renew its index.
+                except (OSError, ValueError) as exc:  # Codex may write only in the project, so there the engine cannot renew its index.
                     try:
                         hits = _storage.recall(_storage.vault_path(), args.query, _models.ROOT, read_only=True)
-                    except ValueError:
-                        raise exc from None
-                    print("Index not renewed, searched as it is: " + str(exc), file=sys.stderr)
+                        print("Index not renewed, searched as it is: " + str(exc), file=sys.stderr)
+                    except (OSError, ValueError):  # There it may not even read the index; the engine outside the sandbox searches for it.
+                        import recall_relay
+                        try:
+                            hits = recall_relay.ask(_models.ROOT, repo, args.query)
+                        except (OSError, ValueError) as refused:
+                            raise ValueError(f"Memory was not searched, so this is not an empty result: {refused}. Here: {exc}") from None
             print(json.dumps(hits, ensure_ascii=True))
         elif args.action == "status":
             repo = _storage.project(args.project)

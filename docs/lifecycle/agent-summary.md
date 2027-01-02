@@ -44,6 +44,7 @@ Repo köküne göre kod `engineering-standards/lifecycle/`, test `tests/lifecycl
 |---|---|---|---|
 | Veri sözleşmesi | models.py | test_state_machine.py, test_memory.py | assurance.md |
 | Git, state, hafıza | storage.py | test_storage.py, test_memory.py | assurance.md |
+| Sandbox içinden hafıza araması | E/recall_relay.py | E/test_recall_relay.py | assurance.md |
 | Tur, teslim, devam | state_machine.py | test_state_machine.py, test_memory.py | assurance.md, verification.md |
 | Kapanış | gates.py | test_gates.py | verification.md |
 | Bağımsız inceleme kanıtı ve bulgular | review_evidence.py, E/review_findings.py | test_review_evidence.py, E/test_review_findings.py | assurance.md, ../goal-engine.md |
