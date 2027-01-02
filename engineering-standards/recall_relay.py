@@ -8,6 +8,7 @@ a request left by an interrupted session can meet another one's answer.
 from contextlib import contextmanager
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import shutil
@@ -26,6 +27,14 @@ def places(root, repo, session):
     if not re.fullmatch(r"[0-9a-f]{32}", session):
         raise ValueError("Invalid memory relay identity")
     return repo / models.SUBMISSIONS / f"recall-{session}-", storage.state_dir(root) / ("recall-" + session)
+
+
+def left_by(repo, session, ending):
+    """This session's own files with that ending; none when the folder is a link, which the session could point anywhere."""
+    folder = repo / models.SUBMISSIONS
+    if Path(os.path.realpath(folder)) != Path(os.path.realpath(repo)) / models.SUBMISSIONS:
+        return []
+    return [path for path in folder.glob(f"recall-{session}-*") if re.fullmatch(rf"recall-{session}-[0-9a-f]{{32}}\.{ending}", path.name)]
 
 
 def ask(root, repo, query):
@@ -54,6 +63,8 @@ def ask(root, repo, query):
             left.unlink(missing_ok=True)
     if not isinstance(value.get("hits"), list):
         raise ValueError("the orchestrator could not search: " + str(value.get("error")))
+    if value.get("query") != query:
+        raise ValueError("the orchestrator answered another query")
     return value["hits"]
 
 
@@ -63,7 +74,7 @@ def answer(root, repo, request):
         query = json.loads(storage.read_cli_input(request, repo, external=False).decode("utf-8"))["query"]
         if not isinstance(query, str):
             raise ValueError("Invalid memory query")
-        return {"hits": storage.recall(storage.vault_path(), query, root, read_only=True)}
+        return {"query": query, "hits": storage.recall(storage.vault_path(), query, root, read_only=True)}
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
         return {"error": str(exc) or type(exc).__name__}
 
@@ -78,9 +89,9 @@ def serving(root, repo):
 
     def serve():
         while not ended.wait(LOOK_SECONDS):
-            for request in prefix.parent.glob(prefix.name + "*.json"):
+            for request in left_by(repo, session, "json"):
                 name = request.name.removeprefix(prefix.name)
-                if re.fullmatch(r"[0-9a-f]{32}\.json", name) and not (answers / name).exists():
+                if not ended.is_set() and not (answers / name).exists():
                     try:
                         storage.save(answers / name, answer(root, repo, request))
                     except OSError:
@@ -93,7 +104,7 @@ def serving(root, repo):
         ended.set()
         worker.join(WAIT_SECONDS)
         shutil.rmtree(answers, ignore_errors=True)
-        for request in prefix.parent.glob(prefix.name + "*"):
+        for request in left_by(repo, session, "(?:json|part)"):
             try:
                 request.unlink(missing_ok=True)
             except OSError:
